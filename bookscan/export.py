@@ -1,0 +1,289 @@
+"""Export: 3 durchsuchbare PDFs (Farbe/Grau/SW), Volltext, Seitenzahlen, Lesezeichen, Bericht, Daumenkino."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import img2pdf
+import numpy as np
+import pikepdf
+from rich.console import Console
+from rich.progress import Progress
+
+from . import ocr as O
+from . import pipeline as P
+from .config import APP_NAME, VARIANTS
+from .project import Project
+
+console = Console()
+PT = 72.0
+
+
+def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
+    """PDF-Seitenbeschriftung: römisch (r) / arabisch (D), fortlaufend ergänzt."""
+    nums = []
+    prev_style, prev_val = None, None
+    for i, lab in enumerate(labels):
+        style, val = None, None
+        if lab:
+            if lab.isdigit():
+                style, val = "D", int(lab)
+            else:
+                r = O.roman_to_int(lab)
+                if r:
+                    style, val = "r", r
+        if style is None:
+            continue
+        if style != prev_style or prev_val is None or val != prev_val + (i - prev_i):
+            nums += [i, pikepdf.Dictionary(S=pikepdf.Name("/" + style), St=val)]
+            prev_style, prev_val, prev_i = style, val, i
+    if nums:
+        if nums[0] != 0:
+            nums = [0, pikepdf.Dictionary()] + nums
+        pdf.Root.PageLabels = pikepdf.Dictionary(Nums=pikepdf.Array(nums))
+
+
+def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
+    title = meta.get("title", "")
+    with pdf.open_metadata(set_pikepdf_as_editor=False) as xmp:
+        xmp["dc:title"] = title
+        if meta.get("author"):
+            xmp["dc:creator"] = [a.strip() for a in meta["author"].split(";")]
+        if meta.get("language"):
+            xmp["dc:language"] = [meta["language"]]
+        if meta.get("keywords"):
+            xmp["pdf:Keywords"] = meta["keywords"]
+        if meta.get("publisher"):
+            xmp["dc:publisher"] = [meta["publisher"]]
+        desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}",
+                                      f"{n_pages} Seiten", f"Variante: {variant}"] if x)
+        xmp["dc:description"] = desc
+        xmp["xmp:CreatorTool"] = APP_NAME
+    pdf.docinfo["/Title"] = title
+    if meta.get("author"):
+        pdf.docinfo["/Author"] = meta["author"]
+    if meta.get("keywords"):
+        pdf.docinfo["/Keywords"] = meta["keywords"]
+    pdf.docinfo["/Subject"] = desc
+    pdf.docinfo["/Creator"] = APP_NAME
+    pdf.docinfo["/Producer"] = f"{APP_NAME} (img2pdf, Tesseract, pikepdf)"
+
+
+def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Path):
+    cw, ch = canvas
+    pdf = pikepdf.new()
+    for e in entries:
+        img_path = e["renders"][variant]
+        data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((dpi, dpi)))
+        src = pikepdf.open(__import__("io").BytesIO(data))
+        pdf.pages.append(src.pages[0])
+        page = pdf.pages[-1]
+        tpdf = e.get("textpdf")
+        if tpdf and Path(tpdf).exists():
+            tp = pikepdf.open(tpdf)
+            pl = e["place"]
+            fw, fh = e["flat_size"]
+            w = fw * pl["scale"] * PT / dpi
+            h = fh * pl["scale"] * PT / dpi
+            llx = pl["dx"] * PT / dpi
+            lly = (ch - pl["dy"] - fh * pl["scale"]) * PT / dpi
+            page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
+    pdf.save(out)
+
+
+def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True) -> dict:
+    t0 = time.time()
+    s = project.settings()
+    res = P.run(project)
+    root = project.root
+    lay = res.layout
+    canvas = lay["canvas"]
+    dpi = res.dpi
+    pages = [p for p in res.pages if p.key in res.renders]
+    if not pages:
+        raise RuntimeError("Keine verarbeitbaren Seiten.")
+
+    # OCR (auf der flachen Seite, unabhängig vom Layout → bleibt gecacht)
+    ocr_out = {}
+    hocrs = {}
+    if ocr:
+        items = [(p.key, Path(res.feats[p.key]["flat"])) for p in pages]
+        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], dpi, P._workers(s) + 1)
+        for p in pages:
+            if p.key in ocr_out:
+                try:
+                    hocrs[p.key] = O.parse_hocr(ocr_out[p.key].with_suffix(".hocr"))
+                except Exception:  # noqa: BLE001
+                    pass
+
+    # Seitenzahlen
+    raw = []
+    for p in pages:
+        man = p.overrides.get("label") if p.overrides else None
+        if p.key in hocrs:
+            lab, c = O.page_label_candidate(hocrs[p.key])
+        else:
+            lab, c = None, 0.0
+        folio = res.feats[p.key]["measure"].get("folio")
+        if ocr and folio and (lab is None or c < 0.8):
+            fl, fc = O.folio_ocr(Path(res.feats[p.key]["flat"]), folio, root / "cache" / "ocr" / f"{p.key}.folio")
+            if fl and fc > c:
+                lab, c = fl, fc
+        raw.append((lab, c, man))
+    labels = O.correct_labels(raw)
+    for p, (lab, c) in zip(pages, labels):
+        project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
+    project.rebuild_seiten()
+
+    # Einträge für die PDFs
+    entries = []
+    for p in pages:
+        f = res.feats[p.key]
+        entries.append({"key": p.key, "renders": res.renders[p.key], "place": lay["place"][p.key],
+                        "flat_size": (f["measure"]["W"], f["measure"]["H"]),
+                        "textpdf": str(ocr_out[p.key].with_suffix(".pdf")) if p.key in ocr_out else None})
+
+    meta = project.metadata()
+    meta.setdefault("language", "de")
+    name = project.name
+    pdf_dir = root / "pdf"
+    tmp = root / "cache" / "pdfchunks"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    chunk = int(s["pdf_chunk"])
+    outputs = {}
+    # Lesezeichen: Kapitelanfänge
+    outline = []
+    for i, p in enumerate(pages):
+        if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs:
+            t = O.first_line(hocrs[p.key])
+            if t:
+                outline.append((t, i))
+    for v in variants:
+        parts = []
+        with Progress(console=console) as prog:
+            t = prog.add_task(f"PDF {v}", total=len(entries))
+            for ci in range(0, len(entries), chunk):
+                out = tmp / f"{v}_{ci // chunk:05d}.pdf"
+                _build_chunk(entries[ci:ci + chunk], v, canvas, dpi, out)
+                parts.append(out)
+                prog.advance(t, len(entries[ci:ci + chunk]))
+        merged = tmp / f"{v}_merged.pdf"
+        if len(parts) == 1:
+            shutil.copy(parts[0], merged)
+        else:
+            subprocess.run(["qpdf", "--empty", "--pages", *map(str, parts), "--", str(merged)], check=True)
+        final = pdf_dir / f"{name}_{v}.pdf"
+        with pikepdf.open(merged) as pdf:
+            _set_metadata(pdf, meta, v, len(entries))
+            _labels_to_pdf(pdf, [l for l, _ in labels])
+            if outline:
+                with pdf.open_outline() as ol:
+                    for title, idx in outline:
+                        ol.root.append(pikepdf.OutlineItem(title, idx))
+            pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+        os.replace(final.with_suffix(".tmp"), final)
+        outputs[v] = final
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    # Volltext
+    if ocr_out:
+        lines = [f"# {meta.get('title', name)}", ""]
+        for p, (lab, c) in zip(pages, labels):
+            txt = ocr_out[p.key].with_suffix(".txt") if p.key in ocr_out else None
+            lines.append(f"\n---\n\n## Seite {lab or '?'}\n")
+            if txt and txt.exists():
+                lines.append(txt.read_text(errors="ignore").strip())
+        (pdf_dir / f"{name}_volltext.md").write_text("\n".join(lines))
+        outputs["volltext"] = pdf_dir / f"{name}_volltext.md"
+
+    # Daumenkino + Überlagerung
+    if flipbook:
+        try:
+            outputs.update(_flipbook(root, pages, res.renders))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Daumenkino übersprungen: {e}")
+
+    rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
+    outputs["bericht"] = rep
+    project.write_json_mirror()
+    return outputs
+
+
+def _flipbook(root: Path, pages, renders) -> dict:
+    dbg = root / "debug"
+    thumbs = [renders[p.key]["thumb"] for p in pages if "thumb" in renders[p.key]]
+    if not thumbs:
+        return {}
+    imgs = [cv2.imread(t, cv2.IMREAD_GRAYSCALE) for t in thumbs]
+    imgs = [i for i in imgs if i is not None]
+    acc = np.mean(np.stack(imgs[: 400]).astype(np.float32), axis=0)
+    ov = dbg / "ueberlagerung.jpg"
+    cv2.imwrite(str(ov), acc.astype(np.uint8))
+    out = {"ueberlagerung": ov}
+    if shutil.which("ffmpeg"):
+        lst = dbg / "daumenkino.txt"
+        lst.write_text("".join(f"file '{t}'\nduration 0.2\n" for t in thumbs))
+        mp4 = dbg / "daumenkino.mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+                        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-r", "5", str(mp4)], check=True)
+        out["daumenkino"] = mp4
+    return out
+
+
+def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
+    lay = res.layout
+    rows = []
+    flagged = []
+    types = {}
+    for i, (p, (lab, lc)) in enumerate(zip(pages, labels), 1):
+        f = res.feats[p.key]
+        m, me, li = f["model"], f["measure"], f["light"]
+        types[me["ptype"]] = types.get(me["ptype"], 0) + 1
+        conf = O.mean_conf(hocrs[p.key]) if p.key in hocrs else None
+        issues = []
+        if m["source"] in ("prior", "flat") and me["ptype"] in ("text", "mixed", "chapter"):
+            issues.append("Krümmung nur geschätzt")
+        if m["rms"] > 2.5:
+            issues.append(f"Zeilen-Restfehler {m['rms']:.1f}px")
+        if li.get("glare", 0) > 0.01:
+            issues.append(f"Glanz {li['glare']:.1%}")
+        if li.get("unevenness_after", 0) > 0.06:
+            issues.append(f"Licht ungleichmäßig {li['unevenness_after']:.1%}")
+        if conf is not None and me["ptype"] in ("text", "chapter") and conf < 0.75:
+            issues.append(f"OCR unsicher {conf:.0%}")
+        if lab and lc < 0.6:
+            issues.append(f"Seitenzahl unsicher ({lab}?)")
+        j = lay["place"][p.key].get("jitter_mm")
+        if j is not None and j > 1.5:
+            issues.append(f"Versatz {j:.1f} mm")
+        if abs(m["pose"].get("theta", 0)) > 10:
+            issues.append(f"stark gedreht {m['pose']['theta']:.0f}°")
+        if issues:
+            flagged.append((i, lab, p.key, me["ptype"], issues))
+    md = [f"# Qualitätsbericht – {project.get_meta('title', project.name)}", "",
+          f"Erstellt: {datetime.now():%Y-%m-%d %H:%M} · Dauer: {dur / 60:.1f} min", "",
+          "## Überblick", "",
+          f"- Seiten: **{len(pages)}** · Seitengröße: {lay['canvas'][0]}x{lay['canvas'][1]} px bei {res.dpi:.0f} dpi "
+          f"({lay['canvas'][0] / res.dpi * 25.4:.0f}x{lay['canvas'][1] / res.dpi * 25.4:.0f} mm)",
+          "- Seitentypen: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
+          f"- Satzspiegel-Versatz (Jitter): Median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
+          f"- Auffällige Seiten: **{len(flagged)}**", "",
+          "## Dateien", ""]
+    for k, v in outputs.items():
+        md.append(f"- {k}: `{v}`")
+    md += ["", "## Auffällige Seiten (neu scannen oder prüfen?)", ""]
+    if flagged:
+        md += ["| Pos. | Seite | Scan | Typ | Hinweise |", "|---|---|---|---|---|"]
+        for i, lab, key, pt, iss in flagged:
+            md.append(f"| {i} | {lab or '–'} | {key} | {pt} | {'; '.join(iss)} |")
+    else:
+        md.append("Keine – alles im grünen Bereich ✓")
+    path = project.root / "pdf" / f"{project.name}_bericht.md"
+    path.write_text("\n".join(md) + "\n")
+    return path

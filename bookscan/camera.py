@@ -1,0 +1,131 @@
+"""Kamerazugriff (UVC über AVFoundation/OpenCV) mit Hintergrund-Thread."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+import cv2
+import numpy as np
+
+
+def list_video_devices() -> list[str]:
+    """AVFoundation-Videogeräte in Index-Reihenfolge (über ffmpeg, falls vorhanden)."""
+    if not shutil.which("ffmpeg"):
+        return []
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+                             capture_output=True, text=True, timeout=15).stderr
+    except Exception:
+        return []
+    devs, video = [], False
+    for line in out.splitlines():
+        if "video devices" in line:
+            video = True
+            continue
+        if "audio devices" in line:
+            break
+        m = re.search(r"\]\s\[(\d+)\]\s(.+?)(\s+\[uid:.*)?$", line)
+        if video and m:
+            devs.append(m.group(2).strip())
+    return devs
+
+
+def find_camera_index(name: str) -> int | None:
+    for i, n in enumerate(list_video_devices()):
+        if n.startswith("Capture screen"):
+            continue
+        if name.lower() in n.lower():
+            return i
+    return None
+
+
+class Camera:
+    """Liest fortlaufend Bilder; `latest()` liefert das neueste Bild ohne Wartezeit."""
+
+    def __init__(self, name: str = "ET13S", width: int = 4608, height: int = 3456, index: int | None = None):
+        self.name = name
+        if name.lower() not in " ".join(list_video_devices()).lower():
+            raise RuntimeError(f"Kamera '{name}' nicht gefunden. Ist der Scanner per USB verbunden?")
+        # Die Index-Reihenfolge von OpenCV und ffmpeg kann abweichen. Deshalb wird über die
+        # Auflösung geprüft: nur der ET13S liefert die volle Scanner-Auflösung.
+        hint = index if index is not None else find_camera_index(name)
+        order = ([hint] if hint is not None else []) + [i for i in range(8) if i != hint]
+        self.cap, self.index = None, None
+        for i in order:
+            cap = cv2.VideoCapture(i, cv2.CAP_AVFOUNDATION)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            ok, f = cap.read()
+            if ok and f is not None and f.shape[1] == width and f.shape[0] == height:
+                self.cap, self.index = cap, i
+                break
+            cap.release()
+        if self.cap is None:
+            raise RuntimeError(f"Keine Kamera mit {width}x{height} gefunden (Scanner verbunden, Kamerazugriff erlaubt?)")
+        self._frame: np.ndarray | None = None
+        self._ts = 0.0
+        self._seq = 0
+        self._cond = threading.Condition()
+        self._run = True
+        self.fps = 0.0
+        self._t = threading.Thread(target=self._loop, daemon=True)
+        self._t.start()
+
+    def _loop(self):
+        n, t0 = 0, time.time()
+        while self._run:
+            ok, f = self.cap.read()
+            if not ok:
+                time.sleep(0.05)
+                continue
+            with self._cond:
+                self._frame, self._ts = f, time.time()
+                self._seq += 1
+                self._cond.notify_all()
+            n += 1
+            if time.time() - t0 >= 2:
+                self.fps, n, t0 = n / (time.time() - t0), 0, time.time()
+
+    @property
+    def shape(self):
+        f = self._frame
+        return None if f is None else f.shape
+
+    def latest(self) -> tuple[np.ndarray | None, int, float]:
+        with self._cond:
+            return self._frame, self._seq, self._ts
+
+    def wait_new(self, after_seq: int, timeout: float = 3.0) -> tuple[np.ndarray | None, int, float]:
+        """Wartet auf ein Bild, das *nach* after_seq aufgenommen wurde."""
+        end = time.time() + timeout
+        with self._cond:
+            while self._seq <= after_seq and time.time() < end:
+                self._cond.wait(timeout=0.2)
+            return self._frame, self._seq, self._ts
+
+    def warmup(self, seconds: float = 1.5):
+        """Belichtung/Weißabgleich einschwingen lassen."""
+        end = time.time() + seconds
+        _, seq, _ = self.latest()
+        while time.time() < end or self._frame is None:
+            _, seq, _ = self.wait_new(seq, timeout=1.0)
+            if time.time() > end + 10:
+                raise RuntimeError("Kamera liefert keine Bilder.")
+
+    def release(self):
+        self._run = False
+        self._t.join(timeout=2)
+        self.cap.release()
+
+
+def encode_jpeg(img: np.ndarray, quality: int = 95) -> bytes:
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise RuntimeError("JPEG-Kodierung fehlgeschlagen")
+    return buf.tobytes()

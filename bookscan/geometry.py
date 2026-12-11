@@ -1,0 +1,752 @@
+"""Seiten-Geometrie: Buch/Falz finden, Textzeilen + Kanten, Krümmungsmodell, Entzerrung.
+
+Physikalisches Modell (siehe dewarp.md): Die Seite ist eine zylindrische Fläche Z(X) unter einer
+Lochkamera. Ein Punkt der flachen Seite (x0, y0) erscheint im Bild bei
+    p = c + k(x0) · (p0 - c),   k = D / (D - Z)  (≥ 1, Seite hebt sich zur Kamera)
+Textzeilen und Seitenkanten sind Linien konstanter y0. Aus ihrer Krümmung im Bild wird k(x0)
+geschätzt; die Bogenlänge der Fläche ergibt die horizontale Streckung beim Abwickeln.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+
+import cv2
+import numpy as np
+from scipy.interpolate import BSpline
+from scipy.optimize import least_squares
+
+ANALYSIS_W = 2304      # Arbeitsbreite für die Analyse (Hälfte von 4608)
+N_BASIS = 7            # Spline-Basisfunktionen für k(t)
+
+
+def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
+    inner = np.linspace(0, 1, n - deg + 1)
+    knots = np.r_[[0] * deg, inner, [1] * deg]
+    t = np.clip(t, 0, 1 - 1e-9)
+    B = np.zeros((len(t), n))
+    for j in range(n):
+        c = np.zeros(n)
+        c[j] = 1
+        B[:, j] = BSpline(knots, c, deg, extrapolate=False)(t)
+    return np.nan_to_num(B)
+
+
+@dataclass
+class PageModel:
+    part: str                      # F | L | R
+    ok: bool = True
+    # alles in Analyse-Koordinaten (Bild um theta gedreht, Zentrum c)
+    scale: float = 0.5             # Analyse / Original
+    theta: float = 0.0             # Drehung in Grad (Bild → gerade)
+    cx: float = 0.0
+    cy: float = 0.0
+    x_spine: float = 0.0           # flache x0-Koordinate am Falz (bzw. linker Rand bei F)
+    x_outer: float = 0.0           # flache x0-Koordinate an der Außenkante
+    y_top: float = 0.0
+    y_bottom: float = 0.0
+    coef: list = field(default_factory=lambda: [0.0] * (2 * N_BASIS))   # k = 1 + B(t)·(a + yn·b)
+    yscale: float = 1.0            # Normierung für yn = (y0 - cy) / yscale
+    side_spine: list = field(default_factory=list)   # Seitenrand am Falz: x = a·y + b (gedrehtes Bild)
+    side_outer: list = field(default_factory=list)   # Außenrand: x = a·y + b
+    focal: float = 0.0             # Brennweite in Analyse-Pixeln
+    n_lines: int = 0
+    edges: dict = field(default_factory=dict)  # top/bottom/outer/spine: bool
+    rms: float = 0.0
+    source: str = "lines"          # lines | edges | prior | flat
+    image_frac: float = 0.0
+    curvature: float = 0.0         # max k - 1
+    pose: dict = field(default_factory=dict)
+
+    def k(self, x0: np.ndarray, y0=None) -> np.ndarray:
+        """Vergrößerung k(x0, y0): Zylinder (a) plus lineare Änderung über die Höhe (b, Kegel/Schräglage)."""
+        t = (np.asarray(x0) - self.x_spine) / (self.x_outer - self.x_spine + 1e-9)
+        c = np.asarray(self.coef)
+        if len(c) == N_BASIS:
+            c = np.r_[c, np.zeros(N_BASIS)]
+        B = _bspline_basis(np.ravel(t))
+        ka = B @ c[:N_BASIS]
+        kb = B @ c[N_BASIS:]
+        if y0 is None:
+            return 1.0 + ka.reshape(np.shape(t))
+        yn = (np.ravel(np.broadcast_to(y0, np.shape(t))) - self.cy) / self.yscale
+        return (1.0 + ka + yn * kb).reshape(np.shape(t))
+
+    def to_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d):
+        return cls(**d)
+
+
+# ---------------------------------------------------------------- Analyse-Grundlagen
+
+def _rot(pts: np.ndarray, deg: float, c: tuple[float, float]) -> np.ndarray:
+    a = np.deg2rad(deg)
+    R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    return (pts - c) @ R.T + c
+
+
+def paper_mask(small: np.ndarray) -> np.ndarray:
+    """Helles, wenig gesättigtes Papier."""
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
+    t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    m = ((v > t) & (hsv[..., 1] < 90)).astype(np.uint8) * 255
+    k = max(5, small.shape[1] // 150)
+    # Text in Papier schließen, dann dünne helle Strukturen (Raster einer Schneidematte, Schrift auf der Unterlage) entfernen
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
+    if n <= 1:
+        return np.zeros_like(m)
+    # alle großen Komponenten (zwei Seiten können durch den Falzschatten getrennt sein)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    keep = [i + 1 for i, a in enumerate(areas) if a > 0.15 * areas.max()]
+    out = np.isin(lab, keep).astype(np.uint8) * 255
+    # Löcher (Bilder, dunkle Schrift) füllen: konvexe Hülle je Komponente zeilenweise füllen
+    filled = out.copy()
+    cnts, _ = cv2.findContours(out, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(filled, cnts, -1, 255, -1)
+    return filled
+
+
+def find_spine(gray: np.ndarray, mask: np.ndarray) -> tuple[float, float, float]:
+    """Falzlinie x = a·y + b. Gibt (a, b, Stärke) zurück."""
+    H, W = gray.shape
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 100:
+        return 0.0, W / 2, 0.0
+    x0, x1 = np.percentile(xs, 1), np.percentile(xs, 99)
+    y0, y1 = np.percentile(ys, 2), np.percentile(ys, 98)
+    lo, hi = int(x0 + 0.3 * (x1 - x0)), int(x0 + 0.7 * (x1 - x0))
+    g = cv2.GaussianBlur(gray, (0, 0), 3).astype(np.float32)
+    pts, strengths = [], []
+    bands = 24
+    for i in range(bands):
+        ya = int(y0 + (y1 - y0) * i / bands)
+        yb = int(y0 + (y1 - y0) * (i + 1) / bands)
+        if mask[ya:yb, lo:hi].mean() < 255 * 0.9:
+            continue          # Band nicht vollständig auf dem Buch (Rand, Tisch) – unzuverlässig
+        prof = g[ya:yb, lo:hi].mean(axis=0)
+        prof = np.convolve(prof, np.ones(9) / 9, mode="same")
+        # Falz = schmales Tal: links UND rechts deutlich heller (Bildblöcke haben nur eine helle Seite)
+        rad = max(20, (hi - lo) // 8)
+        n = len(prof)
+        left = np.array([prof[max(0, j - rad):j + 1].max() for j in range(n)])
+        right = np.array([prof[j:min(n, j + rad + 1)].max() for j in range(n)])
+        valley = np.minimum(left, right) - prof
+        valley[:10] = 0
+        valley[-10:] = 0
+        # leichte Bevorzugung der Mitte
+        valley = valley * (1.0 - 0.3 * np.abs(np.linspace(-1, 1, n)))
+        j = int(np.argmax(valley))
+        pts.append(((ya + yb) / 2, lo + j))
+        strengths.append(float(valley[j]))
+    if len(pts) < 4:
+        return 0.0, (x0 + x1) / 2, 0.0
+    pts = np.array(pts)
+    st = np.array(strengths)
+    good = st > max(3.0, 0.3 * np.median(st))
+    if good.sum() < 4:
+        # Kein Schatten: Mitte des Buchs
+        return 0.0, (x0 + x1) / 2, 0.0
+    P = pts[good]
+    # robuste Geradenanpassung
+    a, b = np.polyfit(P[:, 0], P[:, 1], 1)
+    for _ in range(3):
+        r = np.abs(P[:, 1] - (a * P[:, 0] + b))
+        keep = r < max(4.0, 2.5 * np.median(r))
+        if keep.sum() < 4:
+            break
+        a, b = np.polyfit(P[keep, 0], P[keep, 1], 1)
+    return float(a), float(b), float(np.median(st[good]))
+
+
+def _robust_poly(x, y, deg, iters=4, w=None):
+    if len(x) <= deg + 2:
+        return None, np.inf
+    keep = np.ones(len(x), bool)
+    for _ in range(iters):
+        c = np.polyfit(x[keep], y[keep], deg)
+        r = np.abs(y - np.polyval(c, x))
+        s = max(1.0, 1.4826 * np.median(r[keep]))
+        nk = r < 3 * s
+        if nk.sum() <= deg + 2 or (nk == keep).all():
+            break
+        keep = nk
+    return c, float(np.sqrt(np.mean(r[keep] ** 2)))
+
+
+def detect_lines(gray: np.ndarray, region: np.ndarray) -> tuple[list[np.ndarray], np.ndarray]:
+    """Textzeilen als Punktfolgen (N×2, x/y) und Maske großer Bildbereiche."""
+    H, W = gray.shape
+    bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    bw &= region
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    area = stats[:, cv2.CC_STAT_AREA]
+    hh = stats[:, cv2.CC_STAT_HEIGHT]
+    ww = stats[:, cv2.CC_STAT_WIDTH]
+    big = (hh > H * 0.04) | (ww > W * 0.25) | (area > H * W * 0.002)
+    big[0] = False
+    tiny = area < 4
+    imgmask = np.isin(lab, np.nonzero(big)[0]).astype(np.uint8) * 255
+    text = (np.isin(lab, np.nonzero(~big & ~tiny)[0]) & (lab > 0)).astype(np.uint8) * 255
+    # typische Zeichenhöhe
+    sel = ~big & ~tiny
+    sel[0] = False
+    ch = float(np.median(hh[sel])) if sel.sum() > 20 else 8.0
+    strip_lines = _track_lines(text, ch)
+    if len(strip_lines) >= 4:
+        imgmask = cv2.dilate(imgmask, np.ones((9, 9), np.uint8))
+        return strip_lines, imgmask
+    kw = max(5, int(ch * 2.2))
+    joined = cv2.morphologyEx(text, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (kw, 1)))
+    n2, lab2, st2, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+    lines = []
+    min_w = max(40, W * 0.08)
+    for i in range(1, n2):
+        x, y, w, h, a = st2[i]
+        if w < min_w or h > ch * 4 or w < 4 * h:
+            continue
+        ys, xs = np.nonzero(lab2[y:y + h, x:x + w] == i)
+        if len(xs) < 30:
+            continue
+        xs = xs + x
+        ys = ys + y
+        nb = max(8, min(40, w // 15))
+        edges = np.linspace(x, x + w, nb + 1)
+        idx = np.digitize(xs, edges) - 1
+        pts = []
+        for b in range(nb):
+            m = idx == b
+            if m.sum() > 3:
+                pts.append((xs[m].mean(), ys[m].mean()))
+        if len(pts) >= 6:
+            P = np.array(pts)
+            c, rms = _robust_poly(P[:, 0], P[:, 1], 3)
+            if c is not None and rms < ch * 0.6:
+                lines.append(P)
+    # Bildanteil
+    imgmask = cv2.dilate(imgmask, np.ones((9, 9), np.uint8))
+    return lines, imgmask
+
+
+def _track_lines(text: np.ndarray, ch: float) -> list[np.ndarray]:
+    """Zeilen über vertikale Streifen verfolgen (robust bei engem Zeilenabstand)."""
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.signal import find_peaks
+    H, W = text.shape
+    cols = np.nonzero(text.any(axis=0))[0]
+    if len(cols) < 50:
+        return []
+    xa, xb = np.percentile(cols, 1), np.percentile(cols, 99)
+    n = 36
+    sw = max(12, int((xb - xa) / n))
+    peaks_all = []
+    for i in range(n):
+        x0 = int(xa + i * (xb - xa) / n)
+        prof = text[:, x0:x0 + sw].sum(axis=1).astype(np.float32)
+        if prof.max() < 3:
+            peaks_all.append((x0 + sw / 2, np.array([])))
+            continue
+        prof = gaussian_filter1d(prof, max(1.0, ch * 0.45))
+        pk, _ = find_peaks(prof, height=prof.max() * 0.25, distance=max(3, int(ch * 1.1)))
+        peaks_all.append((x0 + sw / 2, pk.astype(float)))
+    diffs = np.concatenate([np.diff(p) for _, p in peaks_all if len(p) > 2] or [np.array([ch * 2.0])])
+    pitch = float(np.median(diffs))
+    tracks = []      # [list of (x,y), last_y, slope, misses]
+    for x, pk in peaks_all:
+        used = set()
+        for t in tracks:
+            if t[3] > 2:
+                continue
+            pred = t[1] + t[2] * (x - t[0][-1][0])
+            if len(pk):
+                j = int(np.argmin(np.abs(pk - pred)))
+                if abs(pk[j] - pred) < pitch * 0.35 and j not in used:
+                    used.add(j)
+                    if len(t[0]) >= 2:
+                        t[2] = 0.7 * t[2] + 0.3 * (pk[j] - t[1]) / max(1.0, x - t[0][-1][0])
+                    t[0].append((x, pk[j]))
+                    t[1] = pk[j]
+                    t[3] = 0
+                    continue
+            t[3] += 1
+        for j, y in enumerate(pk):
+            if j not in used:
+                tracks.append([[(x, y)], y, 0.0, 0])
+    out = []
+    for t in tracks:
+        P = np.array(t[0])
+        if len(P) < 8 or (P[:, 0].max() - P[:, 0].min()) < 0.25 * (xb - xa):
+            continue
+        c, rms = _robust_poly(P[:, 0], P[:, 1], 3)
+        if c is None or rms > max(1.5, ch * 0.4):
+            continue
+        r = np.abs(P[:, 1] - np.polyval(c, P[:, 0]))
+        out.append(P[r < max(2.0, 3 * rms)])
+    return out
+
+
+def edge_curves(mask: np.ndarray, xa: float, xb: float) -> dict:
+    """Obere/untere Seitenkante als Punktfolgen über [xa, xb]. Kanten am Bildrand gelten als ungültig."""
+    H, W = mask.shape
+    out = {}
+    lo, hi = int(min(xa, xb)), int(max(xa, xb))
+    w = hi - lo
+    cols = np.linspace(lo + 0.04 * w, hi - 0.04 * w, 40).astype(int)
+    tops, bots = [], []
+    for x in cols:
+        col = np.nonzero(mask[:, np.clip(x, 0, W - 1)])[0]
+        if len(col) < H * 0.2:
+            continue
+        tops.append((x, col[0]))
+        bots.append((x, col[-1]))
+    for name, pts in (("top", tops), ("bottom", bots)):
+        if len(pts) < 12:
+            continue
+        P = np.array(pts, float)
+        if name == "top" and np.median(P[:, 1]) < 4:
+            continue
+        if name == "bottom" and np.median(P[:, 1]) > H - 5:
+            continue
+        c, rms = _robust_poly(P[:, 0], P[:, 1], 4)
+        if c is None or rms > 6:
+            continue
+        r = np.abs(P[:, 1] - np.polyval(c, P[:, 0]))
+        out[name] = P[r < max(3, 3 * rms)]
+    return out
+
+
+# ---------------------------------------------------------------- Modell-Anpassung
+
+def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: list | None = None) -> PageModel:
+    """Passt k(t) und die flachen y0 der Linien an (robuste kleinste Quadrate)."""
+    cx, cy = model.cx, model.cy
+    curves, weights = [], []
+    for L in lines:
+        curves.append(L)
+        weights.append(1.0)
+    for nm in ("top", "bottom"):
+        if nm in edges:
+            curves.append(edges[nm])
+            weights.append(3.0)
+    if not curves:
+        model.coef = list(prior) if prior is not None else [0.0] * (2 * N_BASIS)
+        model.source = "prior" if prior is not None else "flat"
+        return model
+    # Nur Kurven mit Abstand zum Zentrum tragen Information über k
+    X = np.concatenate([c[:, 0] for c in curves])
+    Y = np.concatenate([c[:, 1] for c in curves])
+    cid = np.concatenate([np.full(len(c), i) for i, c in enumerate(curves)])
+    W8 = np.concatenate([np.full(len(c), w) for c, w in zip(curves, weights)])
+    nC = len(curves)
+    y0_init = np.array([np.median(c[:, 1]) for c in curves])
+    span = abs(model.x_outer - model.x_spine)
+
+    NB = 2 * N_BASIS
+
+    def unpack(p):
+        return p[:NB], p[NB:-1]
+
+    Bx_cache = {}
+
+    def kfun(coef, xv, yv):
+        t = (xv - model.x_spine) / (model.x_outer - model.x_spine)
+        B = _bspline_basis(t)
+        yn = (yv - cy) / model.yscale
+        return 1.0 + B @ coef[:N_BASIS] + yn * (B @ coef[N_BASIS:])
+
+    B1 = _bspline_basis(np.array([1.0]))
+
+    def resid(p):
+        coef, y0 = unpack(p)
+        dth = p[-1]
+        ca, sa = np.cos(dth), np.sin(dth)
+        Xr = cx + (X - cx) * ca + (Y - cy) * sa
+        Yr = cy - (X - cx) * sa + (Y - cy) * ca
+        yv = y0[cid]
+        k1 = kfun(coef, Xr, yv)
+        x0 = cx + (Xr - cx) / k1
+        k = kfun(coef, x0, yv)
+        r = ((Yr - cy) - k * (y0[cid] - cy)) * W8
+        a, b = coef[:N_BASIS], coef[N_BASIS:]
+        reg = [np.atleast_1d((B1 @ a)) * span * 0.5, np.atleast_1d(B1 @ b) * span * 0.5,
+               np.diff(a, 2) * span * 0.3, np.diff(b, 2) * span * 0.3, b * span * 0.02,
+               np.minimum(a, 0) * span * 2]
+        if prior is not None and len(prior) == NB:
+            reg.append((coef - np.asarray(prior)) * span * 0.05)
+        reg.append(np.atleast_1d(dth) * span * 0.05)
+        return np.concatenate([r, *reg])
+
+    pr = np.asarray(prior) if prior is not None and len(prior) == NB else np.zeros(NB)
+    p0 = np.r_[pr, y0_init, 0.0]
+    try:
+        res = least_squares(resid, p0, loss="soft_l1", f_scale=2.0, max_nfev=300)
+        coef, y0 = unpack(res.x)
+        model._dtheta = float(np.degrees(res.x[-1]))   # type: ignore[attr-defined]
+        r = resid(res.x)[: len(X)] / W8
+        model.rms = float(np.sqrt(np.mean(r ** 2)))
+        model.coef = [float(v) for v in coef]
+        model.source = "lines" if lines else "edges"
+        ys = {}
+        if "top" in edges:
+            ys["top"] = float(y0[len(lines)])
+        if "bottom" in edges:
+            ys["bottom"] = float(y0[len(lines) + (1 if "top" in edges else 0)])
+        model._y0_edges = ys          # type: ignore[attr-defined]
+        model._y0_lines = [float(v) for v in y0[: len(lines)]]  # type: ignore[attr-defined]
+    except Exception:
+        model.coef = list(pr)
+        model.source = "prior" if prior is not None else "flat"
+    kk = model.k(np.linspace(model.x_spine, model.x_outer, 50))
+    model.curvature = float(kk.max() - 1.0)
+    return model
+
+
+def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
+                    priors: dict | None = None, debug: bool = False):
+    """Analysiert eine Rohaufnahme. Gibt Liste von PageModel (+ Debugbild) zurück."""
+    H0, W0 = img.shape[:2]
+    s = ANALYSIS_W / W0
+    small = cv2.resize(img, (ANALYSIS_W, int(H0 * s)), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    H, W = gray.shape
+    mask = paper_mask(small)
+    if mask.mean() < 255 * 0.05:
+        mask[:] = 255
+    c = (W / 2.0, H / 2.0)
+    from .objects import detect_objects, mat_grid_period
+    objmask = detect_objects(small, mask)
+    per = mat_grid_period(small, mask)
+    mat_dpi = per / s * 2.54 if per else None
+
+    # Buchdrehung aus der Maske (grob) – Feinwert später aus den Zeilen
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    allc = np.vstack(cnts) if cnts else np.array([[[0, 0]], [[W, H]]])
+    (_, _), (rw, rh), ang = cv2.minAreaRect(allc)
+    ang = (ang + 45) % 90 - 45
+
+    parts = ["L", "R"] if layout == "double" else ["F"]
+    if layout == "double":
+        a, b, strength = find_spine(gray, mask)
+    models, dbg = [], None
+    if debug:
+        dbg = small.copy()
+    for part in parts:
+        region = mask.copy()
+        if layout == "double":
+            yy, xx = np.mgrid[0:H, 0:W]
+            xs = a * yy + b
+            sel = (xx < xs - 2) if part == "L" else (xx > xs + 2)
+            region = (region > 0) & sel
+            region = region.astype(np.uint8) * 255
+        ys, xs_ = np.nonzero(region)
+        if len(xs_) < 1000:
+            m = PageModel(part=part, ok=False, scale=s)
+            models.append(m)
+            continue
+        er = cv2.erode(region, np.ones((15, 15), np.uint8))
+        er[objmask > 0] = 0          # Beschwerer/Finger nicht als Text werten
+        lines, imgmask = detect_lines(gray, er)
+        # Drehung aus Zeilen (mittlere Steigung im äußeren, flachen Drittel)
+        slopes = []
+        x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
+        x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
+        # Steigung nur im flachen, äußeren Teil messen (am Falz ist die Zeile gekrümmt)
+        if part == "L":
+            lo_x, hi_x = x_l, x_l + 0.45 * (x_r - x_l)
+        elif part == "R":
+            lo_x, hi_x = x_r - 0.45 * (x_r - x_l), x_r
+        else:
+            lo_x, hi_x = x_l, x_r
+        for L in lines:
+            c3 = np.polyfit(L[:, 0], L[:, 1], 1)
+            slopes.append(np.degrees(np.arctan(c3[0])))
+        theta = float(np.median(slopes)) if len(slopes) >= 3 else float(ang if abs(ang) < 20 else 0.0)
+        # alles in gedrehtes System bringen (Bild → gerade)
+        lines_r = [_rot(L, -theta, c) for L in lines]
+        rot_region = cv2.warpAffine(region, cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST)
+        ys2, xs2 = np.nonzero(rot_region)
+        x_l, x_r = float(np.percentile(xs2, 0.5)), float(np.percentile(xs2, 99.5))
+        if part == "L":
+            x_spine, x_outer = x_r, x_l
+        elif part == "R":
+            x_spine, x_outer = x_l, x_r
+        else:
+            x_spine, x_outer = x_l, x_r
+        edges = edge_curves(rot_region, x_l, x_r)
+        # Seitenränder als Geraden x(y) (Seite kann trapezförmig erscheinen: Perspektive/Kippung)
+        sides = {}
+        ylo, yhi = np.percentile(ys2, 5), np.percentile(ys2, 95)
+        rr = np.arange(int(ylo), int(yhi), 6)
+        lefts, rights = [], []
+        for yv in rr:
+            row = np.nonzero(rot_region[yv])[0]
+            if len(row) > 20:
+                lefts.append((yv, row[0]))
+                rights.append((yv, row[-1]))
+        for nm, pts in (("l", lefts), ("r", rights)):
+            if len(pts) >= 20:
+                P = np.array(pts, float)
+                cfit, rms = _robust_poly(P[:, 0], P[:, 1], 1)
+                if cfit is not None and rms < 8 and abs(cfit[0]) < 0.15:
+                    sides[nm] = [float(cfit[0]), float(cfit[1])]
+        # Kanten am Bildrand/außen
+        outer_ok = (x_outer > 6) and (x_outer < W - 6)
+        model = PageModel(part=part, scale=s, theta=theta, cx=c[0], cy=c[1],
+                          x_spine=x_spine, x_outer=x_outer, focal=focal_factor * W,
+                          yscale=H / 2.0, n_lines=len(lines), image_frac=float((imgmask > 0).sum() / max(1, (region > 0).sum())))
+        if part == "L":
+            model.side_spine, model.side_outer = sides.get("r", []), sides.get("l", [])
+        else:
+            model.side_spine, model.side_outer = sides.get("l", []), sides.get("r", [])
+        model.edges = {"top": "top" in edges, "bottom": "bottom" in edges, "outer": bool(outer_ok),
+                       "spine": bool(layout == "double" and strength > 3)}
+        prior = (priors or {}).get(part)
+        if layout != "double":
+            # Einzelblatt: Regularisierung zur Mitte hin flach, Prior = flach
+            prior = prior if prior is not None else [0.0] * (2 * N_BASIS)
+        model = fit_model(lines_r if len(lines_r) >= 4 else [], edges, model, prior=prior)
+        dth = getattr(model, "_dtheta", 0.0)
+        if abs(dth) < 6:
+            model.theta = theta + dth
+            theta = model.theta
+        if len(lines_r) < 4 and not edges:
+            model.source = "prior" if prior is not None else "flat"
+        # vertikale Ausdehnung (flaches y0)
+        y0e = getattr(model, "_y0_edges", {})
+        y0l = getattr(model, "_y0_lines", [])
+        if "top" in y0e:
+            model.y_top = y0e["top"]
+        else:
+            model.y_top = float(np.percentile(ys2, 0.5)) if not y0l else min(float(np.percentile(ys2, 0.5)), min(y0l) - 20)
+        if "bottom" in y0e:
+            model.y_bottom = y0e["bottom"]
+        else:
+            model.y_bottom = float(np.percentile(ys2, 99.5)) if not y0l else max(float(np.percentile(ys2, 99.5)), max(y0l) + 20)
+        # Flache x-Ausdehnung: Bildposition → flache Position
+        for nm in ("x_spine", "x_outer"):
+            xv = getattr(model, nm)
+            yc = 0.5 * (model.y_top + model.y_bottom)
+            setattr(model, nm, float(c[0] + (xv - c[0]) / model.k(np.array([xv]), yc)[0]))
+        model.pose = {"mat_dpi": mat_dpi, "theta": round(theta, 2), "spine_strength": round(float(strength), 1) if layout == "double" else None,
+                      "x_l": x_l / s, "x_r": x_r / s}
+        model.ok = True
+        models.append(model)
+        if debug:
+            M = cv2.getRotationMatrix2D(c, -theta, 1.0)
+            for L in lines:
+                cv2.polylines(dbg, [L.astype(np.int32)], False, (0, 200, 0), 2)
+            for nm, P in edges.items():
+                Pb = _rot(P, theta, c)
+                cv2.polylines(dbg, [Pb.astype(np.int32)], False, (0, 0, 255), 3)
+            _ = M
+    if debug and layout == "double":
+        cv2.line(dbg, (int(b), 0), (int(a * H + b), H), (255, 0, 0), 2)
+    if debug and objmask.any():
+        oc, _ = cv2.findContours(objmask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(dbg, oc, -1, (255, 0, 255), 3)
+    return models, dbg, objmask
+
+
+# ---------------------------------------------------------------- Entzerrung
+
+def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None):
+    """Erzeugt das flache Seitenbild in Originalauflösung (Bogenlänge je Zeile, Kegelanteil berücksichtigt)."""
+    s = m.scale
+    dy_in = 0.004 * (m.y_bottom - m.y_top)
+    y_top, y_bottom = m.y_top + dy_in, m.y_bottom - dy_in
+    height_a = y_bottom - y_top
+    rows = np.linspace(y_top, y_bottom, 64)
+
+    def flat_x(side, default):
+        if not side:
+            return np.full(len(rows), default)
+        ximg = side[0] * rows + side[1]
+        for _ in range(2):
+            pass
+        kk = m.k(ximg, rows)
+        return m.cx + (ximg - m.cx) / kk
+
+    xsp = np.full(len(rows), m.x_spine)     # Falz: globaler Wert (Seitenlinie dort unzuverlässig)
+    xou = flat_x(m.side_outer, m.x_outer)
+    # nur übernehmen, wenn plausibel (nahe an den globalen Werten)
+    span = abs(m.x_outer - m.x_spine)
+    if np.any(np.abs(xsp - m.x_spine) > 0.08 * span):
+        xsp = np.full(len(rows), m.x_spine)
+    if np.any(np.abs(xou - m.x_outer) > 0.08 * span):
+        xou = np.full(len(rows), m.x_outer)
+    tt = np.linspace(0, 1, 500)
+    XS = xsp[:, None] + (xou - xsp)[:, None] * tt[None, :]
+    RY = np.broadcast_to(rows[:, None], XS.shape)
+    K = m.k(XS, RY)
+    zd = 1.0 - 1.0 / K
+    dz = np.gradient(zd, axis=1) / np.gradient(XS, axis=1) * m.focal
+    ds = np.sqrt(1.0 + dz ** 2)
+    arc = np.concatenate([np.zeros((len(rows), 1)),
+                          np.cumsum(0.5 * (ds[:, 1:] + ds[:, :-1]) * np.abs(np.diff(XS, axis=1)), axis=1)], axis=1)
+    total = arc[:, -1]
+    width_a = float(np.median(total)) * 0.992       # minimal nach innen
+    Wout = int(round(width_a / s))
+    Hout = int(round(height_a / s))
+    gw, gh = Wout // grid_step + 2, Hout // grid_step + 2
+    uf = np.linspace(0.004, 0.996, gw)               # Anteil der Bogenlänge (ab Falz)
+    v = np.linspace(y_top, y_bottom, gh)
+    # pro Zeile: Anteil → x0 (Zeilen interpoliert)
+    x0_rows = np.stack([np.interp(uf * total[i], arc[i], XS[i]) for i in range(len(rows))])
+    X0 = np.stack([np.interp(v, rows, x0_rows[:, j]) for j in range(gw)], axis=1)
+    if m.part == "L":
+        X0 = X0[:, ::-1]
+    V = np.broadcast_to(v[:, None], X0.shape)
+    Kg = m.k(X0, V)
+    xr = m.cx + Kg * (X0 - m.cx)
+    yr = m.cy + Kg * (V - m.cy)
+    pts = np.stack([xr.ravel(), yr.ravel()], 1)
+    pts = _rot(pts, m.theta, (m.cx, m.cy))
+    mapx = (pts[:, 0] / s).reshape(gh, gw).astype(np.float32)
+    mapy = (pts[:, 1] / s).reshape(gh, gw).astype(np.float32)
+    mapx = cv2.resize(mapx, (Wout, Hout), interpolation=cv2.INTER_LINEAR)
+    mapy = cv2.resize(mapy, (Wout, Hout), interpolation=cv2.INTER_LINEAR)
+    flat = cv2.remap(img, mapx, mapy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    if extra_small is None:
+        return flat
+    ex = [cv2.remap(e, mapx * s, mapy * s, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+          for e in extra_small]
+    return flat, ex
+
+
+def residual_deskew(flat: np.ndarray) -> tuple[np.ndarray, float]:
+    """Restschräglage über Projektionsprofil-Schärfe (±1.5°)."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
+    sm = cv2.resize(g, (g.shape[1] // 3, g.shape[0] // 3), interpolation=cv2.INTER_AREA)
+    bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    if bw.mean() < 2:
+        return flat, 0.0
+    h, w = bw.shape
+    best, best_a = -1, 0.0
+    for a in np.arange(-1.5, 1.51, 0.1):
+        M = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
+        r = cv2.warpAffine(bw, M, (w, h), flags=cv2.INTER_NEAREST)
+        prof = r.sum(axis=1).astype(np.float64)
+        sc = float(np.sum(np.diff(prof) ** 2))
+        if sc > best:
+            best, best_a = sc, a
+    if abs(best_a) < 0.05:
+        return flat, 0.0
+    H, W = flat.shape[:2]
+    M = cv2.getRotationMatrix2D((W / 2, H / 2), best_a, 1.0)
+    return cv2.warpAffine(flat, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), float(best_a)
+
+
+def _margin_line(ys: np.ndarray, xs: np.ndarray):
+    """Gerade durch die meisten Zeilenanfänge/-enden (Hough-artig, robust gegen Einzüge und Gegenstände)."""
+    best = (0, None)
+    yc = ys.mean()
+    for a in np.arange(-0.12, 0.1201, 0.002):
+        r = xs - a * (ys - yc)
+        hist, edges = np.histogram(r, bins=np.arange(r.min() - 2, r.max() + 4, 2))
+        j = int(np.argmax(hist))
+        cnt = hist[max(0, j - 1):j + 2].sum()
+        if cnt > best[0]:
+            best = (cnt, (a, edges[j] + 1))
+    if best[1] is None or best[0] < 0.3 * len(ys):
+        return None, np.inf
+    a, b = best[1]
+    sel = np.abs(xs - a * (ys - yc) - b) < 3
+    c = np.polyfit(ys[sel], xs[sel], 1)
+    rms = float(np.sqrt(np.mean((xs[sel] - np.polyval(c, ys[sel])) ** 2)))
+    return c, rms
+
+
+def margin_lines(flat: np.ndarray) -> dict:
+    """Misst linken und rechten Satzspiegel-Rand als Geraden x = a·y + b (volle Auflösung).
+
+    Rückgabe: dict mit cl, cr (oder None), w0 (Breite in der Mitte), H, ymid und g (relative
+    Breitenänderung über die Seitenhöhe = Trapez durch Kameraneigung), falls beide Ränder sicher sind.
+    """
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
+    f = 3
+    sm = cv2.resize(g, (g.shape[1] // f, g.shape[0] // f), interpolation=cv2.INTER_AREA)
+    h, w = sm.shape
+    res = {"cl": None, "cr": None, "H": g.shape[0], "W": g.shape[1]}
+    bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    bw[:, : int(w * 0.04)] = 0
+    bw[:, int(w * 0.96):] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    hh = st[:, cv2.CC_STAT_HEIGHT]
+    ww_ = st[:, cv2.CC_STAT_WIDTH]
+    ok = (st[:, cv2.CC_STAT_AREA] >= 3)
+    ok[0] = False
+    chh = float(np.median(hh[ok])) if ok.sum() > 50 else 6.0
+    keep = ok & (hh < chh * 2.5) & (ww_ < chh * 6)
+    bw = np.isin(lab, np.nonzero(keep)[0]).astype(np.uint8) * 255
+    rows = bw.sum(axis=1) / 255
+    on = rows > max(5, np.percentile(rows, 90) * 0.4)
+    ys, ls, rs = [], [], []
+    for y in np.nonzero(on)[0]:
+        xs = np.nonzero(bw[y])[0]
+        if len(xs) > 10:
+            ys.append(y)
+            ls.append(np.percentile(xs, 1))
+            rs.append(np.percentile(xs, 99))
+    if len(ys) < 60:
+        return res
+    ys = np.array(ys, float)
+    cl, rl = _margin_line(ys, np.array(ls))
+    cr, rr = _margin_line(ys, np.array(rs))
+    ymid = float(np.median(ys))
+    res["ymid"] = ymid * f
+    res["w0"] = float(np.median(np.array(rs) - np.array(ls))) * f
+    if cl is not None and rl <= w * 0.015:
+        res["cl"] = [float(cl[0]), float(cl[1]) * f]
+    if cr is not None and rr <= w * 0.015:
+        res["cr"] = [float(cr[0]), float(cr[1]) * f]
+    if res["cl"] and res["cr"]:
+        wm = (res["cr"][0] - res["cl"][0]) * res["ymid"] + res["cr"][1] - res["cl"][1]
+        res["g"] = float((res["cr"][0] - res["cl"][0]) / max(1.0, wm) * res["H"])
+    return res
+
+
+def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, extra: list | None = None):
+    """Zieht jede Bildzeile so zurecht, dass beide Satzspiegel-Ränder senkrecht stehen.
+
+    Fehlt ein Rand (Beschwerer, Finger), wird er aus dem anderen Rand und dem gemeinsamen Trapez
+    (g_shared, aus der Nachbarseite derselben Aufnahme) rekonstruiert.
+    """
+    extra = list(extra or [])
+    cl, cr = d.get("cl"), d.get("cr")
+    if not cl and not cr:
+        return flat, 0.0, extra
+    if (not cl or not cr) and g_shared is None:
+        return flat, 0.0, extra      # ein Rand allein reicht nicht (Scherung und Trapez nicht trennbar)
+    H, W = flat.shape[:2]
+    g = d.get("g", g_shared if g_shared is not None else 0.0)
+    w0, ym = d["w0"], d["ymid"]
+    if not cl:
+        cl = [cr[0] - g * w0 / H, cr[1] + (cr[0] - (cr[0] - g * w0 / H)) * 0 - w0 - (cr[0] - (cr[0] - g * w0 / H)) * ym]
+        cl[1] = cr[0] * ym + cr[1] - w0 - cl[0] * ym
+    if not cr:
+        cr = [cl[0] + g * w0 / H, 0.0]
+        cr[1] = cl[0] * ym + cl[1] + w0 - cr[0] * ym
+    yy = np.arange(H, dtype=np.float64)
+    L = cl[0] * yy + cl[1]
+    R = cr[0] * yy + cr[1]
+    L0, R0 = cl[0] * ym + cl[1], cr[0] * ym + cr[1]
+    width = R - L
+    corr = float(np.max(np.abs(width / (R0 - L0) - 1)) * 100 + np.max(np.abs((L + R) / 2 - (L0 + R0) / 2)) / W * 100)
+    if corr < 0.15 or corr > 12:
+        return flat, 0.0, extra
+    xo = np.arange(W, dtype=np.float32)
+    sc = (width / (R0 - L0)).astype(np.float32)
+    mapx = (L[:, None] + (xo[None, :] - L0) * sc[:, None]).astype(np.float32)
+    mapy = np.repeat(np.arange(H, dtype=np.float32)[:, None], W, axis=1)
+    ex = [cv2.remap(e, mapx, mapy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE) for e in extra]
+    return cv2.remap(flat, mapx, mapy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), corr, ex
+
+
+def margin_shear(flat: np.ndarray, extra: list | None = None):
+    """Einzelseiten-Variante: Ränder messen und anwenden."""
+    return apply_margin_rect(flat, margin_lines(flat), None, extra)

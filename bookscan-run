@@ -1,0 +1,4 @@
+#!/bin/sh
+# Startet jansbookscanner mit der Projekt-Umgebung (ohne Installation).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/.venv/bin/python" -m bookscan "$@"

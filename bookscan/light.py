@@ -1,0 +1,169 @@
+"""Beleuchtungskorrektur: Lampenkegel, Falz- und sonstige Schatten (siehe dewarp.md)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Schätzt das Beleuchtungsfeld (pro Farbkanal) einer flachen Seite.
+
+    Gibt (illum in voller Auflösung float32 0..255, Bildbereichsmaske, Statistik) zurück.
+    """
+    H, W = img.shape[:2]
+    f = 4
+    sm = cv2.resize(img, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    g = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
+    k = max(9, int((text_h / f if text_h else 6) * 3) | 1)
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    # Text entfernen: Closing (dunkle Striche verschwinden), je Kanal
+    bg = np.stack([cv2.morphologyEx(sm[..., i], cv2.MORPH_CLOSE, se) for i in range(3)], -1)
+    bgg = cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    # Papier vs. Bild/Grafik: dort, wo der Hintergrund nach Closing deutlich dunkler ist als die Umgebung
+    local = cv2.dilate(bgg, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 4 + 1, k * 4 + 1)))
+    local = cv2.GaussianBlur(local, (0, 0), k * 2)
+    sat = cv2.cvtColor(bg, cv2.COLOR_BGR2HSV)[..., 1]
+    nonpaper = ((bgg < 0.72 * local) | (sat > 70)).astype(np.uint8) * 255
+    nonpaper = cv2.morphologyEx(nonpaper, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    if exclude is not None and exclude.any():
+        ex_s = cv2.resize(exclude, (nonpaper.shape[1], nonpaper.shape[0]), interpolation=cv2.INTER_NEAREST)
+    else:
+        ex_s = None
+    # Randstreifen (Falz-/Schnittschatten) sind kein Bild; kleine Flecken auch nicht
+    hh, ww = nonpaper.shape
+    bx, by = int(ww * 0.05), int(hh * 0.03)
+    nonpaper[:, :bx] = 0
+    nonpaper[:, ww - bx:] = 0
+    nonpaper[:by] = 0
+    nonpaper[hh - by:] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(nonpaper)
+    small = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] < 0.004 * hh * ww]
+    if small:
+        nonpaper[np.isin(lab, small)] = 0
+    nonpaper = cv2.dilate(nonpaper, np.ones((k, k), np.uint8))
+    if ex_s is not None:
+        nonpaper[ex_s > 0] = 255
+    # Bildbereiche aus dem Beleuchtungsfeld entfernen und glatt auffüllen
+    small_f = 4
+    bg2 = cv2.resize(bg, (bg.shape[1] // small_f, bg.shape[0] // small_f), interpolation=cv2.INTER_AREA)
+    np2 = cv2.resize(nonpaper, (bg2.shape[1], bg2.shape[0]), interpolation=cv2.INTER_NEAREST)
+    if np2.mean() > 0:
+        bg2 = _fill_holes_poly(bg2, np2)
+    bg2 = cv2.medianBlur(bg2, 5)
+    bg2 = cv2.GaussianBlur(bg2, (0, 0), 2)
+    illum = cv2.resize(bg2, (W, H), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    illum = np.maximum(illum, 8.0)
+    mask_full = cv2.resize(nonpaper, (W, H), interpolation=cv2.INTER_NEAREST)
+    paper = illum.mean(axis=2)[mask_full == 0] if (mask_full == 0).any() else illum.mean(axis=2).ravel()
+    stats = {
+        "paper_mean": float(np.mean(paper)),
+        "unevenness": float(np.std(paper) / max(1.0, np.mean(paper))),   # vorher
+        "shadow_depth": float(1.0 - np.percentile(paper, 2) / max(1.0, np.percentile(paper, 90))),
+        "image_frac": float((mask_full > 0).mean()),
+    }
+    return illum, mask_full, stats
+
+
+def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarray:
+    """Füllt Bildbereiche mit einer glatten 2D-Polynomfläche, angepasst an die Papierpixel.
+
+    Das Polynom bildet auch die Form der Lampenkegel ab (besser als reines Inpainting vom Rand).
+    """
+    h, w = hole.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    xn, yn = xx / w * 2 - 1, yy / h * 2 - 1
+    terms = [xn ** i * yn ** j for i in range(deg + 1) for j in range(deg + 1 - i)]
+    A = np.stack([t.ravel() for t in terms], 1)
+    paper = hole.ravel() == 0
+    if paper.sum() < len(terms) * 5:
+        return cv2.inpaint(bg, hole, 7, cv2.INPAINT_TELEA)
+    out = bg.astype(np.float32).copy()
+    sel = np.nonzero(paper)[0]
+    if len(sel) > 20000:
+        sel = sel[:: len(sel) // 20000]
+    for c in range(bg.shape[2]):
+        v = out[..., c].ravel()
+        keep = sel
+        for _ in range(3):
+            coef, *_ = np.linalg.lstsq(A[keep], v[keep], rcond=None)
+            r = v[keep] - A[keep] @ coef
+            s = 1.4826 * np.median(np.abs(r)) + 1e-3
+            keep = keep[np.abs(r) < 3 * s]
+        fit = (A @ coef).reshape(h, w)
+        ch = out[..., c]
+        # weicher Übergang: Abstand zum Loch
+        dist = cv2.distanceTransform((hole > 0).astype(np.uint8), cv2.DIST_L2, 3)
+        wgt = np.clip(dist / 4.0, 0, 1)
+        ch[:] = ch * (1 - wgt) + fit * wgt
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def correct(img: np.ndarray, illum: np.ndarray, white: float = 245.0, keep_tone: bool = False) -> np.ndarray:
+    """Bild ÷ Beleuchtung → gleichmäßiges Papier. Farbstich des Papiers wird neutralisiert."""
+    out = img.astype(np.float32) / illum
+    if keep_tone:
+        tone = np.median(illum.reshape(-1, 3), axis=0)
+        tone = tone / tone.max()
+        out = out * tone[None, None, :]
+    out = out * white
+    # Entrauschen dort, wo vorher starker Schatten war (verstärktes Rauschen)
+    gain = (white / illum.mean(axis=2))
+    strong = gain > 1.8
+    if strong.any():
+        den = cv2.bilateralFilter(np.clip(out, 0, 255).astype(np.uint8), 5, 25, 5).astype(np.float32)
+        w = np.clip((gain - 1.8) / 1.5, 0, 1)[..., None]
+        out = out * (1 - w) + den * w
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def glare_fraction(img: np.ndarray) -> float:
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return float((g >= 252).mean())
+
+
+# ------------------------------------------------ Lampenprofil (Kalibrierung, Rohbild-Ebene)
+
+def build_lamp_profile(frames: list[np.ndarray]) -> np.ndarray:
+    """Aus Aufnahmen eines weißen Blattes ein glattes, normiertes Profil (klein, 3 Kanäle)."""
+    acc = None
+    for f in frames:
+        sm = cv2.resize(f, (288, 216), interpolation=cv2.INTER_AREA).astype(np.float32)
+        acc = sm if acc is None else acc + sm
+    prof = acc / len(frames)
+    prof = cv2.GaussianBlur(prof, (0, 0), 6)
+    prof = prof / np.percentile(prof.reshape(-1, 3), 99, axis=0)[None, None, :]
+    return prof
+
+
+def save_profile(path: Path, prof: np.ndarray, level: str):
+    np.savez_compressed(path, profile=prof, level=level)
+
+
+def load_profiles(cal_dir: Path) -> dict[str, np.ndarray]:
+    out = {}
+    for f in sorted(Path(cal_dir).glob("lamp_*.npz")):
+        d = np.load(f)
+        out[str(d["level"])] = d["profile"]
+    return out
+
+
+def match_profile(img: np.ndarray, profiles: dict[str, np.ndarray]) -> str | None:
+    """Wählt das Profil, dessen Helligkeitsmuster am besten zur Aufnahme passt (Korrelation)."""
+    if not profiles:
+        return None
+    sm = cv2.resize(img, (288, 216), interpolation=cv2.INTER_AREA).astype(np.float32).mean(axis=2)
+    sm = cv2.GaussianBlur(sm, (0, 0), 6)
+    best, best_c = None, -2.0
+    for lvl, p in profiles.items():
+        c = np.corrcoef(sm.ravel(), p.mean(axis=2).ravel())[0, 1]
+        if c > best_c:
+            best, best_c = lvl, c
+    return best
+
+
+def apply_profile(img: np.ndarray, prof: np.ndarray) -> np.ndarray:
+    H, W = img.shape[:2]
+    p = cv2.resize(prof, (W, H), interpolation=cv2.INTER_CUBIC)
+    return np.clip(img.astype(np.float32) / np.maximum(p, 0.05), 0, 255).astype(np.uint8)
