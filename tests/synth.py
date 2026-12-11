@@ -97,7 +97,60 @@ def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.0
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def main(name: str = "Testbuch", n: int = 8):
+def add_weights(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndarray:
+    """Beschwerer mit Schatten: Klammern oben/unten, Lineal, Holzleiste."""
+    out = img.astype(np.float32)
+    H_, W_ = img.shape[:2]
+    shapes = []
+    if kind % 3 == 0:     # zwei schwarze Klammern an der Oberkante, zwei an der Unterkante
+        for x in (W_ * 0.3, W_ * 0.68):
+            shapes.append(("rect", (int(x), int(H_ * 0.12), int(x + 220), int(H_ * 0.2)), (30, 30, 35)))
+            shapes.append(("rect", (int(x + 40), int(H_ * 0.82), int(x + 260), int(H_ * 0.9)), (40, 30, 160)))
+    elif kind % 3 == 1:   # transparentes Lineal quer über den unteren Rand
+        shapes.append(("rect", (int(W_ * 0.15), int(H_ * 0.8), int(W_ * 0.85), int(H_ * 0.84)), (200, 200, 190)))
+    else:                 # Holzleiste über die rechte Seite
+        shapes.append(("rect", (int(W_ * 0.7), int(H_ * 0.1), int(W_ * 0.76), int(H_ * 0.92)), (60, 110, 170)))
+    for _, (x0, y0, x1, y1), col in shapes:
+        sh = np.zeros((H_, W_), np.float32)
+        cv2.rectangle(sh, (x0 + 40, y0 + 40), (x1 + 40, y1 + 40), 1.0, -1)
+        sh = cv2.GaussianBlur(sh, (0, 0), 25)
+        out *= (1 - 0.45 * sh)[..., None]
+        cv2.rectangle(out, (x0, y0), (x1, y1), col, -1)
+        cv2.rectangle(out, (x0, y0), (x1, y1), tuple(min(255, c + 60) for c in col), 6)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def add_fingers(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndarray:
+    """Ausgedachte Finger/Daumen an den Rändern: Hautton, Fingernagel, weicher Schatten, leicht schräg."""
+    out = img.astype(np.float32)
+    H_, W_ = img.shape[:2]
+    skin = np.array([(120, 150, 215), (140, 170, 225), (95, 125, 190)][kind % 3], np.float32)   # BGR
+    fingers = []
+    if kind % 2 == 0:   # Daumen links unten und rechts unten von der Seite her
+        fingers.append(((int(W_ * 0.2), int(H_ * 0.62)), (int(W_ * 0.30), int(H_ * 0.67)), 130, -12))
+        fingers.append(((int(W_ * 0.80), int(H_ * 0.60)), (int(W_ * 0.69), int(H_ * 0.66)), 120, 15))
+    else:               # Zwei Finger von unten
+        fingers.append(((int(W_ * 0.38), int(H_ * 0.95)), (int(W_ * 0.40), int(H_ * 0.80)), 95, 0))
+        fingers.append(((int(W_ * 0.47), int(H_ * 0.97)), (int(W_ * 0.47), int(H_ * 0.82)), 90, 5))
+    for (x0, y0), (x1, y1), wid, _ in fingers:
+        sh = np.zeros((H_, W_), np.float32)
+        cv2.line(sh, (x0 + 30, y0 + 30), (x1 + 30, y1 + 30), 1.0, wid + 20)
+        sh = cv2.GaussianBlur(sh, (0, 0), 22)
+        out *= (1 - 0.4 * sh)[..., None]
+        body = np.zeros((H_, W_), np.float32)
+        cv2.line(body, (x0, y0), (x1, y1), 1.0, wid)
+        cv2.circle(body, (x1, y1), wid // 2, 1.0, -1)
+        body = cv2.GaussianBlur(body, (0, 0), 1.5)
+        tone = skin[None, None, :] * (0.85 + 0.25 * cv2.GaussianBlur(body, (0, 0), 25)[..., None])
+        out = out * (1 - body[..., None]) + tone * body[..., None]
+        nail = np.zeros((H_, W_), np.float32)
+        cv2.circle(nail, (int(x1 + (x0 - x1) * 0.0), int(y1 + (y0 - y1) * 0.0)), wid // 3, 1.0, -1)
+        nail = cv2.GaussianBlur(nail, (0, 0), 2)
+        out = out * (1 - 0.45 * nail[..., None]) + np.array([190, 200, 235], np.float32) * 0.45 * nail[..., None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def main(name: str = "Testbuch", n: int = 8, weights: bool = False, fingers: bool = False):
     rng = np.random.default_rng(1)
     p = Project.create(name, layout="double")
     p.set_meta("author", "Synthetischer Autor")
@@ -114,6 +167,10 @@ def main(name: str = "Testbuch", n: int = 8):
         shift = (rng.uniform(-120, 120), rng.uniform(-80, 80))
         rot = rng.uniform(-3, 3)
         img = capture(L, R, shift, rot, lift=0.05 + 0.03 * (i / n), rng=rng)
+        if weights:
+            img = add_weights(img, rng, i)
+        if fingers:
+            img = add_fingers(img, rng, i)
         p.add_capture(encode_jpeg(img, 95), sid, "auto", "double", {"synthetic": True, "shift": shift, "rot": rot})
         print(f"Aufnahme {i + 1}/{n}: Seiten {num}-{num + 1}, Versatz {shift[0]:+.0f}/{shift[1]:+.0f}, Drehung {rot:+.1f}°")
         num += 2
@@ -124,4 +181,5 @@ def main(name: str = "Testbuch", n: int = 8):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "Testbuch", int(sys.argv[2]) if len(sys.argv) > 2 else 8)
+    main(sys.argv[1] if len(sys.argv) > 1 else "Testbuch", int(sys.argv[2]) if len(sys.argv) > 2 else 8,
+         "--beschwerer" in sys.argv, "--finger" in sys.argv)

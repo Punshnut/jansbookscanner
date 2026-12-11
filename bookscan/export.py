@@ -79,7 +79,8 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
     pdf = pikepdf.new()
     for e in entries:
         img_path = e["renders"][variant]
-        data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((dpi, dpi)))
+        vdpi = float(e["renders"].get(f"dpi_{variant}", dpi))
+        data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((vdpi, vdpi)))
         src = pikepdf.open(__import__("io").BytesIO(data))
         pdf.pages.append(src.pages[0])
         page = pdf.pages[-1]
@@ -112,8 +113,22 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     ocr_out = {}
     hocrs = {}
     if ocr:
-        items = [(p.key, Path(res.feats[p.key]["flat"])) for p in pages]
-        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], dpi, P._workers(s) + 1)
+        # OCR auf hochskalierter, geschärfter Graustufen-Fassung der flachen Seite (besser für Tesseract)
+        ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
+        items = []
+        for p in pages:
+            src = Path(res.feats[p.key]["flat"])
+            dst = root / "cache" / "ocr" / f"{p.key}_in.png"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+                g = cv2.imread(str(src), cv2.IMREAD_GRAYSCALE)
+                f_ = ocr_dpi / dpi
+                if f_ > 1.01:
+                    g = cv2.resize(g, (int(g.shape[1] * f_), int(g.shape[0] * f_)), interpolation=cv2.INTER_LANCZOS4)
+                g = P._unsharp(g, 1.0 * f_, 0.8)
+                cv2.imwrite(str(dst), g)
+            items.append((p.key, dst))
+        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, P._workers(s) + 1)
         for p in pages:
             if p.key in ocr_out:
                 try:
@@ -237,35 +252,16 @@ def _flipbook(root: Path, pages, renders) -> dict:
 
 
 def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
+    from . import verify as V
     lay = res.layout
-    rows = []
-    flagged = []
     types = {}
-    for i, (p, (lab, lc)) in enumerate(zip(pages, labels), 1):
-        f = res.feats[p.key]
-        m, me, li = f["model"], f["measure"], f["light"]
-        types[me["ptype"]] = types.get(me["ptype"], 0) + 1
-        conf = O.mean_conf(hocrs[p.key]) if p.key in hocrs else None
-        issues = []
-        if m["source"] in ("prior", "flat") and me["ptype"] in ("text", "mixed", "chapter"):
-            issues.append("Krümmung nur geschätzt")
-        if m["rms"] > 2.5:
-            issues.append(f"Zeilen-Restfehler {m['rms']:.1f}px")
-        if li.get("glare", 0) > 0.01:
-            issues.append(f"Glanz {li['glare']:.1%}")
-        if li.get("unevenness_after", 0) > 0.06:
-            issues.append(f"Licht ungleichmäßig {li['unevenness_after']:.1%}")
-        if conf is not None and me["ptype"] in ("text", "chapter") and conf < 0.75:
-            issues.append(f"OCR unsicher {conf:.0%}")
-        if lab and lc < 0.6:
-            issues.append(f"Seitenzahl unsicher ({lab}?)")
-        j = lay["place"][p.key].get("jitter_mm")
-        if j is not None and j > 1.5:
-            issues.append(f"Versatz {j:.1f} mm")
-        if abs(m["pose"].get("theta", 0)) > 10:
-            issues.append(f"stark gedreht {m['pose']['theta']:.0f}°")
-        if issues:
-            flagged.append((i, lab, p.key, me["ptype"], issues))
+    for p in pages:
+        t = res.feats[p.key]["measure"]["ptype"]
+        types[t] = types.get(t, 0) + 1
+    issues = V.collect(project, res, hocrs, labels)
+    project.last_issues = issues
+    n_err = sum(i.severity == "error" for i in issues)
+    n_warn = sum(i.severity == "warn" for i in issues)
     md = [f"# Qualitätsbericht – {project.get_meta('title', project.name)}", "",
           f"Erstellt: {datetime.now():%Y-%m-%d %H:%M} · Dauer: {dur / 60:.1f} min", "",
           "## Überblick", "",
@@ -273,17 +269,12 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           f"({lay['canvas'][0] / res.dpi * 25.4:.0f}x{lay['canvas'][1] / res.dpi * 25.4:.0f} mm)",
           "- Seitentypen: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Satzspiegel-Versatz (Jitter): Median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
-          f"- Auffällige Seiten: **{len(flagged)}**", "",
+          f"- Prüfung: **{n_err} Fehler, {n_warn} Warnungen**", "",
           "## Dateien", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
-    md += ["", "## Auffällige Seiten (neu scannen oder prüfen?)", ""]
-    if flagged:
-        md += ["| Pos. | Seite | Scan | Typ | Hinweise |", "|---|---|---|---|---|"]
-        for i, lab, key, pt, iss in flagged:
-            md.append(f"| {i} | {lab or '–'} | {key} | {pt} | {'; '.join(iss)} |")
-    else:
-        md.append("Keine – alles im grünen Bereich ✓")
+    md += ["", "## Auffälligkeiten (mit Verweis auf Scan und Option zum Wiederholen)", ""]
+    md += V.issues_markdown(issues, project.name)
     path = project.root / "pdf" / f"{project.name}_bericht.md"
     path.write_text("\n".join(md) + "\n")
     return path

@@ -33,6 +33,13 @@ DEFAULTS: dict = {
     "field_width_mm": 460.0,    # Rückfall: Breite des Kamerabildes auf Tischhöhe (für DPI-Schätzung)
     "focal_factor": 0.85,       # Brennweite in Pixeln = focal_factor * Bildbreite
     "keep_paper_tone": False,
+    # Ausgabequalität
+    "out_dpi": 400,             # Farbe/Grau werden auf diese Auflösung hochskaliert (Lanczos) und geschärft
+    "bw_dpi": 600,              # Schwarz/Weiß in hoher Auflösung → glatte Schriftkanten
+    "paper_texture": True,      # Papierstruktur in entfernten Gegenstands-Bereichen nachbilden (aus = glattes Weiß)
+    "denoise": 3,               # Entrauschen (0 = aus)
+    "sharpen": 0.6,             # Nachschärfen (0 = aus)
+    "jpeg_out": 90,             # JPEG-Qualität in den PDFs
     "ocr_langs": "deu+eng",
     "pdf_chunk": 100,
     "workers": 0,               # 0 = automatisch (Kerne - 2)

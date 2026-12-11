@@ -240,6 +240,21 @@ class ScanSession:
         d.rectangle([20, 100, 20 + bw, 106], fill=(120, 220, 255, 200))
         return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
+    def _post_check(self, p: Project):
+        """Nach dem Scan: neue Aufnahmen sofort auswerten (Falz, Gegenstände, Lage, Licht) und Probleme melden."""
+        if not self.captured:
+            return []
+        from . import pipeline, verify as V
+        try:
+            console.print("[dim]Prüfe die neuen Aufnahmen …[/]")
+            res = pipeline.run(p, only_new=True, progress=False, upto="geometry")
+            issues = [i for i in V.collect(p, res) if i.capture in set(self.captured)]
+            V.print_issues(p, issues, "Prüfung der neuen Aufnahmen")
+            return issues
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Prüfung übersprungen: {e}")
+            return []
+
     # ---------- Hauptschleife ----------
     def run(self):
         p = self.p
@@ -398,6 +413,7 @@ class ScanSession:
                 cv2.waitKey(1)
             p.end_session(self.sid)
             p.rebuild_seiten()
+            issues = self._post_check(p)
             dur = time.time() - t_start
             n = len(self.captured)
             console.rule("Sitzung beendet")
@@ -405,3 +421,4 @@ class ScanSession:
                           + (f" · {n / (dur / 60):.1f} Aufnahmen/min" if dur > 60 else "")
                           + f" · {self.rejected} Doppelte übersprungen · Projekt jetzt {len(p.pages())} Seiten")
             p.close()
+            return issues

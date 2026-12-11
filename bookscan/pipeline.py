@@ -169,24 +169,93 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     if lamp_profile_path:
         d = np.load(lamp_profile_path)
         img = Lt.apply_profile(img, d["profile"])
-    models, dbg, objmask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors, debug=True)
     out = []
     od = Path(out_dir)
+    # --- Stufe 1 mit Selbstprüfung: Falzkandidaten der Reihe nach probieren, bis der Schnitt keinen Text zerteilt ---
+    cands = [None]
+    if layout == "double":
+        try:
+            cands = [(a, b, st, nm) for a, b, st, nm in G.capture_spine_candidates(img)]
+        except Exception:  # noqa: BLE001
+            cands = [None]
+    attempts, runs = [], []
+    EXT = 0.06        # Überlappung über den Falz hinaus (Anteil der Seitenbreite), dann Schnitt im Bundsteg
+
+    def evaluate(cand):
+        models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
+                                                           debug=True, spine=cand)
+        stage, cut, widths, gaps = [], 0.0, [], []
+        for key, m in zip(keys, models):
+            if not m.ok:
+                stage.append(None)
+                continue
+            ext = EXT if layout == "double" else 0.0
+            flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
+            ext_px = int(round(ext * flat.shape[1] / (1 + ext)))
+            flat, skew = G.residual_deskew(flat)
+            if skew:
+                Hh, Ww = obj.shape[:2]
+                rm = cv2.getRotationMatrix2D((Ww / 2, Hh / 2), skew, 1.0)
+                obj = cv2.warpAffine(obj, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
+                pm = cv2.warpAffine(pm, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
+            flat, (obj, pm), cinfo = G.crop_to_gutter(flat, m.part, ext_px, [obj, pm])
+            gaps.append(cinfo.get("gap"))
+            c = G.spine_cut_metric(flat, m.part, obj) if layout == "double" else 0.0
+            cut = max(cut, c)
+            widths.append(flat.shape[1])
+            stage.append([m, flat, obj, skew, pm])
+        imb = abs(widths[0] - widths[1]) / max(1, np.mean(widths)) if len(widths) == 2 else 0.0
+        score = cut + max(0.0, imb - 0.25)
+        att = {"spine": cand[3] if cand else "keine", "cut": round(cut, 3), "imbalance": round(imb, 3),
+               "score": round(score, 3), "gutter_gap_px": [g for g in gaps]}
+        return score, models, dbg, objmask, stage, att
+
+    for ci, cand in enumerate(cands[:4]):
+        score, models, dbg, objmask, stage, att = evaluate(cand)
+        attempts.append(att)
+        runs.append((score, models, dbg, objmask, stage))
+        if score < 0.25 and att["imbalance"] < 0.3:
+            break          # gut genug: erster Kandidat gewinnt, solange er nicht auffällig ist
+    # Immer noch auffällig → Falzlinie systematisch verschieben (feine Suche um den besten Kandidaten)
+    if layout == "double" and min(r[0] for r in runs) >= 0.25 and cands and cands[0] is not None:
+        base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]
+        for off in (-12, 12, -24, 24, -40, 40):
+            cand = (base[0], base[1] + off, base[2], f"{base[3]}{off:+d}")
+            score, models, dbg, objmask, stage, att = evaluate(cand)
+            attempts.append(att)
+            runs.append((score, models, dbg, objmask, stage))
+            if score < 0.15:
+                break
+    # Alternative nur wählen, wenn sie deutlich besser ist als der erste Kandidat
+    best = runs[0]
+    for r in runs[1:]:
+        if r[0] < best[0] - 0.15:
+            best = r
+    score, models, dbg, objmask, stage = best
     if dbg is not None:
         cv2.imwrite(str(od.parent.parent / "debug" / f"{Path(raw_path).stem}_geo.jpg"), dbg, [cv2.IMWRITE_JPEG_QUALITY, 70])
     pages = []
-    for key, m in zip(keys, models):
-        if not m.ok:
+    for key, m, sg in zip(keys, models, stage):
+        if sg is None:
             pages.append(None)
             continue
-        flat, (obj,) = G.unwrap_page(img, m, extra_small=[objmask])
-        flat, skew = G.residual_deskew(flat)
-        if skew:
-            Hh, Ww = obj.shape[:2]
-            obj = cv2.warpAffine(obj, cv2.getRotationMatrix2D((Ww / 2, Hh / 2), skew, 1.0), (Ww, Hh), flags=cv2.INTER_NEAREST)
+        m, flat, obj, skew, pm = sg
+        junk = O.border_junk(flat)
+        if junk.any():
+            obj = np.maximum(obj, junk)
+        # Außerhalb der Seite (Tisch, Klammern, Buchblock-Kante): nur Randbereiche, damit nichts Echtes verschwindet
+        out_page = (pm == 0).astype(np.uint8) * 255
+        Hq, Wq = out_page.shape
+        edge_zone = np.zeros_like(out_page)
+        bx, by = int(Wq * 0.15), int(Hq * 0.15)
+        edge_zone[:, :bx] = edge_zone[:, Wq - bx:] = 255
+        edge_zone[:by] = edge_zone[Hq - by:] = 255
+        out_page = cv2.erode(out_page, np.ones((5, 5), np.uint8)) & edge_zone
+        if out_page.any():
+            obj = np.maximum(obj, out_page)
         illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
         corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
-        corr = O.fill_objects(corr, obj)
+        corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
         pages.append([m, flat, obj, imask, lst, corr, skew])
 
     # Trapez/Scherung: gilt für die ganze Aufnahme (Kamera-Neigung) – beide Seiten gemeinsam schätzen
@@ -203,6 +272,9 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         corr, shear, (imask, obj) = G.apply_margin_rect(corr, ks[ki], g_shared, [imask, obj])
         ki += 1
         lst["occluded"] = float((obj > 0).mean())
+        hh_, ww_ = obj.shape[:2]
+        core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
+        lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
         meas = measure_page(corr)
         if ov.get("ptype"):
             meas["ptype"] = ov["ptype"]
@@ -215,7 +287,8 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         mp = od / f"{key}_imask.png"
         cv2.imwrite(str(mp), cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
         out.append({"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
-                    "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp)})
+                    "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp),
+                    "attempts": attempts, "spine_score": round(score, 3)})
     return out
 
 
@@ -347,7 +420,7 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
 # ---------------------------------------------------------------- Rendern der 3 Varianten
 
 def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: dict, out_base: str,
-                black: float, keep_tone: bool) -> dict:
+                black: float, keep_tone: bool, q: dict) -> dict:
     cv2.setNumThreads(2)
     flat = cv2.imread(flat_path, cv2.IMREAD_COLOR)
     cw, ch = canvas
@@ -377,45 +450,103 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     x1, y1 = min(cw, dx + fw), min(ch, dy + fh)
     if x1 > x0 and y1 > y0:
         canvas_img[y0:y1, x0:x1] = flat[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
-    # Ränder weich auf Papierweiß ausblenden (Restkanten/Schnitt)
-    out = {}
-    # Farbe
-    color = canvas_img
-    p_color = out_base + "_farbe.jpg"
-    cv2.imwrite(p_color, color, [cv2.IMWRITE_JPEG_QUALITY, 88])
-    out["farbe"] = p_color
-    # Graustufen mit Schwarzpunkt (buchweit einheitlich)
-    g = cv2.cvtColor(color, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    g = np.clip((g - black) / (245.0 - black) * 245.0, 0, 255)
-    g = 255.0 * (g / 255.0) ** 1.05
-    g8 = g.astype(np.uint8)
-    p_gray = out_base + "_grau.jpg"
-    cv2.imwrite(p_gray, g8, [cv2.IMWRITE_JPEG_QUALITY, 85])
-    out["grau"] = p_gray
-    # Schwarz/Weiß: adaptive Schwelle für Text, Rasterung (Dithering) für Bildbereiche
-    bwimg = cv2.adaptiveThreshold(g8, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 41, 18)
-    bwimg = np.where(g8 < 110, 0, bwimg).astype(np.uint8)
+    # Bildbereichsmaske auf die Leinwand bringen
+    mcan = np.zeros((ch, cw), np.uint8)
     im = cv2.imread(imask_path, cv2.IMREAD_GRAYSCALE)
     if im is not None and im.any():
         im = cv2.resize(im, (int(round(im.shape[1] * 4 * sc)), int(round(im.shape[0] * 4 * sc))), interpolation=cv2.INTER_NEAREST)
-        mcan = np.zeros((ch, cw), np.uint8)
         ih, iw = im.shape
         xa, ya = max(0, dx), max(0, dy)
         xb, yb = min(cw, dx + iw), min(ch, dy + ih)
         if xb > xa and yb > ya:
             mcan[ya:yb, xa:xb] = im[ya - dy:yb - dy, xa - dx:xb - dx]
-        if mcan.any():
-            dith = np.asarray(Image.fromarray(g8).convert("1"), dtype=np.uint8) * 255
-            bwimg = np.where((mcan > 0) & (g8 < 235), dith, bwimg).astype(np.uint8)
+    return enhance_and_save(canvas_img, mcan, out_base, black, q)
+
+
+def _unsharp(img: np.ndarray, sigma: float, amount: float, thresh: float = 2.0) -> np.ndarray:
+    """Unscharf maskieren mit Schwelle (Rauschen wird nicht verstärkt)."""
+    f = img.astype(np.float32)
+    bl = cv2.GaussianBlur(f, (0, 0), sigma)
+    d = f - bl
+    d = np.where(np.abs(d) > thresh, d, 0)
+    return np.clip(f + amount * d, 0, 255).astype(np.uint8)
+
+
+def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, black: float, q: dict) -> dict:
+    """Moderne Scan-Nachbearbeitung je Variante, in Zielauflösung.
+
+    Farbe:  Entrauschen → Tonwerte (Schwarz-/Weißpunkt) → leichte Sättigung in Bildern → Hochskalieren (Lanczos) → Schärfen
+    Grau:   aus der aufbereiteten Farbe → Tonwerte/Gamma → Hochskalieren → kräftiger schärfen
+    S/W:    600 dpi aus Grau → adaptive Schwelle (glatte Kanten durch Hochskalieren vor der Schwelle) → Entflecken;
+            Bilder werden gerastert (Dithering)
+    """
+    out = {}
+    ch, cw = color.shape[:2]
+    up_c = q["up_color"]
+    up_b = q["up_bw"]
+    # Entrauschen (Kamerarauschen, v. a. aus aufgehellten Schattenbereichen)
+    den = cv2.fastNlMeansDenoisingColored(color, None, q["denoise"], q["denoise"], 5, 15) if q["denoise"] > 0 else color
+    # Tonwerte: buchweiter Schwarzpunkt → 12, Papier → 252
+    f = den.astype(np.float32)
+    f = np.clip((f - black) / (245.0 - black), 0, 1.1) * 240.0 + 12.0
+    # Bildbereiche: etwas mehr Farbe
+    if imgmask.any():
+        hsv = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
+        mm = cv2.GaussianBlur((imgmask > 0).astype(np.float32), (0, 0), 4)
+        hsv[..., 1] = np.clip(hsv[..., 1] * (1 + 0.12 * mm), 0, 255)
+        f = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
+    col = np.clip(f, 0, 255).astype(np.uint8)
+    W2, H2 = int(round(cw * up_c)), int(round(ch * up_c))
+    col_up = cv2.resize(col, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else col
+    col_up = _unsharp(col_up, 1.0 * up_c, q["sharpen"])
+    p_color = out_base + "_farbe.jpg"
+    cv2.imwrite(p_color, col_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    out["farbe"] = p_color
+    # Graustufen
+    g = cv2.cvtColor(col, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    g = 255.0 * (np.clip(g, 0, 255) / 255.0) ** 1.08
+    g8 = g.astype(np.uint8)
+    g_up = cv2.resize(g8, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else g8
+    g_up = _unsharp(g_up, 1.0 * up_c, q["sharpen"] * 1.3)
+    p_gray = out_base + "_grau.jpg"
+    cv2.imwrite(p_gray, g_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    out["grau"] = p_gray
+    # Schwarz/Weiß in hoher Auflösung
+    W3, H3 = int(round(cw * up_b)), int(round(ch * up_b))
+    gb = cv2.resize(g8, (W3, H3), interpolation=cv2.INTER_LANCZOS4)
+    gb = cv2.GaussianBlur(gb, (0, 0), 0.6 * up_b)          # Treppen/Rauschen glätten vor der Schwelle
+    block = int(0.12 * q["dpi_bw"]) | 1                   # ~3 mm Umgebung
+    bw = cv2.adaptiveThreshold(gb, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, 14)
+    bw = np.where(gb < 100, 0, bw).astype(np.uint8)
+    # Entflecken: winzige schwarze Punkte entfernen
+    n, lab, st, _ = cv2.connectedComponentsWithStats(255 - bw, connectivity=8)
+    tiny = np.nonzero(st[:, cv2.CC_STAT_AREA] < max(4, int((q["dpi_bw"] / 600) ** 2 * 6)))[0]
+    tiny = tiny[tiny > 0]
+    if len(tiny):
+        bw[np.isin(lab, tiny)] = 255
+    if imgmask.any():
+        mb = cv2.resize(imgmask, (W3, H3), interpolation=cv2.INTER_NEAREST)
+        gd = cv2.resize(g8, (W3, H3), interpolation=cv2.INTER_CUBIC)
+        dith = np.asarray(Image.fromarray(gd).convert("1"), dtype=np.uint8) * 255
+        bw = np.where((mb > 0) & (gd < 235), dith, bw).astype(np.uint8)
     p_bw = out_base + "_sw.png"
-    Image.fromarray(bwimg).convert("1").save(p_bw, optimize=True)
+    Image.fromarray(bw).convert("1").save(p_bw, optimize=True)
     out["sw"] = p_bw
-    # kleines Vorschaubild für Daumenkino/Überlagerung
     th = cv2.resize(g8, (cw // 6, ch // 6), interpolation=cv2.INTER_AREA)
     p_th = out_base + "_thumb.jpg"
     cv2.imwrite(p_th, th, [cv2.IMWRITE_JPEG_QUALITY, 80])
     out["thumb"] = p_th
+    out["dpi_farbe"] = out["dpi_grau"] = q["dpi"] * up_c
+    out["dpi_sw"] = q["dpi"] * up_b
     return out
+
+
+def quality_params(s: dict, dpi: float) -> dict:
+    out_dpi = float(s.get("out_dpi") or 400)
+    bw_dpi = float(s.get("bw_dpi") or 600)
+    return {"dpi": dpi, "up_color": max(1.0, out_dpi / dpi), "up_bw": max(1.0, bw_dpi / dpi),
+            "dpi_bw": max(dpi, bw_dpi), "denoise": int(s.get("denoise", 3)), "sharpen": float(s.get("sharpen", 0.6)),
+            "jpeg": int(s.get("jpeg_out", 90))}
 
 
 # ---------------------------------------------------------------- Orchestrierung
@@ -434,7 +565,7 @@ def _strong(f: dict) -> bool:
     return f.get("ok") and m.get("source") in ("lines", "edges") and (m.get("n_lines", 0) >= 6 or (m["edges"].get("top") and m["edges"].get("bottom")))
 
 
-def run(project: Project, only_new: bool = True, progress: bool = True) -> ProcessResult:
+def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render") -> ProcessResult:
     s = project.settings()
     root = project.root
     proc_dir = root / "cache" / "processed"
@@ -460,7 +591,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True) -> Proce
         keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
         ov = {p.key: p.overrides for p in plist}
         h = _hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
-                  s["focal_factor"], s["keep_paper_tone"], lamp)
+                  s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
         return (str(raw), str(proc_dir), keys_all, layout_c, s, priors, lamp, ov), h
 
     def run_jobs(jobs: dict, label: str):
@@ -517,9 +648,15 @@ def run(project: Project, only_new: bool = True, progress: bool = True) -> Proce
         jobs2 = {cid: cap_job(cid, caps[cid], pri) for cid, pri in weak_caps.items()}
         run_jobs(jobs2, "Schwache Seiten mit Nachbar-Modell")
 
+    if upto == "geometry":
+        return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
+
     # Durchgang 3: buchweites Layout
     # Maßstab: Schneidematte (1-cm-Raster) neben dem Buch → echte DPI; sonst Einstellung/Schätzung
-    mats = [f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok") and f["model"]["pose"].get("mat_dpi")]
+    mats = [f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok") and f["model"]["pose"].get("mat_dpi")
+            and 120 <= f["model"]["pose"]["mat_dpi"] <= 500]
+    if len(mats) < max(1, len(feats) // 3):
+        mats = []        # nur wenn die Mehrheit der Aufnahmen ein Raster zeigt
     if s.get("dpi"):
         dpi = float(s["dpi"])
     elif mats:
@@ -538,7 +675,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True) -> Proce
                 blacks.append(float(np.percentile(g[g < 140], 5)) if (g < 140).any() else 30.0)
     black = float(np.clip(np.median(blacks) if blacks else 30.0, 0, 60))
 
-    # Durchgang 4: rendern
+    # Durchgang 4: rendern (Zielauflösung, Nachbearbeitung)
+    qp = quality_params(s, dpi)
     renders = {}
     todo = []
     for p in pages:
@@ -546,12 +684,12 @@ def run(project: Project, only_new: bool = True, progress: bool = True) -> Proce
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
-        h = _hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, lay["canvas"], pl, black, s["keep_paper_tone"])
+        h = _hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, lay["canvas"], pl, black, s["keep_paper_tone"], qp)
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
         if man.exists():
             d = json.loads(man.read_text())
-            if d.get("hash") == h and all(Path(v).exists() for v in d["files"].values()):
+            if d.get("hash") == h and all(Path(v).exists() for v in d["files"].values() if isinstance(v, str)):
                 renders[p.key] = d["files"]
                 continue
         todo.append((p, f, pl, h, base, man))
@@ -559,7 +697,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True) -> Proce
         with ProcessPoolExecutor(_workers(s)) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task("Seiten setzen (3 Varianten)", total=len(todo))
             futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(lay["canvas"]), pl,
-                              str(base), black, s["keep_paper_tone"]): (p, h, man) for p, f, pl, h, base, man in todo}
+                              str(base), black, s["keep_paper_tone"], qp): (p, h, man) for p, f, pl, h, base, man in todo}
             for fu in as_completed(futs):
                 p, h, man = futs[fu]
                 files = fu.result()

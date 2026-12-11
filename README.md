@@ -51,6 +51,7 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
 | `scan <p>` | scannen; `--nach 120` einfügen, `--ersetze 57` ersetzen, `--mode manual` |
 | `process <p>` | nur Bildverarbeitung (inkrementell, `--force` = alles neu) |
 | `export <p>` | PDFs + OCR + Volltext + Bericht (`--variants farbe,grau`) |
+| `check <p>` | Prüfung aller Seiten (Falz, Gegenstände, Licht, Seitenzahlen) – mit Angebot zum sofortigen Neuaufnehmen |
 | `pages <p>` | Seitenliste mit erkannten Seitenzahlen und Seitentypen |
 | `label <p> <pos> <zahl>` | Seitenzahl von Hand setzen (`auto` = automatisch) |
 | `type <p> <pos> <typ>` | Seitentyp überschreiben (text, image, blank, chapter, mixed, auto) |
@@ -70,6 +71,24 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
   debug/                                 Kontrollbilder, Daumenkino, Überlagerung
   project.db / project.json              Projektdaten
 ```
+
+## Selbstprüfung
+
+Nach jedem Scan, bei `export` und mit `check` wird jede Seite geprüft. Probleme erscheinen als Tabelle mit Position,
+Seitenzahl, Scan-Nummer, Erklärung und Vorschlag – im Bericht (`pdf/<Projekt>_bericht.md`) mit Links auf Rohbild und
+Analysebild. Danach fragt das Programm, ob die Seite sofort neu aufgenommen werden soll
+(`scan <p> --ersetze <Pos>`). Geprüft wird u. a.:
+
+- **Falz/Seitentrennung:** Es werden mehrere Falz-Varianten ausprobiert; zerschneidet die Trennlinie Text, wird
+  automatisch die beste Variante gewählt und gemeldet. Bleibt es schlecht, gibt es einen Fehler.
+- **Gegenstände:** verdeckter Anteil, besonders Gegenstände mitten auf dem Text.
+- Buchlage (gedreht, angeschnitten), Zeilen nicht gerade, abweichende Seitengröße, Glanz, ungleichmäßiges Licht,
+  unsichere Texterkennung, **fehlende/doppelte Seiten** anhand der gedruckten Seitenzahlen.
+
+## Papierstruktur
+
+Wo Gegenstände entfernt wurden, wird die Papierfarbe aus der Umgebung fortgesetzt und die Papierstruktur
+(Fasern, Körnung) aus echten Papierstellen nachgebildet. Abschalten: `./bookscan-run set <p> paper_texture false`.
 
 ## Tipps für gute Scans
 

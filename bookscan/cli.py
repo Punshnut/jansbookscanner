@@ -33,7 +33,7 @@ def cmd_probe(a):
 
 def cmd_new(a):
     p = Project.create(a.name, Path(a.base) if a.base else None, layout=a.layout)
-    for k in ("author", "year", "publisher", "isbn", "language", "keywords"):
+    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
         v = getattr(a, k, None)
         if v:
             p.set_meta(k, v)
@@ -62,7 +62,9 @@ def cmd_info(a):
 def cmd_scan(a):
     from .scan import ScanSession
     p = _open(a.project)
-    ScanSession(p, mode=a.mode, layout=a.layout, after=a.nach, replace=a.ersetze, preview=not a.no_preview).run()
+    issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.nach, replace=a.ersetze, preview=not a.no_preview).run()
+    if issues and not a.no_preview:
+        _rescan_loop(str(Project.open(a.project).root), issues)
 
 
 def cmd_process(a):
@@ -72,6 +74,33 @@ def cmd_process(a):
     lay = res.layout
     console.print(f"[green]{len(res.renders)} Seiten verarbeitet[/] · Seitengröße {lay['canvas']} · "
                   f"Jitter Median {lay.get('jitter_median_mm') or 0:.2f} mm")
+
+
+def _rescan_loop(name_or_path: str, issues):
+    """Bietet nach einer Prüfung an, problematische Seiten sofort neu aufzunehmen."""
+    from .scan import ScanSession
+    from . import verify as V
+    while True:
+        p = _open(name_or_path)
+        pos = V.offer_rescan(p, issues)
+        if pos is None:
+            p.close()
+            return
+        p.db.close()
+        issues = ScanSession(Project(p.root), replace=pos).run() or []
+        V.print_issues(Project.open(str(p.root)), issues, "Prüfung nach dem Neuaufnehmen")
+
+
+def cmd_check(a):
+    """Verarbeitet (inkrementell) und prüft alle Seiten auf Auffälligkeiten."""
+    from . import pipeline, verify as V
+    p = _open(a.project)
+    res = pipeline.run(p, only_new=not a.force)
+    hocrs = None
+    issues = V.collect(p, res, hocrs, None)
+    V.print_issues(p, issues, "Prüfung")
+    if not a.no_ask:
+        _rescan_loop(str(p.root), issues)
 
 
 def cmd_export(a):
@@ -87,6 +116,11 @@ def cmd_export(a):
     console.rule("[green]Fertig")
     for k, v in out.items():
         console.print(f"  {k:14} {v}")
+    from . import verify as V
+    issues = getattr(p, "last_issues", [])
+    V.print_issues(p, issues)
+    if not a.no_ask:
+        _rescan_loop(str(p.root), issues)
 
 
 def cmd_pages(a):
@@ -202,6 +236,14 @@ def cmd_calibrate(a):
     console.print(f"[green]Lampenprofil gespeichert:[/] {path}")
 
 
+def _load_issues(p: Project):
+    from .verify import Issue
+    f = p.root / "cache" / "issues.json"
+    if not f.exists():
+        return []
+    return [Issue(**d) for d in json.loads(f.read_text())]
+
+
 def cmd_menu(_a=None):
     console.rule(f"[bold]jansbookscanner[/] · {MOTTO}")
     projects = Project.list_all()
@@ -234,6 +276,8 @@ def cmd_menu(_a=None):
             p.db.close()
             ScanSession(Project(p.root), mode=mode, after=after, replace=repl).run()
             p = Project(p.root)
+            _rescan_loop(str(p.root), [i for i in __import__("json").loads((p.root / "cache" / "issues.json").read_text())
+                                       and []] if False else _load_issues(p))
         elif act == "export":
             from .export import export
             out = export(p)
@@ -265,7 +309,7 @@ def main(argv=None):
     x.add_argument("name")
     x.add_argument("--layout", choices=["double", "single"], default=None)
     x.add_argument("--base", help=f"Basisordner (Standard {SCANS_ROOT})")
-    for k in ("author", "year", "publisher", "isbn", "language", "keywords"):
+    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
         x.add_argument(f"--{k}")
     x.set_defaults(fn=cmd_new)
 
@@ -294,7 +338,14 @@ def main(argv=None):
     x.add_argument("--variants", help="z. B. farbe,grau")
     x.add_argument("--no-ocr", action="store_true")
     x.add_argument("--force", action="store_true", help="Geometrie und Render neu berechnen")
+    x.add_argument("--no-ask", action="store_true", help="nicht nach dem Neuaufnehmen fragen")
     x.set_defaults(fn=cmd_export)
+
+    x = sub.add_parser("check", help="Seiten prüfen: Falz, Gegenstände, Licht, Seitenzahlen – mit Option zum Neuscannen")
+    x.add_argument("project")
+    x.add_argument("--force", action="store_true", help="alles neu berechnen")
+    x.add_argument("--no-ask", action="store_true")
+    x.set_defaults(fn=cmd_check)
 
     x = sub.add_parser("pages", help="Seitenliste")
     x.add_argument("project")

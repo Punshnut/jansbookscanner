@@ -112,8 +112,21 @@ def paper_mask(small: np.ndarray) -> np.ndarray:
     return filled
 
 
-def find_spine(gray: np.ndarray, mask: np.ndarray) -> tuple[float, float, float]:
-    """Falzlinie x = a·y + b. Gibt (a, b, Stärke) zurück."""
+def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, float, float, str]]:
+    """Mehrere unabhängige Schätzungen der Falzlinie (a, b, Stärke, Name), beste zuerst, ohne Dubletten."""
+    cands = []
+    for mode in ("auto", "gap", "valley", "mid"):
+        a, b, st = find_spine(gray, mask, mode)
+        if all(abs(b - c[1]) > 0.012 * gray.shape[1] or abs(a - c[0]) > 0.03 for c in cands):
+            cands.append((a, b, st, mode))
+    return cands
+
+
+def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[float, float, float]:
+    """Falzlinie x = a·y + b. Gibt (a, b, Stärke) zurück.
+
+    mode: auto (Lücke + Schattental) | gap (Mitte der textfreien Lücke) | valley (nur Schattental) | mid (Mitte des Buchs)
+    """
     H, W = gray.shape
     ys, xs = np.nonzero(mask)
     if len(xs) < 100:
@@ -121,6 +134,35 @@ def find_spine(gray: np.ndarray, mask: np.ndarray) -> tuple[float, float, float]
     x0, x1 = np.percentile(xs, 1), np.percentile(xs, 99)
     y0, y1 = np.percentile(ys, 2), np.percentile(ys, 98)
     lo, hi = int(x0 + 0.3 * (x1 - x0)), int(x0 + 0.7 * (x1 - x0))
+    # Der Falz liegt in der textfreien Lücke zwischen den beiden Satzspiegeln: Suche darauf eingrenzen
+    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    ink[mask == 0] = 0
+    rows = slice(int(y0 + 0.1 * (y1 - y0)), int(y1 - 0.1 * (y1 - y0)))
+    col = ink[rows, lo:hi].mean(axis=0)
+    col = np.convolve(col, np.ones(15) / 15, mode="same")
+    thr = 0.25 * np.median(ink[rows, int(x0):int(x1)].mean(axis=0)[ink[rows, int(x0):int(x1)].mean(axis=0) > 1] if (ink[rows, int(x0):int(x1)].mean(axis=0) > 1).any() else 1)
+    low = col <= max(thr, 1.0)
+    best, cur, start = (0, None), 0, 0
+    for i_, f_ in enumerate(low):
+        if f_:
+            if cur == 0:
+                start = i_
+            cur += 1
+            # bevorzugt lange Lücken nahe der Mitte
+            score = cur * (1.0 - 0.5 * abs((start + i_) / 2 / len(low) - 0.5))
+            if score > best[0]:
+                best = (score, (start, i_))
+        else:
+            cur = 0
+    if mode == "mid":
+        return 0.0, (x0 + x1) / 2, 0.0
+    if mode == "gap":
+        if best[1] is None:
+            return 0.0, (x0 + x1) / 2, 0.0
+        return 0.0, lo + (best[1][0] + best[1][1]) / 2, 1.0
+    if mode == "auto" and best[1] is not None and best[1][1] - best[1][0] >= 5:
+        pad = max(60, (best[1][1] - best[1][0]))
+        lo, hi = lo + max(0, best[1][0] - pad), lo + min(hi - lo, best[1][1] + pad)
     g = cv2.GaussianBlur(gray, (0, 0), 3).astype(np.float32)
     pts, strengths = [], []
     bands = 24
@@ -153,6 +195,11 @@ def find_spine(gray: np.ndarray, mask: np.ndarray) -> tuple[float, float, float]
         # Kein Schatten: Mitte des Buchs
         return 0.0, (x0 + x1) / 2, 0.0
     P = pts[good]
+    # Mehrheit entscheidet: Bänder durch Bilder/Kästen liefern falsche Täler → nur Punkte nahe am Median
+    medx = float(np.median(P[:, 1]))
+    near = np.abs(P[:, 1] - medx) < 0.03 * W
+    if near.sum() >= 4:
+        P = P[near]
     # robuste Geradenanpassung
     a, b = np.polyfit(P[:, 0], P[:, 1], 1)
     for _ in range(3):
@@ -290,7 +337,7 @@ def _track_lines(text: np.ndarray, ch: float) -> list[np.ndarray]:
     return out
 
 
-def edge_curves(mask: np.ndarray, xa: float, xb: float) -> dict:
+def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None = None) -> dict:
     """Obere/untere Seitenkante als Punktfolgen über [xa, xb]. Kanten am Bildrand gelten als ungültig."""
     H, W = mask.shape
     out = {}
@@ -302,8 +349,15 @@ def edge_curves(mask: np.ndarray, xa: float, xb: float) -> dict:
         col = np.nonzero(mask[:, np.clip(x, 0, W - 1)])[0]
         if len(col) < H * 0.2:
             continue
-        tops.append((x, col[0]))
-        bots.append((x, col[-1]))
+        xi = int(np.clip(x, 0, W - 1))
+        # Kante, an die ein Gegenstand grenzt (Lineal, Klammer), ist nicht die Seitenkante → Spalte auslassen
+        near = 30
+        top_blocked = obj is not None and obj[max(0, col[0] - near):col[0] + near, xi].any()
+        bot_blocked = obj is not None and obj[max(0, col[-1] - near):col[-1] + near, xi].any()
+        if not top_blocked:
+            tops.append((x, col[0]))
+        if not bot_blocked:
+            bots.append((x, col[-1]))
     for name, pts in (("top", tops), ("bottom", bots)):
         if len(pts) < 12:
             continue
@@ -407,7 +461,7 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
 
 
 def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
-                    priors: dict | None = None, debug: bool = False):
+                    priors: dict | None = None, debug: bool = False, spine: tuple | None = None):
     """Analysiert eine Rohaufnahme. Gibt Liste von PageModel (+ Debugbild) zurück."""
     H0, W0 = img.shape[:2]
     s = ANALYSIS_W / W0
@@ -431,7 +485,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
 
     parts = ["L", "R"] if layout == "double" else ["F"]
     if layout == "double":
-        a, b, strength = find_spine(gray, mask)
+        a, b, strength = find_spine(gray, mask) if spine is None else (spine[0], spine[1], spine[2])
     models, dbg = [], None
     if debug:
         dbg = small.copy()
@@ -477,7 +531,8 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             x_spine, x_outer = x_l, x_r
         else:
             x_spine, x_outer = x_l, x_r
-        edges = edge_curves(rot_region, x_l, x_r)
+        rot_obj = cv2.warpAffine(objmask, cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST) if objmask.any() else None
+        edges = edge_curves(rot_region, x_l, x_r, rot_obj)
         # Seitenränder als Geraden x(y) (Seite kann trapezförmig erscheinen: Perspektive/Kippung)
         sides = {}
         ylo, yhi = np.percentile(ys2, 5), np.percentile(ys2, 95)
@@ -549,12 +604,18 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     if debug and objmask.any():
         oc, _ = cv2.findContours(objmask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(dbg, oc, -1, (255, 0, 255), 3)
-    return models, dbg, objmask
+    # Seitenfläche (Löcher von Bildern/Fingern gefüllt) → alles außerhalb gehört nicht zur Seite
+    pm = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+    pc, _ = cv2.findContours(pm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    pagemask = np.zeros_like(mask)
+    cv2.drawContours(pagemask, pc, -1, 255, -1)
+    pagemask = np.maximum(pagemask, objmask)
+    return models, dbg, objmask, pagemask
 
 
 # ---------------------------------------------------------------- Entzerrung
 
-def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None):
+def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None, ext: float = 0.0):
     """Erzeugt das flache Seitenbild in Originalauflösung (Bogenlänge je Zeile, Kegelanteil berücksichtigt)."""
     s = m.scale
     dy_in = 0.004 * (m.y_bottom - m.y_top)
@@ -571,7 +632,8 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
         kk = m.k(ximg, rows)
         return m.cx + (ximg - m.cx) / kk
 
-    xsp = np.full(len(rows), m.x_spine)     # Falz: globaler Wert (Seitenlinie dort unzuverlässig)
+    sgn = 1.0 if m.x_spine > m.x_outer else -1.0
+    xsp = np.full(len(rows), m.x_spine + sgn * ext * abs(m.x_outer - m.x_spine))   # Falz: globaler Wert + Überlappung
     xou = flat_x(m.side_outer, m.x_outer)
     # nur übernehmen, wenn plausibel (nahe an den globalen Werten)
     span = abs(m.x_outer - m.x_spine)
@@ -750,3 +812,100 @@ def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, 
 def margin_shear(flat: np.ndarray, extra: list | None = None):
     """Einzelseiten-Variante: Ränder messen und anwenden."""
     return apply_margin_rect(flat, margin_lines(flat), None, extra)
+
+
+def capture_spine_candidates(img: np.ndarray) -> list[tuple[float, float, float, str]]:
+    """Falz-Kandidaten für eine Rohaufnahme (in Analyse-Koordinaten, beste zuerst)."""
+    H0, W0 = img.shape[:2]
+    sc = ANALYSIS_W / W0
+    small = cv2.resize(img, (ANALYSIS_W, int(H0 * sc)), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    mask = paper_mask(small)
+    if mask.mean() < 255 * 0.05:
+        mask[:] = 255
+    return spine_candidates(gray, mask)
+
+
+def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None) -> float:
+    """Anteil der Textzeilen, in die der Seitenschnitt am Falz hineinragt (Schrift direkt am Falzrand).
+
+    Auf der lichtkorrigierten flachen Seite steht dort normalerweise nur weißer Bundsteg. 0 = sauber, 1 = Text zerschnitten.
+    """
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
+    f = 2
+    sm = cv2.resize(g, (g.shape[1] // f, g.shape[0] // f), interpolation=cv2.INTER_AREA)
+    h, w = sm.shape
+    bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15) > 0
+    bw[: int(h * 0.03)] = False
+    bw[int(h * 0.97):] = False
+    if obj is not None and obj.any():
+        ob = cv2.resize(obj, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+        bw &= ~ob
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw.astype(np.uint8), connectivity=8)
+    ok = (st[:, cv2.CC_STAT_AREA] >= 6)
+    ok[0] = False
+    bw = np.isin(lab, np.nonzero(ok)[0])
+    # Text-Zeilen = Zeilen mit Tinte im Satzspiegel (mittlere 60 %)
+    body = bw[:, int(w * 0.2): int(w * 0.8)].sum(axis=1) > 3
+    strip = max(3, int(w * 0.006))
+    edge = bw[:, w - strip:] if part == "L" else bw[:, :strip]
+    hit = edge.sum(axis=1) > 1
+    if body.sum() < 20:
+        return 0.0
+    return float((hit & body).sum() / body.sum())
+
+
+def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None = None):
+    """Schneidet die (um `ext_px` über den Falz hinaus verlängerte) flache Seite in der Mitte des weißen Bundstegs.
+
+    Die Falzlinie ist nie pixelgenau; ein fester Schnitt zerteilt dann Buchstaben. Hier wird die Falz-Seite bewusst
+    großzügig entzerrt und dann an der textfreien Lücke zwischen den beiden Satzspiegeln geschnitten – beide Seiten
+    treffen sich so an derselben Stelle der Doppelseite.
+    Gibt (flat, extra, Schnitt-Info) zurück.
+    """
+    extra = list(extra or [])
+    H, W = flat.shape[:2]
+    if part not in ("L", "R") or ext_px <= 2:
+        return flat, extra, {"cut": None}
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    f = 2
+    sm = cv2.resize(g, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    h, w = sm.shape
+    bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15) > 0
+    # Rauschen/Schatten raus: nur zeichengroße Komponenten
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw.astype(np.uint8), connectivity=8)
+    ok = (st[:, cv2.CC_STAT_AREA] >= 5) & (st[:, cv2.CC_STAT_HEIGHT] < 0.06 * h) & (st[:, cv2.CC_STAT_WIDTH] < 0.12 * w)
+    ok[0] = False
+    ink = np.isin(lab, np.nonzero(ok)[0])
+    body_rows = slice(int(h * 0.08), int(h * 0.92))
+    col = ink[body_rows].mean(axis=0)
+    e = ext_px // f
+    zone = range(max(0, w - e - int(0.05 * w)), w) if part == "L" else range(0, min(w, e + int(0.05 * w)))
+    thr = 0.0015
+    runs, cur = [], None
+    for x in zone:
+        if col[x] <= thr:
+            cur = [x, x] if cur is None else [cur[0], x]
+        elif cur is not None:
+            runs.append(cur)
+            cur = None
+    if cur is not None:
+        runs.append(cur)
+    nominal = (w - e) if part == "L" else e
+    runs = [r for r in runs if r[1] - r[0] >= 3]
+    if not runs:
+        cutx = nominal
+        info = {"cut": cutx * f, "gap": 0}
+    else:
+        # größte Lücke; bei ähnlicher Größe die nächste am nominellen Falz
+        best = max(runs, key=lambda r: (r[1] - r[0]) - 0.15 * abs((r[0] + r[1]) / 2 - nominal))
+        cutx = (best[0] + best[1]) // 2
+        info = {"cut": cutx * f, "gap": (best[1] - best[0]) * f}
+    cx = int(cutx * f)
+    if part == "L":
+        out = flat[:, :cx]
+        ex = [e_[:, :cx] for e_ in extra]
+    else:
+        out = flat[:, cx:]
+        ex = [e_[:, cx:] for e_ in extra]
+    return out, ex, info
