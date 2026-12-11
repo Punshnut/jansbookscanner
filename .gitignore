@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+scans/
+
+# private notes and photos (kept on the working branch only)
+/internal/
+/CLAUDE.md
+/tests/fixtures/
+/maintainer/
+/.github/workflows/
