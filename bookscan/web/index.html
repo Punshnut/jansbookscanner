@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jansbookscanner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">📖</span><div><b>jansbookscanner</b><small id="motto">Umblättern. Fertig. Durchsuchbar.</small></div></div>
+  <nav id="nav">
+    <button data-v="projects">Projekte</button>
+    <button data-v="scan">Scannen</button>
+    <button data-v="pages">Seiten</button>
+    <button data-v="issues">Prüfung <span id="issueBadge" class="badge hidden"></span></button>
+    <button data-v="export">Export</button>
+    <button data-v="settings">Einstellungen</button>
+  </nav>
+  <div class="status"><span id="projName" class="chip">kein Projekt</span><span id="scanChip" class="chip dim">Scan aus</span><span id="sys" class="chip dim">…</span></div>
+</header>
+<main>
+  <section id="v-projects" class="view"></section>
+  <section id="v-scan" class="view"></section>
+  <section id="v-pages" class="view"></section>
+  <section id="v-issues" class="view"></section>
+  <section id="v-export" class="view"></section>
+  <section id="v-settings" class="view"></section>
+</main>
+<div id="modal" class="modal hidden"><div class="modal-body" id="modalBody"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.progress import Progress
 
 from . import geometry as G
+from . import progress as PG
 from . import light as Lt
 from . import objects as O
 from .project import Page, Project
@@ -35,6 +36,35 @@ def _hash(*parts) -> str:
     for p in parts:
         h.update(json.dumps(p, sort_keys=True, default=str).encode())
     return h.hexdigest()[:16]
+
+
+def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
+    """Außenrand säubern: Seitenschnitt des Buchblocks (graue Streifen), Tischreste, Randschatten jenseits des Satzspiegels.
+
+    Nur wenn die Seite Text hat und kein Bild bis zum Rand reicht. Der Bereich beginnt weit hinter dem Text
+    (75 % des Weges zwischen Text und Seitenkante), also dort, wo normal nur leeres Papier ist.
+    """
+    tb = meas.get("text_box")
+    if not tb or meas.get("ptype") not in ("text", "chapter", "mixed") or meas.get("image_frac", 0) > 0.2:
+        return img
+    H, W = img.shape[:2]
+    if part == "R":
+        edge = tb[2] + 0.30 * (W - tb[2])
+        ramp = np.clip((np.arange(W) - edge) / max(8.0, 0.06 * W), 0, 1)
+    elif part == "L":
+        edge = tb[0] - 0.30 * tb[0]
+        ramp = np.clip((edge - np.arange(W)) / max(8.0, 0.06 * W), 0, 1)
+    else:
+        return img
+    if ramp.max() <= 0:
+        return img
+    w = (ramp * ramp * (3 - 2 * ramp))[None, :, None].astype(np.float32)
+    paper = np.array([245.0, 245.0, 245.0], np.float32)
+    # nur helle/glatte Pixel überblenden, damit nichts Dunkles (Schrift, Bild) verschwindet
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    keep_dark = (g < 90)[..., None]
+    out = img.astype(np.float32) * (1 - w) + paper * w
+    return np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)
 
 
 # ---------------------------------------------------------------- Seitenvermessung (flach)
@@ -276,6 +306,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
         lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
         meas = measure_page(corr)
+        corr = clean_outer_edge(corr, meas, m.part)
         if ov.get("ptype"):
             meas["ptype"] = ov["ptype"]
         after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)
@@ -609,6 +640,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             return
         with ProcessPoolExecutor(_workers(s)) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task(label, total=len(todo))
+            done_n = 0
+            PG.report(label, 0, len(todo))
             futs = {ex.submit(process_capture, *args): (cid, h) for cid, (args, h) in todo.items()}
             for fu in as_completed(futs):
                 cid, h = futs[fu]
@@ -621,6 +654,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                     feats[x["key"]] = x
                 (geo_dir / f"s{cid:06d}.json").write_text(json.dumps({"hash": h, "pages": res}, default=float))
                 prog.advance(t)
+                done_n += 1
+                PG.report(label, done_n, len(todo))
 
     # Durchgang 1: jede Aufnahme für sich
     jobs = {cid: cap_job(cid, pl, None) for cid, pl in caps.items()}
@@ -696,6 +731,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     if todo:
         with ProcessPoolExecutor(_workers(s)) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task("Seiten setzen (3 Varianten)", total=len(todo))
+            rdone = 0
+            PG.report("Seiten setzen (3 Varianten)", 0, len(todo))
             futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(lay["canvas"]), pl,
                               str(base), black, s["keep_paper_tone"], qp): (p, h, man) for p, f, pl, h, base, man in todo}
             for fu in as_completed(futs):
@@ -704,6 +741,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                 renders[p.key] = files
                 man.write_text(json.dumps({"hash": h, "files": files}))
                 prog.advance(t)
+                rdone += 1
+                PG.report("Seiten setzen (3 Varianten)", rdone, len(todo))
     for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok"):

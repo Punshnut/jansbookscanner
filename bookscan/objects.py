@@ -89,9 +89,9 @@ def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
     lmap = cv2.resize(env, (W, H), interpolation=cv2.INTER_LINEAR)
     dark = v < 0.45 * lmap
     h, sat = hsv[..., 0], hsv[..., 1]
-    skin = (((h < 20) | (h > 170)) & (sat > max(45.0, float(np.percentile(sat[paper > 0], 95)) + 30 if (paper > 0).any() else 45.0))
-            & (sat < 190) & (v > 0.35 * lmap) & (v < 0.97 * lmap))
-    psat = float(np.percentile(sat[paper > 0], 95)) if (paper > 0).any() else 40.0
+    skin = (((h < 20) | (h > 170)) & (sat > max(45.0, float(np.percentile(sat[paper > 0], 70)) + 28 if (paper > 0).any() else 45.0))
+            & (sat < 190) & (v > 0.35 * lmap) & (v < 1.1 * lmap))
+    psat = float(np.percentile(sat[paper > 0], 75)) + 8 if (paper > 0).any() else 40.0
     colored = (sat > max(70.0, psat + 45)) & (v > 0.15 * level)   # Holz, farbige Klammern (deutlich bunter als Papier)
     # glatte, hellere Nicht-Papier-Flächen (Lineal, helles Holz) – nur mit scharfen Kanten (Schatten sind weich)
     gn = v / np.maximum(lmap, 1.0)
@@ -105,6 +105,8 @@ def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
     core_ids = np.unique(labsk[skin & (sk_core > 0)])
     skin_grown = np.isin(labsk, core_ids[core_ids > 0]) & skin_soft
     skin = skin | skin_grown
+    skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
+    k = max(3, W // 400)
     cand = ((dark | skin | colored).astype(np.uint8) * 255)
     k = max(3, W // 400)
     cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
@@ -155,9 +157,15 @@ def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
         if area < 0.002 * H * W:
             continue
         comp = lab == i
+        # von einer nicht-weißen, nicht-schwarzen Fläche umgeben (z. B. bunte Punkte in einem gedruckten Foto) → Druckbild
+        ring = cv2.dilate(comp.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp.astype(np.uint8))
+        if ring.any() and border[comp].sum() == 0 and not skin[comp].mean() > 0.3 and np.median(gn[comp]) > 0.4:
+            rg = gn[ring > 0]
+            if (rg < 0.86).mean() > 0.75 and (rg > 0.3).mean() > 0.9 and np.median(rg) > 0.4:
+                continue
         if (paper_filled[comp] > 0).mean() < 0.04:
             continue                       # liegt außerhalb der Seite (Buchrand/Tisch) – wird als „außerhalb“ behandelt
-        if prints[comp].mean() > 0.5 and border[comp].sum() == 0:
+        if prints[comp].mean() > 0.15 and border[comp].sum() == 0 and skin[comp].mean() < 0.5:
             continue                       # Teil einer gedruckten Abbildung
         outside_frac = 0.05 if border[comp].sum() > 0.02 * np.sqrt(area) * 4 else 0.0
         ys, xs = np.nonzero(comp)
@@ -191,6 +199,9 @@ def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
             if not solid_black:
                 gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 cuts_text = _text_touches(gray, comp, (st[i, 0], st[i, 1], st[i, 2], st[i, 3])) >= 1
+        # Bunte Flecken mitten auf der Seite, die den Rand nicht berühren, sind Teil eines gedruckten Bildes
+        if colored[comp].mean() > 0.5 and np.median(gn[comp]) > 0.45 and not (crosses_edge or is_skin or bar):
+            continue
         if crosses_edge or is_skin or bar or cuts_text or solid_black:
             out[comp & (hull > 0)] = 255
     if out.any():
@@ -225,6 +236,16 @@ def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
         hit = hit[hit > 0]
         if len(hit):
             out[np.isin(lab4, hit) & (band > 0)] = 255
+        # Dünne Ringe/Streifen (Buchkante, Randschatten) sind keine Gegenstände: Teile, die beim Öffnen verschwinden,
+        # nur behalten, wenn sie Haut oder weit über den Buchrand ragende Teile sind
+        opened = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
+        thin = (out > 0) & (opened == 0)
+        nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin.astype(np.uint8))
+        for t in range(1, nth):
+            cm = labth == t
+            long_ = max(stth[t, cv2.CC_STAT_WIDTH], stth[t, cv2.CC_STAT_HEIGHT]) > 0.3 * W   # Ring/Randstreifen, kein Gegenstand
+            if long_ and skin[cm].mean() < 0.3:
+                out[cm] = 0
         out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1 | 1, k + 1 | 1)))
     return out
 
@@ -234,8 +255,10 @@ def border_junk(flat: np.ndarray) -> np.ndarray:
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
     H, W = g.shape
     paper = float(np.percentile(g, 85))
-    sat = cv2.cvtColor(flat, cv2.COLOR_BGR2HSV)[..., 1]
-    dark = ((g < 0.55 * paper) | ((sat > 90) & (g < 0.9 * paper))).astype(np.uint8) * 255
+    hsv = cv2.cvtColor(flat, cv2.COLOR_BGR2HSV)
+    sat, hue = hsv[..., 1], hsv[..., 0]
+    red = (sat > 140) & ((hue < 10) | (hue > 170))          # rote/orange Klammern
+    dark = ((g < 0.55 * paper) | red).astype(np.uint8) * 255
     dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(dark)
     out = np.zeros((H, W), np.uint8)
@@ -370,7 +393,43 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
     mf = np.maximum(mf, cv2.GaussianBlur(m2.astype(np.float32), (0, 0), 1.5) * (dist > 0))
     mf = mf[..., None]
     res = out * (1 - mf) + np.clip(fill, 0, 255) * mf
-    return np.clip(res, 0, 255).astype(np.uint8)
+    res = np.clip(res, 0, 255).astype(np.uint8)
+    # Poisson-Angleich: Helligkeit/Farbe der Füllung gleitend an die Umgebung anpassen (kein Glow, keine Kanten)
+    try:
+        pad = 24
+        P = cv2.copyMakeBorder(res, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+        Pm = cv2.copyMakeBorder((m2 * 255).astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+        nn, labm, stm, _ = cv2.connectedComponentsWithStats(Pm)
+        for i in range(1, nn):
+            x, y, w, h, a = stm[i]
+            if a < 200:
+                continue
+            x0, y0, x1, y1 = max(1, x - 6), max(1, y - 6), min(P.shape[1] - 1, x + w + 6), min(P.shape[0] - 1, y + h + 6)
+            msk = ((labm[y0:y1, x0:x1] == i) * 255).astype(np.uint8)
+            src = np.clip(base_fill_pad(fill, pad, P.shape), 0, 255).astype(np.uint8)[y0:y1, x0:x1]
+            if msk.shape[0] < 8 or msk.shape[1] < 8:
+                continue
+            cen = ((x0 + x1) // 2, (y0 + y1) // 2)
+            cloned = cv2.seamlessClone(src, P[:y1, :x1] if False else P, msk_full(msk, P.shape, x0, y0), cen_full(x0, y0, x1, y1), cv2.NORMAL_CLONE)
+            P = cloned
+        res = P[pad:-pad, pad:-pad]
+    except Exception:
+        pass
+    return res
+
+
+def base_fill_pad(fill: np.ndarray, pad: int, shape) -> np.ndarray:
+    return cv2.copyMakeBorder(np.clip(fill, 0, 255).astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+
+
+def msk_full(msk, shape, x0, y0):
+    full = np.zeros(shape[:2], np.uint8)
+    full[y0:y0 + msk.shape[0], x0:x0 + msk.shape[1]] = msk
+    return full
+
+
+def cen_full(x0, y0, x1, y1):
+    return ((x0 + x1) // 2, (y0 + y1) // 2)
 
 
 def mat_grid_period(small: np.ndarray, paper: np.ndarray) -> float | None:

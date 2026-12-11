@@ -9,6 +9,16 @@ Schwarz/Weiß) mit OCR (Deutsch + Englisch) erzeugen.
 Installation: siehe [prerequisites.md](prerequisites.md). Konzepte: [dewarp.md](dewarp.md), [datenmodell.md](datenmodell.md).
 Stand und Planung: [roadmap.md](roadmap.md).
 
+## Weboberfläche (empfohlen)
+
+```sh
+./bookscan-run ui          # oder Doppelklick auf Scanner-starten.command → http://127.0.0.1:8765
+```
+Ansichten: **Projekte** · **Scannen** (Live-Vorschau, großer Seitenzähler, Licht-Ampel, Auto/Manuell, Einfügen/Ersetzen)
+· **Seiten** (Raster, Detailansicht mit Rohbild/Seite/Analyse, Seitenzahl/Typ ändern, verschieben, löschen, neu aufnehmen)
+· **Prüfung** · **Export** (Fortschritt, Download der PDFs, Metadaten) · **Einstellungen**.
+Alles läuft über eine lokale JSON-API, siehe [api.md](api.md).
+
 ## Schnellstart
 
 ```sh

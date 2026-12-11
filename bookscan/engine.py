@@ -1,0 +1,292 @@
+"""Scan-Engine ohne Fenster: läuft im Hintergrund, steuerbar per API (start/pause/modus/auslösen/rückgängig/stop)."""
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+
+import cv2
+import numpy as np
+
+from . import quality as Q
+import os
+
+from .camera import Camera, FakeCamera, encode_jpeg
+from .project import Project
+
+
+class CameraHub:
+    """Teilt eine Kamera zwischen Vorschau und Scan. Wird bei Leerlauf wieder freigegeben."""
+
+    def __init__(self, idle_s: float = 25.0):
+        self.cam: Camera | None = None
+        self.lock = threading.Lock()
+        self.users = 0
+        self.last_use = 0.0
+        self.idle_s = idle_s
+        self.error: str | None = None
+        self.settings = {"camera_name": "ET13S", "width": 4608, "height": 3456, "warmup_s": 1.5}
+        threading.Thread(target=self._reaper, daemon=True).start()
+
+    def acquire(self, settings: dict | None = None) -> Camera:
+        with self.lock:
+            if settings:
+                self.settings.update({k: settings[k] for k in ("camera_name", "width", "height", "warmup_s") if k in settings})
+            self.users += 1
+            self.last_use = time.time()
+            if self.cam is None:
+                try:
+                    fake = os.environ.get("BOOKSCAN_FAKE_CAMERA")
+                    c = FakeCamera(fake) if fake else Camera(self.settings["camera_name"], self.settings["width"], self.settings["height"])
+                    c.warmup(self.settings["warmup_s"])
+                    self.cam = c
+                    self.error = None
+                except Exception as e:  # noqa: BLE001
+                    self.users -= 1
+                    self.error = str(e)
+                    raise
+            return self.cam
+
+    def release(self):
+        with self.lock:
+            self.users = max(0, self.users - 1)
+            self.last_use = time.time()
+
+    def touch(self):
+        self.last_use = time.time()
+
+    def _reaper(self):
+        while True:
+            time.sleep(3)
+            with self.lock:
+                if self.cam is not None and self.users == 0 and time.time() - self.last_use > self.idle_s:
+                    try:
+                        self.cam.release()
+                    finally:
+                        self.cam = None
+
+    @property
+    def active(self) -> bool:
+        return self.cam is not None
+
+
+class ScanEngine:
+    def __init__(self, hub: CameraHub, project: Project, mode: str | None = None,
+                 after: int | None = None, replace: int | None = None):
+        self.hub = hub
+        self.p = project
+        self.s = project.settings()
+        self.mode = mode or self.s["mode"]
+        self.layout = self.s["layout"]
+        self.after = after
+        self.replace = replace
+        self.paused = False
+        self.running = False
+        self.state = "wait_turn"
+        self.status = "Starte Kamera …"
+        self.pages_total = len(project.pages())
+        self.captured: list[tuple[int, int]] = []     # (scan-id, anzahl seiten)
+        self.rejected = 0
+        self.report: Q.FrameReport | None = None
+        self.motion = 0.0
+        self.events: deque = deque(maxlen=200)
+        self.ev_id = 0
+        self.t_start = time.time()
+        self.times: deque = deque(maxlen=30)
+        self._trigger = threading.Event()
+        self._stop = threading.Event()
+        self._undo = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.sid: int | None = None
+        self.last_capture_small: np.ndarray | None = None
+        self.last_scan_id: int | None = None
+        self.error: str | None = None
+
+    # ---------- Steuerung (aus API-Threads) ----------
+    def start(self):
+        self.p.lock()
+        self.running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def trigger(self):
+        self._trigger.set()
+
+    def undo(self):
+        self._undo.set()
+
+    def pause(self, on: bool | None = None):
+        self.paused = (not self.paused) if on is None else on
+        self.status = "Pause" if self.paused else "Weiter – umblättern"
+        self.event("pause", {"paused": self.paused})
+
+    def set_mode(self, mode: str):
+        if mode in ("auto", "manual"):
+            self.mode = mode
+            self.state = "wait_turn"
+            self.status = "Bereit – umblättern" if mode == "auto" else "Bereit – Leertaste/Taste"
+            self.event("mode", {"mode": mode})
+
+    def event(self, kind: str, data: dict | None = None):
+        self.ev_id += 1
+        self.events.append({"id": self.ev_id, "t": time.time(), "kind": kind, **(data or {})})
+
+    def snapshot(self) -> dict:
+        r = self.report
+        dur = time.time() - self.t_start
+        rate = None
+        if len(self.times) >= 2 and self.times[-1] > self.times[0]:
+            rate = 60.0 * (len(self.times) - 1) / (self.times[-1] - self.times[0])
+        return {
+            "running": self.running, "project": self.p.name, "mode": self.mode, "paused": self.paused,
+            "state": self.state, "status": self.status, "pages": self.pages_total,
+            "captures": len(self.captured), "rejected": self.rejected, "motion": round(self.motion, 2),
+            "layout": self.layout, "insert_after": self.after, "replace": self.replace,
+            "light": ({"level": r.light_level, "code": r.light, "text": Q.LIGHT_TEXT[r.light], "hints": r.hints,
+                       "brightness": round(r.brightness), "coverage": round(r.coverage, 2), "angle": round(r.angle, 1)}
+                      if r else None),
+            "rate_per_min": round(rate, 1) if rate else None, "elapsed_s": round(dur), "last_scan": self.last_scan_id,
+            "error": self.error, "last_event": self.ev_id,
+        }
+
+    # ---------- Hauptschleife ----------
+    def _save(self, img: np.ndarray, rep: Q.FrameReport | None, extra: dict | None = None):
+        info = {"report": rep.as_dict() if rep else None, **(extra or {})}
+        data = encode_jpeg(img, self.s["jpeg_quality"])
+        rep_pos = self.replace
+        self.replace = None
+        cid, pids = self.p.add_capture(data, self.sid, self.mode, self.layout, info,
+                                       after_position=self.after, replace_position=rep_pos)
+        if self.after is not None:
+            self.after += len(pids)
+        if rep_pos is None:
+            self.pages_total += len(pids)
+        self.captured.append((cid, len(pids)))
+        self.last_scan_id = cid
+        self.times.append(time.time())
+        self.last_capture_small = Q.small_gray(img)
+        self.state = "wait_turn"
+        first = self.pages_total - len(pids) + 1
+        self.status = f"✓ Seite {first}–{self.pages_total}" if len(pids) > 1 else f"✓ Seite {self.pages_total}"
+        self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": rep.hints if rep else []})
+
+    def _burst(self, cam: Camera):
+        n = max(1, int(self.s["auto_shots"]))
+        frames, ref = [], None
+        _, seq, _ = cam.latest()
+        for i in range(n):
+            f, seq, _ = cam.wait_new(seq)
+            if f is None:
+                continue
+            sg = Q.small_gray(f)
+            if ref is not None and Q.motion(sg, ref) > self.s["motion_on"]:
+                self.state, self.status = "moving", "Bewegung – warte auf Ruhe"
+                return
+            ref = sg
+            rep = Q.analyze(f)
+            frames.append((rep.score, f, rep))
+            if i < n - 1:
+                time.sleep(self.s["auto_shot_gap_s"])
+        if not frames:
+            return
+        frames.sort(key=lambda t: t[0], reverse=True)
+        _, best, rep = frames[0]
+        if self.last_capture_small is not None and Q.motion(Q.small_gray(best), self.last_capture_small) < self.s["duplicate_thresh"]:
+            self.state, self.status = "wait_turn", "Gleiche Seite – bitte umblättern"
+            self.rejected += 1
+            return
+        self.report = rep
+        self._save(best, rep, {"burst": [round(t[0], 2) for t in frames]})
+
+    def _run(self):
+        p = self.p
+        try:
+            cam = self.hub.acquire(self.s)
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e)
+            self.status = "Kamera nicht verfügbar"
+            self.running = False
+            p.unlock()
+            self.event("error", {"message": str(e)})
+            return
+        try:
+            for m in p.check_consistency():
+                self.event("info", {"message": m})
+            self.sid = p.start_session(self.mode, self.layout)
+            self.status = "Bereit – umblättern" if self.mode == "auto" else "Bereit – Leertaste/Taste"
+            self.event("started", {})
+            prev_small, last_motion_t, last_seq, rep_t, light_warned = None, time.time(), -1, 0.0, None
+            while not self._stop.is_set():
+                self.hub.touch()
+                frame, seq, _ = cam.latest()
+                if frame is not None and seq != last_seq:
+                    last_seq = seq
+                    sg = Q.small_gray(frame)
+                    if prev_small is not None:
+                        self.motion = Q.motion(sg, prev_small)
+                    prev_small = sg
+                    if self.motion > self.s["motion_off"]:
+                        last_motion_t = time.time()
+                    if time.time() - rep_t > 1.0:
+                        self.report = Q.analyze(frame, full_sharpness=False)
+                        rep_t = time.time()
+                        if self.report.light != light_warned and self.report.light != "ok":
+                            self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
+                        light_warned = self.report.light
+                    if not self.paused and self.mode == "auto":
+                        if self.state == "wait_turn":
+                            moved = self.motion > self.s["motion_on"]
+                            changed = (self.last_capture_small is not None and
+                                       Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
+                            if moved or changed:
+                                self.state, self.status = "moving", "Umblättern …"
+                        elif self.state == "moving":
+                            if time.time() - last_motion_t > 0.15:
+                                self.state, self.status = "settling", "Halt still …"
+                        elif self.state == "settling":
+                            if self.motion > self.s["motion_off"]:
+                                self.state, self.status = "moving", "Umblättern …"
+                            elif time.time() - last_motion_t >= self.s["settle_s"]:
+                                if self.report and self.report.coverage < 0.08:
+                                    self.status = "Kein Buch erkannt"
+                                else:
+                                    self.state, self.status = "burst", "Aufnahme …"
+                                    self._burst(cam)
+                if self._trigger.is_set():
+                    self._trigger.clear()
+                    if not self.paused:
+                        self.status = "Aufnahme …"
+                        _, sq, _ = cam.latest()
+                        f, _, _ = cam.wait_new(sq)
+                        if f is not None:
+                            self.report = Q.analyze(f)
+                            self._save(f, self.report, {"trigger": "manual"})
+                if self._undo.is_set():
+                    self._undo.clear()
+                    if self.captured:
+                        cid, n = self.captured.pop()
+                        p.trash_capture(cid)
+                        self.pages_total -= n
+                        if self.after is not None:
+                            self.after -= n
+                        self.last_capture_small = None
+                        self.status = "Letzte Aufnahme verworfen"
+                        self.event("undone", {"scan": cid, "total": self.pages_total})
+                time.sleep(0.04)
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e)
+            self.event("error", {"message": str(e)})
+        finally:
+            self.hub.release()
+            try:
+                p.end_session(self.sid)
+                p.rebuild_seiten()
+                p.write_json_mirror()
+            finally:
+                p.unlock()
+            self.running = False
+            self.status = "Beendet"
+            self.event("stopped", {"captures": len(self.captured)})

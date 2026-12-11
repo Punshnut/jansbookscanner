@@ -1,0 +1,558 @@
+"""Lokale Weboberfläche + JSON-API (nur Standardbibliothek, nur 127.0.0.1).
+
+Start:  ./bookscan-run ui        → http://127.0.0.1:8765
+Alles, was die Oberfläche tut, läuft über die API (siehe api.md); sie ist auch per curl/Skript benutzbar.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import shutil
+import subprocess
+import threading
+import time
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import cv2
+import numpy as np
+
+from . import __version__
+from . import progress as PG
+from . import quality as Q
+from .config import DEFAULTS, MOTTO, SCANS_ROOT, VARIANTS
+from .engine import CameraHub, ScanEngine
+from .project import Project, slugify
+
+WEB = Path(__file__).parent / "web"
+PORT = 8765
+HUB = CameraHub()
+ENGINE: ScanEngine | None = None
+ENGINE_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------- Jobs (Verarbeiten / Prüfen / Export)
+
+class Jobs:
+    def __init__(self):
+        self.items: dict[str, dict] = {}
+        self.lock = threading.Lock()
+        self.run_lock = threading.Lock()          # nur ein rechenintensiver Job gleichzeitig
+        self.counter = 0
+
+    def create(self, project: str, kind: str, params: dict) -> dict:
+        with self.lock:
+            self.counter += 1
+            jid = f"j{self.counter:04d}"
+            job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "wartet",
+                   "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None}
+            self.items[jid] = job
+        threading.Thread(target=self._run, args=(job,), daemon=True).start()
+        return job
+
+    def _run(self, job: dict):
+        with self.run_lock:
+            job["state"], job["stage"] = "running", "starte …"
+
+            def cb(stage, done, total):
+                job.update(stage=stage, done=done, total=total)
+
+            PG.callback = cb
+            try:
+                p = Project.open(job["project"])
+                try:
+                    from . import pipeline, verify as V
+                    kind, prm = job["kind"], job["params"]
+                    if kind == "process":
+                        res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
+                        job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
+                    elif kind == "check":
+                        res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
+                        issues = V.collect(p, res)
+                        job["result"] = {"issues": len(issues)}
+                    elif kind == "export":
+                        from .export import export
+                        if prm.get("force"):
+                            for sub in ("cache/geometry", "cache/render"):
+                                shutil.rmtree(p.root / sub, ignore_errors=True)
+                                (p.root / sub).mkdir(parents=True, exist_ok=True)
+                        out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True))
+                        job["result"] = {k: str(v) for k, v in out.items()}
+                    else:
+                        raise ValueError("Unbekannte Aufgabe")
+                finally:
+                    p.db.close()
+                job["state"] = "done"
+            except Exception as e:  # noqa: BLE001
+                job["state"], job["error"] = "error", f"{e}"
+                traceback.print_exc()
+            finally:
+                PG.callback = None
+                job["ended"] = time.time()
+
+
+JOBS = Jobs()
+
+
+# ---------------------------------------------------------------- Hilfen
+
+def open_project(name: str) -> Project:
+    if not re.fullmatch(r"[\w\-. ]{1,120}", name):
+        raise KeyError("Ungültiger Projektname")
+    return Project.open(name)
+
+
+def project_info(p: Project) -> dict:
+    s = p.summary()
+    s["metadata"] = p.metadata()
+    s["settings"] = p.settings()
+    pdfs = {}
+    d = p.root / "pdf"
+    if d.exists():
+        for f in sorted(d.iterdir()):
+            if f.suffix in (".pdf", ".md", ".txt"):
+                pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
+    s["files"] = pdfs
+    s["locked"] = (p.root / ".lock").exists()
+    return s
+
+
+def pages_json(p: Project) -> list[dict]:
+    out = []
+    for i, pg in enumerate(p.pages(), 1):
+        out.append({"pos": i, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
+                    "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides})
+    return out
+
+
+def load_issues(p: Project) -> list[dict]:
+    f = p.root / "cache" / "issues.json"
+    return json.loads(f.read_text()) if f.exists() else []
+
+
+def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
+    d = p.root / "cache" / "thumbs"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"s{scan:06d}_{width}.jpg"
+    if not f.exists():
+        row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
+        if not row:
+            raise KeyError("Scan nicht gefunden")
+        img = cv2.imread(str(p.root / row["file"]))
+        if img is None:
+            raise KeyError("Rohbild nicht lesbar")
+        h = int(img.shape[0] * width / img.shape[1])
+        cv2.imwrite(str(f), cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
+    return f.read_bytes()
+
+
+def resized_jpeg(path: Path, width: int | None) -> bytes:
+    img = cv2.imread(str(path))
+    if img is None:
+        raise KeyError("Bild nicht gefunden")
+    if width and img.shape[1] > width:
+        img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return buf.tobytes()
+
+
+def system_check() -> dict:
+    tools = {}
+    for t in ("tesseract", "gs", "qpdf", "unpaper", "pngquant", "ffmpeg"):
+        tools[t] = bool(shutil.which(t))
+    langs = []
+    if tools["tesseract"]:
+        try:
+            langs = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True, timeout=10).stdout.split()[1:]
+        except Exception:  # noqa: BLE001
+            pass
+    free = shutil.disk_usage(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()).free / 1e9
+    return {"version": __version__, "motto": MOTTO, "tools": tools, "ocr_langs": [l for l in langs if l in ("deu", "eng", "osd")],
+            "free_gb": round(free, 1), "scans_root": str(SCANS_ROOT), "camera_active": HUB.active,
+            "camera_error": HUB.error}
+
+
+# ---------------------------------------------------------------- HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "jansbookscanner"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # ruhig
+        pass
+
+    # ---- Antworten
+    def _send(self, code: int, body: bytes, ctype: str = "application/json", extra: dict | None = None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode())
+
+    def _err(self, code: int, msg: str):
+        self._json({"error": msg}, code)
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except json.JSONDecodeError:
+            raise ValueError("Ungültiges JSON")
+
+    def _local_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host not in ("127.0.0.1", "localhost"):
+            return False
+        if self.command != "GET":
+            origin = self.headers.get("Origin")
+            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+                return False
+        return True
+
+    # ---- Routing
+    def do_GET(self):
+        self._dispatch()
+
+    def do_POST(self):
+        self._dispatch()
+
+    def do_PATCH(self):
+        self._dispatch()
+
+    def do_DELETE(self):
+        self._dispatch()
+
+    def _dispatch(self):
+        if not self._local_ok():
+            return self._err(403, "nur lokal")
+        u = urlparse(self.path)
+        path, q = u.path, parse_qs(u.query)
+        try:
+            if path.startswith("/api/"):
+                return self._api(self.command, path[5:].strip("/").split("/"), q)
+            return self._static(path)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except KeyError as e:
+            return self._err(404, str(e).strip("'\""))
+        except FileNotFoundError as e:
+            return self._err(404, str(e))
+        except (ValueError, IndexError) as e:
+            return self._err(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            return self._err(500, f"{type(e).__name__}: {e}")
+
+    def _static(self, path: str):
+        rel = "index.html" if path in ("/", "") else path.lstrip("/")
+        f = (WEB / rel).resolve()
+        if WEB.resolve() not in f.parents and f != WEB.resolve():
+            return self._err(404, "nicht gefunden")
+        if not f.is_file():
+            return self._err(404, "nicht gefunden")
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
+
+    # ---- API
+    def _api(self, method: str, seg: list[str], q: dict):
+        global ENGINE
+        head = seg[0]
+
+        if head == "health" and method == "GET":
+            return self._json(system_check())
+
+        # ---------- Projekte
+        if head == "projects":
+            if len(seg) == 1:
+                if method == "GET":
+                    out = []
+                    for path in Project.list_all():
+                        p = Project(path)
+                        try:
+                            out.append(p.summary())
+                        finally:
+                            p.db.close()
+                    return self._json(out)
+                if method == "POST":
+                    b = self._body()
+                    name = (b.get("name") or "").strip()
+                    if not name:
+                        raise ValueError("Name fehlt")
+                    layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
+                    base = Path(b["base"]).expanduser() if b.get("base") else None
+                    p = Project.create(name, base, layout=layout)
+                    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
+                        if b.get(k):
+                            p.set_meta(k, b[k])
+                    p.write_json_mirror()
+                    info = project_info(p)
+                    p.db.close()
+                    return self._json(info, 201)
+            else:
+                p = open_project(unquote(seg[1]))
+                try:
+                    return self._project_api(p, method, seg[2:], q)
+                finally:
+                    try:
+                        p.db.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        # ---------- Scan
+        if head == "scan":
+            return self._scan_api(method, seg[1:])
+
+        # ---------- Kamera
+        if head == "camera":
+            if seg[1] == "snapshot.jpg":
+                cam = HUB.acquire()
+                try:
+                    f, _, _ = cam.latest()
+                    ok, buf = cv2.imencode(".jpg", cv2.resize(f, (1280, int(f.shape[0] * 1280 / f.shape[1]))), [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    return self._send(200, buf.tobytes(), "image/jpeg")
+                finally:
+                    HUB.release()
+            if seg[1] == "stream":
+                return self._mjpeg()
+            if seg[1] == "status":
+                return self._json({"active": HUB.active, "error": HUB.error})
+
+        # ---------- Jobs
+        if head == "jobs":
+            if len(seg) == 1:
+                return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
+            return self._json(JOBS.items[seg[1]])
+
+        # ---------- Events (SSE)
+        if head == "events" and method == "GET":
+            return self._sse()
+
+        raise KeyError("Unbekannter Endpunkt")
+
+    def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
+        if not seg:
+            if method == "GET":
+                return self._json(project_info(p))
+            if method == "PATCH":
+                b = self._body()
+                for k, v in (b.get("settings") or {}).items():
+                    if k not in DEFAULTS:
+                        raise ValueError(f"Unbekannte Einstellung: {k}")
+                    p.set_setting(k, v)
+                for k, v in (b.get("metadata") or {}).items():
+                    p.set_meta(k, v)
+                p.write_json_mirror()
+                return self._json(project_info(p))
+            if method == "DELETE":
+                raise ValueError("Projekte werden nicht über die API gelöscht (Ordner manuell entfernen)")
+        what = seg[0]
+        if what == "pages":
+            if len(seg) == 1 and method == "GET":
+                return self._json(pages_json(p))
+            pos = int(seg[1])
+            act = seg[2] if len(seg) > 2 else ""
+            pages = p.pages()
+            if not 1 <= pos <= len(pages):
+                raise IndexError(f"Position {pos} gibt es nicht (1..{len(pages)})")
+            pg = pages[pos - 1]
+            b = self._body() if method == "POST" else {}
+            if act == "label":
+                ov = dict(pg.overrides)
+                v = str(b.get("label", "")).strip()
+                if v in ("", "auto", "-"):
+                    ov.pop("label", None)
+                else:
+                    ov["label"] = v
+                p.update_page(pg.id, overrides=ov)
+            elif act == "type":
+                ov = dict(pg.overrides)
+                t = b.get("type", "auto")
+                if t not in ("text", "image", "blank", "chapter", "mixed", "auto"):
+                    raise ValueError("Ungültiger Typ")
+                ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
+                p.update_page(pg.id, overrides=ov)
+            elif act == "move":
+                p.move_position(pos, int(b["after"]))
+                p.rebuild_seiten()
+            elif act == "delete":
+                p.trash_capture(pg.capture_id) if b.get("whole_capture") else p.trash_position(pos)
+                p.rebuild_seiten()
+            else:
+                raise KeyError("Unbekannte Seitenaktion")
+            return self._json({"ok": True, "pages": pages_json(p)})
+        if what == "restore" and method == "POST":
+            p.restore_capture(int(self._body()["scan"]))
+            p.rebuild_seiten()
+            return self._json({"ok": True})
+        if what == "trash" and method == "GET":
+            rows = p.db.execute("SELECT id, status, ts FROM captures WHERE status IN ('trash','replaced') ORDER BY ts DESC").fetchall()
+            return self._json([dict(r) for r in rows])
+        if what == "issues":
+            return self._json(load_issues(p))
+        if what == "jobs" and method == "POST":
+            b = self._body()
+            kind = b.get("kind")
+            if kind not in ("process", "check", "export"):
+                raise ValueError("kind: process | check | export")
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr")}), 202)
+        if what == "images":
+            kind, key = seg[1], seg[2]
+            w = int(q.get("w", ["0"])[0]) or None
+            if kind == "thumb":
+                return self._send(200, thumb_for(p, int(key.lstrip("s").split("_")[0])), "image/jpeg")
+            if kind == "raw":
+                row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
+                if not row:
+                    raise KeyError("Scan nicht gefunden")
+                return self._send(200, resized_jpeg(p.root / row["file"], w or 1600), "image/jpeg")
+            if kind == "page":
+                f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
+                return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+            if kind == "render":
+                f = p.root / "cache" / "render" / f"{key}_farbe.jpg"
+                return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+            if kind == "analysis":
+                row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
+                stem = Path(row["file"]).stem if row else ""
+                f = p.root / "debug" / f"{stem}_geo.jpg"
+                return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
+            raise KeyError("Unbekannte Bildart")
+        if what == "files":
+            name = unquote(seg[1])
+            f = (p.root / "pdf" / name).resolve()
+            if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
+                raise KeyError("Datei nicht gefunden")
+            ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+            return self._send(200, f.read_bytes(), ctype, {"Content-Disposition": f'inline; filename="{f.name}"'})
+        raise KeyError("Unbekannter Endpunkt")
+
+    def _scan_api(self, method: str, seg: list[str]):
+        global ENGINE
+        with ENGINE_LOCK:
+            eng = ENGINE
+            if not seg and method == "GET":
+                return self._json(eng.snapshot() if eng else {"running": False})
+            act = seg[0]
+            if act == "start" and method == "POST":
+                if eng and eng.running:
+                    raise ValueError("Es läuft bereits ein Scan")
+                b = self._body()
+                p = open_project(b.get("project", ""))
+                if b.get("layout") in ("double", "single"):
+                    p.set_setting("layout", b["layout"])
+                after = int(b["after"]) if b.get("after") not in (None, "") else None
+                repl = int(b["replace"]) if b.get("replace") not in (None, "") else None
+                ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
+                ENGINE.start()
+                return self._json(ENGINE.snapshot(), 202)
+            if not eng or not eng.running:
+                if act == "stop":
+                    return self._json({"running": False})
+                raise ValueError("Kein Scan aktiv")
+            if act == "stop":
+                eng.stop()
+            elif act == "pause":
+                eng.pause(True)
+            elif act == "resume":
+                eng.pause(False)
+            elif act == "mode":
+                eng.set_mode(self._body().get("mode", "auto"))
+            elif act == "trigger":
+                eng.trigger()
+            elif act == "undo":
+                eng.undo()
+            else:
+                raise KeyError("Unbekannte Scan-Aktion")
+            return self._json(eng.snapshot())
+
+    # ---- Streams
+    def _mjpeg(self):
+        try:
+            cam = HUB.acquire()
+        except Exception as e:  # noqa: BLE001
+            return self._err(503, f"Kamera nicht verfügbar: {e}")
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last_seq, mask_t, contour = -1, 0.0, None
+        try:
+            while True:
+                f, seq, _ = cam.wait_new(last_seq, timeout=2.0)
+                HUB.touch()
+                if f is None or seq == last_seq:
+                    continue
+                last_seq = seq
+                W = 960
+                v = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
+                if time.time() - mask_t > 0.8:
+                    mask_t = time.time()
+                    m, sc = Q.book_mask(f, 480)
+                    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    contour = (cv2.convexHull(max(cs, key=cv2.contourArea)) * (W / 480)).astype(np.int32) if cs and m.mean() > 12 else None
+                if contour is not None:
+                    cv2.polylines(v, [contour], True, (110, 220, 120), 2)
+                ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 68])
+                data = buf.tobytes()
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                time.sleep(0.06)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            HUB.release()
+
+    def _sse(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last_ev = ENGINE.ev_id if ENGINE else 0
+        try:
+            while True:
+                eng = ENGINE
+                snap = eng.snapshot() if eng else {"running": False}
+                self.wfile.write(b"event: state\ndata: " + json.dumps(snap, ensure_ascii=False).encode() + b"\n\n")
+                if eng:
+                    for ev in list(eng.events):
+                        if ev["id"] > last_ev:
+                            self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
+                            last_ev = ev["id"]
+                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 8)]
+                if jobs:
+                    self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
+                self.wfile.flush()
+                time.sleep(0.5)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+
+def serve(port: int = PORT, open_browser: bool = True):
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv.daemon_threads = True
+    url = f"http://127.0.0.1:{port}"
+    print(f"jansbookscanner läuft auf {url}   (Strg+C beendet)")
+    if open_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if ENGINE and ENGINE.running:
+            ENGINE.stop()
+            time.sleep(1.5)
+        srv.server_close()

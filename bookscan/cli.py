@@ -244,6 +244,11 @@ def _load_issues(p: Project):
     return [Issue(**d) for d in json.loads(f.read_text())]
 
 
+def cmd_ui(a):
+    from .server import serve
+    serve(port=a.port, open_browser=not a.no_browser)
+
+
 def cmd_menu(_a=None):
     console.rule(f"[bold]jansbookscanner[/] · {MOTTO}")
     projects = Project.list_all()
@@ -296,6 +301,11 @@ def cmd_menu(_a=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bookscan", description=f"jansbookscanner – {MOTTO}")
     sub = ap.add_subparsers(dest="cmd")
+
+    x = sub.add_parser("ui", help="Weboberfläche starten (http://127.0.0.1:8765)")
+    x.add_argument("--port", type=int, default=8765)
+    x.add_argument("--no-browser", action="store_true")
+    x.set_defaults(fn=cmd_ui)
 
     x = sub.add_parser("doctor", help="Systemcheck (Werkzeuge, Kamera, Licht)")
     x.add_argument("--no-camera", action="store_true")

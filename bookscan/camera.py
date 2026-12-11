@@ -129,3 +129,65 @@ def encode_jpeg(img: np.ndarray, quality: int = 95) -> bytes:
     if not ok:
         raise RuntimeError("JPEG-Kodierung fehlgeschlagen")
     return buf.tobytes()
+
+
+class FakeCamera:
+    """Entwicklungs-/Testkamera: liefert ein Bild aus einer Datei (BOOKSCAN_FAKE_CAMERA=/pfad/bild.jpg), mit leichtem Rauschen.
+    Mit BOOKSCAN_FAKE_CAMERA=dir/ werden die Bilder des Ordners der Reihe nach „umgeblättert“ (alle 6 s)."""
+
+    def __init__(self, source: str):
+        import glob
+        import os
+        src = os.path.expanduser(source)
+        self.files = sorted(glob.glob(os.path.join(src, "*.jpg"))) if os.path.isdir(src) else [src]
+        self.imgs = [cv2.imread(f) for f in self.files]
+        self.index = 0
+        self.name = "FAKE"
+        self.fps = 8.0
+        self._frame = None
+        self._seq = 0
+        self._cond = threading.Condition()
+        self._run = True
+        self._t0 = time.time()
+        self._t = threading.Thread(target=self._loop, daemon=True)
+        self._t.start()
+
+    @property
+    def shape(self):
+        return None if self._frame is None else self._frame.shape
+
+    def _loop(self):
+        rng = np.random.default_rng(1)
+        while self._run:
+            k = int((time.time() - self._t0) // 6) % len(self.imgs)
+            base = self.imgs[k]
+            # beim Wechsel kurz „Hand“ (dunkler Streifen) einblenden
+            f = base.copy()
+            ph = (time.time() - self._t0) % 6
+            if ph < 0.8 and len(self.imgs) > 1:
+                x = int(base.shape[1] * (ph / 0.8))
+                f[:, max(0, x - 300):x] = 20
+            f = np.clip(f.astype(np.int16) + rng.integers(-2, 3, f.shape[:2] + (1,)), 0, 255).astype(np.uint8)
+            with self._cond:
+                self._frame, self._ts = f, time.time()
+                self._seq += 1
+                self._cond.notify_all()
+            time.sleep(0.12)
+
+    def latest(self):
+        with self._cond:
+            return self._frame, self._seq, getattr(self, "_ts", 0.0)
+
+    def wait_new(self, after_seq: int, timeout: float = 3.0):
+        end = time.time() + timeout
+        with self._cond:
+            while self._seq <= after_seq and time.time() < end:
+                self._cond.wait(timeout=0.2)
+            return self._frame, self._seq, getattr(self, "_ts", 0.0)
+
+    def warmup(self, seconds: float = 1.5):
+        while self._frame is None:
+            time.sleep(0.05)
+
+    def release(self):
+        self._run = False

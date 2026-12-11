@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -16,6 +17,7 @@ from rich.console import Console
 from rich.progress import Progress
 
 from . import ocr as O
+from . import progress as PG
 from . import pipeline as P
 from .config import APP_NAME, VARIANTS
 from .project import Project
@@ -111,6 +113,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
     # OCR (auf der flachen Seite, unabhängig vom Layout → bleibt gecacht)
     ocr_out = {}
+    ocr_text_pdf = {}
     hocrs = {}
     if ocr:
         # OCR auf hochskalierter, geschärfter Graustufen-Fassung der flachen Seite (besser für Tesseract)
@@ -135,6 +138,20 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                     hocrs[p.key] = O.parse_hocr(ocr_out[p.key].with_suffix(".hocr"))
                 except Exception:  # noqa: BLE001
                     pass
+
+    # Nachkorrektur typischer OCR-Fehler (ü/ii, ı, 1000/rooo, abgeschnittene Endbuchstaben) mit dem Wortschatz des Buchs,
+    # danach eigene unsichtbare Textebene aus dem korrigierten Text
+    if hocrs:
+        vocab = O.build_vocab(hocrs.values())
+        fixed = 0
+        for p in pages:
+            if p.key in hocrs:
+                fixed += O.apply_corrections(hocrs[p.key], vocab)
+                tl = root / "cache" / "ocr" / f"{p.key}_text.pdf"
+                O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
+                ocr_text_pdf[p.key] = tl
+        if fixed:
+            console.print(f"[dim]OCR-Nachkorrektur: {fixed} Wörter angepasst[/]")
 
     # Seitenzahlen
     raw = []
@@ -161,7 +178,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         f = res.feats[p.key]
         entries.append({"key": p.key, "renders": res.renders[p.key], "place": lay["place"][p.key],
                         "flat_size": (f["measure"]["W"], f["measure"]["H"]),
-                        "textpdf": str(ocr_out[p.key].with_suffix(".pdf")) if p.key in ocr_out else None})
+                        "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
 
     meta = project.metadata()
     meta.setdefault("language", "de")
@@ -188,6 +205,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 _build_chunk(entries[ci:ci + chunk], v, canvas, dpi, out)
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
+                PG.report(f"PDF {v}", min(len(entries), ci + chunk), len(entries))
         merged = tmp / f"{v}_merged.pdf"
         if len(parts) == 1:
             shutil.copy(parts[0], merged)
@@ -206,16 +224,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         outputs[v] = final
     shutil.rmtree(tmp, ignore_errors=True)
 
-    # Volltext
+    # Volltext: Absätze statt Zeilen, Silbentrennung aufgelöst, Absätze über Seitenwechsel verbunden
     if ocr_out:
-        lines = [f"# {meta.get('title', name)}", ""]
+        pg = []
         for p, (lab, c) in zip(pages, labels):
-            txt = ocr_out[p.key].with_suffix(".txt") if p.key in ocr_out else None
-            lines.append(f"\n---\n\n## Seite {lab or '?'}\n")
-            if txt and txt.exists():
-                lines.append(txt.read_text(errors="ignore").strip())
-        (pdf_dir / f"{name}_volltext.md").write_text("\n".join(lines))
+            if p.key in hocrs:
+                pg.append((lab, O.page_paragraphs(hocrs[p.key])))
+        md = O.fulltext_markdown(meta.get("title", name), pg)
+        (pdf_dir / f"{name}_volltext.md").write_text(md)
         outputs["volltext"] = pdf_dir / f"{name}_volltext.md"
+        plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
+        (pdf_dir / f"{name}_volltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
 
     # Daumenkino + Überlagerung
     if flipbook:
