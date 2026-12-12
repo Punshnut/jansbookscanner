@@ -75,7 +75,7 @@ class FrameReport:
 
 
 LIGHT_TEXT = {
-    "ok": "Licht ok ✓",
+    "ok": "Light OK ✓",
     "on": "💡 Switch the lamp on",
     "brighter": "💡 Raise the lamp brightness",
     "darker": "💡 Lower the lamp brightness (overexposed)",

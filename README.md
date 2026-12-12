@@ -7,7 +7,7 @@ Seiten entkrümmen, ausrichten, Licht und Schatten korrigieren, dann **3 durchsu
 Schwarz/Weiß) mit OCR (Deutsch + Englisch) erzeugen.
 
 Installation: siehe [prerequisites.md](prerequisites.md). Konzepte: [dewarp.md](dewarp.md), [datenmodell.md](datenmodell.md).
-Stand und Planung: [roadmap.md](roadmap.md). **Ausführliche Doku (Pipeline, Befehle, Oberfläche, Modi): [docs/](docs/README.md).**
+Stand und Planung: [roadmap.md](roadmap.md). **Schnellstart: [docs/quickstart-de.md](docs/quickstart-de.md) · [docs/quickstart-en.md](docs/quickstart-en.md). Ausführliche Doku (Pipeline, Befehle, Oberfläche, Modi): [docs/](docs/README.md).**
 
 ## Weboberfläche (empfohlen)
 
@@ -58,9 +58,10 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
 | `probe-pedal` | zeigt, welche Taste das Fußpedal sendet |
 | `new <name>` | Projekt anlegen (`--layout double/single`, `--author`, `--year`, `--isbn` …) |
 | `list` / `info <p>` | Projekte / Projektdetails |
-| `scan <p>` | scannen; `--nach 120` einfügen, `--ersetze 57` ersetzen, `--mode manual` |
+| `scan <p>` | scannen; `--after 120` einfügen, `--replace 57` ersetzen, `--mode manual` |
+| `export-all`, `search` | Stapel-Export mehrerer Projekte, Volltextsuche über alle Bücher |
 | `process <p>` | nur Bildverarbeitung (inkrementell, `--force` = alles neu) |
-| `export <p>` | PDFs + OCR + Volltext + Bericht (`--variants farbe,grau`) |
+| `export <p>` | PDFs + OCR + Volltext + Bericht (`--variants color,gray`) |
 | `check <p>` | Prüfung aller Seiten (Falz, Gegenstände, Licht, Seitenzahlen) – mit Angebot zum sofortigen Neuaufnehmen |
 | `pages <p>` | Seitenliste mit erkannten Seitenzahlen und Seitentypen |
 | `label <p> <pos> <zahl>` | Seitenzahl von Hand setzen (`auto` = automatisch) |
@@ -76,9 +77,9 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
 ```
 ~/Scans/<Projekt>/
   raw/s00/s000123_20261211-153012.jpg   Rohaufnahmen (unverändert, Scanreihenfolge)
-  seiten/0120_S98_s000123_L.jpg          Buchreihenfolge mit Seitenzahl (Hardlinks)
-  pdf/<Projekt>_farbe|grau|sw.pdf        Ergebnis, durchsuchbar
-  pdf/<Projekt>_volltext.md, _bericht.md Volltext, Qualitätsbericht
+  pages/0120_S98_s000123_L.jpg          Buchreihenfolge mit Seitenzahl (Hardlinks)
+  pdf/<Projekt>_color|gray|bw.pdf        Ergebnis, durchsuchbar
+  pdf/<Projekt>_fulltext.md, _report.md Volltext, Qualitätsbericht
   debug/                                 Kontrollbilder, Daumenkino, Überlagerung
   project.db / project.json              Projektdaten
 ```
@@ -86,9 +87,9 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
 ## Selbstprüfung
 
 Nach jedem Scan, bei `export` und mit `check` wird jede Seite geprüft. Probleme erscheinen als Tabelle mit Position,
-Seitenzahl, Scan-Nummer, Erklärung und Vorschlag – im Bericht (`pdf/<Projekt>_bericht.md`) mit Links auf Rohbild und
+Seitenzahl, Scan-Nummer, Erklärung und Vorschlag – im Bericht (`pdf/<Projekt>_report.md`) mit Links auf Rohbild und
 Analysebild. Danach fragt das Programm, ob die Seite sofort neu aufgenommen werden soll
-(`scan <p> --ersetze <Pos>`). Geprüft wird u. a.:
+(`scan <p> --replace <Pos>`). Geprüft wird u. a.:
 
 - **Falz/Seitentrennung:** Es werden mehrere Falz-Varianten ausprobiert; zerschneidet die Trennlinie Text, wird
   automatisch die beste Variante gewählt und gemeldet. Bleibt es schlecht, gibt es einen Fehler.
@@ -133,14 +134,14 @@ Wo Gegenstände entfernt wurden, wird die Papierfarbe aus der Umgebung fortgeset
 ## Test ohne Scanner
 
 ```sh
-.venv/bin/python -m tests.synth Testbuch 8   # synthetisches Buch mit Wölbung, Versatz, Lampenkegeln
-./bookscan-run export Testbuch
+.venv/bin/python -m tests.synth TestBook 8   # synthetisches Buch mit Wölbung, Versatz, Lampenkegeln
+./bookscan-run export TestBook
 ```
 
 ## Ausklapper, Karten, Doppelbilder (Stand 12.12.)
 - **Doppelseite als ein Bild:** beide Hälften werden mit gemeinsamem Falz, Höhe, Drehung und Vergrößerung am Falz entzerrt; der Falzschatten wird aufgehellt. Bilder laufen ohne Versatz über den Falz.
 - **Bunte Seiten (Karten, Fotos):** werden an der Farbigkeit der entzerrten Seite erkannt und wie Vollbild behandelt – keine Gegenstands-/Lichtkorrektur, Tisch/Matte am Rand wird abgeschnitten, rote/schwarze Klammern am Rand werden entfernt.
 - **Gegenstände nur am Rand:** Kandidaten mitten in Text/Bild (>12 % vom Rand entfernt) werden nie maskiert.
-- **Karten/Poster aus zwei Aufnahmen (Standard):** Erkennt der Scanner beim Aufnehmen eine bunte Seite, bittet die Oberfläche um eine zweite, leicht verschobene Aufnahme (ca. ein Drittel). Beide entzerrten Seitenbilder werden automatisch per Merkmalsabgleich zu einem Bild zusammengesetzt; „Überspringen“ nimmt nur die erste. Abschaltbar: Einstellung `shift_second_shot`. Manuell: `./bookscan-run stitch <Projekt> 1 3` (Positionen der Seiten; `--aus` hebt auf; API `POST /pages/{pos}/stitch` mit `positions`). Die Aufnahmen müssen sich ca. 30 % überlappen.
+- **Karten/Poster aus zwei Aufnahmen (Standard):** Erkennt der Scanner beim Aufnehmen eine bunte Seite, bittet die Oberfläche um eine zweite, leicht verschobene Aufnahme (ca. ein Drittel). Beide entzerrten Seitenbilder werden automatisch per Merkmalsabgleich zu einem Bild zusammengesetzt; „Überspringen“ nimmt nur die erste. Abschaltbar: Einstellung `shift_second_shot`. Manuell: `./bookscan-run stitch <Projekt> 1 3` (Positionen der Seiten; `--off` hebt auf; API `POST /pages/{pos}/stitch` mit `positions`). Die Aufnahmen müssen sich ca. 30 % überlappen.
 - Riesenformate werden in der Pixelzahl begrenzt (Farbe 90 MP, S/W 120 MP).
 - Grenzen: Knicke/Wölbung eines Ausklappers werden nicht geglättet; Zusammensetzen ohne Zylinder-Entzerrung.

@@ -47,8 +47,8 @@ CREATE INDEX IF NOT EXISTS pages_sort ON pages(sort_key);
 
 
 def slugify(name: str) -> str:
-    s = re.sub(r"[^\w\-. ]+", "", name, flags=re.UNICODE).strip().replace(" ", "_")
-    return s or "Project"
+    s = re.sub(r"[^\w\-. ]+", "", name, flags=re.UNICODE).strip().replace(" ", "_").lstrip(".")[:80]
+    return s or "Project"      # no leading dots: ".." must never address a parent folder
 
 
 @dataclass

@@ -1,6 +1,7 @@
 """Export: 3 searchable PDFs (color/gray/bw), full text, folios, bookmarks, report, flipbook."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ from rich.console import Console
 from rich.progress import Progress
 
 from . import ocr as O
+from . import toc as T
 from . import progress as PG
 from . import pipeline as P
 from .render import unsharp
@@ -78,6 +80,24 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     pdf.docinfo["/Producer"] = f"{APP_NAME} (img2pdf, Tesseract, pikepdf)"
 
 
+def _page_rect(e: dict, canvas, dpi: float) -> tuple[float, float, float, float]:
+    """Rectangle (llx, lly, w, h) in PDF points where the flat page of entry `e` sits on its PDF page."""
+    cw, ch = canvas
+    pl = e["place"]
+    fw, fh = e["flat_size"]
+    ch_e = (pl.get("canvas") or [cw, ch])[1]
+    return (pl["dx"] * PT / dpi, (ch_e - pl["dy"] - fh * pl["scale"]) * PT / dpi,
+            fw * pl["scale"] * PT / dpi, fh * pl["scale"] * PT / dpi)
+
+
+def _toc_rect(entry: dict, h, bbox, canvas, dpi: float, pad: float = 2.0) -> tuple[float, float, float, float]:
+    """hOCR box (pixels of the OCR image) -> PDF rectangle (llx, lly, urx, ury), same mapping as the invisible text layer."""
+    llx, lly, w, hgt = _page_rect(entry, canvas, dpi)
+    _, _, pw, ph = h.page
+    x0, y0, x1, y1 = bbox
+    return (llx + x0 / pw * w - pad, lly + (1 - y1 / ph) * hgt - pad, llx + x1 / pw * w + pad, lly + (1 - y0 / ph) * hgt + pad)
+
+
 def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Path):
     cw, ch = canvas
     pdf = pikepdf.new()
@@ -91,13 +111,7 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
         tpdf = e.get("textpdf")
         if tpdf and Path(tpdf).exists():
             tp = pikepdf.open(tpdf)
-            pl = e["place"]
-            fw, fh = e["flat_size"]
-            ch_e = (pl.get("canvas") or [cw, ch])[1]
-            w = fw * pl["scale"] * PT / dpi
-            h = fh * pl["scale"] * PT / dpi
-            llx = pl["dx"] * PT / dpi
-            lly = (ch_e - pl["dy"] - fh * pl["scale"]) * PT / dpi
+            llx, lly, w, h = _page_rect(e, canvas, dpi)
             page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
     pdf.save(out)
 
@@ -151,17 +165,29 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
     # post-correct typical OCR errors (ü/ii, ı, 1000/rooo, truncated final letters) using the book's own vocabulary,
     # then build our own invisible text layer from the corrected text
+    toc = T.TocResult()
     if hocrs:
         vocab = O.build_vocab(hocrs.values())
         fixed = 0
         for p in pages:
             if p.key in hocrs:
                 fixed += O.apply_corrections(hocrs[p.key], vocab)
+        if fixed:
+            console.print(f"[dim]OCR post-correction: {fixed} words adjusted[/]")
+        # table of contents: find its pages first (page types set by hand win), re-read the page-number column,
+        # so that the recovered numbers also end up in the PDF text layer
+        order = [hocrs.get(p.key) for p in pages]
+        forced = {i for i, p in enumerate(pages) if (p.overrides or {}).get("ptype") == "toc"}
+        excluded = {i for i, p in enumerate(pages) if (p.overrides or {}).get("ptype") not in (None, "toc")}
+        toc = T.detect_pages(order, forced, excluded)
+        for i in toc.pages:
+            if order[i] is not None:
+                T.rescan_number_column(order[i], root / "cache" / "ocr" / f"{pages[i].key}_in.png")
+        for p in pages:
+            if p.key in hocrs:
                 tl = root / "cache" / "ocr" / f"{p.key}_text.pdf"
                 O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
                 ocr_text_pdf[p.key] = tl
-        if fixed:
-            console.print(f"[dim]OCR post-correction: {fixed} words adjusted[/]")
 
     # Seitenzahlen
     raw = []
@@ -185,6 +211,14 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     for p, (lab, c) in zip(pages, labels):
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
     project.rebuild_pages_dir()
+    if toc.pages:
+        toc.entries = T.parse_entries([hocrs.get(p.key) for p in pages], toc)
+        for e in toc.entries:       # repair OCR slips in the titles with the book's own vocabulary (the bookmarks show them)
+            e.title = " ".join(O.fix_token(w, 60, vocab) for w in e.title.split())
+        T.resolve_targets(toc.entries, [l for l, _ in labels], [hocrs.get(p.key) for p in pages], set(toc.pages))
+        (root / "cache" / "toc.json").write_text(json.dumps(toc.to_dict(), ensure_ascii=False, indent=1))
+        console.print(f"[dim]Contents: {T.summary(toc)}[/]")
+    project.toc = toc
 
     # entries for the PDFs
     entries = []
@@ -229,7 +263,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         with pikepdf.open(merged) as pdf:
             _set_metadata(pdf, meta, v, len(entries))
             _labels_to_pdf(pdf, [l for l, _ in labels])
-            if outline:
+            linked = any(e.target is not None for e in toc.entries)
+            if linked:                 # clickable table of contents: nested bookmarks + link rectangles on the TOC pages
+                T.apply_to_pdf(pdf, toc, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi),
+                               "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents")
+            elif outline:
                 with pdf.open_outline() as ol:
                     for title, idx in outline:
                         ol.root.append(pikepdf.OutlineItem(title, idx))
@@ -247,6 +285,14 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         md = O.fulltext_markdown(meta.get("title", name), pg)
         (pdf_dir / f"{name}_fulltext.md").write_text(md)
         outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
+        if toc.entries:
+            (pdf_dir / f"{name}_toc.md").write_text(T.markdown(toc, [l for l, _ in labels]))
+            outputs["toc"] = pdf_dir / f"{name}_toc.md"
+        try:
+            from .library import find_isbns
+            project.isbn_candidates = find_isbns(md)[:5]
+        except Exception:  # noqa: BLE001
+            project.isbn_candidates = []
         try:
             from .library import export_epub
             outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta)
@@ -276,9 +322,9 @@ def _flipbook(root: Path, pages, renders) -> dict:
     imgs = [cv2.imread(t, cv2.IMREAD_GRAYSCALE) for t in thumbs]
     imgs = [i for i in imgs if i is not None]
     acc = np.mean(np.stack(imgs[: 400]).astype(np.float32), axis=0)
-    ov = dbg / "ueberlagerung.jpg"
+    ov = dbg / "overlay.jpg"
     cv2.imwrite(str(ov), acc.astype(np.uint8))
-    out = {"ueberlagerung": ov}
+    out = {"overlay": ov}
     if shutil.which("ffmpeg"):
         lst = dbg / "flipbook.txt"
         lst.write_text("".join(f"file '{t}'\nduration 0.2\n" for t in thumbs))
@@ -311,6 +357,9 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
+    isbns = getattr(project, "isbn_candidates", [])
+    if isbns and not project.get_meta("isbn"):
+        md.insert(md.index("## Files") - 1, f"- ISBN found in the text (not yet in the metadata): {', '.join(isbns)}  ->  `./bookscan-run meta {project.name} --isbn {isbns[0]}`")
     md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     md += V.issues_markdown(issues, project.name)
     path = project.root / "pdf" / f"{project.name}_report.md"

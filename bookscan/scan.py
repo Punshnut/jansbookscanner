@@ -233,11 +233,14 @@ class ScanSession:
         except KeyboardInterrupt:
             pass
         finally:
-            eng.stop()
-            for _ in range(100):
-                if not eng.running:
-                    break
-                time.sleep(0.1)
+            try:
+                eng.stop()
+                for _ in range(100):                  # give the engine time to finish saving and release the camera/lock
+                    if not eng.running:
+                        break
+                    time.sleep(0.1)
+            except KeyboardInterrupt:                 # a second Ctrl+C while shutting down must not skip the cleanup below
+                pass
             self._print_events()
             pedal.stop()
             if self.preview:

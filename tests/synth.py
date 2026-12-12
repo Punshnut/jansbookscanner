@@ -36,7 +36,29 @@ def _poster(half: str) -> np.ndarray:
     return wide[:, :PAGE_W].copy() if half == "L" else wide[:, PAGE_W:].copy()
 
 
-def make_page(num: int, kind: str, rng: np.random.Generator) -> np.ndarray:
+def make_toc_page(num: int, entries: list[tuple[int, str, int | None]], heading: str | None = "INHALT") -> np.ndarray:
+    """Table-of-contents page: entries are (level, title, printed page or None); right-aligned numbers, indentation per level."""
+    img = Image.new("RGB", (PAGE_W, PAGE_H), (238, 232, 218))
+    d = ImageDraw.Draw(img)
+    f = ImageFont.truetype(FONT, 34)
+    left = 170 if num % 2 else 130
+    y = 260
+    if heading:
+        d.text((left, 140), heading, font=ImageFont.truetype(FONT, 56), fill=(20, 20, 20))
+    for level, title, page in entries:
+        if level == 0:
+            y += 40
+        x = left + 60 * level
+        d.text((x, y), title, font=f, fill=(25, 25, 25))
+        if page is not None:
+            s = str(page)
+            d.text((PAGE_W - 170 - d.textlength(s, font=f), y), s, font=f, fill=(25, 25, 25))
+        y += 58
+    d.text((PAGE_W // 2 - 20, PAGE_H - 140), str(num), font=f, fill=(30, 30, 30))
+    return np.asarray(img)[:, :, ::-1].copy()
+
+
+def make_page(num: int, kind: str, rng: np.random.Generator, title: str | None = None) -> np.ndarray:
     if kind in ("posterL", "posterR"):
         return _poster(kind[-1])
     img = Image.new("RGB", (PAGE_W, PAGE_H), (238, 232, 218))
@@ -47,6 +69,9 @@ def make_page(num: int, kind: str, rng: np.random.Generator) -> np.ndarray:
     top = 220
     d.text((left, 120), "DER BAUERNKRIEG", font=fh, fill=(60, 60, 60))
     y = top
+    if title:
+        d.text((left, 300), title, font=ImageFont.truetype(FONT, 56), fill=(20, 20, 20))
+        y = 480
     if kind == "chapter":
         y = 700
         d.text((left, y - 200), f"Kapitel {num // 10}", font=ImageFont.truetype(FONT, 72), fill=(20, 20, 20))

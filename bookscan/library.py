@@ -85,3 +85,26 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict) -> Path:
         z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("OEBPS/text.xhtml", text_xhtml, compress_type=zipfile.ZIP_DEFLATED)
     return out
+
+
+ISBN_RX = re.compile(r"(?<![\d-])(?:ISBN(?:-1[03])?:?\s*)?((?:97[89][- ]?)?\d{1,5}[- ]?\d{1,7}[- ]?\d{1,7}[- ]?[\dXx])(?![\d-])")
+
+
+def _isbn_ok(digits: str) -> bool:
+    """Checksum test for ISBN-10 / ISBN-13."""
+    if len(digits) == 13 and digits.isdigit():
+        return sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(digits)) % 10 == 0
+    if len(digits) == 10 and digits[:9].isdigit() and (digits[9].isdigit() or digits[9] in "Xx"):
+        total = sum((10 - i) * int(d) for i, d in enumerate(digits[:9])) + (10 if digits[9] in "Xx" else int(digits[9]))
+        return total % 11 == 0
+    return False
+
+
+def find_isbns(text: str) -> list[str]:
+    """ISBN candidates (valid checksum only) found in OCR text, in order of appearance, without duplicates."""
+    found: list[str] = []
+    for m in ISBN_RX.finditer(text):
+        digits = re.sub(r"[- ]", "", m.group(1))
+        if _isbn_ok(digits) and digits not in found:
+            found.append(digits)
+    return found

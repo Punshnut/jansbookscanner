@@ -24,7 +24,7 @@ import numpy as np
 from . import __version__
 from . import progress as PG
 from . import quality as Q
-from .config import DEFAULTS, MOTTO, SCANS_ROOT, VARIANTS
+from .config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from .engine import CameraHub, ScanEngine
 from .project import Project, slugify
 
@@ -101,9 +101,13 @@ JOBS = Jobs()
 # ---------------------------------------------------------------- helpers
 
 def open_project(name: str) -> Project:
-    if not re.fullmatch(r"[\w\-. ]{1,120}", name):
+    """Open a project by folder name inside SCANS_ROOT only (no paths, no leading dots)."""
+    if not re.fullmatch(r"[\w\-][\w\-. ]{0,119}", name):
         raise KeyError("Invalid project name")
-    return Project.open(name)
+    root = SCANS_ROOT.expanduser() / name
+    if not (root / "project.db").exists():
+        raise KeyError(f"No project found: {name}")
+    return Project(root)
 
 
 def project_info(p: Project) -> dict:
@@ -190,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quiet
         pass
 
-    # ---- Antworten
+    # ---- responses
     def _send(self, code: int, body: bytes, ctype: str = "application/json", extra: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -201,20 +205,43 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_file(self, path: Path, ctype: str):
+        """Stream a (possibly very large) file in chunks instead of loading it into memory."""
+        size = path.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'inline; filename="{path.name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                self.wfile.write(chunk)
+
     def _json(self, obj, code: int = 200):
         self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode())
 
     def _err(self, code: int, msg: str):
         self._json({"error": msg}, code)
 
+    MAX_BODY = 1_000_000
+
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("Invalid Content-Length")
+        if n > self.MAX_BODY:
+            raise ValueError("Request body too large")
         if not n:
             return {}
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
-        except json.JSONDecodeError:
+            data = json.loads(self.rfile.read(n) or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
             raise ValueError("Invalid JSON")
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object")
+        return data
 
     def _local_ok(self) -> bool:
         host = (self.headers.get("Host") or "").split(":")[0]
@@ -226,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                 return False
         return True
 
-    # ---- Routing
+    # ---- routing
     def do_GET(self):
         self._dispatch()
 
@@ -285,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
         if head == "health" and method == "GET":
             return self._json(system_check())
 
-        # ---------- Projekte
+        # ---------- projects
         if head == "projects":
             if len(seg) == 1:
                 if method == "GET":
@@ -303,9 +330,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not name:
                         raise ValueError("Name missing")
                     layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
-                    base = Path(b["base"]).expanduser() if b.get("base") else None
-                    p = Project.create(name, base, layout=layout)
-                    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
+                    p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
+                    for k in META_KEYS:
                         if b.get(k):
                             p.set_meta(k, b[k])
                     p.write_json_mirror()
@@ -323,10 +349,14 @@ class Handler(BaseHTTPRequestHandler):
                         pass
 
         # ---------- Scan
+        if head == "search" and method == "GET":
+            from .library import search
+            return self._json(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))
+
         if head == "scan":
             return self._scan_api(method, seg[1:])
 
-        # ---------- Kamera
+        # ---------- camera
         if head == "camera":
             if seg[1] == "snapshot.jpg":
                 cam = HUB.acquire()
@@ -356,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
             return self._json(JOBS.items[seg[1]])
 
-        # ---------- Events (SSE)
+        # ---------- events (SSE)
         if head == "events" and method == "GET":
             return self._sse()
 
@@ -368,12 +398,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(project_info(p))
             if method == "PATCH":
                 b = self._body()
-                for k, v in (b.get("settings") or {}).items():
-                    if k not in DEFAULTS:
-                        raise ValueError(f"Unbekannte Einstellung: {k}")
+                settings, meta = b.get("settings") or {}, b.get("metadata") or {}
+                if not isinstance(settings, dict) or not isinstance(meta, dict):
+                    raise ValueError("settings and metadata must be objects")
+                checked = {k: validate_setting(k, v) for k, v in settings.items()}      # validate everything before saving anything
+                for k, v in checked.items():
                     p.set_setting(k, v)
-                for k, v in (b.get("metadata") or {}).items():
-                    p.set_meta(k, v)
+                for k, v in meta.items():
+                    if k not in META_KEYS:
+                        raise ValueError(f"Unknown metadata field: {k}")
+                    p.set_meta(k, str(v)[:500])
                 p.write_json_mirror()
                 return self._json(project_info(p))
             if method == "DELETE":
@@ -400,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "type":
                 ov = dict(pg.overrides)
                 t = b.get("type", "auto")
-                if t not in ("text", "image", "blank", "chapter", "mixed", "auto"):
+                if t not in ("text", "image", "blank", "chapter", "mixed", "toc", "auto"):
                     raise ValueError("Invalid type")
                 ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
                 p.update_page(pg.id, overrides=ov)
@@ -429,6 +463,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json([dict(r) for r in rows])
         if what == "issues":
             return self._json(load_issues(p))
+        if what == "toc" and method == "GET":
+            f = p.root / "cache" / "toc.json"
+            return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
         if what == "jobs" and method == "POST":
             b = self._body()
             kind = b.get("kind")
@@ -463,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
             if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
                 raise KeyError("File not found")
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
-            return self._send(200, f.read_bytes(), ctype, {"Content-Disposition": f'inline; filename="{f.name}"'})
+            return self._send_file(f, ctype)
         raise KeyError("Unknown endpoint")
 
     def _scan_api(self, method: str, seg: list[str]):
@@ -501,6 +538,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.db.close()
                     raise ValueError(f"Page {repl} does not exist – the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
+                ENGINE.on_finished = lambda name: JOBS.create(name, "check", {})
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
             if not eng or not eng.running:
@@ -525,7 +563,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise KeyError("Unknown scan action")
             return self._json(eng.snapshot())
 
-    # ---- Streams
+    # ---- streams
     def _mjpeg(self):
         try:
             cam = HUB.acquire()
@@ -598,8 +636,13 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128       # the default backlog of 5 resets connections when the UI fires many requests at once
+    daemon_threads = True
+
+
 def serve(port: int = PORT, open_browser: bool = True):
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = Server(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}"
     print(f"jansbookscanner running at {url}   (Ctrl+C stops)")

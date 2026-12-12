@@ -1,13 +1,15 @@
 """Central default values. Overridable per project (table `settings`)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 APP_NAME = "jansbookscanner"
 MOTTO = "Turn the page. Done. Searchable."
 MOTTO_DE = "Umblättern. Fertig. Durchsuchbar."
 
-SCANS_ROOT = Path.home() / "Scans"
+# Projects live here; BOOKSCAN_ROOT overrides it (used by the tests)
+SCANS_ROOT = Path(os.environ.get("BOOKSCAN_ROOT") or Path.home() / "Scans")
 
 DEFAULTS: dict = {
     # camera
@@ -28,6 +30,9 @@ DEFAULTS: dict = {
     "settle_s": 0.8,            # how long it must stay calm
     "duplicate_thresh": 3.0,    # difference to the previous capture; below = same page
     "pedal_keys": ["page_down", "page_up", "f13", "f14", "f15", "media_play_pause"],
+    "auto_check_after_scan": True,   # web UI: run the check automatically when a scan ends
+    "knock_trigger": False,      # capture when you knock on the table (uses the scanner microphone via ffmpeg)
+    "knock_ratio": 6.0,          # knock sensitivity: impulse must be this many times louder than the background
     "sound": True,
     "speech": False,
     # processing
@@ -48,3 +53,41 @@ DEFAULTS: dict = {
 }
 
 VARIANTS = ("color", "gray", "bw")
+META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords")     # project metadata fields
+
+
+# Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default
+RANGES: dict[str, tuple[float, float]] = {
+    "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "motion_on": (0.5, 100),
+    "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
+    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
+    "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (320, 10000), "height": (240, 10000),
+}
+CHOICES = {"layout": ("single", "double"), "mode": ("auto", "manual")}
+
+
+def validate_setting(key: str, value):
+    """Return the value if it is acceptable for setting `key`, else raise ValueError (used by API and CLI)."""
+    if key not in DEFAULTS:
+        raise ValueError(f"Unknown setting: {key}")
+    default = DEFAULTS[key]
+    if key in CHOICES and value not in CHOICES[key]:
+        raise ValueError(f"{key}: must be one of {', '.join(CHOICES[key])}")
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise ValueError(f"{key}: must be true or false")
+    elif isinstance(default, (int, float)) or (default is None and key in RANGES):
+        if value is None and default is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{key}: must be a number")
+        lo, hi = RANGES.get(key, (float("-inf"), float("inf")))
+        if not lo <= value <= hi:
+            raise ValueError(f"{key}: must be between {lo} and {hi}")
+    elif isinstance(default, str):
+        if not isinstance(value, str) or not value.strip() or len(value) > 100:
+            raise ValueError(f"{key}: must be a non-empty text")
+    elif isinstance(default, list):
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            raise ValueError(f"{key}: must be a list of texts")
+    return value

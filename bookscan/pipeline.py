@@ -183,7 +183,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         if mode == "normal":
             corr = clean_outer_edge(corr, meas, m.part)
             corr, frag = clean_fragments(corr, meas)
-        if ov.get("ptype"):
+        if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
             meas["ptype"] = ov["ptype"]
         lst["fragments"] = frag
         after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)

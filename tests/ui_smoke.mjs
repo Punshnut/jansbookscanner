@@ -1,0 +1,98 @@
+// UI smoke test through the Chrome DevTools protocol (node >= 22 has a global WebSocket).
+// Usage (the server must already run): node tests/ui_smoke.mjs <port> <project>
+// Loads the UI, walks through all views, switches the language live and fails on JS errors or untranslated texts.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [port, project] = process.argv.slice(2);
+const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const dbg = 9300 + Math.floor(Math.random() * 500);
+const profile = mkdtempSync(join(tmpdir(), "bookscan-ui-"));
+const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (name, ok, detail = "") => { console.log(ok ? "OK  " : "FAIL", name, ok ? "" : `-> ${detail}`.slice(0, 300)); if (!ok) failures++; };
+
+async function main() {
+  let targets;
+  for (let i = 0; i < 50; i++) { try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); if (targets.length) break; } catch {} await sleep(200); }
+  const page = targets.find((t) => t.type === "page");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0; const pending = new Map(); const errors = [];
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value || a.description).join(" "));
+  };
+  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async (expr) => { const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); return r.result?.result?.value; };
+  await send("Runtime.enable"); await send("Page.enable");
+  await send("Emulation.setLocaleOverride", { locale: "en-US" }).catch(() => {});
+
+  await send("Page.navigate", { url: `http://127.0.0.1:${port}/#project=${encodeURIComponent(project)}&view=scan` });
+  await sleep(2500);
+  check("page loads, nav translated (EN)", (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
+
+  const views = ["projects", "scan", "pages", "issues", "export", "library", "settings"];
+  for (const v of views) {
+    await ev(`go('${v}')`); await sleep(900);
+    const html = await ev(`document.querySelector('#v-${v}').innerHTML.length`);
+    check(`view ${v} renders (EN)`, html > 100, html);
+  }
+  // live language switch: re-render without reload
+  for (const v of views) {
+    await ev(`go('${v}')`); await sleep(500);
+    await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(1200);
+    const nav = await ev("document.querySelector('nav button[data-v=pages]').textContent");
+    const body = await ev(`document.querySelector('#v-${v}').innerText`);
+    check(`${v}: switched to German live`, nav === "Seiten" && !/\b(Continue scanning|Create and start|Start scan|Select|Raw image|Save|Search the full text)\b/.test(body), body.slice(0, 120));
+    await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(600);
+    check(`${v}: back to English`, (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
+  }
+  // page detail modal + compare + language inside the modal
+  await ev("go('pages')"); await sleep(1200);
+  const n = await ev("document.querySelectorAll('#pgrid .pg').length");
+  if (n > 0) {
+    await ev("document.querySelector('#pgrid .pg').click()"); await sleep(800);
+    check("page detail opens", !(await ev("document.querySelector('#modal').classList.contains('hidden')")));
+    await ev("document.querySelector('#dSeg button[data-k=compare]').click()"); await sleep(500);
+    check("compare slider present", (await ev("!!document.querySelector('#cmpR')")) === true);
+    await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(800);
+    const mtxt = await ev("document.querySelector('#modalBody').innerText");
+    check("modal re-rendered in German", mtxt.toLowerCase().includes("aktionen"), `${mtxt.slice(0, 100)} hidden=${await ev("document.querySelector('#modal').classList.contains('hidden')")}`);
+    await ev("closeModal()");
+  } else console.log("SKIP page detail (no pages)");
+  // layout stability: the preview must not grow while thumbnails pile up in the strip (regression: the grid column stretched)
+  await ev("go('scan')"); await sleep(700);
+  const w0 = await ev("Math.round(document.querySelector('.preview').getBoundingClientRect().width)");
+  await ev("S.shots=Array.from({length:40},(_, i)=>1);renderStrip()"); await sleep(900);
+  const w1 = await ev("Math.round(document.querySelector('.preview').getBoundingClientRect().width)");
+  const pageW = await ev("document.documentElement.scrollWidth <= window.innerWidth + 1");
+  check("preview keeps its size when many captures were taken", w0 === w1 && pageW, `${w0} -> ${w1}, no horizontal overflow: ${pageW}`);
+  await ev("S.shots=[];renderStrip()");
+  // second-capture request for maps/posters (state injected like an SSE update), in both languages
+  await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(500);
+  await ev("go('scan')"); await sleep(700);
+  await ev("S.scan={running:true,pages:3,mode:'auto',state:'wait_turn',status:'x',shift_pending:{scan:1,part:'L'},light:null,motion:0,layout:'double'};paintScan()");
+  let hero = await ev("document.querySelector('#hero').innerText");
+  check("shift request shown (EN) with skip button", hero.includes("Map / poster detected") && hero.includes("Skip"), hero);
+  // the SSE stream keeps overwriting S.scan with the real (idle) state, so inject again right after the switch
+  await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(900);
+  await ev("S.scan={running:true,pages:3,mode:'auto',state:'wait_turn',status:'x',shift_pending:{scan:1,part:'L'},light:null,motion:0,layout:'double'};paintScan()");
+  hero = await ev("document.querySelector('#hero').innerText");
+  check("shift request shown (DE) with skip button", hero.includes("Karte / Poster erkannt") && hero.includes("Überspringen"), hero);
+  await ev("S.scan={running:false}"); await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(400);
+  // monitor
+  await ev("S.monitor=true;paintMonitor()"); await sleep(300);
+  check("monitor opens", !!(await ev("document.querySelector('#monitor')")));
+  await ev("S.monitor=false;paintMonitor()");
+  check("no JavaScript errors", errors.length === 0, errors.join(" | "));
+  ws.close();
+}
+try { await main(); } catch (e) { console.log("FAIL exception", e); failures++; } finally { chrome.kill(); await sleep(300); try { rmSync(profile, { recursive: true, force: true }); } catch {} }
+console.log("Result:", failures ? `${failures} failures` : "all ok");
+process.exit(failures ? 1 : 0);

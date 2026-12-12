@@ -163,6 +163,8 @@ class ScanEngine:
         self.last_scan_id: int | None = None
         self.error: str | None = None
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
+        self.initial = False                        # auto mode: capture the page that lies there when the scan starts
+        self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
     # ---------- control (from API threads) ----------
     def start(self):
@@ -188,6 +190,7 @@ class ScanEngine:
     def set_mode(self, mode: str):
         if mode in ("auto", "manual"):
             self.mode = mode
+            self.initial = mode == "auto"          # a page may already lie there; the unchanged-page check prevents duplicates
             self.state = "wait_turn"
             self.status = "Ready – turn the page" if mode == "auto" else "Ready – space bar / key"
             self.event("mode", {"mode": mode})
@@ -316,8 +319,23 @@ class ScanEngine:
             for m in p.check_consistency():
                 self.event("info", {"message": m})
             self.sid = p.start_session(self.mode, self.layout)
+            # Auto mode: what lies under the camera when the scan starts is a page too. Remember the last stored capture so that
+            # an unchanged book (resuming) is not captured twice, but a new spread is captured right away.
+            self.initial = self.mode == "auto"
+            last = p.last_capture()
+            if last is not None:
+                try:
+                    img0 = cv2.imread(str(p.root / last["file"]))
+                    if img0 is not None:
+                        self.last_capture_small = Q.small_gray(img0)
+                except Exception:  # noqa: BLE001
+                    pass
             self.status = "Ready – turn the page" if self.mode == "auto" else "Ready – space bar / key"
             self.event("started", {})
+            self.knock = None
+            if self.s.get("knock_trigger"):
+                from .audio import KnockListener
+                self.knock = KnockListener(self.trigger, ratio=float(self.s.get("knock_ratio", 6.0)))
             prev_small, last_motion_t, last_seq, rep_t, light_warned = None, time.time(), -1, 0.0, None
             while not self._stop.is_set():
                 self.hub.touch()
@@ -337,7 +355,14 @@ class ScanEngine:
                             self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
                         light_warned = self.report.light
                     if not self.paused and self.mode == "auto":
-                        if self.state == "wait_turn":
+                        if self.state == "wait_turn" and self.initial:
+                            # first page of the session: capture it as soon as the scene is calm and a book is there
+                            if time.time() - last_motion_t >= self.s["settle_s"] and self.report and self.report.coverage >= 0.08:
+                                self.initial = False
+                                if self.last_capture_small is None or Q.motion(sg, self.last_capture_small) > self.s["duplicate_thresh"] * 2:
+                                    self.state, self.status = "burst", "Capturing the first page …"
+                                    self._burst(cam)
+                        elif self.state == "wait_turn":
                             moved = self.motion > self.s["motion_on"]
                             changed = (self.last_capture_small is not None and
                                        Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
@@ -381,6 +406,10 @@ class ScanEngine:
             self.error = str(e)
             self.event("error", {"message": str(e)})
         finally:
+            if getattr(self, "knock", None):
+                if self.knock.error:
+                    self.event("info", {"message": f"Knock trigger: {self.knock.error}"})
+                self.knock.stop()
             self.hub.release()
             try:
                 p.end_session(self.sid)
@@ -391,3 +420,8 @@ class ScanEngine:
             self.running = False
             self.status = "Stopped"
             self.event("stopped", {"captures": len(self.captured)})
+            if self.on_finished and self.captured and self.s.get("auto_check_after_scan", True):
+                try:
+                    self.on_finished(self.p.name)
+                except Exception as e:  # noqa: BLE001
+                    self.event("info", {"message": f"Auto check not started: {e}"})

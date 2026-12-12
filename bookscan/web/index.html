@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,16 +8,17 @@
 </head>
 <body>
 <header>
-  <div class="brand"><span class="logo">📖</span><div><b>jansbookscanner</b><small id="motto">Umblättern. Fertig. Durchsuchbar.</small></div></div>
+  <div class="brand"><span class="logo">📖</span><div><b>jansbookscanner</b><small id="motto" data-i18n="Turn the page. Done. Searchable.">Turn the page. Done. Searchable.</small></div></div>
   <nav id="nav">
-    <button data-v="projects">Projekte</button>
-    <button data-v="scan">Scannen</button>
-    <button data-v="pages">Seiten</button>
-    <button data-v="issues">Prüfung <span id="issueBadge" class="badge hidden"></span></button>
-    <button data-v="export">Export</button>
-    <button data-v="settings">Einstellungen</button>
+    <button data-v="projects" data-i18n="Projects">Projects</button>
+    <button data-v="scan" data-i18n="Scan">Scan</button>
+    <button data-v="pages" data-i18n="Pages">Pages</button>
+    <button data-v="issues"><span data-i18n="Check">Check</span> <span id="issueBadge" class="badge hidden"></span></button>
+    <button data-v="export" data-i18n="Export">Export</button>
+    <button data-v="library" data-i18n="Library">Library</button>
+    <button data-v="settings" data-i18n="Settings">Settings</button>
   </nav>
-  <div class="status"><select id="projSel" class="chip" title="Projekt wechseln"></select><span id="scanChip" class="chip dim">Scan aus</span><span id="sys" class="chip dim">…</span></div>
+  <div class="status"><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><select id="lang" class="chip" data-i18n-title="Language" title="Language"><option value="en">EN</option><option value="de">DE</option></select><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span></div>
 </header>
 <div id="banner" class="errbar hidden"></div>
 <main>
@@ -26,10 +27,12 @@
   <section id="v-pages" class="view"></section>
   <section id="v-issues" class="view"></section>
   <section id="v-export" class="view"></section>
+  <section id="v-library" class="view"></section>
   <section id="v-settings" class="view"></section>
 </main>
 <div id="modal" class="modal hidden"><div class="modal-body" id="modalBody"></div></div>
 <div id="toast" class="toast hidden"></div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

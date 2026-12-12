@@ -12,11 +12,10 @@ from rich.console import Console
 from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
 
-from .config import DEFAULTS, MOTTO, SCANS_ROOT, VARIANTS
+from .config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from .project import Project
 
 console = Console()
-META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords")
 MODE_TEXT = {"auto": "automatic", "normal": "normal text page",
              "fullbleed": "full-bleed/poster (no border cleanup, own size)",
              "spread": "double page as ONE wide image (no cut at the gutter)"}
@@ -92,13 +91,15 @@ def cmd_meta(a):
 
 def cmd_set(a):
     p = _open(a.project)
-    if a.key not in DEFAULTS:
-        console.print(f"[red]Unknown setting {a.key}. Possible: {', '.join(DEFAULTS)}")
-        return 1
     try:
         value = json.loads(a.value)
     except json.JSONDecodeError:
         value = a.value
+    try:
+        validate_setting(a.key, value)
+    except ValueError as e:
+        console.print(f"[red]{e}[/]  Possible settings: {', '.join(DEFAULTS)}")
+        return 1
     p.set_setting(a.key, value)
     console.print(f"{a.key} = {value!r}")
 
@@ -231,6 +232,26 @@ def cmd_mode(a):
     p = _open(a.project)
     pos = p.set_page_mode(a.pos, a.mode)
     console.print(f"Position {', '.join(map(str, pos))}: {MODE_TEXT[a.mode]} – takes effect on the next `export`.")
+
+
+def cmd_toc(a):
+    """Show the detected table of contents of the last export (page, printed number, target)."""
+    p = _open(a.project)
+    f = p.root / "cache" / "toc.json"
+    if not f.exists():
+        console.print("[yellow]No table of contents yet – run `export` first (OCR is needed).[/]")
+        return 1
+    d = json.loads(f.read_text())
+    if a.json:
+        console.print_json(json.dumps(d, ensure_ascii=False))
+        return 0
+    t = Table(title=f"Contents of {p.name}: TOC pages (positions) {', '.join(str(i + 1) for i in d['pages']) or '–'}")
+    for c in ("Level", "Title", "Page", "Target pos.", "Sure", "Note"):
+        t.add_column(c, overflow="fold")
+    for e in d["entries"]:
+        t.add_row("·" * e["level"] or "–", e["title"], e["number"], str(e["target"] + 1) if e["target"] is not None else "–",
+                  f"{e['confidence']:.0%}", e["note"])
+    console.print(t)
 
 
 def cmd_stitch(a):
@@ -390,10 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
     cmd("set", cmd_set, "change a setting (JSON value)", project, ("key", {}), ("value", {}))
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
-    cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|auto", project, pos,
-        ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "auto"]}))
+    cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|toc|auto (toc = page belongs to the table of contents)", project, pos,
+        ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))
     cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed (full page/poster) | spread (picture across the gutter)",
         project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread"]}))
+    cmd("toc", cmd_toc, "show the detected table of contents (after export)", project, ("--json", {"action": "store_true"}))
     cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,
         ("pos", {"type": int, "nargs": "+"}), ("--off", {"action": "store_true", "help": "dissolve the group at the first position"}))
     cmd("move", cmd_move, "move a page", project, pos, ("to", {"type": int}))
