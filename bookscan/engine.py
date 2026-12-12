@@ -27,6 +27,7 @@ class CameraHub:
         self.error: str | None = None
         self.settings = {"camera_name": "ET13S", "width": 4608, "height": 3456, "warmup_s": 1.5}
         threading.Thread(target=self._reaper, daemon=True).start()
+        self.overlay = OverlayWorker(self)
 
     def acquire(self, settings: dict | None = None) -> Camera:
         with self.lock:
@@ -68,6 +69,66 @@ class CameraHub:
     @property
     def active(self) -> bool:
         return self.cam is not None
+
+
+class OverlayWorker:
+    """Berechnet langsam (≈ 1×/s) Buchumriss, Gegenstände (Klammern, Finger, Beschwerer) und Falz für die Live-Vorschau.
+
+    Läuft nur, solange die Vorschau jemand abruft. Alle Koordinaten sind relativ (0..1)."""
+
+    def __init__(self, hub: "CameraHub"):
+        self.hub = hub
+        self.cfg = {"book": True, "objects": True, "spine": True}
+        self.data: dict = {"t": 0.0}
+        self.demand = 0.0
+        self.busy_ms = 0
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def want(self):
+        self.demand = time.time()
+
+    def _loop(self):
+        from . import geometry as G, objects as O
+        while True:
+            time.sleep(0.4)
+            cam = self.hub.cam
+            if cam is None or time.time() - self.demand > 3.0 or not any(self.cfg.values()):
+                continue
+            f, _, _ = cam.latest()
+            if f is None:
+                continue
+            t0 = time.time()
+            try:
+                W = 960
+                sm = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
+                H = sm.shape[0]
+                out: dict = {"t": time.time()}
+                paper = G.paper_mask(sm)
+                if paper.mean() > 255 * 0.04:
+                    cs, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    big = [c for c in cs if cv2.contourArea(c) > 0.012 * H * W]
+                    if big:
+                        hull = cv2.convexHull(np.vstack(big))
+                        out["book"] = (hull.reshape(-1, 2) / [W, H]).round(4).tolist()
+                    if self.cfg["objects"]:
+                        om = O.detect_objects(sm, paper)
+                        ocs, _ = cv2.findContours(om, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                        polys = []
+                        for c in ocs:
+                            if cv2.contourArea(c) > 0.0008 * H * W:
+                                a = cv2.approxPolyDP(c, 0.004 * cv2.arcLength(c, True), True)
+                                polys.append((a.reshape(-1, 2) / [W, H]).round(4).tolist())
+                        out["objects"] = polys
+                        out["object_frac"] = round(float((om > 0).mean()), 3)
+                    if self.cfg["spine"]:
+                        g = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
+                        a, b, st = G.find_spine(g, paper)
+                        if st > 3:
+                            out["spine"] = [b / W, 0.0, (a * H + b) / W, 1.0]
+                self.data = out
+            except Exception:  # noqa: BLE001
+                pass
+            self.busy_ms = int((time.time() - t0) * 1000)
 
 
 class ScanEngine:

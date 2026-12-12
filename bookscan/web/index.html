@@ -17,8 +17,9 @@
     <button data-v="export">Export</button>
     <button data-v="settings">Einstellungen</button>
   </nav>
-  <div class="status"><span id="projName" class="chip">kein Projekt</span><span id="scanChip" class="chip dim">Scan aus</span><span id="sys" class="chip dim">…</span></div>
+  <div class="status"><select id="projSel" class="chip" title="Projekt wechseln"></select><span id="scanChip" class="chip dim">Scan aus</span><span id="sys" class="chip dim">…</span></div>
 </header>
+<div id="banner" class="errbar hidden"></div>
 <main>
   <section id="v-projects" class="view"></section>
   <section id="v-scan" class="view"></section>

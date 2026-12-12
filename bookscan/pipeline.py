@@ -67,7 +67,167 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     return np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)
 
 
+def edge_ink(flat: np.ndarray, strip: float = 0.015) -> dict:
+    """Anteil nicht-weißer Pixel in den vier Randstreifen (Vollbild-Erkennung) und am Falzrand."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    sw, sh = max(3, int(W * strip)), max(3, int(H * strip))
+    m = g < 215
+    r0, r1, c0, c1 = int(H * 0.15), int(H * 0.85), int(W * 0.15), int(W * 0.85)
+    return {"left": float(m[r0:r1, :sw].mean()), "right": float(m[r0:r1, W - sw:].mean()),
+            "top": float(m[:sh, c0:c1].mean()), "bottom": float(m[H - sh:, c0:c1].mean())}
+
+
+def detect_mode(meas: dict, ei: dict, part: str, colorful: bool = False) -> tuple[str, str]:
+    """Automatische Einordnung: normal | fullbleed (Vollbild/Poster) | spread (Bild über den Falz)."""
+    sides = sum(1 for v in ei.values() if v > 0.55)
+    gut = ei["right"] if part == "L" else ei["left"] if part == "R" else 0.0
+    if colorful:
+        meas["ptype"] = "image"
+        meas["image_frac"] = max(meas.get("image_frac", 0), 0.9)
+        if part in ("L", "R") and gut > 0.6:
+            return "spread?", "bunte Seite läuft bis zum Falz"
+        return "fullbleed", "bunt bedruckte Vollbildseite"
+    if meas["ptype"] == "image" and meas["image_frac"] > 0.55 and sides >= 2:
+        return "fullbleed", "Bild reicht bis an die Ränder"
+    if sides >= 3 and meas["ptype"] != "text":
+        return "fullbleed", "Inhalt reicht bis an mehrere Ränder"
+    if part in ("L", "R") and gut > 0.6 and meas["ptype"] in ("image", "mixed"):
+        return "spread?", "Bild läuft bis zum Falz"
+    return "normal", ""
+
+
+def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
+    """Doppelcheck der fertigen Seite: dunkle Fragmente außerhalb von Text, Kopf-/Fußzeile, Seitenzahl und Bildern entfernen.
+
+    Geschützt (mit Toleranz) sind: Satzspiegel, Kolumnentitel, Seitenzahl, Bildbereiche. Alles andere Dunkle ist Rest
+    von Gegenständen, Schatten oder Buchkante. Kleine Reste werden entfernt, große nur gemeldet.
+    Rückgabe: (Bild, {"removed": n, "removed_area": Anteil, "left": n, "left_area": Anteil, "boxes": [...]})
+    """
+    H, W = img.shape[:2]
+    info = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
+    tb = meas.get("text_box")
+    if meas.get("ptype") in ("image", "blank") or meas.get("mode") in ("fullbleed", "spread") or not tb:
+        return img, info
+    f = 2
+    g = cv2.cvtColor(cv2.resize(img, (W // f, H // f), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    h, w = g.shape
+    prot = np.zeros((h, w), np.uint8)
+    mx, my = int(0.03 * w), int(0.02 * h)
+
+    def add(box, px=mx, py=my):
+        x0, y0, x1, y1 = [int(v / f) for v in box]
+        prot[max(0, y0 - py): min(h, y1 + py), max(0, x0 - px): min(w, x1 + px)] = 1
+
+    add(tb, int(0.05 * w), int(0.03 * h))
+    # Kolumnentitel/Seitenzahl-Bänder oben und unten, in der Breite des Satzspiegels (auch wenn nicht einzeln erkannt)
+    x0b, x1b = max(0, int(tb[0] / f - 0.05 * w)), min(w, int(tb[2] / f + 0.05 * w))
+    prot[int(0.03 * h): int(0.12 * h), x0b:x1b] = 1
+    prot[int(0.88 * h): int(0.97 * h), x0b:x1b] = 1
+    for key in ("header", "folio"):
+        if meas.get(key):
+            add(meas[key], int(0.06 * w), int(0.015 * h))
+    for b in meas.get("image_boxes") or []:
+        add(b, mx, my)
+    dark = (g < 150).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    rm = np.zeros((h, w), np.uint8)
+    for i in range(1, n):
+        x, y, bw, bh, a = st[i]
+        if a < 14:
+            continue
+        sub = prot[y:y + bh, x:x + bw]
+        inside = float(sub.mean())
+        if inside > 0.5:
+            continue
+        frac = a / (h * w)
+        box = [int(x * f), int(y * f), int((x + bw) * f), int((y + bh) * f)]
+        if frac < 0.012:
+            rm[lab == i] = 1
+            info["removed"] += 1
+            info["removed_area"] += frac
+        else:
+            info["left"] += 1
+            info["left_area"] += frac
+            info["boxes"].append(box)
+    if info["removed"]:
+        m = cv2.dilate(rm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        m = cv2.resize(m, (W, H), interpolation=cv2.INTER_NEAREST)
+        out = cv2.inpaint(img, m, 5, cv2.INPAINT_TELEA) if m.mean() < 0.004 else np.where(m[..., None] > 0, 245, img).astype(np.uint8)
+        # weiche Kante, damit keine Konturen sichtbar bleiben
+        soft = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 2.0)[..., None]
+        out = (img * (1 - soft) + out * soft).astype(np.uint8)
+        return out, info
+    return img, info
+
+
 # ---------------------------------------------------------------- Seitenvermessung (flach)
+
+
+
+def prune_interior(obj: np.ndarray, inset: float = 0.12) -> tuple[np.ndarray, int]:
+    """Beschwerer/Klammern/Finger liegen am Rand, nie mitten in Text oder Bild: Kandidaten, die komplett im Innenbereich
+    liegen (Abstand zum Seitenrand > inset), sind sehr wahrscheinlich Bildinhalt und werden nicht maskiert."""
+    if obj is None or not obj.any():
+        return obj, 0
+    H, W = obj.shape[:2]
+    n, lab, st, _ = cv2.connectedComponentsWithStats((obj > 0).astype(np.uint8), 8)
+    out = obj.copy()
+    dropped = 0
+    mx, my = W * inset, H * inset
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if x > mx and y > my and x + w < W - mx and y + h < H - my:
+            out[lab == i] = 0
+            dropped += 1
+    return out, dropped
+
+def crop_to_pagemask(flat: np.ndarray, pm: np.ndarray, max_cut: float = 0.15) -> tuple[np.ndarray, np.ndarray]:
+    """Vollbild/Karte: Tisch/Matte am Rand abschneiden – nur Zeilen/Spalten, die überwiegend Seitenfläche sind, begrenzt."""
+    H, W = flat.shape[:2]
+    if pm is None or pm.shape[:2] != (H, W) or not pm.any():
+        return flat, pm
+    cols = (pm > 0).mean(axis=0) > 0.6
+    rows = (pm > 0).mean(axis=1) > 0.6
+    if not cols.any() or not rows.any():
+        return flat, pm
+    x0, x1 = np.where(cols)[0][[0, -1]]
+    y0, y1 = np.where(rows)[0][[0, -1]]
+    x0, x1 = min(x0, int(W * max_cut)), max(x1, int(W * (1 - max_cut)))
+    y0, y1 = min(y0, int(H * max_cut)), max(y1, int(H * (1 - max_cut)))
+    return flat[y0:y1 + 1, x0:x1 + 1], pm[y0:y1 + 1, x0:x1 + 1]
+
+
+def remove_edge_clamps(flat: np.ndarray) -> tuple[np.ndarray, int]:
+    """Klammern/Gewichte am Rand einer bunten Seite: kräftig rote oder fast schwarze Flecken, die den Bildrand berühren."""
+    H, W = flat.shape[:2]
+    f = 4
+    sm = cv2.resize(flat, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(sm, cv2.COLOR_BGR2HSV)
+    h, s_, v = hsv[..., 0].astype(int), hsv[..., 1].astype(int), hsv[..., 2].astype(int)
+    red = ((h < 8) | (h > 172)) & (s_ > 150) & (v > 90)
+    dark = v < 55
+    cand = (red | dark).astype(np.uint8)
+    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cand, 8)
+    hh, ww = cand.shape
+    zone = np.zeros_like(cand)
+    kill = np.zeros_like(cand)
+    cnt = 0
+    for i in range(1, n):
+        x, y, w, hgt, a = st[i]
+        if a < 0.002 * hh * ww or a > 0.12 * hh * ww:
+            continue
+        near = x < 0.04 * ww or y < 0.04 * hh or x + w > 0.96 * ww or y + hgt > 0.96 * hh
+        if not near or a / max(1, w * hgt) < 0.35:
+            continue
+        kill[lab == i] = 1
+        cnt += 1
+    if not cnt:
+        return flat, 0
+    kill = cv2.dilate(kill, np.ones((9, 9), np.uint8))
+    km = cv2.resize(kill, (W, H), interpolation=cv2.INTER_NEAREST)
+    return cv2.inpaint(flat, km * 255, 9, cv2.INPAINT_TELEA), cnt
 
 def measure_page(flat: np.ndarray) -> dict:
     """Satzspiegel, Kopf/Fuß, Seitenzahlbereich, Seitentyp auf der flachen, korrigierten Seite."""
@@ -100,7 +260,9 @@ def measure_page(flat: np.ndarray) -> dict:
     rows = text.sum(axis=1)
     rows_on = rows > max(2, 0.004 * w)
     res = {"W": W, "H": H, "ink": ink, "image_frac": img_frac, "text_box": None, "folio": None,
-           "header": None, "pitch": None, "ptype": "blank"}
+           "header": None, "pitch": None, "ptype": "blank",
+           "image_boxes": [[int(st[i, 0] * f), int(st[i, 1] * f), int((st[i, 0] + st[i, 2]) * f), int((st[i, 1] + st[i, 3]) * f)]
+                           for i in np.nonzero(big)[0] if area[i] > 0.0004 * h * w][:40]}
     if rows_on.sum() < 3 or ink < 0.0015:
         res["ptype"] = "image" if img_frac > 0.2 else "blank"
         if img_frac > 0.05:
@@ -270,6 +432,25 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             pages.append(None)
             continue
         m, flat, obj, skew, pm = sg
+        ovm = (overrides.get(key) or {}).get("mode")
+        fcol = G.flat_colorfulness(flat)
+        m.pose["flat_colorful"] = round(fcol, 3)
+        if fcol > 0.30:
+            m.pose["colorful"] = True
+        special = (ovm in ("fullbleed", "spread")) or (bool(m.pose.get("colorful")) and ovm != "normal")
+        if special:
+            # Vollbild/Poster/Doppelbild: Inhalt ist nicht Papier – keine Beleuchtungs-/Gegenstandskorrektur, nur kleine Reste
+            # außerhalb der Seitenfläche bleiben unangetastet
+            illum, imask, lst = np.full(flat.shape, 245, np.float32), np.zeros(flat.shape[:2], np.uint8), {
+                "paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True}
+            flat_s, pm_s = flat, pm
+            flat_s, pm_s = crop_to_pagemask(flat_s, pm_s)
+            flat_s, nrem = remove_edge_clamps(flat_s)
+            lst["edge_objects_removed"] = nrem
+            imask = np.zeros(flat_s.shape[:2], np.uint8)
+            pages.append([m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew])
+            continue
+        obj, n_int = prune_interior(obj)
         junk = O.border_junk(flat)
         if junk.any():
             obj = np.maximum(obj, junk)
@@ -306,9 +487,20 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
         lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
         meas = measure_page(corr)
-        corr = clean_outer_edge(corr, meas, m.part)
+        ei = edge_ink(corr)
+        auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
+        mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)
+        if not ov.get("mode") and lst.get("special") and mode == "normal":
+            mode = "fullbleed"      # bunte Seite (Karte, Foto): nie als Textseite behandeln
+        meas.update({"mode": mode, "mode_auto": auto_mode, "mode_reason": why, "edge_ink": ei,
+                     "mode_manual": bool(ov.get("mode"))})
+        frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
+        if mode == "normal":
+            corr = clean_outer_edge(corr, meas, m.part)
+            corr, frag = clean_fragments(corr, meas)
         if ov.get("ptype"):
             meas["ptype"] = ov["ptype"]
+        lst["fragments"] = frag
         after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)
         paper = after[(imask == 0) & (after > 150)]
         lst["unevenness_after"] = float(np.std(paper) / max(1.0, np.mean(paper))) if paper.size else 0.0
@@ -320,6 +512,20 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         out.append({"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
                     "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp),
                     "attempts": attempts, "spine_score": round(score, 3)})
+    # Doppelseite als EIN Bild entzerren (gemeinsamer Falz/Höhe), wenn Modus spread (manuell oder automatisch auf beiden Hälften)
+    if layout == "double" and len(out) == 2 and all(o.get("ok") for o in out) and all(models[i].ok for i in (0, 1)):
+        ms = [o["measure"] for o in out]
+        ovs = [(overrides.get(k) or {}).get("mode") for k in keys]
+        manual = next((v for v in ovs if v), None)
+        want = manual == "spread" or (manual is None and all(x.get("mode_auto") == "spread?" for x in ms))
+        if want:
+            try:
+                wide = G.unwrap_spread(img, models[0], models[1])
+                sp = od / f"{keys[0]}_spreadraw.jpg"
+                cv2.imwrite(str(sp), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
+                out[0]["spread_flat"] = str(sp)
+            except Exception:  # noqa: BLE001
+                pass
     return out
 
 
@@ -333,9 +539,13 @@ def _rolling_median(vals: list, idx: int, radius: int = 6):
 
 def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
     """Berechnet Zielgröße und Platzierung (Skalierung, Versatz) aller Seiten, damit nichts springt."""
-    ok = [p for p in pages if feats.get(p.key, {}).get("ok")]
+    special = [p for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
+    sp_keys = {p.key for p in special}
+    ok = [p for p in pages if feats.get(p.key, {}).get("ok") and p.key not in sp_keys]
     if not ok:
-        return {"canvas": [0, 0], "place": {}}
+        place0 = {p.key: {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
+                          "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]} for p in special}
+        return {"canvas": [0, 0], "place": place0}
     sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in ok]
     good_sizes = [sz for p, sz in zip(ok, sizes)
                   if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")]
@@ -443,6 +653,9 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
                 j = float(np.hypot(x - mx, y - my) / px_mm)
                 place[k]["jitter_mm"] = j
                 jit.append(j)
+    for p in special:   # Vollbild/Doppelseite: eigene Größe, keine Verschiebung, nicht Teil der Satzspiegel-Statistik
+        place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
+                        "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
     return {"canvas": [cw, ch], "place": place, "dpi": dpi,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
             "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}
@@ -460,7 +673,9 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sc))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)
     # Randstreifen säubern: Restschatten (Falz/Schnitt) am äußersten Rand auf Papierweiß ziehen
     fh0, fw0 = flat.shape[:2]
-    band = max(4, int(0.03 * fw0))
+    band = 0 if pl.get("anchor") in ("fullbleed", "spread") else max(4, int(0.03 * fw0))
+    if band == 0:
+        band = 1
     g0 = flat.mean(axis=2)
     for sl, ramp in ((np.s_[:, :band], np.linspace(1, 0, band)[None, :]),
                      (np.s_[:, fw0 - band:], np.linspace(0, 1, band)[None, :]),
@@ -469,7 +684,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         reg = flat[sl].astype(np.float32)
         light_px = (g0[sl] > 120)[..., None]
         w = (ramp[..., None] * light_px)
-        flat[sl] = (reg * (1 - w) + 245.0 * w).astype(np.uint8)
+        if pl.get("anchor") not in ("fullbleed", "spread"):
+            flat[sl] = (reg * (1 - w) + 245.0 * w).astype(np.uint8)
     paper = np.median(flat[flat.mean(axis=2) > 200].reshape(-1, 3), axis=0) if (flat.mean(axis=2) > 200).any() else np.array([245, 245, 245])
     if not keep_tone:
         paper = np.array([245, 245, 245])
@@ -515,6 +731,10 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     ch, cw = color.shape[:2]
     up_c = q["up_color"]
     up_b = q["up_bw"]
+    # Riesenformate (Ausklapper, Poster): Pixelzahl begrenzen, sonst sprengt es Speicher und PDF-Werkzeuge
+    Hc, Wc = color.shape[:2]
+    cap = lambda up, limit: max(1.0, min(up, (limit / max(1, Hc * Wc)) ** 0.5))  # noqa: E731
+    up_c, up_b = cap(up_c, 90e6), cap(up_b, 120e6)
     # Entrauschen (Kamerarauschen, v. a. aus aufgehellten Schattenbereichen)
     den = cv2.fastNlMeansDenoisingColored(color, None, q["denoise"], q["denoise"], 5, 15) if q["denoise"] > 0 else color
     # Tonwerte: buchweiter Schwarzpunkt → 12, Papier → 252
@@ -594,6 +814,109 @@ class ProcessResult:
 def _strong(f: dict) -> bool:
     m = f.get("model", {})
     return f.get("ok") and m.get("source") in ("lines", "edges") and (m.get("n_lines", 0) >= 6 or (m["edges"].get("top") and m["edges"].get("bottom")))
+
+
+
+def stitch_groups(project: Project, pages: list[Page], feats: dict, proc_dir: Path, lamp: str | None) -> list[Page]:
+    """Mehrteilige Ausklapper: Rohaufnahmen per Merkmalsabgleich (Scans-Modus) zu einem großen Bild verbinden."""
+    heads = [p for p in pages if (p.overrides or {}).get("stitch")]
+    drop = {p.key for p in pages if (p.overrides or {}).get("stitch_into")}
+    by_cap = {}
+    for p in pages:
+        by_cap.setdefault(p.capture_id, p)
+    for hp in heads:
+        cids = hp.overrides["stitch"]
+        raws = [project.root / by_cap[c].file for c in cids if c in by_cap]
+        out = proc_dir / f"{hp.key}_stitch_flat.jpg"
+        key = _hash([str(r) for r in raws], [r.stat().st_mtime for r in raws], lamp, PARAMS_VERSION)
+        marker = out.with_suffix(".key")
+        if not (out.exists() and marker.exists() and marker.read_text() == key):
+            imgs = [cv2.imread(str(r)) for r in raws]
+            if lamp:
+                d = np.load(lamp)
+                imgs = [Lt.apply_profile(i, d["profile"]) for i in imgs]
+            st = cv2.Stitcher_create(cv2.Stitcher_SCANS)
+            st.setPanoConfidenceThresh(0.3)
+            code, pano = st.stitch(imgs)
+            if code != cv2.Stitcher_OK:
+                console.print(f"[yellow]Ausklapper {hp.key}: Zusammensetzen nicht möglich (Code {code}) – Aufnahmen überlappen zu wenig?")
+                drop -= {p.key for p in pages if (p.overrides or {}).get("stitch_into") == hp.key}
+                continue
+            g = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY)
+            ys, xs = np.where(g > 8)
+            pano = pano[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            pano, _ = remove_edge_clamps(pano)
+            cv2.imwrite(str(out), pano, [cv2.IMWRITE_JPEG_QUALITY, 93])
+            cv2.imwrite(str(proc_dir / f"{hp.key}_imask.png"), np.zeros((pano.shape[0] // 4, pano.shape[1] // 4), np.uint8))
+            marker.write_text(key)
+        pano = cv2.imread(str(out))
+        meas = measure_page(pano)
+        meas.update({"W": pano.shape[1], "H": pano.shape[0], "mode": "fullbleed", "mode_auto": "fullbleed", "mode_reason": "Ausklapper aus mehreren Aufnahmen",
+                     "mode_manual": True, "ptype": "image", "text_box": None, "folio": None, "header": None, "image_boxes": []})
+        base = feats.get(hp.key) or {}
+        model = base.get("model") or G.PageModel(part=hp.part).to_dict()
+        feats[hp.key] = {"key": hp.key, "ok": True, "model": model, "skew": 0.0, "shear": 0.0, "flat": str(out), "measure": meas, "stitched": cids,
+                         "light": {"paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True,
+                                   "occluded": 0.0, "occluded_core": 0.0, "fragments": {"removed": 0, "left": 0, "boxes": []}, "glare": 0.0,
+                                   "unevenness_after": 0.0},
+                         "attempts": [], "spine_score": 0.0}
+    for p in pages:
+        if p.key in drop:
+            feats[p.key] = {**(feats.get(p.key) or {"key": p.key}), "skip": True}
+    return [p for p in pages if p.key not in drop]
+
+def merge_spreads(project: Project, pages: list[Page], feats: dict, proc_dir: Path) -> list[Page]:
+    """Doppelseiten, über deren Falz ein Bild läuft (automatisch erkannt oder per Schalter), zu EINER breiten Seite verbinden.
+
+    Die linke Seite trägt das Ergebnis, die rechte entfällt. Rückgabe: Seitenliste ohne die rechten Hälften.
+    """
+    by_cap: dict[int, dict[str, Page]] = {}
+    for p in pages:
+        by_cap.setdefault(p.capture_id, {})[p.part] = p
+    drop = set()
+    for cid, d in by_cap.items():
+        L, R = d.get("L"), d.get("R")
+        if not (L and R):
+            continue
+        fl, fr = feats.get(L.key), feats.get(R.key)
+        if not (fl and fr and fl.get("ok") and fr.get("ok")):
+            continue
+        ml, mr = fl["measure"], fr["measure"]
+        manual = (L.overrides or {}).get("mode") or (R.overrides or {}).get("mode")
+        auto = ml.get("mode_auto") == "spread?" and mr.get("mode_auto") == "spread?"
+        want = (manual == "spread") or (auto and manual in (None, ""))
+        if not want:
+            continue
+        out = proc_dir / f"{L.key}_spread_flat.jpg"
+        src = (fl["flat"], fr["flat"])
+        key = _hash([src, [Path(x).stat().st_mtime for x in src]])
+        marker = out.with_suffix(".key")
+        if not (out.exists() and marker.exists() and marker.read_text() == key):
+            sf = fl.get("spread_flat")
+            if sf and Path(sf).exists():
+                wide = cv2.imread(sf)
+                cv2.imwrite(str(out), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
+                cv2.imwrite(str(proc_dir / f"{L.key}_imask.png"), np.zeros((wide.shape[0] // 4, wide.shape[1] // 4), np.uint8))
+                marker.write_text(key)
+        if not (out.exists() and marker.exists() and marker.read_text() == key):
+            a, b = cv2.imread(src[0]), cv2.imread(src[1])
+            h = max(a.shape[0], b.shape[0])
+            if a.shape[0] != h:
+                a = cv2.resize(a, (int(a.shape[1] * h / a.shape[0]), h), interpolation=cv2.INTER_CUBIC)
+            if b.shape[0] != h:
+                b = cv2.resize(b, (int(b.shape[1] * h / b.shape[0]), h), interpolation=cv2.INTER_CUBIC)
+            wide = np.hstack([a, b])
+            cv2.imwrite(str(out), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
+            cv2.imwrite(str(proc_dir / f"{L.key}_imask.png"), np.zeros((wide.shape[0] // 4, wide.shape[1] // 4), np.uint8))
+            marker.write_text(key)
+        wide = cv2.imread(str(out))
+        meas = dict(ml)
+        meas.update({"W": wide.shape[1], "H": wide.shape[0], "mode": "spread", "ptype": "image" if ml["image_frac"] > 0.3 else "mixed",
+                     "text_box": None, "folio": None, "header": None, "image_boxes": []})
+        feats[L.key] = {**fl, "flat": str(out), "measure": meas, "spread": True}
+        feats[R.key] = {**fr, "skip": True}
+        drop.add(R.key)
+    return [p for p in pages if p.key not in drop]
 
 
 def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render") -> ProcessResult:
@@ -698,6 +1021,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         dpi = float(np.median(mats))
     else:
         dpi = s["width"] / s["field_width_mm"] * 25.4
+    pages = merge_spreads(project, pages, feats, proc_dir)
+    pages = stitch_groups(project, pages, feats, proc_dir, lamp)
     lay = book_layout(pages, feats, dpi)
     # Schwarzpunkt buchweit
     blacks = []
@@ -719,7 +1044,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
-        h = _hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, lay["canvas"], pl, black, s["keep_paper_tone"], qp)
+        h = _hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, pl.get("canvas") or lay["canvas"], pl, black, s["keep_paper_tone"], qp)
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
         if man.exists():
@@ -733,7 +1058,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             t = prog.add_task("Seiten setzen (3 Varianten)", total=len(todo))
             rdone = 0
             PG.report("Seiten setzen (3 Varianten)", 0, len(todo))
-            futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(lay["canvas"]), pl,
+            futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
                               str(base), black, s["keep_paper_tone"], qp): (p, h, man) for p, f, pl, h, base, man in todo}
             for fu in as_completed(futs):
                 p, h, man = futs[fu]

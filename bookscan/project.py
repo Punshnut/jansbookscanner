@@ -116,6 +116,22 @@ class Project:
                       key=lambda p: (p / "project.db").stat().st_mtime, reverse=True)
 
     # ---------- Sperre ----------
+    def check_lock(self):
+        """Wirft ProjectLocked mit verständlicher Meldung, wenn ein anderes Programm das Projekt benutzt."""
+        if self._lock_path.exists():
+            try:
+                pid = int(self._lock_path.read_text().strip())
+                try:
+                    os.kill(pid, 0)
+                except PermissionError:
+                    pass                                     # Prozess existiert (anderer Benutzer)
+            except (ValueError, ProcessLookupError):
+                self._lock_path.unlink(missing_ok=True)      # verwaiste Sperre aufräumen
+                return
+            if pid != os.getpid():
+                raise ProjectLocked(f"Das Projekt wird gerade von einem anderen Programm (Prozess {pid}) benutzt – "
+                                    "z. B. ein Scan im Terminal. Dort beenden oder die Datei .lock im Projektordner löschen.")
+
     def lock(self):
         if self._lock_path.exists():
             try:
@@ -314,6 +330,63 @@ class Project:
         hi = others[after].sort_key if after < len(others) else lo + 2.0
         self.db.execute("UPDATE pages SET sort_key=? WHERE id=?", ((lo + hi) / 2, p.id))
 
+    def set_page_mode(self, position: int, mode: str) -> list[int]:
+        """Seitenmodus von Hand: auto | normal | fullbleed (Vollbild/Poster) | spread (Bild über beide Seiten).
+        spread/normal gelten für beide Hälften der Aufnahme. Gibt die betroffenen Positionen zurück."""
+        if mode not in ("auto", "normal", "fullbleed", "spread"):
+            raise ValueError("Modus: auto | normal | fullbleed | spread")
+        pages = self.pages()
+        if not 1 <= position <= len(pages):
+            raise IndexError(f"Position {position} gibt es nicht (1..{len(pages)})")
+        pg = pages[position - 1]
+        targets = [q for q in pages if q.capture_id == pg.capture_id] if mode in ("spread", "normal", "auto") else [pg]
+        for q in targets:
+            ov = dict(q.overrides)
+            if mode == "auto":
+                ov.pop("mode", None)
+            else:
+                ov["mode"] = mode
+            self.update_page(q.id, overrides=ov)
+        return [pages.index(q) + 1 for q in targets]
+
+    def set_stitch(self, positions: list[int] | None, clear_at: int | None = None) -> list[int]:
+        """Ausklappseite aus mehreren Aufnahmen: die Aufnahmen dieser Positionen werden zu EINEM Bild zusammengesetzt
+        (Vollbild). Das erste Blatt trägt das Ergebnis, die übrigen Seiten dieser Aufnahmen entfallen.
+        clear_at=<Position> hebt eine Gruppe wieder auf."""
+        pages = self.pages()
+        if clear_at is not None:
+            pg = pages[clear_at - 1]
+            for q in pages:
+                ov = dict(q.overrides)
+                if ov.get("stitch") or ov.get("stitch_into") == pg.key or q.key == pg.key:
+                    for k in ("stitch", "stitch_into", "mode"):
+                        ov.pop(k, None)
+                    self.update_page(q.id, overrides=ov)
+            return []
+        caps: list[int] = []
+        for pos in positions or []:
+            if not 1 <= pos <= len(pages):
+                raise IndexError(f"Position {pos} gibt es nicht (1..{len(pages)})")
+            cid = pages[pos - 1].capture_id
+            if cid not in caps:
+                caps.append(cid)
+        if len(caps) < 2:
+            raise ValueError("Mindestens zwei Aufnahmen (verschiedene Positionen) angeben.")
+        first = next(q for q in pages if q.capture_id == caps[0])
+        for q in pages:
+            if q.capture_id not in caps:
+                continue
+            ov = dict(q.overrides)
+            ov["mode"] = "fullbleed"
+            if q.key == first.key:
+                ov["stitch"] = caps
+                ov.pop("stitch_into", None)
+            else:
+                ov["stitch_into"] = first.key
+                ov.pop("stitch", None)
+            self.update_page(q.id, overrides=ov)
+        return caps
+
     def update_page(self, page_id: int, **fields):
         if "overrides" in fields and isinstance(fields["overrides"], dict):
             fields["overrides"] = json.dumps(fields["overrides"])
@@ -393,5 +466,6 @@ class Project:
             "sessions": len(self.sessions()),
             "last": datetime.fromtimestamp(last["ts"]).strftime("%Y-%m-%d %H:%M") if last else None,
             "last_file": str(self.root / last["file"]) if last else None,
+            "last_scan": last["id"] if last else None,
             "layout": self.setting("layout"), "title": self.get_meta("title"),
         }

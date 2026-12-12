@@ -65,6 +65,7 @@ eine Licht-Ampel mit Tipps zur Lampe (an / heller / dunkler / Glanz) und Hinweis
 | `pages <p>` | Seitenliste mit erkannten Seitenzahlen und Seitentypen |
 | `label <p> <pos> <zahl>` | Seitenzahl von Hand setzen (`auto` = automatisch) |
 | `type <p> <pos> <typ>` | Seitentyp überschreiben (text, image, blank, chapter, mixed, auto) |
+| `mode <p> <pos> <modus>` | Seitenmodus: `auto`, `normal`, `fullbleed` (Vollbild/Poster), `spread` (Bild über beide Seiten, nicht am Falz teilen) |
 | `move` / `delete` / `restore` | umsortieren, Papierkorb, wiederherstellen |
 | `meta <p> --title …` | Metadaten für alle PDFs |
 | `set <p> <key> <wert>` | Einstellung ändern, z. B. `set Buch auto_shots 2` |
@@ -95,6 +96,27 @@ Analysebild. Danach fragt das Programm, ob die Seite sofort neu aufgenommen werd
 - Buchlage (gedreht, angeschnitten), Zeilen nicht gerade, abweichende Seitengröße, Glanz, ungleichmäßiges Licht,
   unsichere Texterkennung, **fehlende/doppelte Seiten** anhand der gedruckten Seitenzahlen.
 
+## Sonderseiten: Poster, Vollbild, Doppelseiten, Ausklapper
+
+Normale Seiten werden entzerrt, geglättet, an Rändern bereinigt und im Satzspiegel ausgerichtet. Bei **Vollbild-/Posterseiten**
+und **Bildern über den Falz** wäre das falsch (der Inhalt ist kein Papier). Deshalb gibt es drei Modi pro Seite:
+
+| Modus | Bedeutung |
+|---|---|
+| `normal` | Textseite: Randbereinigung, Fragment-Check, Satzspiegel-Ausrichtung |
+| `fullbleed` | Vollbild/Poster: keine Licht-/Gegenstandskorrektur, keine Randbereinigung, eigene Seitengröße |
+| `spread` | Doppelseite als **ein** breites PDF-Blatt (kein Schnitt am Falz) |
+
+Automatisch erkannt werden bunt bedruckte Seiten (→ Vollbild; läuft die Fläche bis zum Falz beider Hälften → Doppelseite).
+Von Hand umschalten: Weboberfläche → Seiten → Detail → **Modus**, oder `./bookscan-run mode <Projekt> <Pos> spread`.
+Mehrteilige Ausklapper aus mehreren Aufnahmen werden noch nicht zusammengesetzt (siehe Roadmap).
+
+## Doppelcheck vor dem PDF
+
+Vor der PDF-Erzeugung wird jede Seite noch einmal geprüft: Dunkle Fragmente **außerhalb** von Satzspiegel, Kopfzeile,
+Seitenzahl und Bildern (Reste von Klammern, Schatten, Buchkante) werden entfernt (kleine) oder gemeldet (große).
+Die Zusammenfassung steht im Export („Vor-PDF-Prüfung“) und die Details im Prüfbericht.
+
 ## Papierstruktur
 
 Wo Gegenstände entfernt wurden, wird die Papierfarbe aus der Umgebung fortgesetzt und die Papierstruktur
@@ -114,3 +136,11 @@ Wo Gegenstände entfernt wurden, wird die Papierfarbe aus der Umgebung fortgeset
 .venv/bin/python -m tests.synth Testbuch 8   # synthetisches Buch mit Wölbung, Versatz, Lampenkegeln
 ./bookscan-run export Testbuch
 ```
+
+## Ausklapper, Karten, Doppelbilder (Stand 12.12.)
+- **Doppelseite als ein Bild:** beide Hälften werden mit gemeinsamem Falz, Höhe, Drehung und Vergrößerung am Falz entzerrt; der Falzschatten wird aufgehellt. Bilder laufen ohne Versatz über den Falz.
+- **Bunte Seiten (Karten, Fotos):** werden an der Farbigkeit der entzerrten Seite erkannt und wie Vollbild behandelt – keine Gegenstands-/Lichtkorrektur, Tisch/Matte am Rand wird abgeschnitten, rote/schwarze Klammern am Rand werden entfernt.
+- **Gegenstände nur am Rand:** Kandidaten mitten in Text/Bild (>12 % vom Rand entfernt) werden nie maskiert.
+- **Mehrteilige Ausklapper:** `./bookscan-run stitch <Projekt> 5 6 7` setzt die Aufnahmen dieser Positionen per Merkmalsabgleich zu einem Bild zusammen (`--aus` hebt auf; API: `POST /pages/{pos}/stitch`). Aufnahmen müssen sich ca. 30 % überlappen.
+- Riesenformate werden in der Pixelzahl begrenzt (Farbe 90 MP, S/W 120 MP).
+- Grenzen: Knicke/Wölbung eines Ausklappers werden nicht geglättet; Zusammensetzen ohne Zylinder-Entzerrung.

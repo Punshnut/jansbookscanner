@@ -188,6 +188,24 @@ def cmd_type(a):
     console.print(f"Position {a.pos}: Typ {a.ptype}")
 
 
+def cmd_stitch(a):
+    p = _open(a.project)
+    if a.aus:
+        p.set_stitch(None, clear_at=a.pos[0])
+        console.print("Gruppe aufgehoben.")
+    else:
+        caps = p.set_stitch(a.pos)
+        console.print(f"Aufnahmen {caps} werden beim nächsten `export` zu einer Ausklappseite zusammengesetzt.")
+
+
+def cmd_mode(a):
+    p = _open(a.project)
+    pos = p.set_page_mode(a.pos, a.mode)
+    names = {"auto": "automatisch", "normal": "normale Textseite", "fullbleed": "Vollbild/Poster (keine Randbereinigung, eigene Größe)",
+             "spread": "Doppelseite als EIN breites Bild (kein Schnitt am Falz)"}
+    console.print(f"Position {', '.join(map(str, pos))}: {names[a.mode]} – wirkt beim nächsten `export`.")
+
+
 def cmd_move(a):
     p = _open(a.project)
     p.move_position(a.pos, a.nach)
@@ -384,6 +402,17 @@ def main(argv=None):
     x.add_argument("pos", type=int)
     x.add_argument("ptype", choices=["text", "image", "blank", "chapter", "mixed", "auto"])
     x.set_defaults(fn=cmd_type)
+
+    x = sub.add_parser("stitch", help="Ausklappseite aus mehreren Aufnahmen zusammensetzen (Positionen angeben)")
+    x.add_argument("project")
+    x.add_argument("pos", type=int, nargs="+")
+    x.add_argument("--aus", action="store_true", help="Gruppe an der ersten Position aufheben")
+    x.set_defaults(fn=cmd_stitch)
+    x = sub.add_parser("mode", help="Seitenmodus: auto | normal | fullbleed (Vollbild/Poster) | spread (Bild über den Falz)")
+    x.add_argument("project")
+    x.add_argument("pos", type=int)
+    x.add_argument("mode", choices=["auto", "normal", "fullbleed", "spread"])
+    x.set_defaults(fn=cmd_mode)
 
     x = sub.add_parser("move", help="Seite verschieben")
     x.add_argument("project")

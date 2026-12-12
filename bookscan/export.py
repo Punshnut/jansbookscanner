@@ -91,10 +91,11 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
             tp = pikepdf.open(tpdf)
             pl = e["place"]
             fw, fh = e["flat_size"]
+            ch_e = (pl.get("canvas") or [cw, ch])[1]
             w = fw * pl["scale"] * PT / dpi
             h = fh * pl["scale"] * PT / dpi
             llx = pl["dx"] * PT / dpi
-            lly = (ch - pl["dy"] - fh * pl["scale"]) * PT / dpi
+            lly = (ch_e - pl["dy"] - fh * pl["scale"]) * PT / dpi
             page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
     pdf.save(out)
 
@@ -110,6 +111,13 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     pages = [p for p in res.pages if p.key in res.renders]
     if not pages:
         raise RuntimeError("Keine verarbeitbaren Seiten.")
+
+    # Doppelcheck vor der PDF-Erzeugung: Zusammenfassung der automatischen Bereinigung und Sonderseiten
+    n_frag = sum((res.feats[p.key]["light"].get("fragments") or {}).get("removed", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
+    n_left = sum((res.feats[p.key]["light"].get("fragments") or {}).get("left", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
+    n_spec = [(i, res.feats[p.key]["measure"]["mode"]) for i, p in enumerate(pages, 1) if res.feats.get(p.key, {}).get("ok") and res.feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
+    console.print(f"[dim]Vor-PDF-Prüfung: {n_frag} Störfragmente entfernt, {n_left} ungeklärt · Sonderseiten: "
+                  + (", ".join(f"{i} ({m})" for i, m in n_spec) or "keine") + "[/]")
 
     # OCR (auf der flachen Seite, unabhängig vom Layout → bleibt gecacht)
     ocr_out = {}
@@ -167,7 +175,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             if fl and fc > c:
                 lab, c = fl, fc
         raw.append((lab, c, man))
-    labels = O.correct_labels(raw)
+    pos_idx, c_ = [], 0
+    for p in pages:                      # eine zusammengeführte Doppelseite zählt als zwei gedruckte Seiten
+        pos_idx.append(c_)
+        c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
+    labels = O.correct_labels(raw, pos_idx)
     for p, (lab, c) in zip(pages, labels):
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
     project.rebuild_seiten()

@@ -25,7 +25,20 @@ WORDS = ("Die Bauern zogen im Frühjahr durch das Land und forderten ihre alten 
          "Herrschaft, Abgaben und Frondienste wurden zum Gegenstand heftiger Auseinandersetzungen.").split()
 
 
+def _poster(half: str) -> np.ndarray:
+    """Bild über zwei Seiten (Farbverlauf + Kreise), reicht bis an alle Ränder; half = L oder R."""
+    wide = np.zeros((PAGE_H, PAGE_W * 2, 3), np.uint8)
+    xx = np.linspace(0, 1, PAGE_W * 2)[None, :, None]
+    yy = np.linspace(0, 1, PAGE_H)[:, None, None]
+    wide[...] = (np.array([200, 120, 60]) * (1 - xx) + np.array([60, 140, 210]) * xx) * (0.6 + 0.4 * yy)
+    for cx, cy, r, col in ((PAGE_W, 900, 380, (40, 200, 240)), (500, 1500, 260, (60, 60, 200)), (2400, 600, 300, (200, 60, 120))):
+        cv2.circle(wide, (cx, cy), r, col, -1)
+    return wide[:, :PAGE_W].copy() if half == "L" else wide[:, PAGE_W:].copy()
+
+
 def make_page(num: int, kind: str, rng: np.random.Generator) -> np.ndarray:
+    if kind in ("posterL", "posterR"):
+        return _poster(kind[-1])
     img = Image.new("RGB", (PAGE_W, PAGE_H), (238, 232, 218))
     d = ImageDraw.Draw(img)
     f = ImageFont.truetype(FONT, 34)
@@ -162,6 +175,8 @@ def main(name: str = "Testbuch", n: int = 8, weights: bool = False, fingers: boo
             kinds = ["image", "text"]
         if i == 5:
             kinds = ["text", "chapter"]
+        if i == n - 1 and n >= 6:
+            kinds = ["posterL", "posterR"]
         L = make_page(num, kinds[0], rng)
         R = make_page(num + 1, kinds[1], rng)
         shift = (rng.uniform(-120, 120), rng.uniform(-80, 80))

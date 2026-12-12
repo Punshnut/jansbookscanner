@@ -118,6 +118,10 @@ def project_info(p: Project) -> dict:
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
+    last = p.last_capture()
+    s["last_scan"] = last["id"] if last else None
+    pg = p.pages()
+    s["last_label"] = next((x.label for x in reversed(pg) if x.label), None)
     return s
 
 
@@ -125,7 +129,8 @@ def pages_json(p: Project) -> list[dict]:
     out = []
     for i, pg in enumerate(p.pages(), 1):
         out.append({"pos": i, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
-                    "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides})
+                    "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides,
+                    "mode": (pg.overrides or {}).get("mode", "auto")})
     return out
 
 
@@ -252,7 +257,14 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, IndexError) as e:
             return self._err(400, str(e))
         except Exception as e:  # noqa: BLE001
+            tb = traceback.format_exc()
             traceback.print_exc()
+            try:
+                SCANS_ROOT.mkdir(parents=True, exist_ok=True)
+                with open(SCANS_ROOT / "ui-fehler.log", "a") as fh:
+                    fh.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {self.command} {self.path}\n{tb}")
+            except Exception:  # noqa: BLE001
+                pass
             return self._err(500, f"{type(e).__name__}: {e}")
 
     def _static(self, path: str):
@@ -328,6 +340,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._mjpeg()
             if seg[1] == "status":
                 return self._json({"active": HUB.active, "error": HUB.error})
+            if seg[1] == "overlay":
+                if method == "POST":
+                    b = self._body()
+                    for k in ("book", "objects", "spine"):
+                        if k in b:
+                            HUB.overlay.cfg[k] = bool(b[k])
+                ov = HUB.overlay.data
+                return self._json({"config": HUB.overlay.cfg, "objects": len(ov.get("objects") or []),
+                                   "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
 
         # ---------- Jobs
         if head == "jobs":
@@ -383,6 +404,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Ungültiger Typ")
                 ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
                 p.update_page(pg.id, overrides=ov)
+            elif act == "mode":
+                p.set_page_mode(pos, str(b.get("mode", "auto")))
+            elif act == "stitch":
+                if b.get("clear"):
+                    p.set_stitch(None, clear_at=pos)
+                else:
+                    p.set_stitch([pos] + [int(x) for x in b.get("positions", [])])
             elif act == "move":
                 p.move_position(pos, int(b["after"]))
                 p.rebuild_seiten()
@@ -447,13 +475,31 @@ class Handler(BaseHTTPRequestHandler):
             act = seg[0]
             if act == "start" and method == "POST":
                 if eng and eng.running:
-                    raise ValueError("Es läuft bereits ein Scan")
+                    if eng._stop.is_set():                  # wird gerade beendet → kurz warten
+                        for _ in range(60):
+                            if not eng.running:
+                                break
+                            time.sleep(0.1)
+                    if eng.running:
+                        raise ValueError("Es läuft bereits ein Scan (Projekt: %s). Erst beenden." % eng.p.name)
                 b = self._body()
                 p = open_project(b.get("project", ""))
+                try:
+                    p.check_lock()
+                except Exception as e:  # noqa: BLE001
+                    p.db.close()
+                    raise ValueError(str(e))
                 if b.get("layout") in ("double", "single"):
                     p.set_setting("layout", b["layout"])
                 after = int(b["after"]) if b.get("after") not in (None, "") else None
                 repl = int(b["replace"]) if b.get("replace") not in (None, "") else None
+                n_pages = len(p.pages())
+                if after is not None and not 0 <= after <= n_pages:
+                    p.db.close()
+                    raise ValueError(f"Einfügen nach Seite {after} geht nicht – das Projekt hat {n_pages} Seiten (0 = ganz vorne).")
+                if repl is not None and not 1 <= repl <= n_pages:
+                    p.db.close()
+                    raise ValueError(f"Seite {repl} gibt es nicht – das Projekt hat {n_pages} Seiten.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
@@ -498,13 +544,23 @@ class Handler(BaseHTTPRequestHandler):
                 last_seq = seq
                 W = 960
                 v = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
-                if time.time() - mask_t > 0.8:
-                    mask_t = time.time()
-                    m, sc = Q.book_mask(f, 480)
-                    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                    contour = (cv2.convexHull(max(cs, key=cv2.contourArea)) * (W / 480)).astype(np.int32) if cs and m.mean() > 12 else None
-                if contour is not None:
-                    cv2.polylines(v, [contour], True, (110, 220, 120), 2)
+                HUB.overlay.want()
+                ov, cfg = HUB.overlay.data, HUB.overlay.cfg
+                Hh = v.shape[0]
+                sc = np.array([W, Hh], np.float32)
+                if cfg["objects"] and ov.get("objects"):
+                    layer = v.copy()
+                    for poly in ov["objects"]:
+                        pts = (np.array(poly, np.float32) * sc).astype(np.int32)
+                        cv2.fillPoly(layer, [pts], (255, 0, 200))
+                    v = cv2.addWeighted(layer, 0.38, v, 0.62, 0)
+                    for poly in ov["objects"]:
+                        cv2.polylines(v, [(np.array(poly, np.float32) * sc).astype(np.int32)], True, (255, 60, 220), 2)
+                if cfg["book"] and ov.get("book"):
+                    cv2.polylines(v, [(np.array(ov["book"], np.float32) * sc).astype(np.int32)], True, (110, 220, 120), 2)
+                if cfg["spine"] and ov.get("spine"):
+                    x0, y0, x1, y1 = ov["spine"]
+                    cv2.line(v, (int(x0 * W), int(y0 * Hh)), (int(x1 * W), int(y1 * Hh)), (60, 170, 255), 1, cv2.LINE_AA)
                 ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 68])
                 data = buf.tobytes()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")

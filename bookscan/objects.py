@@ -72,179 +72,213 @@ def print_regions(gn: np.ndarray, hull: np.ndarray, border: np.ndarray, k: int, 
     return cv2.dilate(out, np.ones((k * 3, k * 3), np.uint8))
 
 
-def detect_objects(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
-    """small: BGR-Analysebild, paper: Papiermaske (255 = Papier). Gibt Objektmaske (255) zurück."""
+def _grow(out: np.ndarray, grow_mask: np.ndarray) -> np.ndarray:
+    """Maske in angrenzende Pixel von grow_mask hinein erweitern (zusammenhängende Teile)."""
+    n, lab, _, _ = cv2.connectedComponentsWithStats(((grow_mask > 0) | (out > 0)).astype(np.uint8))
+    ids = np.unique(lab[out > 0])
+    ids = ids[ids > 0]
+    res = out.copy()
+    if len(ids):
+        res[np.isin(lab, ids) & (grow_mask > 0)] = 255
+    return res
+
+
+def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = None) -> np.ndarray:
+    """Gegenstände auf dem Buch erkennen (Klammern, Beschwerer, Lineale, Finger). Maske 255 = Gegenstand.
+
+    Mehrere unabhängige Detektoren liefern Kandidaten, jeder Kandidat wird anhand seiner Eigenschaften bewertet:
+      • bunt   (Chroma-Abstand zur Papierfarbe, z. B. rote Klammer, Holz)
+      • dunkel (relativ zur lokalen Papierhelligkeit; Akku, schwarze Klammer)
+      • Haut   (Finger)
+      • hell-glatt mit scharfen Kanten (Lineal)
+    Gedruckte Fotos/Grafiken (dichte Tonfläche, rechteckig, am Buch ausgerichtet) und die Seitenkante des Buchblocks
+    (schmaler Streifen entlang des Umrisses) sind keine Gegenstände.
+    """
     H, W = paper.shape
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     v = hsv[..., 2].astype(np.float32)
-    level = float(np.percentile(v[paper > 0], 90)) if (paper > 0).any() else 200.0
-    # lokale Papierhelligkeit (Lampenkegel/Randabfall): Hülle der hellen Werte, größer als jeder Gegenstand
+    h_, sat = hsv[..., 0], hsv[..., 1]
+    pp = paper > 0
+    level = float(np.percentile(v[pp], 90)) if pp.any() else 200.0
+    k = max(3, W // 400)
+
+    # --- lokale Papierhelligkeit (Lampenkegel!) und Chroma-Abstand zur Papierfarbe
     f = 8
     vs = cv2.resize(v, (W // f, H // f), interpolation=cv2.INTER_AREA)
     ps = cv2.resize(paper, (W // f, H // f), interpolation=cv2.INTER_NEAREST)
     vs = np.where(ps > 0, vs, 0).astype(np.float32)
     env = cv2.dilate(vs, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (W // f // 6 * 2 + 1,) * 2))
-    env = cv2.GaussianBlur(env, (0, 0), W // f // 12)
-    env = np.maximum(env, 0.3 * level)
+    env = np.maximum(cv2.GaussianBlur(env, (0, 0), W // f // 12), 0.3 * level)
     lmap = cv2.resize(env, (W, H), interpolation=cv2.INTER_LINEAR)
-    dark = v < 0.45 * lmap
-    h, sat = hsv[..., 0], hsv[..., 1]
-    skin = (((h < 20) | (h > 170)) & (sat > max(45.0, float(np.percentile(sat[paper > 0], 70)) + 28 if (paper > 0).any() else 45.0))
-            & (sat < 190) & (v > 0.35 * lmap) & (v < 1.1 * lmap))
-    psat = float(np.percentile(sat[paper > 0], 75)) + 8 if (paper > 0).any() else 40.0
-    colored = (sat > max(70.0, psat + 45)) & (v > 0.15 * level)   # Holz, farbige Klammern (deutlich bunter als Papier)
-    # glatte, hellere Nicht-Papier-Flächen (Lineal, helles Holz) – nur mit scharfen Kanten (Schatten sind weich)
     gn = v / np.maximum(lmap, 1.0)
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    bright_paper = pp & (gn > 0.8)
+    if bright_paper.sum() < 200:
+        bright_paper = pp
+    a0 = float(np.median(lab[..., 1][bright_paper])) if bright_paper.any() else 128.0
+    b0 = float(np.median(lab[..., 2][bright_paper])) if bright_paper.any() else 128.0
+    chroma = np.sqrt((lab[..., 1] - a0) ** 2 + (lab[..., 2] - b0) ** 2)
     mu = cv2.blur(gn, (9, 9))
     sd = np.sqrt(np.maximum(cv2.blur(gn * gn, (9, 9)) - mu * mu, 0))
-    light_obj = (gn < 0.88) & (gn > 0.3) & (sd < 0.03)
-    # Haut großzügiger nachwachsen lassen (Nagel, Schattenseite): gleicher Farbton, geringere Sättigung genügt
-    skin_soft = (((h < 22) | (h > 168)) & (sat > max(35.0, psat + 12)) & (v > 0.3 * lmap) & (v < 0.98 * lmap))
-    sk_core = cv2.dilate(skin.astype(np.uint8), np.ones((5, 5), np.uint8))
-    nsk, labsk, _, _ = cv2.connectedComponentsWithStats((skin_soft.astype(np.uint8) | sk_core))
-    core_ids = np.unique(labsk[skin & (sk_core > 0)])
-    skin_grown = np.isin(labsk, core_ids[core_ids > 0]) & skin_soft
-    skin = skin | skin_grown
-    skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
-    k = max(3, W // 400)
-    cand = ((dark | skin | colored).astype(np.uint8) * 255)
-    k = max(3, W // 400)
-    cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
-    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
 
-    # Buchumriss = konvexe Hülle des Papiers
+    # --- Buchumriss, Seitenfläche, Abstand zum Umriss
     cnts, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not cnts:
         return np.zeros_like(paper)
-    hull = np.zeros_like(paper)
     big = [c for c in cnts if cv2.contourArea(c) > 0.012 * H * W] or [max(cnts, key=cv2.contourArea)]
+    hull = np.zeros_like(paper)
     cv2.fillPoly(hull, [cv2.convexHull(np.vstack(big))], 255)
-
-    # nur auf dem Buch suchen (sonst verschmilzt ein dunkler Gegenstand mit dunklem Tisch);
-    # was den Buchumriss berührt, ragt über den Rand → Klammer, Lineal, Holz
-    cand[hull == 0] = 0
     pf = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
     pcs, _ = cv2.findContours(pf, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     paper_filled = np.zeros_like(paper)
     cv2.drawContours(paper_filled, pcs, -1, 255, -1)
+    border = (hull > 0) & (cv2.erode(hull, np.ones((k * 2 + 1, k * 2 + 1), np.uint8)) == 0)
+    depth = cv2.distanceTransform((hull > 0).astype(np.uint8), cv2.DIST_L2, 3)       # Abstand zum Buchumriss
+    hc, _ = cv2.findContours(hull, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    book_angle = cv2.minAreaRect(max(hc, key=cv2.contourArea))[2] if hc else 0.0
+    hull_w = float(np.ptp(np.nonzero(hull)[1])) if hull.any() else W
+    prints = print_regions(gn, hull, border, k, book_angle)
+
+    # --- Detektoren
+    dark = gn < 0.45
+    psat = float(np.percentile(sat[pp], 75)) + 8 if pp.any() else 40.0
+    skin = (((h_ < 20) | (h_ > 170)) & (sat > max(45.0, float(np.percentile(sat[pp], 70)) + 28 if pp.any() else 45.0))
+            & (sat < 190) & (v > 0.35 * lmap) & (v < 1.1 * lmap))
+    skin_soft = (((h_ < 22) | (h_ > 168)) & (sat > max(35.0, psat + 12)) & (v > 0.3 * lmap) & (v < 0.98 * lmap))
+    sk_core = cv2.dilate(skin.astype(np.uint8), np.ones((5, 5), np.uint8))
+    _, labsk, _, _ = cv2.connectedComponentsWithStats((skin_soft.astype(np.uint8) | sk_core))
+    core_ids = np.unique(labsk[skin & (sk_core > 0)])
+    skin = (skin | (np.isin(labsk, core_ids[core_ids > 0]) & skin_soft))
+    skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
+    skin &= chroma < 40                                                                  # kräftiges Rot/Orange ist Klammer, keine Haut
+    colored = (chroma > 40) & (v > 0.2 * lmap)                                   # kräftige Farbe (rot, blau, grün, Holz)
+    light_obj = (gn < 0.88) & (gn > 0.3) & (sd < 0.03)
+
+    # Farbige Teile (Klammern) werden getrennt von dunklen Flächen gesucht, damit ein dunkler Schatten sie nicht verschluckt
+    col_u8 = (colored.astype(np.uint8) * 255)
+    col_u8 = cv2.morphologyEx(col_u8, cv2.MORPH_OPEN, np.ones((max(2, k - 1), max(2, k - 1)), np.uint8))
+    col_u8 = cv2.morphologyEx(col_u8, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
+    cand = ((dark | skin).astype(np.uint8) * 255)
+    cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
+    near_hull = cv2.dilate(hull, np.ones((int(0.07 * W) | 1, int(0.07 * W) | 1), np.uint8))
+    cand[near_hull == 0] = 0
+    col_u8[near_hull == 0] = 0
+    # Dunkles außerhalb der Seitenfläche ist Tisch – nur Farbe/Haut zählt dort (Klammer, die über den Rand ragt)
+    cand[(pf == 0) & ~skin] = 0
+    # helle, glatte Flächen mit scharfen, geraden Kanten (Lineal) – nicht entlang des Buchrands (Seitenkante des Buchblocks)
     lo = light_obj.astype(np.uint8) * 255
     lo[hull == 0] = 0
     lo = cv2.morphologyEx(lo, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))
-    border = (hull > 0) & (cv2.erode(hull, np.ones((k * 2 + 1, k * 2 + 1), np.uint8)) == 0)
-    gx = cv2.Sobel(gn, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gn, cv2.CV_32F, 0, 1, ksize=3)
-    gmag = np.sqrt(gx * gx + gy * gy)
+    gmag = np.sqrt(cv2.Sobel(gn, cv2.CV_32F, 1, 0, ksize=3) ** 2 + cv2.Sobel(gn, cv2.CV_32F, 0, 1, ksize=3) ** 2)
     n3, lab3, st3, _ = cv2.connectedComponentsWithStats(lo)
     for j in range(1, n3):
         a3 = st3[j, cv2.CC_STAT_AREA]
         if a3 < 0.002 * H * W:
             continue
         c3 = lab3 == j
-        ring = cv2.morphologyEx(c3.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
-        sharp = float(np.mean(gmag[ring])) if ring.any() else 0.0
-        ys3, xs3 = np.nonzero(c3)
-        (_, _), (w3, h3), _ = cv2.minAreaRect(np.stack([xs3, ys3], 1).astype(np.float32))
+        ring3 = cv2.morphologyEx(c3.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
+        sharp = float(np.mean(gmag[ring3])) if ring3.any() else 0.0
+        y3, x3 = np.nonzero(c3)
+        (_, _), (w3, h3), _ = cv2.minAreaRect(np.stack([x3, y3], 1).astype(np.float32))
         straight = a3 / max(1.0, w3 * h3) > 0.8
-        if sharp > 0.08 and straight and (border[c3].any() or max(w3, h3) / max(1.0, min(w3, h3)) > 4):
+        el3 = max(w3, h3) / max(1.0, min(w3, h3))
+        deep = float(np.percentile(depth[c3], 90)) > 0.05 * W          # reicht ins Buchinnere
+        if sharp > 0.08 and straight and el3 > 4 and max(w3, h3) > 0.25 * hull_w and deep:
             cand[c3] = 255
+
+    # --- Kandidaten bewerten
     out = np.zeros_like(paper)
-    hc, _ = cv2.findContours(hull, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    book_angle = cv2.minAreaRect(max(hc, key=cv2.contourArea))[2] if hc else 0.0
-    prints = print_regions(gn, hull, border, k, book_angle)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
-    for i in range(1, n):
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    sets = []
+    for cm in (cand, col_u8):
+        nn, ll, ss, _ = cv2.connectedComponentsWithStats(cm, connectivity=8)
+        sets.extend((ll, ss, ii) for ii in range(1, nn))
+    for labc, st, i in sets:
         area = st[i, cv2.CC_STAT_AREA]
-        if area < 0.002 * H * W:
+        if area < 0.0007 * H * W:
             continue
-        comp = lab == i
-        # von einer nicht-weißen, nicht-schwarzen Fläche umgeben (z. B. bunte Punkte in einem gedruckten Foto) → Druckbild
-        ring = cv2.dilate(comp.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp.astype(np.uint8))
-        if ring.any() and border[comp].sum() == 0 and not skin[comp].mean() > 0.3 and np.median(gn[comp]) > 0.4:
-            rg = gn[ring > 0]
-            if (rg < 0.86).mean() > 0.75 and (rg > 0.3).mean() > 0.9 and np.median(rg) > 0.4:
-                continue
-        if (paper_filled[comp] > 0).mean() < 0.04:
-            continue                       # liegt außerhalb der Seite (Buchrand/Tisch) – wird als „außerhalb“ behandelt
-        if prints[comp].mean() > 0.15 and border[comp].sum() == 0 and skin[comp].mean() < 0.5:
-            continue                       # Teil einer gedruckten Abbildung
-        outside_frac = 0.05 if border[comp].sum() > 0.02 * np.sqrt(area) * 4 else 0.0
+        comp = labc == i
+        reason = None
+        outside = (paper_filled[comp] > 0).mean() < 0.3
+        if outside and not ((colored[comp] | skin[comp]).mean() > 0.5):
+            continue                                  # außerhalb der Seite (Tisch, Überhang) – übernimmt die Seitenmaske
+        near_border = (cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)[border].any()
         ys, xs = np.nonzero(comp)
         pts = np.stack([xs, ys], 1).astype(np.float32)
         (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
         rect = area / max(1.0, rw * rh)
         elong = max(rw, rh) / max(1.0, min(rw, rh))
-        is_skin = skin[comp].mean() > 0.5
-        very_dark = float(np.median(v[comp] / lmap[comp])) < 0.3
-        crosses_edge = outside_frac > 0.04            # Klammer/Lineal/Holz ragt über den Buchrand
-        hull_w = float(np.ptp(np.nonzero(hull)[1])) if hull.any() else W
-        bar = elong > 4 and max(rw, rh) > 0.25 * hull_w   # Lineal/Holzleiste über die Seite
-        # dünne Schatten (Falz, Schnittkanten) ignorieren, sofern sie nicht über den Rand ragen
-        if min(rw, rh) < 0.012 * W and not crosses_edge:
+        f_skin = float(skin[comp].mean())
+        f_col = float(colored[comp].mean())
+        f_dark = float(dark[comp].mean())
+        med = float(np.median(gn[comp]))
+        d90 = float(np.percentile(depth[comp], 90))
+        thin = min(rw, rh) < 0.012 * W
+        edge_hug = d90 < 0.05 * W and elong > 2.5 and f_skin < 0.3 and f_dark < 0.5 and f_col < 0.3
+
+        # von einer mittelhellen, nicht weißen und nicht schwarzen Fläche umgeben → Teil eines gedruckten Fotos (z. B. bunte Punkte)
+        ring = cv2.dilate(comp.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp.astype(np.uint8))
+        rg = gn[ring > 0] if ring.any() else np.array([1.0])
+        in_photo = (rg < 0.86).mean() > 0.75 and (rg > 0.3).mean() > 0.9 and np.median(rg) > 0.4 and not near_border and med > 0.4
+        if in_photo:
             continue
-        # dünne Streifen entlang des Buchrands (Seitenkante, Buchschnitt) sind keine Gegenstände – außer Haut
-        if min(rw, rh) < 0.022 * W and crosses_edge and not is_skin and (paper_filled[comp] > 0).mean() < 0.5:
-            continue
-        cuts_text = False
-        solid_black = False
-        if not (crosses_edge or is_skin or bar):
-            # Gegenstand vs. gedrucktes Foto: Fotos haben Struktur (Raster, Motiv), ein Gegenstand ist großflächig
-            # glatt und tiefschwarz; oder er liegt quer über Textzeilen (Schrift links UND rechts abgeschnitten).
-            rel = gn[comp]
-            sm_ = sd[comp]
-            solid_black = float(np.mean((rel < 0.2) & (sm_ < 0.03))) > 0.5
-            # Gedruckte Bilder sind parallel zu Satzspiegel/Buchkante ausgerichtet; aufgelegte Gegenstände meist nicht.
-            (_, _), (rw2, rh2), ang2 = cv2.minAreaRect(pts)
-            dev = abs(((ang2 - book_angle) + 45) % 90 - 45)
-            solid_black = solid_black and rect > 0.6 and area > 0.004 * H * W
-            if not solid_black:
-                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-                cuts_text = _text_touches(gray, comp, (st[i, 0], st[i, 1], st[i, 2], st[i, 3])) >= 1
-        # Bunte Flecken mitten auf der Seite, die den Rand nicht berühren, sind Teil eines gedruckten Bildes
-        if colored[comp].mean() > 0.5 and np.median(gn[comp]) > 0.45 and not (crosses_edge or is_skin or bar):
-            continue
-        if crosses_edge or is_skin or bar or cuts_text or solid_black:
-            out[comp & (hull > 0)] = 255
+        if rect < 0.18 and f_skin < 0.3:
+            continue                                  # Ring/Rahmen entlang des Buchrands (Schatten, Schnittkante), kein Körper
+        if f_skin > 0.45 and f_col < 0.2:
+            reason = "haut"
+        elif edge_hug:
+            continue                                  # Seitenkante/Schnitt des Buchblocks
+        elif f_col >= 0.2 and (f_col + f_skin) > 0.5:
+            # kräftige Farbe: Klammer/Holz – aber nicht, wenn mitten im gedruckten Bild
+            in_print = prints[comp].mean() > 0.15 and not near_border
+            near_edge = d90 < 0.09 * W or near_border
+            if not in_print and (near_edge or elong > 4 or f_dark > 0.15):
+                reason = "bunt"
+        elif f_dark > 0.5 or med < 0.55:
+            if prints[comp].mean() > 0.15 and not near_border:
+                continue                              # Teil einer gedruckten Abbildung
+            if thin and not near_border:
+                continue
+            solid = float(np.mean((gn[comp] < 0.2) & (sd[comp] < 0.03))) > 0.5 and rect > 0.6 and area > 0.004 * H * W
+            bar = elong > 4 and max(rw, rh) > 0.25 * hull_w
+            cuts = False if (solid or near_border or bar) else _text_touches(gray, comp, (st[i, 0], st[i, 1], st[i, 2], st[i, 3])) >= 1
+            if solid or near_border or bar or cuts:
+                reason = "dunkel"
+        else:
+            if elong > 4 and max(rw, rh) > 0.25 * hull_w:
+                reason = "leiste"
+        if reason:
+            out[comp & ((hull > 0) | outside)] = 255
+            if debug is not None:
+                debug.setdefault("objects", []).append({"reason": reason, "bbox": [int(x) for x in st[i, :4]], "area": int(area)})
     if out.any():
-        # Hellere, glatte Teile des Gegenstands (Kappen, Kanten, transparente Lineale) mitnehmen –
-        # aber keine Schrift: nur texturarme Pixel direkt angrenzend. Schatten auf Papier werden nicht
-        # maskiert, sondern von der Beleuchtungskorrektur aufgehellt (kein Textverlust).
-        g = v / np.maximum(lmap, 1.0)
-        mu = cv2.blur(g, (7, 7))
-        sd = np.sqrt(np.maximum(cv2.blur(g * g, (7, 7)) - mu * mu, 0))
-        smooth_nonpaper = (g < 0.8) & (sd < 0.04)
+        # angrenzende glatte, nicht-weiße Teile (Kappen, Gehäusekanten, Klammerkörper) mitnehmen – keine Schrift
+        smooth_nonpaper = ((gn < 0.8) & (sd < 0.04)) | dark
         zone = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
-        grow = (smooth_nonpaper & (zone > 0)).astype(np.uint8) * 255
-        n2, lab2, st2, _ = cv2.connectedComponentsWithStats(grow)
-        touch = np.unique(lab2[(out > 0) & (grow > 0)])
-        keep = [t for t in touch if t > 0]
-        if keep:
-            out[np.isin(lab2, keep)] = 255
+        out = _grow(out, ((smooth_nonpaper) & (zone > 0)).astype(np.uint8) * 255)
         out = cv2.morphologyEx(out, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
-        # Löcher füllen (Aufdrucke/Glanz auf dem Gegenstand)
         inv = (out == 0).astype(np.uint8)
         nh, labh, sth, _ = cv2.connectedComponentsWithStats(inv)
-        for hidx in range(1, nh):
-            x_, y_, w_, h_, a_ = sth[hidx]
-            touches_border = x_ == 0 or y_ == 0 or x_ + w_ >= W or y_ + h_ >= H
-            if not touches_border and a_ < 0.004 * H * W:
-                out[labh == hidx] = 255      # nur kleine Löcher (Aufdrucke, Glanz) füllen
-        # Teile knapp außerhalb des Buchumrisses mitnehmen (Klammer über der Kante)
+        for hidx in range(1, nh):                      # kleine Löcher (Aufdrucke, Glanz) füllen
+            x_, y_, w_, h2, a_ = sth[hidx]
+            if not (x_ == 0 or y_ == 0 or x_ + w_ >= W or y_ + h2 >= H) and a_ < 0.004 * H * W:
+                out[labh == hidx] = 255
+        # Teile knapp außerhalb des Buchumrisses mitnehmen (Klammerkörper über der Kante)
         full = (dark | colored).astype(np.uint8) * 255
-        band = cv2.dilate(hull, np.ones((k * 8 + 1, k * 8 + 1), np.uint8))
-        n4, lab4, _, _ = cv2.connectedComponentsWithStats(((full > 0) & (band > 0) & (hull == 0)).astype(np.uint8) | (out > 0).astype(np.uint8))
+        band = cv2.dilate(out, np.ones((k * 5 + 1, k * 5 + 1), np.uint8))          # nur direkt am Gegenstand, nicht der ganze Tisch
+        _, lab4, _, _ = cv2.connectedComponentsWithStats((((full > 0) & (band > 0) & (hull == 0)).astype(np.uint8)) | (out > 0).astype(np.uint8))
         hit = np.unique(lab4[out > 0])
         hit = hit[hit > 0]
         if len(hit):
             out[np.isin(lab4, hit) & (band > 0)] = 255
-        # Dünne Ringe/Streifen (Buchkante, Randschatten) sind keine Gegenstände: Teile, die beim Öffnen verschwinden,
-        # nur behalten, wenn sie Haut oder weit über den Buchrand ragende Teile sind
+        # lange dünne Reste (Rand, Ring) sind keine Gegenstände
         opened = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
-        thin = (out > 0) & (opened == 0)
-        nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin.astype(np.uint8))
+        thin_r = (out > 0) & (opened == 0)
+        nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin_r.astype(np.uint8))
         for t in range(1, nth):
             cm = labth == t
-            long_ = max(stth[t, cv2.CC_STAT_WIDTH], stth[t, cv2.CC_STAT_HEIGHT]) > 0.3 * W   # Ring/Randstreifen, kein Gegenstand
-            if long_ and skin[cm].mean() < 0.3:
+            if max(stth[t, cv2.CC_STAT_WIDTH], stth[t, cv2.CC_STAT_HEIGHT]) > 0.3 * W and skin[cm].mean() < 0.3:
                 out[cm] = 0
         out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1 | 1, k + 1 | 1)))
     return out

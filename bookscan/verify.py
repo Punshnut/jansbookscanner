@@ -45,6 +45,8 @@ def _fmt_pct(x: float) -> str:
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, str, str]]:
     """Bewertet eine Seite. Rückgabe: Liste (severity, code, message, action)."""
     out = []
+    if f and f.get("skip"):
+        return []
     if not f or not f.get("ok"):
         return [("error", "keine_seite", "Seite konnte nicht erkannt werden (kein Buch/zu wenig Papier im Bild).",
                  "neu aufnehmen")]
@@ -82,12 +84,30 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
         elif m["rms"] > 2.8:
             out.append(("warn", "zeilen_wellig", f"Zeilen nach Entzerrung nicht ganz gerade (Restfehler {m['rms']:.1f} px).",
                         "Buch flacher drücken / neu aufnehmen"))
-    if size_ref:
+    if size_ref and me.get("mode") not in ("fullbleed", "spread"):
         w, h = me["W"], me["H"]
         if abs(w - size_ref[0]) / size_ref[0] > 0.18 or abs(h - size_ref[1]) / size_ref[1] > 0.12:
             out.append(("warn", "groesse_weicht_ab",
                         f"Seitengröße weicht von den anderen ab ({w}×{h} statt ≈{size_ref[0]:.0f}×{size_ref[1]:.0f}).",
                         "Rand/Ecken prüfen"))
+    # Doppelcheck vor dem PDF: Fragmente, Modus
+    fr = li.get("fragments") or {}
+    if fr.get("removed"):
+        out.append(("info", "fragmente_entfernt", f"{fr['removed']} Störfragment(e) außerhalb von Text/Bild entfernt "
+                    f"({fr['removed_area'] * 100:.2f} % der Seite).", "Seitenbild prüfen, falls dort etwas fehlen könnte"))
+    if fr.get("left"):
+        out.append(("warn", "fragment_rest", f"{fr['left']} größere(s) Fragment(e) außerhalb von Text/Bild nicht entfernt "
+                    f"({fr['left_area'] * 100:.1f} % der Seite) – Gegenstand oder Randschatten?",
+                    "Seite prüfen; ist es Inhalt (Poster/Foto), Modus 'fullbleed' setzen, sonst neu aufnehmen"))
+    mode = me.get("mode", "normal")
+    part_single = f.get("partner_not_spread", True)
+    if me.get("mode_auto") == "spread?" and mode != "spread":
+        out.append(("info" if mode == "normal" and not me.get("mode_manual") and part_single else "warn", "doppelseite_moeglich", "Das Bild läuft bis zum Falz – vermutlich eine Doppelseite/Ausklappseite.",
+                    "Modus 'spread' setzen (Seiten → Detail → Modus), damit sie nicht am Falz geteilt wird"))
+    if mode == "spread" and not me.get("mode_manual") and f.get("spread"):
+        out.append(("info", "doppelseite_auto", "Doppelseite automatisch als ein breites Bild behandelt.", "bei Fehlalarm Modus 'normal' setzen"))
+    if mode == "fullbleed" and not me.get("mode_manual"):
+        out.append(("info", "vollbild_auto", f"Vollbild automatisch erkannt ({me.get('mode_reason')}): keine Randbereinigung.", "bei Fehlalarm Modus 'normal' setzen"))
     # Licht
     if li.get("glare", 0) > 0.012:
         out.append(("warn", "glanz", f"Glanz/Reflexe auf {li['glare']:.1%} der Seite.", "Lampe dunkler oder Buch leicht kippen"))

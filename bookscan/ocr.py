@@ -254,30 +254,31 @@ def mean_conf(hocr: _Hocr) -> float:
     return sum(c) / len(c) / 100.0 if c else 0.0
 
 
-def correct_labels(raw: list[tuple[str | None, float, str | None]]) -> list[tuple[str | None, float]]:
+def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None) -> list[tuple[str | None, float]]:
     """Plausibilisiert gedruckte Seitenzahlen über die Folge.
 
     raw: pro Position (ocr_label, conf, manual_label). Rückgabe: (label, conf); conf < 0.6 → unsicher.
     """
     n = len(raw)
+    idx = idx or list(range(n))
     nums = []
     for i, (lab, c, man) in enumerate(raw):
         if man:
             nums.append((i, man, 1.0))
         elif lab and lab.isdigit():
             nums.append((i, lab, c))
-    offsets = {i: int(l) - i for i, l, c in nums if c >= 0.5 and l.isdigit()}
+    offsets = {i: int(l) - idx[i] for i, l, c in nums if c >= 0.5 and l.isdigit()}
     out = []
     for i, (lab, c, man) in enumerate(raw):
         if man:
             out.append((man, 1.0))
             continue
-        win = [o for j, o in offsets.items() if abs(j - i) <= 8 and j != i]
+        win = [o for j, o in offsets.items() if abs(idx[j] - idx[i]) <= 8 and j != i]
         pred = None
         if len(win) >= 2:
             vals, counts = zip(*sorted({o: win.count(o) for o in win}.items(), key=lambda kv: -kv[1]))
             if counts[0] >= 2 and counts[0] >= 0.5 * len(win):
-                pred = i + vals[0]
+                pred = idx[i] + vals[0]
         if lab and not lab.isdigit():  # römisch: übernehmen
             out.append((lab, c))
         elif lab and pred is not None and int(lab) == pred:

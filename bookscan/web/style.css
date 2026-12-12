@@ -46,3 +46,23 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 10px
 .seg button{background:none;border:0;color:var(--dim);padding:8px 14px;font:inherit;cursor:pointer}.seg button.on{background:var(--acc);color:#04121f;font-weight:600}
 kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px}
 .set{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+
+#projSel{border:0;color:var(--fg);max-width:230px;cursor:pointer}
+.errbar{background:#4a1f1b;border-bottom:1px solid var(--bad);color:#ffd9d4;padding:10px 18px;display:flex;gap:12px;align-items:center}
+.errbar b{color:#fff}
+.hero{border-radius:14px;padding:16px 20px;margin-bottom:14px;display:flex;align-items:center;gap:16px;border:1px solid var(--line);background:var(--panel)}
+.hero .ico{font-size:38px}.hero .big{font-size:26px;font-weight:700;line-height:1.15}.hero .sub{color:var(--dim);margin-top:2px}
+.hero.turn{background:#14304f;border-color:var(--acc)}.hero.wait{background:#4a3a10;border-color:var(--warn)}.hero.ok{background:#173b27;border-color:var(--ok)}
+.hero.bad{background:#4a1f1b;border-color:var(--bad)}.hero.idle{background:var(--panel)}
+.steps{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}.steps .st{padding:6px 12px;border-radius:99px;background:var(--panel2);color:var(--dim);font-size:13px}
+.steps .st.now{background:var(--acc);color:#04121f;font-weight:600}.steps .st.done{color:var(--ok)}
+.check{display:flex;flex-direction:column;gap:4px;margin:8px 0}.check div{display:flex;gap:8px;align-items:center}.check .tick{width:18px;text-align:center}
+.tick.ok{color:var(--ok)}.tick.no{color:var(--bad)}.tick.wait{color:var(--warn)}
+.pcard{display:flex;gap:12px}.pcard img{width:74px;height:96px;object-fit:cover;border-radius:8px;background:#000;border:1px solid var(--line)}
+.pcard .acts{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+.ovl{display:flex;gap:14px;flex-wrap:wrap;color:var(--dim);font-size:13px;align-items:center}.ovl label{flex-direction:row;align-items:center;gap:5px;color:var(--fg)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.empty{text-align:center;padding:34px 10px;color:var(--dim)}.empty .big{font-size:20px;color:var(--fg);margin-bottom:6px}
+.flash{animation:flash .9s}@keyframes flash{0%{box-shadow:0 0 0 0 rgba(67,196,107,.9)}100%{box-shadow:0 0 0 22px rgba(67,196,107,0)}}
+.navarr{position:absolute;top:50%;font-size:34px;background:rgba(0,0,0,.5);border:0;color:#fff;padding:8px 14px;cursor:pointer;border-radius:8px}
+.hint{color:var(--dim);font-size:13px}

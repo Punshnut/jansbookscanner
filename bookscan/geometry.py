@@ -87,12 +87,39 @@ def _rot(pts: np.ndarray, deg: float, c: tuple[float, float]) -> np.ndarray:
     return (pts - c) @ R.T + c
 
 
+def is_colorful(small: np.ndarray) -> bool:
+    """Bunt bedrucktes Buchformat (Poster, Vollbildfoto): Papiermaske mit Sättigungsgrenze ist viel kleiner als ohne."""
+    a1 = float((_paper_mask(small, True) > 0).mean())
+    if a1 >= 0.45:
+        return False
+    m2 = _paper_mask(small, False)
+    a2 = float((m2 > 0).mean())
+    return a2 > 0.08 and a1 < 0.6 * a2
+
+
 def paper_mask(small: np.ndarray) -> np.ndarray:
-    """Helles, wenig gesättigtes Papier."""
+    """Buchfläche: helles, wenig gesättigtes Papier. Ist die Seite bunt bedruckt (Poster, Vollbildfoto), schrumpft diese Maske
+    stark – dann gilt die rein helligkeitsbasierte Maske, sofern sie eine kompakte, rechteckige Fläche ergibt."""
+    m1 = _paper_mask(small, True)
+    a1 = float((m1 > 0).mean())
+    if a1 < 0.45:
+        m2 = _paper_mask(small, False)
+        a2 = float((m2 > 0).mean())
+        if a2 > 0.08 and a1 < 0.6 * a2:
+            cs, _ = cv2.findContours(m2, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cs:
+                c = max(cs, key=cv2.contourArea)
+                (_, _), (rw, rh), _ = cv2.minAreaRect(c)
+                if cv2.contourArea(c) / max(1.0, rw * rh) > 0.8:
+                    return m2
+    return m1
+
+
+def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
     t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    m = ((v > t) & (hsv[..., 1] < 90)).astype(np.uint8) * 255
+    m = ((v > t) & ((hsv[..., 1] < 90) if use_sat else True)).astype(np.uint8) * 255
     k = max(5, small.shape[1] // 150)
     # Text in Papier schließen, dann dünne helle Strukturen (Raster einer Schneidematte, Schrift auf der Unterlage) entfernen
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
@@ -473,7 +500,8 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
         mask[:] = 255
     c = (W / 2.0, H / 2.0)
     from .objects import detect_objects, mat_grid_period
-    objmask = detect_objects(small, mask)
+    colorful = is_colorful(small)
+    objmask = np.zeros_like(mask) if colorful else detect_objects(small, mask)
     per = mat_grid_period(small, mask)
     mat_dpi = per / s * 2.54 if per else None
 
@@ -587,7 +615,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             xv = getattr(model, nm)
             yc = 0.5 * (model.y_top + model.y_bottom)
             setattr(model, nm, float(c[0] + (xv - c[0]) / model.k(np.array([xv]), yc)[0]))
-        model.pose = {"mat_dpi": mat_dpi, "theta": round(theta, 2), "spine_strength": round(float(strength), 1) if layout == "double" else None,
+        model.pose = {"colorful": colorful, "mat_dpi": mat_dpi, "theta": round(theta, 2), "spine_strength": round(float(strength), 1) if layout == "double" else None,
                       "x_l": x_l / s, "x_r": x_r / s}
         model.ok = True
         models.append(model)
@@ -615,7 +643,8 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
 
 # ---------------------------------------------------------------- Entzerrung
 
-def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None, ext: float = 0.0):
+def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None, ext: float = 0.0,
+                xspine: float | None = None):
     """Erzeugt das flache Seitenbild in Originalauflösung (Bogenlänge je Zeile, Kegelanteil berücksichtigt)."""
     s = m.scale
     dy_in = 0.004 * (m.y_bottom - m.y_top)
@@ -633,12 +662,13 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
         return m.cx + (ximg - m.cx) / kk
 
     sgn = 1.0 if m.x_spine > m.x_outer else -1.0
-    xsp = np.full(len(rows), m.x_spine + sgn * ext * abs(m.x_outer - m.x_spine))   # Falz: globaler Wert + Überlappung
+    xs0 = m.x_spine if xspine is None else xspine
+    xsp = np.full(len(rows), xs0 + sgn * ext * abs(m.x_outer - m.x_spine))   # Falz: globaler Wert + Überlappung
     xou = flat_x(m.side_outer, m.x_outer)
     # nur übernehmen, wenn plausibel (nahe an den globalen Werten)
     span = abs(m.x_outer - m.x_spine)
-    if np.any(np.abs(xsp - m.x_spine) > 0.08 * span):
-        xsp = np.full(len(rows), m.x_spine)
+    if np.any(np.abs(xsp - xs0) > 0.08 * span):
+        xsp = np.full(len(rows), xs0)
     if np.any(np.abs(xou - m.x_outer) > 0.08 * span):
         xou = np.full(len(rows), m.x_outer)
     tt = np.linspace(0, 1, 500)
@@ -909,3 +939,62 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
         out = flat[:, cx:]
         ex = [e_[:, cx:] for e_ in extra]
     return out, ex, info
+
+
+def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
+    """Doppelseite als EIN Blatt: beide Hälften werden mit gemeinsamem Falz, gemeinsamer Höhe und Drehung entzerrt,
+    damit Bilder über den Falz hinweg ohne Versatz aneinanderstoßen."""
+    import copy
+    a, b = copy.copy(mL), copy.copy(mR)
+    yt, yb = (a.y_top + b.y_top) / 2, (a.y_bottom + b.y_bottom) / 2
+    th, sc = (a.theta + b.theta) / 2, (a.scale + b.scale) / 2
+    for m in (a, b):
+        m.y_top, m.y_bottom, m.theta, m.scale = yt, yb, th, sc
+    # Vergrößerung am Falz muss auf beiden Seiten gleich sein, sonst springt das Bild an der Naht
+    a.coef, b.coef = list(a.coef), list(b.coef)
+    for j in (0, N_BASIS) if len(a.coef) > N_BASIS and len(b.coef) > N_BASIS else (0,):
+        mean = (a.coef[j] + b.coef[j]) / 2
+        for m in (a, b):
+            d = mean - m.coef[j]
+            m.coef[j] += d
+            if j + 1 < len(m.coef) and (j + 1) % N_BASIS != 0:
+                m.coef[j + 1] += d * 0.6
+    xs = (a.x_spine + b.x_spine) / 2
+    fa = unwrap_page(img, a, xspine=xs)
+    fb = unwrap_page(img, b, xspine=xs)
+    h = min(fa.shape[0], fb.shape[0])
+    fa, fb = fa[:h], fb[:h]
+    # Helligkeit am Falz angleichen (Schattenreste) – sanfte Überblendung über schmalen Streifen
+    bw = max(6, int(0.012 * (fa.shape[1] + fb.shape[1])))
+    wide = np.hstack([fa, fb]).astype(np.float32)
+    x = fa.shape[1]
+    la = wide[:, x - bw - 4:x - 4].mean(axis=(0, 1))
+    lb = wide[:, x + 4:x + bw + 4].mean(axis=(0, 1))
+    d = (lb - la) / 2
+    ramp = np.linspace(0, 1, bw * 6, dtype=np.float32)[None, :, None]
+    wide[:, x - bw * 6:x] += d[None, None, :] * ramp
+    wide[:, x:x + bw * 6] -= d[None, None, :] * ramp[:, ::-1]
+    # Falzschatten aufhellen: Spaltenhelligkeit im Bundbereich gegen die Umgebung (nur Aufhellung, begrenzt)
+    W = wide.shape[1]
+    g = wide.mean(axis=2)
+    h0, h1 = int(g.shape[0] * 0.15), int(g.shape[0] * 0.85)
+    col = np.median(g[h0:h1], axis=0)
+    zone = int(0.07 * W)
+    ref = 0.5 * (np.median(col[max(0, x - 3 * zone): x - 2 * zone]) + np.median(col[x + 2 * zone: x + 3 * zone]))
+    gain = np.ones(W, np.float32)
+    seg = col[x - zone: x + zone]
+    if ref > 40:
+        gain[x - zone: x + zone] = np.clip(ref / np.maximum(seg, 20), 1.0, 1.7)
+        gain = cv2.GaussianBlur(gain[None, :], (0, 0), max(3, zone / 8))[0]
+        wide *= gain[None, :, None]
+    return np.clip(wide, 0, 255).astype(np.uint8)
+
+
+def flat_colorfulness(flat: np.ndarray) -> float:
+    """Anteil kräftig farbiger Pixel (Lab-Chroma) auf der entzerrten Seite – Karten, Fotos, Poster; Papier bleibt darunter."""
+    sm = cv2.resize(flat, None, fx=0.2, fy=0.2, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ch = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    h, w = ch.shape
+    core = ch[int(h * 0.05): int(h * 0.95), int(w * 0.05): int(w * 0.95)]
+    return float((core > 22).mean())

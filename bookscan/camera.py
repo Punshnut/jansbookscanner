@@ -44,6 +44,8 @@ def find_camera_index(name: str) -> int | None:
 
 class Camera:
     """Liest fortlaufend Bilder; `latest()` liefert das neueste Bild ohne Wartezeit."""
+    _good: dict = {}       # zuletzt funktionierender OpenCV-Index je Kameraname
+    _other: set = set()    # Indizes anderer Kameras
 
     def __init__(self, name: str = "ET13S", width: int = 4608, height: int = 3456, index: int | None = None):
         self.name = name
@@ -51,23 +53,37 @@ class Camera:
             raise RuntimeError(f"Kamera '{name}' nicht gefunden. Ist der Scanner per USB verbunden?")
         # Die Index-Reihenfolge von OpenCV und ffmpeg kann abweichen. Deshalb wird über die
         # Auflösung geprüft: nur der ET13S liefert die volle Scanner-Auflösung.
-        hint = index if index is not None else find_camera_index(name)
-        order = ([hint] if hint is not None else []) + [i for i in range(8) if i != hint]
+        hint = index if index is not None else (Camera._good.get(name) if Camera._good.get(name) is not None else find_camera_index(name))
         self.cap, self.index = None, None
-        for i in order:
-            cap = cv2.VideoCapture(i, cv2.CAP_AVFOUNDATION)
-            if not cap.isOpened():
+        # Mehrere Versuche: direkt nach dem Schließen braucht macOS einen Moment, bis die Kamera wieder frei ist
+        for attempt in range(4):
+            order = ([hint] if hint is not None else []) + [i for i in range(8) if i != hint and i not in Camera._other]
+            for i in order:
+                cap = cv2.VideoCapture(i, cv2.CAP_AVFOUNDATION)
+                if not cap.isOpened():
+                    cap.release()
+                    continue
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                ok, f = False, None
+                for _ in range(6 if i == hint else 2):
+                    ok, f = cap.read()
+                    if ok and f is not None:
+                        break
+                    time.sleep(0.25)
+                if ok and f is not None and f.shape[1] == width and f.shape[0] == height:
+                    self.cap, self.index = cap, i
+                    Camera._good[name] = i
+                    break
+                if ok and f is not None and i != hint:
+                    Camera._other.add(i)            # andere Kamera (FaceTime, iPhone …): nicht noch einmal anfassen
                 cap.release()
-                continue
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            ok, f = cap.read()
-            if ok and f is not None and f.shape[1] == width and f.shape[0] == height:
-                self.cap, self.index = cap, i
+            if self.cap is not None:
                 break
-            cap.release()
+            time.sleep(0.8)
         if self.cap is None:
-            raise RuntimeError(f"Keine Kamera mit {width}x{height} gefunden (Scanner verbunden, Kamerazugriff erlaubt?)")
+            raise RuntimeError(f"Keine Kamera mit {width}x{height} gefunden (Scanner verbunden und eingeschaltet, "
+                               "Kamerazugriff erlaubt, nicht von einem anderen Programm belegt?)")
         self._frame: np.ndarray | None = None
         self._ts = 0.0
         self._seq = 0
