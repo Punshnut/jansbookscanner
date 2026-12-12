@@ -1,10 +1,10 @@
-"""Seiten-Geometrie: Buch/Falz finden, Textzeilen + Kanten, Krümmungsmodell, Entzerrung.
+"""Page geometry: find book/gutter, text lines + edges, curvature model, dewarping.
 
-Physikalisches Modell (siehe dewarp.md): Die Seite ist eine zylindrische Fläche Z(X) unter einer
-Lochkamera. Ein Punkt der flachen Seite (x0, y0) erscheint im Bild bei
-    p = c + k(x0) · (p0 - c),   k = D / (D - Z)  (≥ 1, Seite hebt sich zur Kamera)
-Textzeilen und Seitenkanten sind Linien konstanter y0. Aus ihrer Krümmung im Bild wird k(x0)
-geschätzt; die Bogenlänge der Fläche ergibt die horizontale Streckung beim Abwickeln.
+Physical model (see dewarp.md): the page is a cylindrical surface Z(X) under a pinhole camera.
+A point (x0, y0) of the flat page appears in the image at
+    p = c + k(x0) * (p0 - c),   k = D / (D - Z)  (>= 1, the page rises towards the camera)
+Text lines and page edges are lines of constant y0. Their curvature in the image yields k(x0);
+the arc length of the surface gives the horizontal stretch when unrolling.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import numpy as np
 from scipy.interpolate import BSpline
 from scipy.optimize import least_squares
 
-ANALYSIS_W = 2304      # Arbeitsbreite für die Analyse (Hälfte von 4608)
-N_BASIS = 7            # Spline-Basisfunktionen für k(t)
+ANALYSIS_W = 2304      # working width for the analysis (half of 4608)
+N_BASIS = 7            # spline basis functions for k(t)
 
 
 def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
@@ -35,20 +35,20 @@ def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
 class PageModel:
     part: str                      # F | L | R
     ok: bool = True
-    # alles in Analyse-Koordinaten (Bild um theta gedreht, Zentrum c)
+    # everything in analysis coordinates (image rotated by theta, centre c)
     scale: float = 0.5             # Analyse / Original
-    theta: float = 0.0             # Drehung in Grad (Bild → gerade)
+    theta: float = 0.0             # rotation in degrees (image -> straight)
     cx: float = 0.0
     cy: float = 0.0
-    x_spine: float = 0.0           # flache x0-Koordinate am Falz (bzw. linker Rand bei F)
-    x_outer: float = 0.0           # flache x0-Koordinate an der Außenkante
+    x_spine: float = 0.0           # flat x0 coordinate at the gutter (left edge for F)
+    x_outer: float = 0.0           # flat x0 coordinate at the outer edge
     y_top: float = 0.0
     y_bottom: float = 0.0
     coef: list = field(default_factory=lambda: [0.0] * (2 * N_BASIS))   # k = 1 + B(t)·(a + yn·b)
-    yscale: float = 1.0            # Normierung für yn = (y0 - cy) / yscale
-    side_spine: list = field(default_factory=list)   # Seitenrand am Falz: x = a·y + b (gedrehtes Bild)
-    side_outer: list = field(default_factory=list)   # Außenrand: x = a·y + b
-    focal: float = 0.0             # Brennweite in Analyse-Pixeln
+    yscale: float = 1.0            # normalisation for yn = (y0 - cy) / yscale
+    side_spine: list = field(default_factory=list)   # page edge at the gutter: x = a*y + b (rotated image)
+    side_outer: list = field(default_factory=list)   # outer edge: x = a*y + b
+    focal: float = 0.0             # focal length in analysis pixels
     n_lines: int = 0
     edges: dict = field(default_factory=dict)  # top/bottom/outer/spine: bool
     rms: float = 0.0
@@ -58,7 +58,7 @@ class PageModel:
     pose: dict = field(default_factory=dict)
 
     def k(self, x0: np.ndarray, y0=None) -> np.ndarray:
-        """Vergrößerung k(x0, y0): Zylinder (a) plus lineare Änderung über die Höhe (b, Kegel/Schräglage)."""
+        """Magnification k(x0, y0): cylinder (a) plus a linear change over the height (b, cone/tilt)."""
         t = (np.asarray(x0) - self.x_spine) / (self.x_outer - self.x_spine + 1e-9)
         c = np.asarray(self.coef)
         if len(c) == N_BASIS:
@@ -79,7 +79,7 @@ class PageModel:
         return cls(**d)
 
 
-# ---------------------------------------------------------------- Analyse-Grundlagen
+# ---------------------------------------------------------------- analysis basics
 
 def _rot(pts: np.ndarray, deg: float, c: tuple[float, float]) -> np.ndarray:
     a = np.deg2rad(deg)
@@ -88,7 +88,7 @@ def _rot(pts: np.ndarray, deg: float, c: tuple[float, float]) -> np.ndarray:
 
 
 def is_colorful(small: np.ndarray) -> bool:
-    """Bunt bedrucktes Buchformat (Poster, Vollbildfoto): Papiermaske mit Sättigungsgrenze ist viel kleiner als ohne."""
+    """Colour-printed book page (poster, full-page photo): the paper mask with a saturation limit is much smaller than without."""
     a1 = float((_paper_mask(small, True) > 0).mean())
     if a1 >= 0.45:
         return False
@@ -98,8 +98,8 @@ def is_colorful(small: np.ndarray) -> bool:
 
 
 def paper_mask(small: np.ndarray) -> np.ndarray:
-    """Buchfläche: helles, wenig gesättigtes Papier. Ist die Seite bunt bedruckt (Poster, Vollbildfoto), schrumpft diese Maske
-    stark – dann gilt die rein helligkeitsbasierte Maske, sofern sie eine kompakte, rechteckige Fläche ergibt."""
+    """Book area: bright, weakly saturated paper. If the page is colour-printed (poster, full-page photo) this mask
+    shrinks strongly – then the purely brightness-based mask is used, provided it yields a compact, rectangular area."""
     m1 = _paper_mask(small, True)
     a1 = float((m1 > 0).mean())
     if a1 < 0.45:
@@ -121,18 +121,18 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     m = ((v > t) & ((hsv[..., 1] < 90) if use_sat else True)).astype(np.uint8) * 255
     k = max(5, small.shape[1] // 150)
-    # Text in Papier schließen, dann dünne helle Strukturen (Raster einer Schneidematte, Schrift auf der Unterlage) entfernen
+    # close text into paper, then remove thin bright structures (grid of a cutting mat, print on the mat)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
     if n <= 1:
         return np.zeros_like(m)
-    # alle großen Komponenten (zwei Seiten können durch den Falzschatten getrennt sein)
+    # all large components (two pages can be separated by the gutter shadow)
     areas = stats[1:, cv2.CC_STAT_AREA]
     keep = [i + 1 for i, a in enumerate(areas) if a > 0.15 * areas.max()]
     out = np.isin(lab, keep).astype(np.uint8) * 255
-    # Löcher (Bilder, dunkle Schrift) füllen: konvexe Hülle je Komponente zeilenweise füllen
+    # fill holes (pictures, dark print): fill the convex hull of each component row by row
     filled = out.copy()
     cnts, _ = cv2.findContours(out, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(filled, cnts, -1, 255, -1)
@@ -140,7 +140,7 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
 
 
 def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, float, float, str]]:
-    """Mehrere unabhängige Schätzungen der Falzlinie (a, b, Stärke, Name), beste zuerst, ohne Dubletten."""
+    """Several independent estimates of the gutter line (a, b, strength, name), best first, without duplicates."""
     cands = []
     for mode in ("auto", "gap", "valley", "mid"):
         a, b, st = find_spine(gray, mask, mode)
@@ -150,9 +150,9 @@ def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, fl
 
 
 def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[float, float, float]:
-    """Falzlinie x = a·y + b. Gibt (a, b, Stärke) zurück.
+    """Gutter line x = a*y + b. Returns (a, b, strength).
 
-    mode: auto (Lücke + Schattental) | gap (Mitte der textfreien Lücke) | valley (nur Schattental) | mid (Mitte des Buchs)
+    mode: auto (gap + shadow valley) | gap (middle of the text-free gap) | valley (shadow valley only) | mid (middle of the book)
     """
     H, W = gray.shape
     ys, xs = np.nonzero(mask)
@@ -161,7 +161,7 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
     x0, x1 = np.percentile(xs, 1), np.percentile(xs, 99)
     y0, y1 = np.percentile(ys, 2), np.percentile(ys, 98)
     lo, hi = int(x0 + 0.3 * (x1 - x0)), int(x0 + 0.7 * (x1 - x0))
-    # Der Falz liegt in der textfreien Lücke zwischen den beiden Satzspiegeln: Suche darauf eingrenzen
+    # the gutter lies in the text-free gap between the two text blocks: restrict the search to it
     ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
     ink[mask == 0] = 0
     rows = slice(int(y0 + 0.1 * (y1 - y0)), int(y1 - 0.1 * (y1 - y0)))
@@ -175,7 +175,7 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
             if cur == 0:
                 start = i_
             cur += 1
-            # bevorzugt lange Lücken nahe der Mitte
+            # prefer long gaps near the middle
             score = cur * (1.0 - 0.5 * abs((start + i_) / 2 / len(low) - 0.5))
             if score > best[0]:
                 best = (score, (start, i_))
@@ -197,10 +197,10 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
         ya = int(y0 + (y1 - y0) * i / bands)
         yb = int(y0 + (y1 - y0) * (i + 1) / bands)
         if mask[ya:yb, lo:hi].mean() < 255 * 0.9:
-            continue          # Band nicht vollständig auf dem Buch (Rand, Tisch) – unzuverlässig
+            continue          # band not completely on the book (edge, table) – unreliable
         prof = g[ya:yb, lo:hi].mean(axis=0)
         prof = np.convolve(prof, np.ones(9) / 9, mode="same")
-        # Falz = schmales Tal: links UND rechts deutlich heller (Bildblöcke haben nur eine helle Seite)
+        # gutter = narrow valley: clearly brighter on the left AND right (picture blocks have only one bright side)
         rad = max(20, (hi - lo) // 8)
         n = len(prof)
         left = np.array([prof[max(0, j - rad):j + 1].max() for j in range(n)])
@@ -208,7 +208,7 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
         valley = np.minimum(left, right) - prof
         valley[:10] = 0
         valley[-10:] = 0
-        # leichte Bevorzugung der Mitte
+        # slight preference for the middle
         valley = valley * (1.0 - 0.3 * np.abs(np.linspace(-1, 1, n)))
         j = int(np.argmax(valley))
         pts.append(((ya + yb) / 2, lo + j))
@@ -219,15 +219,15 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
     st = np.array(strengths)
     good = st > max(3.0, 0.3 * np.median(st))
     if good.sum() < 4:
-        # Kein Schatten: Mitte des Buchs
+        # no shadow: middle of the book
         return 0.0, (x0 + x1) / 2, 0.0
     P = pts[good]
-    # Mehrheit entscheidet: Bänder durch Bilder/Kästen liefern falsche Täler → nur Punkte nahe am Median
+    # majority decides: bands through pictures/boxes yield false valleys -> keep only points near the median
     medx = float(np.median(P[:, 1]))
     near = np.abs(P[:, 1] - medx) < 0.03 * W
     if near.sum() >= 4:
         P = P[near]
-    # robuste Geradenanpassung
+    # robust line fit
     a, b = np.polyfit(P[:, 0], P[:, 1], 1)
     for _ in range(3):
         r = np.abs(P[:, 1] - (a * P[:, 0] + b))
@@ -254,7 +254,7 @@ def _robust_poly(x, y, deg, iters=4, w=None):
 
 
 def detect_lines(gray: np.ndarray, region: np.ndarray) -> tuple[list[np.ndarray], np.ndarray]:
-    """Textzeilen als Punktfolgen (N×2, x/y) und Maske großer Bildbereiche."""
+    """Text lines as point sequences (Nx2, x/y) and a mask of large picture areas."""
     H, W = gray.shape
     bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
     bw &= region
@@ -267,7 +267,7 @@ def detect_lines(gray: np.ndarray, region: np.ndarray) -> tuple[list[np.ndarray]
     tiny = area < 4
     imgmask = np.isin(lab, np.nonzero(big)[0]).astype(np.uint8) * 255
     text = (np.isin(lab, np.nonzero(~big & ~tiny)[0]) & (lab > 0)).astype(np.uint8) * 255
-    # typische Zeichenhöhe
+    # typical character height
     sel = ~big & ~tiny
     sel[0] = False
     ch = float(np.median(hh[sel])) if sel.sum() > 20 else 8.0
@@ -302,13 +302,13 @@ def detect_lines(gray: np.ndarray, region: np.ndarray) -> tuple[list[np.ndarray]
             c, rms = _robust_poly(P[:, 0], P[:, 1], 3)
             if c is not None and rms < ch * 0.6:
                 lines.append(P)
-    # Bildanteil
+    # picture share
     imgmask = cv2.dilate(imgmask, np.ones((9, 9), np.uint8))
     return lines, imgmask
 
 
 def _track_lines(text: np.ndarray, ch: float) -> list[np.ndarray]:
-    """Zeilen über vertikale Streifen verfolgen (robust bei engem Zeilenabstand)."""
+    """Track lines across vertical strips (robust for tight line spacing)."""
     from scipy.ndimage import gaussian_filter1d
     from scipy.signal import find_peaks
     H, W = text.shape
@@ -365,7 +365,7 @@ def _track_lines(text: np.ndarray, ch: float) -> list[np.ndarray]:
 
 
 def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None = None) -> dict:
-    """Obere/untere Seitenkante als Punktfolgen über [xa, xb]. Kanten am Bildrand gelten als ungültig."""
+    """Top/bottom page edge as point sequences over [xa, xb]. Edges at the image border count as invalid."""
     H, W = mask.shape
     out = {}
     lo, hi = int(min(xa, xb)), int(max(xa, xb))
@@ -377,7 +377,7 @@ def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None =
         if len(col) < H * 0.2:
             continue
         xi = int(np.clip(x, 0, W - 1))
-        # Kante, an die ein Gegenstand grenzt (Lineal, Klammer), ist nicht die Seitenkante → Spalte auslassen
+        # an edge bordering an object (ruler, clamp) is not the page edge -> skip the column
         near = 30
         top_blocked = obj is not None and obj[max(0, col[0] - near):col[0] + near, xi].any()
         bot_blocked = obj is not None and obj[max(0, col[-1] - near):col[-1] + near, xi].any()
@@ -401,10 +401,10 @@ def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None =
     return out
 
 
-# ---------------------------------------------------------------- Modell-Anpassung
+# ---------------------------------------------------------------- model fitting
 
 def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: list | None = None) -> PageModel:
-    """Passt k(t) und die flachen y0 der Linien an (robuste kleinste Quadrate)."""
+    """Fit k(t) and the flat y0 of the lines (robust least squares)."""
     cx, cy = model.cx, model.cy
     curves, weights = [], []
     for L in lines:
@@ -418,7 +418,7 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
         model.coef = list(prior) if prior is not None else [0.0] * (2 * N_BASIS)
         model.source = "prior" if prior is not None else "flat"
         return model
-    # Nur Kurven mit Abstand zum Zentrum tragen Information über k
+    # only curves away from the centre carry information about k
     X = np.concatenate([c[:, 0] for c in curves])
     Y = np.concatenate([c[:, 1] for c in curves])
     cid = np.concatenate([np.full(len(c), i) for i, c in enumerate(curves)])
@@ -489,7 +489,7 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
 
 def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
                     priors: dict | None = None, debug: bool = False, spine: tuple | None = None):
-    """Analysiert eine Rohaufnahme. Gibt Liste von PageModel (+ Debugbild) zurück."""
+    """Analyse a raw capture. Returns a list of PageModel (+ debug image)."""
     H0, W0 = img.shape[:2]
     s = ANALYSIS_W / W0
     small = cv2.resize(img, (ANALYSIS_W, int(H0 * s)), interpolation=cv2.INTER_AREA)
@@ -505,7 +505,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     per = mat_grid_period(small, mask)
     mat_dpi = per / s * 2.54 if per else None
 
-    # Buchdrehung aus der Maske (grob) – Feinwert später aus den Zeilen
+    # book rotation from the mask (coarse) – fine value later from the lines
     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     allc = np.vstack(cnts) if cnts else np.array([[[0, 0]], [[W, H]]])
     (_, _), (rw, rh), ang = cv2.minAreaRect(allc)
@@ -531,13 +531,13 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             models.append(m)
             continue
         er = cv2.erode(region, np.ones((15, 15), np.uint8))
-        er[objmask > 0] = 0          # Beschwerer/Finger nicht als Text werten
+        er[objmask > 0] = 0          # do not count weights/fingers as text
         lines, imgmask = detect_lines(gray, er)
-        # Drehung aus Zeilen (mittlere Steigung im äußeren, flachen Drittel)
+        # rotation from lines (mean slope in the outer, flat third)
         slopes = []
         x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
         x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
-        # Steigung nur im flachen, äußeren Teil messen (am Falz ist die Zeile gekrümmt)
+            # measure the slope only in the flat, outer part (near the gutter the line is curved)
         if part == "L":
             lo_x, hi_x = x_l, x_l + 0.45 * (x_r - x_l)
         elif part == "R":
@@ -548,7 +548,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             c3 = np.polyfit(L[:, 0], L[:, 1], 1)
             slopes.append(np.degrees(np.arctan(c3[0])))
         theta = float(np.median(slopes)) if len(slopes) >= 3 else float(ang if abs(ang) < 20 else 0.0)
-        # alles in gedrehtes System bringen (Bild → gerade)
+        # bring everything into the rotated system (image -> straight)
         lines_r = [_rot(L, -theta, c) for L in lines]
         rot_region = cv2.warpAffine(region, cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST)
         ys2, xs2 = np.nonzero(rot_region)
@@ -561,7 +561,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             x_spine, x_outer = x_l, x_r
         rot_obj = cv2.warpAffine(objmask, cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST) if objmask.any() else None
         edges = edge_curves(rot_region, x_l, x_r, rot_obj)
-        # Seitenränder als Geraden x(y) (Seite kann trapezförmig erscheinen: Perspektive/Kippung)
+        # page edges as lines x(y) (the page can look trapezoidal: perspective/tilt)
         sides = {}
         ylo, yhi = np.percentile(ys2, 5), np.percentile(ys2, 95)
         rr = np.arange(int(ylo), int(yhi), 6)
@@ -577,7 +577,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
                 cfit, rms = _robust_poly(P[:, 0], P[:, 1], 1)
                 if cfit is not None and rms < 8 and abs(cfit[0]) < 0.15:
                     sides[nm] = [float(cfit[0]), float(cfit[1])]
-        # Kanten am Bildrand/außen
+        # edges at the image border / outside
         outer_ok = (x_outer > 6) and (x_outer < W - 6)
         model = PageModel(part=part, scale=s, theta=theta, cx=c[0], cy=c[1],
                           x_spine=x_spine, x_outer=x_outer, focal=focal_factor * W,
@@ -590,7 +590,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
                        "spine": bool(layout == "double" and strength > 3)}
         prior = (priors or {}).get(part)
         if layout != "double":
-            # Einzelblatt: Regularisierung zur Mitte hin flach, Prior = flach
+            # single sheet: regularisation flat towards the centre, prior = flat
             prior = prior if prior is not None else [0.0] * (2 * N_BASIS)
         model = fit_model(lines_r if len(lines_r) >= 4 else [], edges, model, prior=prior)
         dth = getattr(model, "_dtheta", 0.0)
@@ -599,7 +599,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             theta = model.theta
         if len(lines_r) < 4 and not edges:
             model.source = "prior" if prior is not None else "flat"
-        # vertikale Ausdehnung (flaches y0)
+        # vertical extent (flat y0)
         y0e = getattr(model, "_y0_edges", {})
         y0l = getattr(model, "_y0_lines", [])
         if "top" in y0e:
@@ -610,7 +610,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             model.y_bottom = y0e["bottom"]
         else:
             model.y_bottom = float(np.percentile(ys2, 99.5)) if not y0l else max(float(np.percentile(ys2, 99.5)), max(y0l) + 20)
-        # Flache x-Ausdehnung: Bildposition → flache Position
+        # flat x extent: image position -> flat position
         for nm in ("x_spine", "x_outer"):
             xv = getattr(model, nm)
             yc = 0.5 * (model.y_top + model.y_bottom)
@@ -632,7 +632,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     if debug and objmask.any():
         oc, _ = cv2.findContours(objmask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(dbg, oc, -1, (255, 0, 255), 3)
-    # Seitenfläche (Löcher von Bildern/Fingern gefüllt) → alles außerhalb gehört nicht zur Seite
+    # page area (holes of pictures/fingers filled) -> everything outside does not belong to the page
     pm = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
     pc, _ = cv2.findContours(pm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     pagemask = np.zeros_like(mask)
@@ -641,11 +641,11 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     return models, dbg, objmask, pagemask
 
 
-# ---------------------------------------------------------------- Entzerrung
+# ---------------------------------------------------------------- dewarping
 
 def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: list | None = None, ext: float = 0.0,
-                xspine: float | None = None):
-    """Erzeugt das flache Seitenbild in Originalauflösung (Bogenlänge je Zeile, Kegelanteil berücksichtigt)."""
+                xspine: float | None = None, outer_pad: float = 0.0):
+    """Create the flat page image at original resolution (arc length per row, cone term taken into account)."""
     s = m.scale
     dy_in = 0.004 * (m.y_bottom - m.y_top)
     y_top, y_bottom = m.y_top + dy_in, m.y_bottom - dy_in
@@ -663,14 +663,15 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
 
     sgn = 1.0 if m.x_spine > m.x_outer else -1.0
     xs0 = m.x_spine if xspine is None else xspine
-    xsp = np.full(len(rows), xs0 + sgn * ext * abs(m.x_outer - m.x_spine))   # Falz: globaler Wert + Überlappung
+    xsp = np.full(len(rows), xs0 + sgn * ext * abs(m.x_outer - m.x_spine))   # gutter: global value + overlap
     xou = flat_x(m.side_outer, m.x_outer)
-    # nur übernehmen, wenn plausibel (nahe an den globalen Werten)
+    xou = xou - sgn * outer_pad * abs(m.x_outer - m.x_spine)       # optionally extend past the outer edge
+    # only accept if plausible (close to the global values)
     span = abs(m.x_outer - m.x_spine)
     if np.any(np.abs(xsp - xs0) > 0.08 * span):
         xsp = np.full(len(rows), xs0)
-    if np.any(np.abs(xou - m.x_outer) > 0.08 * span):
-        xou = np.full(len(rows), m.x_outer)
+    if np.any(np.abs(xou - m.x_outer) > (0.08 + outer_pad) * span):
+        xou = np.full(len(rows), m.x_outer - sgn * outer_pad * span)
     tt = np.linspace(0, 1, 500)
     XS = xsp[:, None] + (xou - xsp)[:, None] * tt[None, :]
     RY = np.broadcast_to(rows[:, None], XS.shape)
@@ -681,13 +682,13 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
     arc = np.concatenate([np.zeros((len(rows), 1)),
                           np.cumsum(0.5 * (ds[:, 1:] + ds[:, :-1]) * np.abs(np.diff(XS, axis=1)), axis=1)], axis=1)
     total = arc[:, -1]
-    width_a = float(np.median(total)) * 0.992       # minimal nach innen
+    width_a = float(np.median(total)) * 0.992       # slightly inwards
     Wout = int(round(width_a / s))
     Hout = int(round(height_a / s))
     gw, gh = Wout // grid_step + 2, Hout // grid_step + 2
-    uf = np.linspace(0.004, 0.996, gw)               # Anteil der Bogenlänge (ab Falz)
+    uf = np.linspace(0.004, 0.996, gw)               # fraction of the arc length (from the gutter)
     v = np.linspace(y_top, y_bottom, gh)
-    # pro Zeile: Anteil → x0 (Zeilen interpoliert)
+    # per row: fraction -> x0 (rows interpolated)
     x0_rows = np.stack([np.interp(uf * total[i], arc[i], XS[i]) for i in range(len(rows))])
     X0 = np.stack([np.interp(v, rows, x0_rows[:, j]) for j in range(gw)], axis=1)
     if m.part == "L":
@@ -711,7 +712,7 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
 
 
 def residual_deskew(flat: np.ndarray) -> tuple[np.ndarray, float]:
-    """Restschräglage über Projektionsprofil-Schärfe (±1.5°)."""
+    """Residual skew via projection-profile sharpness (+-1.5 deg)."""
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
     sm = cv2.resize(g, (g.shape[1] // 3, g.shape[0] // 3), interpolation=cv2.INTER_AREA)
     bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
@@ -734,7 +735,7 @@ def residual_deskew(flat: np.ndarray) -> tuple[np.ndarray, float]:
 
 
 def _margin_line(ys: np.ndarray, xs: np.ndarray):
-    """Gerade durch die meisten Zeilenanfänge/-enden (Hough-artig, robust gegen Einzüge und Gegenstände)."""
+    """Line through most line starts/ends (Hough-like, robust against indents and objects)."""
     best = (0, None)
     yc = ys.mean()
     for a in np.arange(-0.12, 0.1201, 0.002):
@@ -754,10 +755,10 @@ def _margin_line(ys: np.ndarray, xs: np.ndarray):
 
 
 def margin_lines(flat: np.ndarray) -> dict:
-    """Misst linken und rechten Satzspiegel-Rand als Geraden x = a·y + b (volle Auflösung).
+    """Measure the left and right text-block margin as lines x = a*y + b (full resolution).
 
-    Rückgabe: dict mit cl, cr (oder None), w0 (Breite in der Mitte), H, ymid und g (relative
-    Breitenänderung über die Seitenhöhe = Trapez durch Kameraneigung), falls beide Ränder sicher sind.
+    Returns a dict with cl, cr (or None), w0 (width in the middle), H, ymid and g (relative
+    width change over the page height = trapezoid from camera tilt), if both margins are reliable.
     """
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
     f = 3
@@ -803,17 +804,17 @@ def margin_lines(flat: np.ndarray) -> dict:
 
 
 def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, extra: list | None = None):
-    """Zieht jede Bildzeile so zurecht, dass beide Satzspiegel-Ränder senkrecht stehen.
+    """Warp every image row so that both text-block margins are vertical.
 
-    Fehlt ein Rand (Beschwerer, Finger), wird er aus dem anderen Rand und dem gemeinsamen Trapez
-    (g_shared, aus der Nachbarseite derselben Aufnahme) rekonstruiert.
+    If a margin is missing (weight, finger) it is reconstructed from the other margin and the shared trapezoid
+    (g_shared, from the neighbouring page of the same capture).
     """
     extra = list(extra or [])
     cl, cr = d.get("cl"), d.get("cr")
     if not cl and not cr:
         return flat, 0.0, extra
     if (not cl or not cr) and g_shared is None:
-        return flat, 0.0, extra      # ein Rand allein reicht nicht (Scherung und Trapez nicht trennbar)
+        return flat, 0.0, extra      # a single margin is not enough (shear and trapezoid cannot be separated)
     H, W = flat.shape[:2]
     g = d.get("g", g_shared if g_shared is not None else 0.0)
     w0, ym = d["w0"], d["ymid"]
@@ -840,12 +841,12 @@ def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, 
 
 
 def margin_shear(flat: np.ndarray, extra: list | None = None):
-    """Einzelseiten-Variante: Ränder messen und anwenden."""
+    """Single-page variant: measure the margins and apply them."""
     return apply_margin_rect(flat, margin_lines(flat), None, extra)
 
 
 def capture_spine_candidates(img: np.ndarray) -> list[tuple[float, float, float, str]]:
-    """Falz-Kandidaten für eine Rohaufnahme (in Analyse-Koordinaten, beste zuerst)."""
+    """Gutter candidates for a raw capture (in analysis coordinates, best first)."""
     H0, W0 = img.shape[:2]
     sc = ANALYSIS_W / W0
     small = cv2.resize(img, (ANALYSIS_W, int(H0 * sc)), interpolation=cv2.INTER_AREA)
@@ -857,9 +858,9 @@ def capture_spine_candidates(img: np.ndarray) -> list[tuple[float, float, float,
 
 
 def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None) -> float:
-    """Anteil der Textzeilen, in die der Seitenschnitt am Falz hineinragt (Schrift direkt am Falzrand).
+    """Share of text lines that the page cut at the gutter reaches into (print right at the gutter edge).
 
-    Auf der lichtkorrigierten flachen Seite steht dort normalerweise nur weißer Bundsteg. 0 = sauber, 1 = Text zerschnitten.
+    On the light-corrected flat page there is normally only the white gutter margin. 0 = clean, 1 = text cut apart.
     """
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
     f = 2
@@ -875,7 +876,7 @@ def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None)
     ok = (st[:, cv2.CC_STAT_AREA] >= 6)
     ok[0] = False
     bw = np.isin(lab, np.nonzero(ok)[0])
-    # Text-Zeilen = Zeilen mit Tinte im Satzspiegel (mittlere 60 %)
+    # text rows = rows with ink inside the text block (middle 60 %)
     body = bw[:, int(w * 0.2): int(w * 0.8)].sum(axis=1) > 3
     strip = max(3, int(w * 0.006))
     edge = bw[:, w - strip:] if part == "L" else bw[:, :strip]
@@ -886,12 +887,12 @@ def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None)
 
 
 def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None = None):
-    """Schneidet die (um `ext_px` über den Falz hinaus verlängerte) flache Seite in der Mitte des weißen Bundstegs.
+    """Cut the flat page (extended by `ext_px` beyond the gutter) in the middle of the white gutter margin.
 
-    Die Falzlinie ist nie pixelgenau; ein fester Schnitt zerteilt dann Buchstaben. Hier wird die Falz-Seite bewusst
-    großzügig entzerrt und dann an der textfreien Lücke zwischen den beiden Satzspiegeln geschnitten – beide Seiten
-    treffen sich so an derselben Stelle der Doppelseite.
-    Gibt (flat, extra, Schnitt-Info) zurück.
+    The gutter line is never pixel-exact; a fixed cut would split letters. Here the gutter side is deliberately
+    dewarped generously and then cut at the text-free gap between the two text blocks – both pages meet
+    at the same place of the double page.
+    Returns (flat, extra, cut info).
     """
     extra = list(extra or [])
     H, W = flat.shape[:2]
@@ -902,7 +903,7 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
     sm = cv2.resize(g, (W // f, H // f), interpolation=cv2.INTER_AREA)
     h, w = sm.shape
     bw = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15) > 0
-    # Rauschen/Schatten raus: nur zeichengroße Komponenten
+    # drop noise/shadow: only character-sized components
     n, lab, st, _ = cv2.connectedComponentsWithStats(bw.astype(np.uint8), connectivity=8)
     ok = (st[:, cv2.CC_STAT_AREA] >= 5) & (st[:, cv2.CC_STAT_HEIGHT] < 0.06 * h) & (st[:, cv2.CC_STAT_WIDTH] < 0.12 * w)
     ok[0] = False
@@ -927,7 +928,7 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
         cutx = nominal
         info = {"cut": cutx * f, "gap": 0}
     else:
-        # größte Lücke; bei ähnlicher Größe die nächste am nominellen Falz
+        # largest gap; for similar size the one closest to the nominal gutter
         best = max(runs, key=lambda r: (r[1] - r[0]) - 0.15 * abs((r[0] + r[1]) / 2 - nominal))
         cutx = (best[0] + best[1]) // 2
         info = {"cut": cutx * f, "gap": (best[1] - best[0]) * f}
@@ -942,15 +943,15 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
 
 
 def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
-    """Doppelseite als EIN Blatt: beide Hälften werden mit gemeinsamem Falz, gemeinsamer Höhe und Drehung entzerrt,
-    damit Bilder über den Falz hinweg ohne Versatz aneinanderstoßen."""
+    """Double page as ONE sheet: both halves are dewarped with a shared gutter, height and rotation so that
+    pictures meet across the gutter without offset."""
     import copy
     a, b = copy.copy(mL), copy.copy(mR)
     yt, yb = (a.y_top + b.y_top) / 2, (a.y_bottom + b.y_bottom) / 2
     th, sc = (a.theta + b.theta) / 2, (a.scale + b.scale) / 2
     for m in (a, b):
         m.y_top, m.y_bottom, m.theta, m.scale = yt, yb, th, sc
-    # Vergrößerung am Falz muss auf beiden Seiten gleich sein, sonst springt das Bild an der Naht
+    # the magnification at the gutter must be equal on both sides, otherwise the picture jumps at the seam
     a.coef, b.coef = list(a.coef), list(b.coef)
     for j in (0, N_BASIS) if len(a.coef) > N_BASIS and len(b.coef) > N_BASIS else (0,):
         mean = (a.coef[j] + b.coef[j]) / 2
@@ -964,7 +965,7 @@ def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
     fb = unwrap_page(img, b, xspine=xs)
     h = min(fa.shape[0], fb.shape[0])
     fa, fb = fa[:h], fb[:h]
-    # Helligkeit am Falz angleichen (Schattenreste) – sanfte Überblendung über schmalen Streifen
+    # equalise brightness at the gutter (shadow remnants) – gentle cross-fade over a narrow strip
     bw = max(6, int(0.012 * (fa.shape[1] + fb.shape[1])))
     wide = np.hstack([fa, fb]).astype(np.float32)
     x = fa.shape[1]
@@ -974,7 +975,7 @@ def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
     ramp = np.linspace(0, 1, bw * 6, dtype=np.float32)[None, :, None]
     wide[:, x - bw * 6:x] += d[None, None, :] * ramp
     wide[:, x:x + bw * 6] -= d[None, None, :] * ramp[:, ::-1]
-    # Falzschatten aufhellen: Spaltenhelligkeit im Bundbereich gegen die Umgebung (nur Aufhellung, begrenzt)
+    # lighten the gutter shadow: column brightness in the gutter zone against its surroundings (lightening only, limited)
     W = wide.shape[1]
     g = wide.mean(axis=2)
     h0, h1 = int(g.shape[0] * 0.15), int(g.shape[0] * 0.85)
@@ -991,7 +992,7 @@ def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
 
 
 def flat_colorfulness(flat: np.ndarray) -> float:
-    """Anteil kräftig farbiger Pixel (Lab-Chroma) auf der entzerrten Seite – Karten, Fotos, Poster; Papier bleibt darunter."""
+    """Share of strongly coloured pixels (Lab chroma) on the dewarped page – maps, photos, posters; paper stays below."""
     sm = cv2.resize(flat, None, fx=0.2, fy=0.2, interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
     ch = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)

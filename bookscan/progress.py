@@ -1,4 +1,4 @@
-"""Fortschritts-Meldungen für lange Aufgaben (Verarbeitung, OCR, PDF). Die Weboberfläche setzt `callback`."""
+"""Progress reports for long tasks (processing, OCR, PDF). The web UI sets `callback`."""
 from __future__ import annotations
 
 callback = None          # callable(stage: str, done: int, total: int)

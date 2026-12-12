@@ -1,7 +1,7 @@
-"""Lokale Weboberfläche + JSON-API (nur Standardbibliothek, nur 127.0.0.1).
+"""Local web UI + JSON API (standard library only, 127.0.0.1 only).
 
-Start:  ./bookscan-run ui        → http://127.0.0.1:8765
-Alles, was die Oberfläche tut, läuft über die API (siehe api.md); sie ist auch per curl/Skript benutzbar.
+Start:  ./bookscan-run ui        -> http://127.0.0.1:8765
+Everything the UI does goes through the API (see api.md); it can also be used with curl/scripts.
 """
 from __future__ import annotations
 
@@ -35,20 +35,20 @@ ENGINE: ScanEngine | None = None
 ENGINE_LOCK = threading.Lock()
 
 
-# ---------------------------------------------------------------- Jobs (Verarbeiten / Prüfen / Export)
+# ---------------------------------------------------------------- jobs (process / check / export)
 
 class Jobs:
     def __init__(self):
         self.items: dict[str, dict] = {}
         self.lock = threading.Lock()
-        self.run_lock = threading.Lock()          # nur ein rechenintensiver Job gleichzeitig
+        self.run_lock = threading.Lock()          # only one compute-heavy job at a time
         self.counter = 0
 
     def create(self, project: str, kind: str, params: dict) -> dict:
         with self.lock:
             self.counter += 1
             jid = f"j{self.counter:04d}"
-            job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "wartet",
+            job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "queued",
                    "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None}
             self.items[jid] = job
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
@@ -56,7 +56,7 @@ class Jobs:
 
     def _run(self, job: dict):
         with self.run_lock:
-            job["state"], job["stage"] = "running", "starte …"
+            job["state"], job["stage"] = "running", "starting …"
 
             def cb(stage, done, total):
                 job.update(stage=stage, done=done, total=total)
@@ -83,7 +83,7 @@ class Jobs:
                         out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True))
                         job["result"] = {k: str(v) for k, v in out.items()}
                     else:
-                        raise ValueError("Unbekannte Aufgabe")
+                        raise ValueError("Unknown task")
                 finally:
                     p.db.close()
                 job["state"] = "done"
@@ -98,11 +98,11 @@ class Jobs:
 JOBS = Jobs()
 
 
-# ---------------------------------------------------------------- Hilfen
+# ---------------------------------------------------------------- helpers
 
 def open_project(name: str) -> Project:
     if not re.fullmatch(r"[\w\-. ]{1,120}", name):
-        raise KeyError("Ungültiger Projektname")
+        raise KeyError("Invalid project name")
     return Project.open(name)
 
 
@@ -146,10 +146,10 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
     if not f.exists():
         row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
         if not row:
-            raise KeyError("Scan nicht gefunden")
+            raise KeyError("Scan not found")
         img = cv2.imread(str(p.root / row["file"]))
         if img is None:
-            raise KeyError("Rohbild nicht lesbar")
+            raise KeyError("Raw image not readable")
         h = int(img.shape[0] * width / img.shape[1])
         cv2.imwrite(str(f), cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
     return f.read_bytes()
@@ -158,7 +158,7 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
 def resized_jpeg(path: Path, width: int | None) -> bytes:
     img = cv2.imread(str(path))
     if img is None:
-        raise KeyError("Bild nicht gefunden")
+        raise KeyError("Image not found")
     if width and img.shape[1] > width:
         img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -187,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "jansbookscanner"
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt, *args):  # ruhig
+    def log_message(self, fmt, *args):  # quiet
         pass
 
     # ---- Antworten
@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             return json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
-            raise ValueError("Ungültiges JSON")
+            raise ValueError("Invalid JSON")
 
     def _local_ok(self) -> bool:
         host = (self.headers.get("Host") or "").split(":")[0]
@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self):
         if not self._local_ok():
-            return self._err(403, "nur lokal")
+            return self._err(403, "local access only")
         u = urlparse(self.path)
         path, q = u.path, parse_qs(u.query)
         try:
@@ -271,9 +271,9 @@ class Handler(BaseHTTPRequestHandler):
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         f = (WEB / rel).resolve()
         if WEB.resolve() not in f.parents and f != WEB.resolve():
-            return self._err(404, "nicht gefunden")
+            return self._err(404, "not found")
         if not f.is_file():
-            return self._err(404, "nicht gefunden")
+            return self._err(404, "not found")
         ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
 
@@ -301,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                     b = self._body()
                     name = (b.get("name") or "").strip()
                     if not name:
-                        raise ValueError("Name fehlt")
+                        raise ValueError("Name missing")
                     layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
                     base = Path(b["base"]).expanduser() if b.get("base") else None
                     p = Project.create(name, base, layout=layout)
@@ -360,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         if head == "events" and method == "GET":
             return self._sse()
 
-        raise KeyError("Unbekannter Endpunkt")
+        raise KeyError("Unknown endpoint")
 
     def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
         if not seg:
@@ -377,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
                 p.write_json_mirror()
                 return self._json(project_info(p))
             if method == "DELETE":
-                raise ValueError("Projekte werden nicht über die API gelöscht (Ordner manuell entfernen)")
+                raise ValueError("Projects are not deleted via the API (remove the folder manually)")
         what = seg[0]
         if what == "pages":
             if len(seg) == 1 and method == "GET":
@@ -386,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             act = seg[2] if len(seg) > 2 else ""
             pages = p.pages()
             if not 1 <= pos <= len(pages):
-                raise IndexError(f"Position {pos} gibt es nicht (1..{len(pages)})")
+                raise IndexError(f"Position {pos} does not exist (1..{len(pages)})")
             pg = pages[pos - 1]
             b = self._body() if method == "POST" else {}
             if act == "label":
@@ -401,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                 ov = dict(pg.overrides)
                 t = b.get("type", "auto")
                 if t not in ("text", "image", "blank", "chapter", "mixed", "auto"):
-                    raise ValueError("Ungültiger Typ")
+                    raise ValueError("Invalid type")
                 ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
                 p.update_page(pg.id, overrides=ov)
             elif act == "mode":
@@ -413,16 +413,16 @@ class Handler(BaseHTTPRequestHandler):
                     p.set_stitch([pos] + [int(x) for x in b.get("positions", [])])
             elif act == "move":
                 p.move_position(pos, int(b["after"]))
-                p.rebuild_seiten()
+                p.rebuild_pages_dir()
             elif act == "delete":
                 p.trash_capture(pg.capture_id) if b.get("whole_capture") else p.trash_position(pos)
-                p.rebuild_seiten()
+                p.rebuild_pages_dir()
             else:
-                raise KeyError("Unbekannte Seitenaktion")
+                raise KeyError("Unknown page action")
             return self._json({"ok": True, "pages": pages_json(p)})
         if what == "restore" and method == "POST":
             p.restore_capture(int(self._body()["scan"]))
-            p.rebuild_seiten()
+            p.rebuild_pages_dir()
             return self._json({"ok": True})
         if what == "trash" and method == "GET":
             rows = p.db.execute("SELECT id, status, ts FROM captures WHERE status IN ('trash','replaced') ORDER BY ts DESC").fetchall()
@@ -443,28 +443,28 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "raw":
                 row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
                 if not row:
-                    raise KeyError("Scan nicht gefunden")
+                    raise KeyError("Scan not found")
                 return self._send(200, resized_jpeg(p.root / row["file"], w or 1600), "image/jpeg")
             if kind == "page":
                 f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
                 return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
             if kind == "render":
-                f = p.root / "cache" / "render" / f"{key}_farbe.jpg"
+                f = p.root / "cache" / "render" / f"{key}_color.jpg"
                 return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
             if kind == "analysis":
                 row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
                 stem = Path(row["file"]).stem if row else ""
                 f = p.root / "debug" / f"{stem}_geo.jpg"
                 return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
-            raise KeyError("Unbekannte Bildart")
+            raise KeyError("Unknown image kind")
         if what == "files":
             name = unquote(seg[1])
             f = (p.root / "pdf" / name).resolve()
             if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
-                raise KeyError("Datei nicht gefunden")
+                raise KeyError("File not found")
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
             return self._send(200, f.read_bytes(), ctype, {"Content-Disposition": f'inline; filename="{f.name}"'})
-        raise KeyError("Unbekannter Endpunkt")
+        raise KeyError("Unknown endpoint")
 
     def _scan_api(self, method: str, seg: list[str]):
         global ENGINE
@@ -475,13 +475,13 @@ class Handler(BaseHTTPRequestHandler):
             act = seg[0]
             if act == "start" and method == "POST":
                 if eng and eng.running:
-                    if eng._stop.is_set():                  # wird gerade beendet → kurz warten
+                    if eng._stop.is_set():                  # currently stopping -> wait briefly
                         for _ in range(60):
                             if not eng.running:
                                 break
                             time.sleep(0.1)
                     if eng.running:
-                        raise ValueError("Es läuft bereits ein Scan (Projekt: %s). Erst beenden." % eng.p.name)
+                        raise ValueError("A scan is already running (project: %s). Stop it first." % eng.p.name)
                 b = self._body()
                 p = open_project(b.get("project", ""))
                 try:
@@ -496,17 +496,17 @@ class Handler(BaseHTTPRequestHandler):
                 n_pages = len(p.pages())
                 if after is not None and not 0 <= after <= n_pages:
                     p.db.close()
-                    raise ValueError(f"Einfügen nach Seite {after} geht nicht – das Projekt hat {n_pages} Seiten (0 = ganz vorne).")
+                    raise ValueError(f"Cannot insert after page {after} – the project has {n_pages} pages (0 = at the very front).")
                 if repl is not None and not 1 <= repl <= n_pages:
                     p.db.close()
-                    raise ValueError(f"Seite {repl} gibt es nicht – das Projekt hat {n_pages} Seiten.")
+                    raise ValueError(f"Page {repl} does not exist – the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
             if not eng or not eng.running:
                 if act == "stop":
                     return self._json({"running": False})
-                raise ValueError("Kein Scan aktiv")
+                raise ValueError("No scan active")
             if act == "stop":
                 eng.stop()
             elif act == "pause":
@@ -517,10 +517,12 @@ class Handler(BaseHTTPRequestHandler):
                 eng.set_mode(self._body().get("mode", "auto"))
             elif act == "trigger":
                 eng.trigger()
+            elif act == "skip_shift":
+                eng.skip_shift()
             elif act == "undo":
                 eng.undo()
             else:
-                raise KeyError("Unbekannte Scan-Aktion")
+                raise KeyError("Unknown scan action")
             return self._json(eng.snapshot())
 
     # ---- Streams
@@ -528,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cam = HUB.acquire()
         except Exception as e:  # noqa: BLE001
-            return self._err(503, f"Kamera nicht verfügbar: {e}")
+            return self._err(503, f"Camera not available: {e}")
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "no-store")
@@ -600,7 +602,7 @@ def serve(port: int = PORT, open_browser: bool = True):
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}"
-    print(f"jansbookscanner läuft auf {url}   (Strg+C beendet)")
+    print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

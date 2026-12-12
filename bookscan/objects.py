@@ -1,11 +1,11 @@
-"""Gegenstände auf dem Buch erkennen (Beschwerer, Finger, Klammern) und aus den Seiten herausrechnen.
+"""Detect objects on the book (weights, fingers, clamps) and remove them from the pages.
 
-Idee: Ein Beschwerer ist kein Papier und kein gedrucktes Bild. Er
-  - ist dunkel oder hautfarben,
-  - ragt meist über den Buchrand hinaus (liegt *auf* dem Buch, Teil außerhalb des Buchumrisses),
-  - oder ist unregelmäßig geformt (gedruckte Bilder sind fast immer rechteckig).
-Erkannte Bereiche werden in der flachen Seite mit Papier gefüllt und im Bericht vermerkt.
-Text, der darunter liegt, lässt sich nicht zurückholen – dafür gibt es den Hinweis „verdeckt“.
+Idea: a weight is neither paper nor a printed picture. It
+  - is dark or skin-coloured,
+  - usually reaches beyond the book edge (lies *on* the book, part of it outside the book outline),
+  - or has an irregular shape (printed pictures are almost always rectangular).
+Detected areas are filled with paper in the flat page and noted in the report.
+Text underneath cannot be recovered – hence the "occluded" hint.
 """
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ import numpy as np
 
 
 def _text_touches(gray: np.ndarray, comp: np.ndarray, bbox) -> int:
-    """Zählt, an wie vielen Seiten (links/rechts) Schrift direkt an den Bereich grenzt.
+    """Count on how many sides (left/right) print directly borders the area.
 
-    Gedruckte Bilder haben einen weißen Abstand zum Text; ein aufgelegter Gegenstand schneidet Zeilen ab.
+    Printed pictures have white space to the text; an object lying on the page cuts lines off.
     """
     H, W = gray.shape
     x, y, w, h = bbox
@@ -43,8 +43,8 @@ def _text_touches(gray: np.ndarray, comp: np.ndarray, bbox) -> int:
 
 
 def print_regions(gn: np.ndarray, hull: np.ndarray, border: np.ndarray, k: int, book_angle: float) -> np.ndarray:
-    """Gedruckte Abbildungen/Fotos: dichte, nicht-schwarze Tonflächen (Text ist dünn → geringe Dichte), rechteckig,
-    am Buch ausgerichtet, nicht am Buchrand und nicht tiefschwarz (aufgelegte Gegenstände)."""
+    """Printed illustrations/photos: dense, non-black tone areas (text is thin -> low density), rectangular,
+    aligned with the book, not at the book edge and not deep black (objects lying on the page)."""
     H, W = gn.shape
     win = k * 7
     dens = cv2.blur((gn < 0.75).astype(np.float32), (win, win))
@@ -73,7 +73,7 @@ def print_regions(gn: np.ndarray, hull: np.ndarray, border: np.ndarray, k: int, 
 
 
 def _grow(out: np.ndarray, grow_mask: np.ndarray) -> np.ndarray:
-    """Maske in angrenzende Pixel von grow_mask hinein erweitern (zusammenhängende Teile)."""
+    """Extend the mask into adjacent pixels of grow_mask (connected parts)."""
     n, lab, _, _ = cv2.connectedComponentsWithStats(((grow_mask > 0) | (out > 0)).astype(np.uint8))
     ids = np.unique(lab[out > 0])
     ids = ids[ids > 0]
@@ -84,15 +84,15 @@ def _grow(out: np.ndarray, grow_mask: np.ndarray) -> np.ndarray:
 
 
 def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = None) -> np.ndarray:
-    """Gegenstände auf dem Buch erkennen (Klammern, Beschwerer, Lineale, Finger). Maske 255 = Gegenstand.
+    """Detect objects on the book (clamps, weights, rulers, fingers). Mask 255 = object.
 
-    Mehrere unabhängige Detektoren liefern Kandidaten, jeder Kandidat wird anhand seiner Eigenschaften bewertet:
-      • bunt   (Chroma-Abstand zur Papierfarbe, z. B. rote Klammer, Holz)
-      • dunkel (relativ zur lokalen Papierhelligkeit; Akku, schwarze Klammer)
-      • Haut   (Finger)
-      • hell-glatt mit scharfen Kanten (Lineal)
-    Gedruckte Fotos/Grafiken (dichte Tonfläche, rechteckig, am Buch ausgerichtet) und die Seitenkante des Buchblocks
-    (schmaler Streifen entlang des Umrisses) sind keine Gegenstände.
+    Several independent detectors deliver candidates; every candidate is scored by its properties:
+      * colored (chroma distance to the paper colour, e.g. red clamp, wood)
+      * dark    (relative to the local paper brightness; battery, black clamp)
+      * skin    (fingers)
+      * bright-smooth with sharp edges (ruler)
+    Printed photos/graphics (dense tone area, rectangular, aligned with the book) and the page edge of the book block
+    (narrow strip along the outline) are not objects.
     """
     H, W = paper.shape
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -102,7 +102,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     level = float(np.percentile(v[pp], 90)) if pp.any() else 200.0
     k = max(3, W // 400)
 
-    # --- lokale Papierhelligkeit (Lampenkegel!) und Chroma-Abstand zur Papierfarbe
+    # --- local paper brightness (lamp cones!) and chroma distance to the paper colour
     f = 8
     vs = cv2.resize(v, (W // f, H // f), interpolation=cv2.INTER_AREA)
     ps = cv2.resize(paper, (W // f, H // f), interpolation=cv2.INTER_NEAREST)
@@ -121,7 +121,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     mu = cv2.blur(gn, (9, 9))
     sd = np.sqrt(np.maximum(cv2.blur(gn * gn, (9, 9)) - mu * mu, 0))
 
-    # --- Buchumriss, Seitenfläche, Abstand zum Umriss
+    # --- book outline, page area, distance to the outline
     cnts, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not cnts:
         return np.zeros_like(paper)
@@ -133,13 +133,13 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     paper_filled = np.zeros_like(paper)
     cv2.drawContours(paper_filled, pcs, -1, 255, -1)
     border = (hull > 0) & (cv2.erode(hull, np.ones((k * 2 + 1, k * 2 + 1), np.uint8)) == 0)
-    depth = cv2.distanceTransform((hull > 0).astype(np.uint8), cv2.DIST_L2, 3)       # Abstand zum Buchumriss
+    depth = cv2.distanceTransform((hull > 0).astype(np.uint8), cv2.DIST_L2, 3)       # distance to the book outline
     hc, _ = cv2.findContours(hull, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     book_angle = cv2.minAreaRect(max(hc, key=cv2.contourArea))[2] if hc else 0.0
     hull_w = float(np.ptp(np.nonzero(hull)[1])) if hull.any() else W
     prints = print_regions(gn, hull, border, k, book_angle)
 
-    # --- Detektoren
+    # --- detectors
     dark = gn < 0.45
     psat = float(np.percentile(sat[pp], 75)) + 8 if pp.any() else 40.0
     skin = (((h_ < 20) | (h_ > 170)) & (sat > max(45.0, float(np.percentile(sat[pp], 70)) + 28 if pp.any() else 45.0))
@@ -150,11 +150,11 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     core_ids = np.unique(labsk[skin & (sk_core > 0)])
     skin = (skin | (np.isin(labsk, core_ids[core_ids > 0]) & skin_soft))
     skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
-    skin &= chroma < 40                                                                  # kräftiges Rot/Orange ist Klammer, keine Haut
-    colored = (chroma > 40) & (v > 0.2 * lmap)                                   # kräftige Farbe (rot, blau, grün, Holz)
+    skin &= chroma < 40                                                                  # strong red/orange is a clamp, not skin
+    colored = (chroma > 40) & (v > 0.2 * lmap)                                   # strong colour (red, blue, green, wood)
     light_obj = (gn < 0.88) & (gn > 0.3) & (sd < 0.03)
 
-    # Farbige Teile (Klammern) werden getrennt von dunklen Flächen gesucht, damit ein dunkler Schatten sie nicht verschluckt
+    # coloured parts (clamps) are searched separately from dark areas so that a dark shadow cannot swallow them
     col_u8 = (colored.astype(np.uint8) * 255)
     col_u8 = cv2.morphologyEx(col_u8, cv2.MORPH_OPEN, np.ones((max(2, k - 1), max(2, k - 1)), np.uint8))
     col_u8 = cv2.morphologyEx(col_u8, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
@@ -164,9 +164,9 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     near_hull = cv2.dilate(hull, np.ones((int(0.07 * W) | 1, int(0.07 * W) | 1), np.uint8))
     cand[near_hull == 0] = 0
     col_u8[near_hull == 0] = 0
-    # Dunkles außerhalb der Seitenfläche ist Tisch – nur Farbe/Haut zählt dort (Klammer, die über den Rand ragt)
+    # dark areas outside the page area are table – only colour/skin counts there (a clamp reaching over the edge)
     cand[(pf == 0) & ~skin] = 0
-    # helle, glatte Flächen mit scharfen, geraden Kanten (Lineal) – nicht entlang des Buchrands (Seitenkante des Buchblocks)
+    # bright, smooth areas with sharp, straight edges (ruler) – not along the book edge (page edge of the book block)
     lo = light_obj.astype(np.uint8) * 255
     lo[hull == 0] = 0
     lo = cv2.morphologyEx(lo, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))
@@ -183,11 +183,11 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         (_, _), (w3, h3), _ = cv2.minAreaRect(np.stack([x3, y3], 1).astype(np.float32))
         straight = a3 / max(1.0, w3 * h3) > 0.8
         el3 = max(w3, h3) / max(1.0, min(w3, h3))
-        deep = float(np.percentile(depth[c3], 90)) > 0.05 * W          # reicht ins Buchinnere
+        deep = float(np.percentile(depth[c3], 90)) > 0.05 * W          # reaches into the book interior
         if sharp > 0.08 and straight and el3 > 4 and max(w3, h3) > 0.25 * hull_w and deep:
             cand[c3] = 255
 
-    # --- Kandidaten bewerten
+    # --- score candidates
     out = np.zeros_like(paper)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     sets = []
@@ -202,7 +202,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         reason = None
         outside = (paper_filled[comp] > 0).mean() < 0.3
         if outside and not ((colored[comp] | skin[comp]).mean() > 0.5):
-            continue                                  # außerhalb der Seite (Tisch, Überhang) – übernimmt die Seitenmaske
+            continue                                  # outside the page (table, overhang) – the page mask takes over
         near_border = (cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)[border].any()
         ys, xs = np.nonzero(comp)
         pts = np.stack([xs, ys], 1).astype(np.float32)
@@ -217,62 +217,62 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         thin = min(rw, rh) < 0.012 * W
         edge_hug = d90 < 0.05 * W and elong > 2.5 and f_skin < 0.3 and f_dark < 0.5 and f_col < 0.3
 
-        # von einer mittelhellen, nicht weißen und nicht schwarzen Fläche umgeben → Teil eines gedruckten Fotos (z. B. bunte Punkte)
+        # surrounded by a mid-bright, neither white nor black area -> part of a printed photo (e.g. coloured dots)
         ring = cv2.dilate(comp.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp.astype(np.uint8))
         rg = gn[ring > 0] if ring.any() else np.array([1.0])
         in_photo = (rg < 0.86).mean() > 0.75 and (rg > 0.3).mean() > 0.9 and np.median(rg) > 0.4 and not near_border and med > 0.4
         if in_photo:
             continue
         if rect < 0.18 and f_skin < 0.3:
-            continue                                  # Ring/Rahmen entlang des Buchrands (Schatten, Schnittkante), kein Körper
+            continue                                  # ring/frame along the book edge (shadow, cut edge), not a body
         if f_skin > 0.45 and f_col < 0.2:
-            reason = "haut"
+            reason = "skin"
         elif edge_hug:
-            continue                                  # Seitenkante/Schnitt des Buchblocks
+            continue                                  # page edge/cut of the book block
         elif f_col >= 0.2 and (f_col + f_skin) > 0.5:
-            # kräftige Farbe: Klammer/Holz – aber nicht, wenn mitten im gedruckten Bild
+            # strong colour: clamp/wood – but not if in the middle of a printed picture
             in_print = prints[comp].mean() > 0.15 and not near_border
             near_edge = d90 < 0.09 * W or near_border
             if not in_print and (near_edge or elong > 4 or f_dark > 0.15):
-                reason = "bunt"
+                reason = "colored"
         elif f_dark > 0.5 or med < 0.55:
             if prints[comp].mean() > 0.15 and not near_border:
-                continue                              # Teil einer gedruckten Abbildung
+                continue                              # part of a printed illustration
             if thin and not near_border:
                 continue
             solid = float(np.mean((gn[comp] < 0.2) & (sd[comp] < 0.03))) > 0.5 and rect > 0.6 and area > 0.004 * H * W
             bar = elong > 4 and max(rw, rh) > 0.25 * hull_w
             cuts = False if (solid or near_border or bar) else _text_touches(gray, comp, (st[i, 0], st[i, 1], st[i, 2], st[i, 3])) >= 1
             if solid or near_border or bar or cuts:
-                reason = "dunkel"
+                reason = "dark"
         else:
             if elong > 4 and max(rw, rh) > 0.25 * hull_w:
-                reason = "leiste"
+                reason = "strip"
         if reason:
             out[comp & ((hull > 0) | outside)] = 255
             if debug is not None:
                 debug.setdefault("objects", []).append({"reason": reason, "bbox": [int(x) for x in st[i, :4]], "area": int(area)})
     if out.any():
-        # angrenzende glatte, nicht-weiße Teile (Kappen, Gehäusekanten, Klammerkörper) mitnehmen – keine Schrift
+        # take along adjacent smooth, non-white parts (caps, housing edges, clamp body) – no print
         smooth_nonpaper = ((gn < 0.8) & (sd < 0.04)) | dark
         zone = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
         out = _grow(out, ((smooth_nonpaper) & (zone > 0)).astype(np.uint8) * 255)
         out = cv2.morphologyEx(out, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
         inv = (out == 0).astype(np.uint8)
         nh, labh, sth, _ = cv2.connectedComponentsWithStats(inv)
-        for hidx in range(1, nh):                      # kleine Löcher (Aufdrucke, Glanz) füllen
+        for hidx in range(1, nh):                      # fill small holes (imprints, gloss)
             x_, y_, w_, h2, a_ = sth[hidx]
             if not (x_ == 0 or y_ == 0 or x_ + w_ >= W or y_ + h2 >= H) and a_ < 0.004 * H * W:
                 out[labh == hidx] = 255
-        # Teile knapp außerhalb des Buchumrisses mitnehmen (Klammerkörper über der Kante)
+        # take along parts just outside the book outline (clamp body over the edge)
         full = (dark | colored).astype(np.uint8) * 255
-        band = cv2.dilate(out, np.ones((k * 5 + 1, k * 5 + 1), np.uint8))          # nur direkt am Gegenstand, nicht der ganze Tisch
+        band = cv2.dilate(out, np.ones((k * 5 + 1, k * 5 + 1), np.uint8))          # only directly at the object, not the whole table
         _, lab4, _, _ = cv2.connectedComponentsWithStats((((full > 0) & (band > 0) & (hull == 0)).astype(np.uint8)) | (out > 0).astype(np.uint8))
         hit = np.unique(lab4[out > 0])
         hit = hit[hit > 0]
         if len(hit):
             out[np.isin(lab4, hit) & (band > 0)] = 255
-        # lange dünne Reste (Rand, Ring) sind keine Gegenstände
+        # long thin remnants (edge, ring) are not objects
         opened = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
         thin_r = (out > 0) & (opened == 0)
         nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin_r.astype(np.uint8))
@@ -285,13 +285,13 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
 
 
 def border_junk(flat: np.ndarray) -> np.ndarray:
-    """Dunkle, große Reste am Rand der flachen Seite (Tisch, Klammern, Buchblock-Kante außerhalb der Seite)."""
+    """Large dark remnants at the border of the flat page (table, clamps, book-block edge outside the page)."""
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
     H, W = g.shape
     paper = float(np.percentile(g, 85))
     hsv = cv2.cvtColor(flat, cv2.COLOR_BGR2HSV)
     sat, hue = hsv[..., 1], hsv[..., 0]
-    red = (sat > 140) & ((hue < 10) | (hue > 170))          # rote/orange Klammern
+    red = (sat > 140) & ((hue < 10) | (hue > 170))          # red/orange clamps
     dark = ((g < 0.55 * paper) | red).astype(np.uint8) * 255
     dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(dark)
@@ -300,14 +300,14 @@ def border_junk(flat: np.ndarray) -> np.ndarray:
         x, y, w, h, a = st[i]
         touches = x <= 2 or y <= 2 or x + w >= W - 2 or y + h >= H - 2
         if touches and a > 0.0004 * H * W and (w > 0.02 * W or h > 0.02 * H):
-            # Text-Zeilen am Rand sind schmal und fragmentiert; hier nur große, zusammenhängende Flächen
+            # text lines at the border are narrow and fragmented; only large, connected areas count here
             if a / max(1, w * h) > 0.25:
                 out[lab == i] = 255
     return cv2.dilate(out, np.ones((9, 9), np.uint8))
 
 
 def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """Glatte Papierfarbe in die Lücke fortsetzen (mehrstufig, normalisierte Faltung)."""
+    """Continue the smooth paper colour into the gap (multi-stage, normalised convolution)."""
     f = img.astype(np.float32)
     v = valid.astype(np.float32)
     out = np.zeros_like(f)
@@ -326,16 +326,16 @@ def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
 
 def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int], rng: np.random.Generator,
                    patch: int = 96) -> np.ndarray:
-    """Papierstruktur nachbilden: Hochpass-Ausschnitte (Fasern, Körnung) echter Papierstellen, mit Überlappung
-    und Hann-Fenster zu einer Fläche zusammengesetzt (kein sichtbares Muster, keine Wiederholungskanten)."""
+    """Imitate paper texture: high-pass patches (fibres, grain) of real paper spots, assembled with overlap
+    and a Hann window into one surface (no visible pattern, no repetition edges)."""
     H, W = shape
-    # geeignete Quellstellen: Papier ohne Text (kleine Hochpass-Werte), weit weg vom Loch
+    # suitable source spots: paper without text (small high-pass values), far away from the hole
     ok = cv2.erode(valid.astype(np.uint8), np.ones((patch, patch), np.uint8)) > 0
     ys, xs = np.nonzero(ok)
     if len(ys) < 50:
         sd = float(np.std(gray_hp[valid > 0])) if (valid > 0).any() else 1.5
         return rng.normal(0, sd, (H, W)).astype(np.float32)
-    # Kandidaten mit typischer (nicht zu hoher) Streuung: Text/Kanten ausschließen
+    # candidates with typical (not too high) variance: exclude text/edges
     idx = rng.choice(len(ys), size=min(400, len(ys)), replace=False)
     cands = []
     for k in idx:
@@ -367,38 +367,38 @@ def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int
             acc[ya:yb, xa:xb] += (pt * win)[ya - y0:yb - y0, xa - x0:xb - x0]
             wsum[ya:yb, xa:xb] += win[ya - y0:yb - y0, xa - x0:xb - x0]
     tex = acc / np.maximum(wsum, 1e-3)
-    # Varianz wiederherstellen (Überblendung glättet): auf Quell-Streuung normieren
+    # restore variance (blending smooths): normalise to the source variance
     src_sd = float(np.mean([p.std() for p in pool]))
     cur = float(tex.std())
     return tex * (src_sd / cur) if cur > 1e-3 else tex
 
 
 def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, texture: bool = True) -> np.ndarray:
-    """Gegenstände entfernen: Rand säubern (dunkle Kanten/Striche), Papierfarbe glatt fortsetzen, Papierstruktur
-    nachbilden, weich überblenden."""
+    """Remove objects: clean the border (dark edges/strokes), continue the paper colour smoothly, imitate the paper
+    texture, blend softly."""
     if mask is None or not mask.any():
         return img
     H, W = mask.shape[:2]
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
     r = max(3, int(W * 0.003))
     m = (mask > 0).astype(np.uint8)
-    # 1) Mask-Rand verfeinern: angrenzende dunkle, glatte Reste (Gegenstandskante, schwarze Striche) mitnehmen
+    # 1) refine the mask edge: take along adjacent dark, smooth remnants (object edge, black strokes)
     band = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(W * 0.012) + 1,) * 2)) & (1 - m)
     paper_lvl = float(np.percentile(g[(m == 0)], 80)) if (m == 0).any() else paper_value
     mu = cv2.blur(g, (7, 7))
     sd = np.sqrt(np.maximum(cv2.blur(g * g, (7, 7)) - mu * mu, 0))
     resid = ((g < 0.86 * paper_lvl) & (band > 0)).astype(np.uint8)
-    # Schrift ist fein und texturreich; Gegenstandsreste sind flächig → erst öffnen
+    # print is fine and rich in texture; object remnants are flat -> open first
     resid = cv2.morphologyEx(resid, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(resid | m, connectivity=8)
     hit = np.unique(lab[m > 0])
     hit = hit[hit > 0]
     grow = np.isin(lab, hit) & (band > 0)
-    # dünne Striche direkt am Rand: Schließen
+    # thin strokes right at the edge: closing
     m2 = (m | grow.astype(np.uint8))
     m2 = cv2.morphologyEx(m2, cv2.MORPH_CLOSE, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
     m2 = cv2.dilate(m2, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
-    # 2) Schatten im weiteren Umfeld auf Papierhelligkeit heben (glatt, ohne Schrift)
+    # 2) lift shadows in the wider surroundings to paper brightness (smooth, without print)
     ring_r = max(8, int(W * 0.03))
     ring = cv2.dilate(m2, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring_r + 1,) * 2)) & (1 - m2)
     shadow = (ring > 0) & (sd < 6) & (g < paper_lvl - 8)
@@ -407,9 +407,9 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
         gain = np.clip(paper_lvl / np.maximum(cv2.GaussianBlur(np.where(shadow, g, paper_lvl), (0, 0), 6), 1), 1, 3)
         near = cv2.GaussianBlur((ring > 0).astype(np.float32), (0, 0), 4)
         out = np.clip(out * (1 + (gain - 1) * near)[..., None], 0, 255)
-    # 3) Füllung: glatte Umgebungsfarbe + nachgebildete Struktur
+    # 3) fill: smooth surrounding colour + imitated texture
     valid = ((m2 == 0) & (cv2.dilate(m2, np.ones((9, 9), np.uint8)) == 0)).astype(np.uint8)
-    # Text und dunkle Stellen sind keine Papierquelle
+    # text and dark spots are not a paper source
     near_dark = cv2.dilate((g < 0.8 * paper_lvl).astype(np.uint8), np.ones((9, 9), np.uint8))
     valid &= ((g > 0.72 * paper_lvl) & (near_dark == 0)).astype(np.uint8)
     base = _fill_base(out, valid)
@@ -419,7 +419,7 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
         hp = g - cv2.GaussianBlur(g, (0, 0), 2.0)
         tex = _paper_texture(hp, valid, (H, W), rng)
         fill = base + tex[..., None]
-    # 4) weicher Übergang (Distanz zum Rand, Smoothstep)
+    # 4) soft transition (distance to the edge, smoothstep)
     dist = cv2.distanceTransform(m2, cv2.DIST_L2, 3)
     feather = max(3.0, W * 0.004)
     t = np.clip(dist / feather, 0, 1)
@@ -428,7 +428,7 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
     mf = mf[..., None]
     res = out * (1 - mf) + np.clip(fill, 0, 255) * mf
     res = np.clip(res, 0, 255).astype(np.uint8)
-    # Poisson-Angleich: Helligkeit/Farbe der Füllung gleitend an die Umgebung anpassen (kein Glow, keine Kanten)
+    # Poisson blending: adapt brightness/colour of the fill smoothly to the surroundings (no glow, no edges)
     try:
         pad = 24
         P = cv2.copyMakeBorder(res, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
@@ -467,10 +467,10 @@ def cen_full(x0, y0, x1, y1):
 
 
 def mat_grid_period(small: np.ndarray, paper: np.ndarray) -> float | None:
-    """Rasterabstand einer Schneidematte (px im Analysebild), gemessen neben dem Buch.
+    """Grid spacing of a cutting mat (px in the analysis image), measured next to the book.
 
-    Liefert den Maßstab (1 Rasterfeld = 1 cm bei üblichen Matten) → echte DPI, auch wenn die
-    Scannerhöhe verstellt wurde. None, wenn kein regelmäßiges Raster sichtbar ist.
+    Yields the scale (1 grid cell = 1 cm on common mats) -> real DPI, even if the scanner height
+    was changed. None if no regular grid is visible.
     """
     g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
     H, W = g.shape
@@ -478,7 +478,7 @@ def mat_grid_period(small: np.ndarray, paper: np.ndarray) -> float | None:
     periods = []
     for axis in (0, 1):
         prof_list = []
-        if axis == 0:   # Spalten-Profil (senkrechte Linien) aus Zeilen ohne Buch
+        if axis == 0:   # column profile (vertical lines) from rows without the book
             rows = np.nonzero(bg.mean(axis=1) > 0.95)[0]
             if len(rows) > 30:
                 prof_list.append(g[rows].mean(axis=0))

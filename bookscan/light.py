@@ -1,4 +1,4 @@
-"""Beleuchtungskorrektur: Lampenkegel, Falz- und sonstige Schatten (siehe dewarp.md)."""
+"""Illumination correction: lamp cones, gutter and other shadows (see dewarp.md)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,9 +8,9 @@ import numpy as np
 
 
 def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Schätzt das Beleuchtungsfeld (pro Farbkanal) einer flachen Seite.
+    """Estimate the illumination field (per colour channel) of a flat page.
 
-    Gibt (illum in voller Auflösung float32 0..255, Bildbereichsmaske, Statistik) zurück.
+    Returns (illum at full resolution float32 0..255, image-area mask, statistics).
     """
     H, W = img.shape[:2]
     f = 4
@@ -18,10 +18,10 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
     g = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
     k = max(9, int((text_h / f if text_h else 6) * 3) | 1)
     se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    # Text entfernen: Closing (dunkle Striche verschwinden), je Kanal
+    # remove text: closing (dark strokes vanish), per channel
     bg = np.stack([cv2.morphologyEx(sm[..., i], cv2.MORPH_CLOSE, se) for i in range(3)], -1)
     bgg = cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    # Papier vs. Bild/Grafik: dort, wo der Hintergrund nach Closing deutlich dunkler ist als die Umgebung
+    # paper vs. picture/graphic: where the background after closing is clearly darker than its surroundings
     local = cv2.dilate(bgg, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 4 + 1, k * 4 + 1)))
     local = cv2.GaussianBlur(local, (0, 0), k * 2)
     sat = cv2.cvtColor(bg, cv2.COLOR_BGR2HSV)[..., 1]
@@ -31,7 +31,7 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
         ex_s = cv2.resize(exclude, (nonpaper.shape[1], nonpaper.shape[0]), interpolation=cv2.INTER_NEAREST)
     else:
         ex_s = None
-    # Randstreifen (Falz-/Schnittschatten) sind kein Bild; kleine Flecken auch nicht
+    # edge strips (gutter/cut shadows) are not pictures; neither are small blobs
     hh, ww = nonpaper.shape
     bx, by = int(ww * 0.05), int(hh * 0.03)
     nonpaper[:, :bx] = 0
@@ -45,7 +45,7 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
     nonpaper = cv2.dilate(nonpaper, np.ones((k, k), np.uint8))
     if ex_s is not None:
         nonpaper[ex_s > 0] = 255
-    # Bildbereiche aus dem Beleuchtungsfeld entfernen und glatt auffüllen
+    # remove picture areas from the illumination field and fill them smoothly
     small_f = 4
     bg2 = cv2.resize(bg, (bg.shape[1] // small_f, bg.shape[0] // small_f), interpolation=cv2.INTER_AREA)
     np2 = cv2.resize(nonpaper, (bg2.shape[1], bg2.shape[0]), interpolation=cv2.INTER_NEAREST)
@@ -59,7 +59,7 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
     paper = illum.mean(axis=2)[mask_full == 0] if (mask_full == 0).any() else illum.mean(axis=2).ravel()
     stats = {
         "paper_mean": float(np.mean(paper)),
-        "unevenness": float(np.std(paper) / max(1.0, np.mean(paper))),   # vorher
+        "unevenness": float(np.std(paper) / max(1.0, np.mean(paper))),   # before
         "shadow_depth": float(1.0 - np.percentile(paper, 2) / max(1.0, np.percentile(paper, 90))),
         "image_frac": float((mask_full > 0).mean()),
     }
@@ -67,9 +67,9 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
 
 
 def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarray:
-    """Füllt Bildbereiche mit einer glatten 2D-Polynomfläche, angepasst an die Papierpixel.
+    """Fill picture areas with a smooth 2-D polynomial surface fitted to the paper pixels.
 
-    Das Polynom bildet auch die Form der Lampenkegel ab (besser als reines Inpainting vom Rand).
+    The polynomial also models the shape of the lamp cones (better than plain inpainting from the border).
     """
     h, w = hole.shape
     yy, xx = np.mgrid[0:h, 0:w]
@@ -93,7 +93,7 @@ def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarr
             keep = keep[np.abs(r) < 3 * s]
         fit = (A @ coef).reshape(h, w)
         ch = out[..., c]
-        # weicher Übergang: Abstand zum Loch
+        # soft transition: distance to the hole
         dist = cv2.distanceTransform((hole > 0).astype(np.uint8), cv2.DIST_L2, 3)
         wgt = np.clip(dist / 4.0, 0, 1)
         ch[:] = ch * (1 - wgt) + fit * wgt
@@ -101,14 +101,14 @@ def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarr
 
 
 def correct(img: np.ndarray, illum: np.ndarray, white: float = 245.0, keep_tone: bool = False) -> np.ndarray:
-    """Bild ÷ Beleuchtung → gleichmäßiges Papier. Farbstich des Papiers wird neutralisiert."""
+    """Image / illumination -> evenly lit paper. The colour cast of the paper is neutralised."""
     out = img.astype(np.float32) / illum
     if keep_tone:
         tone = np.median(illum.reshape(-1, 3), axis=0)
         tone = tone / tone.max()
         out = out * tone[None, None, :]
     out = out * white
-    # Entrauschen dort, wo vorher starker Schatten war (verstärktes Rauschen)
+    # denoise where there was strong shadow before (amplified noise)
     gain = (white / illum.mean(axis=2))
     strong = gain > 1.8
     if strong.any():
@@ -123,10 +123,10 @@ def glare_fraction(img: np.ndarray) -> float:
     return float((g >= 252).mean())
 
 
-# ------------------------------------------------ Lampenprofil (Kalibrierung, Rohbild-Ebene)
+# ------------------------------------------------ Lamp profile (calibration, raw-image level)
 
 def build_lamp_profile(frames: list[np.ndarray]) -> np.ndarray:
-    """Aus Aufnahmen eines weißen Blattes ein glattes, normiertes Profil (klein, 3 Kanäle)."""
+    """Build a smooth, normalised profile (small, 3 channels) from captures of a white sheet."""
     acc = None
     for f in frames:
         sm = cv2.resize(f, (288, 216), interpolation=cv2.INTER_AREA).astype(np.float32)
@@ -150,7 +150,7 @@ def load_profiles(cal_dir: Path) -> dict[str, np.ndarray]:
 
 
 def match_profile(img: np.ndarray, profiles: dict[str, np.ndarray]) -> str | None:
-    """Wählt das Profil, dessen Helligkeitsmuster am besten zur Aufnahme passt (Korrelation)."""
+    """Pick the profile whose brightness pattern best matches the capture (correlation)."""
     if not profiles:
         return None
     sm = cv2.resize(img, (288, 216), interpolation=cv2.INTER_AREA).astype(np.float32).mean(axis=2)

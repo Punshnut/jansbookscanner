@@ -1,7 +1,7 @@
-"""Synthetisches Testbuch: erzeugt Rohaufnahmen wie vom ET13S (Doppelseiten, gewölbt, verschoben,
-gedreht, Lampenkegel, Falzschatten, Bildseite, Kapitelanfang) und legt ein Projekt an.
+"""Synthetic test book: generates raw captures like the ET13S (double pages, curved, shifted,
+rotated, lamp cones, gutter shadow, picture page, chapter start) and creates a project.
 
-Aufruf:  .venv/bin/python -m tests.synth <projektname> [anzahl_aufnahmen]
+Usage:  .venv/bin/python -m tests.synth <project name> [number of captures] [--weights] [--fingers]
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from bookscan.camera import encode_jpeg
 from bookscan.project import Project
 
 W, H = 4608, 3456
-PAGE_W, PAGE_H = 1500, 2250        # flache Seite in Pixeln (≈ 150x225 mm bei 254 dpi)
+PAGE_W, PAGE_H = 1500, 2250        # flat page in pixels (≈ 150x225 mm at 254 dpi)
 FONT = "/System/Library/Fonts/Supplemental/Times New Roman.ttf"
 
 WORDS = ("Die Bauern zogen im Frühjahr durch das Land und forderten ihre alten Rechte zurück. "
@@ -26,7 +26,7 @@ WORDS = ("Die Bauern zogen im Frühjahr durch das Land und forderten ihre alten 
 
 
 def _poster(half: str) -> np.ndarray:
-    """Bild über zwei Seiten (Farbverlauf + Kreise), reicht bis an alle Ränder; half = L oder R."""
+    """Picture across two pages (gradient + circles) reaching all borders; half = L or R."""
     wide = np.zeros((PAGE_H, PAGE_W * 2, 3), np.uint8)
     xx = np.linspace(0, 1, PAGE_W * 2)[None, :, None]
     yy = np.linspace(0, 1, PAGE_H)[:, None, None]
@@ -68,17 +68,17 @@ def make_page(num: int, kind: str, rng: np.random.Generator) -> np.ndarray:
 
 
 def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.06, rng=None) -> np.ndarray:
-    """Doppelseite auf dunklem Tisch, zylindrisch gewölbt zum Falz, Lampenkegel + Falzschatten."""
+    """Double page on a dark table, cylindrically curved towards the gutter, lamp cones + gutter shadow."""
     out = np.full((H, W, 3), (25, 22, 20), np.float32)
     cx, cy = W / 2 + shift[0], H / 2 + shift[1]
     f = 0.85 * W
     D = 1.0
-    # Zielraster: für jeden Bildpunkt die Seitenkoordinate bestimmen (inverses Mapping, iterativ)
+    # target grid: determine the page coordinate for every image point (inverse mapping, iterative)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     a = np.deg2rad(rot)
     xr = (xx - cx) * np.cos(a) + (yy - cy) * np.sin(a)
     yr = -(xx - cx) * np.sin(a) + (yy - cy) * np.cos(a)
-    # flache Koordinaten (Falz bei x=0), Höhe z(x) = lift * exp(-|x|/350)
+    # flat coordinates (gutter at x=0), height z(x) = lift * exp(-|x|/350)
     x0 = xr.copy()
     for _ in range(4):
         z = lift * np.exp(-np.abs(x0) / 380.0)
@@ -87,7 +87,7 @@ def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.0
     z = lift * np.exp(-np.abs(x0) / 380.0)
     k = D / (D - z)
     y0 = (yr + H / 2 - cy) / k - (H / 2 - cy)
-    # Bogenlänge (Seite wird zum Falz hin gestaucht)
+    # arc length (the page is compressed towards the gutter)
     dz = np.gradient(lift * np.exp(-np.abs(np.linspace(-2400, 2400, 4801)) / 380.0)) * f
     s = np.cumsum(np.sqrt(1 + dz ** 2)) - 2400
     s -= s[2400]
@@ -100,7 +100,7 @@ def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.0
         valid = (mx >= 0) & (mx < PAGE_W) & (my >= 0) & (my < PAGE_H) & ((u < 0) if sign < 0 else (u >= 0))
         warped = cv2.remap(page, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
         out[valid] = warped[valid]
-    # Falzschatten + 2 Lampenkegel
+    # gutter shadow + 2 lamp cones
     shade = 1.0 - 0.55 * np.exp(-np.abs(x0) / 60.0)
     cone = 0.75 + 0.3 * np.exp(-(((xx - W * 0.35) / 1300) ** 2 + ((yy - H * 0.45) / 1100) ** 2)) \
         + 0.3 * np.exp(-(((xx - W * 0.65) / 1300) ** 2 + ((yy - H * 0.45) / 1100) ** 2))
@@ -111,17 +111,17 @@ def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.0
 
 
 def add_weights(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndarray:
-    """Beschwerer mit Schatten: Klammern oben/unten, Lineal, Holzleiste."""
+    """Weights with shadow: clamps top/bottom, ruler, wooden strip."""
     out = img.astype(np.float32)
     H_, W_ = img.shape[:2]
     shapes = []
-    if kind % 3 == 0:     # zwei schwarze Klammern an der Oberkante, zwei an der Unterkante
+    if kind % 3 == 0:     # two black clamps at the top edge, two at the bottom edge
         for x in (W_ * 0.3, W_ * 0.68):
             shapes.append(("rect", (int(x), int(H_ * 0.12), int(x + 220), int(H_ * 0.2)), (30, 30, 35)))
             shapes.append(("rect", (int(x + 40), int(H_ * 0.82), int(x + 260), int(H_ * 0.9)), (40, 30, 160)))
-    elif kind % 3 == 1:   # transparentes Lineal quer über den unteren Rand
+    elif kind % 3 == 1:   # transparent ruler across the lower edge
         shapes.append(("rect", (int(W_ * 0.15), int(H_ * 0.8), int(W_ * 0.85), int(H_ * 0.84)), (200, 200, 190)))
-    else:                 # Holzleiste über die rechte Seite
+    else:                 # wooden strip over the right side
         shapes.append(("rect", (int(W_ * 0.7), int(H_ * 0.1), int(W_ * 0.76), int(H_ * 0.92)), (60, 110, 170)))
     for _, (x0, y0, x1, y1), col in shapes:
         sh = np.zeros((H_, W_), np.float32)
@@ -134,12 +134,12 @@ def add_weights(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndar
 
 
 def add_fingers(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndarray:
-    """Ausgedachte Finger/Daumen an den Rändern: Hautton, Fingernagel, weicher Schatten, leicht schräg."""
+    """Invented fingers/thumbs at the edges: skin tone, nail, soft shadow, slightly slanted."""
     out = img.astype(np.float32)
     H_, W_ = img.shape[:2]
     skin = np.array([(120, 150, 215), (140, 170, 225), (95, 125, 190)][kind % 3], np.float32)   # BGR
     fingers = []
-    if kind % 2 == 0:   # Daumen links unten und rechts unten von der Seite her
+    if kind % 2 == 0:   # thumbs bottom left and bottom right, coming in from the side
         fingers.append(((int(W_ * 0.2), int(H_ * 0.62)), (int(W_ * 0.30), int(H_ * 0.67)), 130, -12))
         fingers.append(((int(W_ * 0.80), int(H_ * 0.60)), (int(W_ * 0.69), int(H_ * 0.66)), 120, 15))
     else:               # Zwei Finger von unten
@@ -163,11 +163,11 @@ def add_fingers(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndar
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def main(name: str = "Testbuch", n: int = 8, weights: bool = False, fingers: bool = False):
+def main(name: str = "TestBook", n: int = 8, weights: bool = False, fingers: bool = False):
     rng = np.random.default_rng(1)
     p = Project.create(name, layout="double")
-    p.set_meta("author", "Synthetischer Autor")
-    sid = p.start_session("auto", "double", "synthetisch")
+    p.set_meta("author", "Synthetic Author")
+    sid = p.start_session("auto", "double", "synthetic")
     num = 1
     for i in range(n):
         kinds = ["text", "text"]
@@ -187,14 +187,14 @@ def main(name: str = "Testbuch", n: int = 8, weights: bool = False, fingers: boo
         if fingers:
             img = add_fingers(img, rng, i)
         p.add_capture(encode_jpeg(img, 95), sid, "auto", "double", {"synthetic": True, "shift": shift, "rot": rot})
-        print(f"Aufnahme {i + 1}/{n}: Seiten {num}-{num + 1}, Versatz {shift[0]:+.0f}/{shift[1]:+.0f}, Drehung {rot:+.1f}°")
+        print(f"capture {i + 1}/{n}: pages {num}-{num + 1}, shift {shift[0]:+.0f}/{shift[1]:+.0f}, rotation {rot:+.1f}°")
         num += 2
     p.end_session(sid)
-    p.rebuild_seiten()
+    p.rebuild_pages_dir()
     p.close()
     print(p.root)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "Testbuch", int(sys.argv[2]) if len(sys.argv) > 2 else 8,
-         "--beschwerer" in sys.argv, "--finger" in sys.argv)
+    main(sys.argv[1] if len(sys.argv) > 1 else "TestBook", int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 8,
+         "--weights" in sys.argv, "--fingers" in sys.argv)

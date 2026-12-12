@@ -135,6 +135,7 @@ function heroState() {
   if (s.error && !run) return ["bad", "⚠️", "Problem", s.error];
   if (!run) { const n = S.info ? S.info.pages : 0; return ["idle", "📖", n ? "Bereit zum Weiterscannen" : "Bereit zum Scannen", "Buch unter den Scanner legen, Licht prüfen (Ampel rechts), dann ▶ starten."]; }
   if (s.paused) return ["wait", "⏸", "Pause", "Mit „Weiter“ geht es los."];
+  if (s.shift_pending) return ["wait", "🗺️", "Karte / Poster erkannt", "Bitte das Buch ein Stück verschieben (ca. ein Drittel) und noch einmal aufnehmen – beide Aufnahmen werden zu einem Bild zusammengesetzt."];
   if (S.flash && Date.now() - S.flash < 1500) return ["ok", "✅", s.status, "Jetzt umblättern."];
   if (s.mode === "manual") return ["turn", "👆", "Aufnahme per Leertaste", "Seite umblättern, dann Leertaste oder Knopf."];
   return { wait_turn: ["turn", "📖", "Seite umblättern", "Dann kurz stillhalten – es wird automatisch aufgenommen."], moving: ["turn", "✋", "Umblättern …", ""], settling: ["wait", "✋", "Halt still …", "Gleich geht’s los."], burst: ["wait", "📸", "Aufnahme …", ""] }[s.state] || ["turn", "📖", s.status, ""];
@@ -144,6 +145,7 @@ function paintScan() {
   const s = S.scan, run = !!s.running;
   const [cls, ico, big, sub] = heroState();
   $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div class="ico">${ico}</div><div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
+  if (S.scan.shift_pending) { const b = el('<button class="b" style="margin-top:6px">Überspringen (nur eine Aufnahme)</button>'); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
   $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "–")}<small>Seiten</small>`;
   const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
@@ -271,7 +273,7 @@ function paintJobs() {
 
 // ---------------------------------------------------------------- Einstellungen
 const SETDEF = [
-  ["Aufnahme", [["mode", "Standard-Modus", ["auto", "manual"]], ["layout", "Layout", ["double", "single"]], ["auto_shots", "Aufnahmen je Seite (beste zählt)", 1], ["settle_s", "Ruhezeit vor Aufnahme (s)", 0.1], ["motion_on", "Bewegung ab", 0.5], ["motion_off", "Ruhe unter", 0.1], ["jpeg_quality", "JPEG-Qualität (Roh)", 1], ["sound", "Ton", "bool"], ["speech", "Sprachausgabe", "bool"]]],
+  ["Aufnahme", [["mode", "Standard-Modus", ["auto", "manual"]], ["layout", "Layout", ["double", "single"]], ["auto_shots", "Aufnahmen je Seite (beste zählt)", 1], ["settle_s", "Ruhezeit vor Aufnahme (s)", 0.1], ["motion_on", "Bewegung ab", 0.5], ["motion_off", "Ruhe unter", 0.1], ["jpeg_quality", "JPEG-Qualität (Roh)", 1], ["shift_second_shot", "Karten/Poster: zweite, verschobene Aufnahme erbitten", "bool"], ["sound", "Ton", "bool"], ["speech", "Sprachausgabe", "bool"]]],
   ["Ausgabe", [["out_dpi", "Farbe/Grau dpi", 50], ["bw_dpi", "S/W dpi", 50], ["denoise", "Entrauschen (0 = aus)", 1], ["sharpen", "Schärfen", 0.1], ["jpeg_out", "JPEG-Qualität PDF", 1], ["paper_texture", "Papierstruktur nachbilden", "bool"], ["keep_paper_tone", "Papierton erhalten", "bool"]]],
   ["Text", [["ocr_langs", "OCR-Sprachen", ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", "PDF-Blockgröße (Seiten)", 10]]],
 ];

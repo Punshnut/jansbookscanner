@@ -7,7 +7,7 @@ Seiten entkrümmen, ausrichten, Licht und Schatten korrigieren, dann **3 durchsu
 Schwarz/Weiß) mit OCR (Deutsch + Englisch) erzeugen.
 
 Installation: siehe [prerequisites.md](prerequisites.md). Konzepte: [dewarp.md](dewarp.md), [datenmodell.md](datenmodell.md).
-Stand und Planung: [roadmap.md](roadmap.md).
+Stand und Planung: [roadmap.md](roadmap.md). **Ausführliche Doku (Pipeline, Befehle, Oberfläche, Modi): [docs/](docs/README.md).**
 
 ## Weboberfläche (empfohlen)
 
@@ -141,6 +141,6 @@ Wo Gegenstände entfernt wurden, wird die Papierfarbe aus der Umgebung fortgeset
 - **Doppelseite als ein Bild:** beide Hälften werden mit gemeinsamem Falz, Höhe, Drehung und Vergrößerung am Falz entzerrt; der Falzschatten wird aufgehellt. Bilder laufen ohne Versatz über den Falz.
 - **Bunte Seiten (Karten, Fotos):** werden an der Farbigkeit der entzerrten Seite erkannt und wie Vollbild behandelt – keine Gegenstands-/Lichtkorrektur, Tisch/Matte am Rand wird abgeschnitten, rote/schwarze Klammern am Rand werden entfernt.
 - **Gegenstände nur am Rand:** Kandidaten mitten in Text/Bild (>12 % vom Rand entfernt) werden nie maskiert.
-- **Mehrteilige Ausklapper:** `./bookscan-run stitch <Projekt> 5 6 7` setzt die Aufnahmen dieser Positionen per Merkmalsabgleich zu einem Bild zusammen (`--aus` hebt auf; API: `POST /pages/{pos}/stitch`). Aufnahmen müssen sich ca. 30 % überlappen.
+- **Karten/Poster aus zwei Aufnahmen (Standard):** Erkennt der Scanner beim Aufnehmen eine bunte Seite, bittet die Oberfläche um eine zweite, leicht verschobene Aufnahme (ca. ein Drittel). Beide entzerrten Seitenbilder werden automatisch per Merkmalsabgleich zu einem Bild zusammengesetzt; „Überspringen“ nimmt nur die erste. Abschaltbar: Einstellung `shift_second_shot`. Manuell: `./bookscan-run stitch <Projekt> 1 3` (Positionen der Seiten; `--aus` hebt auf; API `POST /pages/{pos}/stitch` mit `positions`). Die Aufnahmen müssen sich ca. 30 % überlappen.
 - Riesenformate werden in der Pixelzahl begrenzt (Farbe 90 MP, S/W 120 MP).
 - Grenzen: Knicke/Wölbung eines Ausklappers werden nicht geglättet; Zusammensetzen ohne Zylinder-Entzerrung.

@@ -1,11 +1,12 @@
-"""Projekt-Datenmodell: SQLite (WAL), unveränderliche Rohbilder, Sortierschlüssel, Sitzungen.
+"""Project data model: SQLite (WAL), immutable raw images, sort keys, sessions.
 
-Siehe datenmodell.md.
+See datenmodell.md.
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import re
 import sqlite3
 import time
@@ -23,21 +24,21 @@ CREATE TABLE IF NOT EXISTS sessions (
   started REAL NOT NULL, ended REAL, mode TEXT, layout TEXT, note TEXT
 );
 CREATE TABLE IF NOT EXISTS captures (
-  id INTEGER PRIMARY KEY,               -- Scan-Nummer (nur hochzählend)
-  file TEXT NOT NULL,                   -- relativ zum Projekt
+  id INTEGER PRIMARY KEY,               -- scan number (only ever counts up)
+  file TEXT NOT NULL,                   -- relative to the project
   ts REAL NOT NULL,
   session_id INTEGER,
   mode TEXT, layout TEXT,
-  info TEXT,                            -- JSON: Score, Licht, Lage ...
+  info TEXT,                            -- JSON: score, light, position ...
   status TEXT NOT NULL DEFAULT 'ok'     -- ok | trash | replaced | missing
 );
 CREATE TABLE IF NOT EXISTS pages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   capture_id INTEGER NOT NULL REFERENCES captures(id),
-  part TEXT NOT NULL,                   -- F (voll) | L | R
+  part TEXT NOT NULL,                   -- F (full) | L | R
   sort_key REAL NOT NULL,
   status TEXT NOT NULL DEFAULT 'ok',    -- ok | trash
-  label TEXT, label_conf REAL, label_src TEXT,   -- gedruckte Seitenzahl
+  label TEXT, label_conf REAL, label_src TEXT,   -- printed folio
   ptype TEXT,                           -- text | image | blank | chapter | mixed
   overrides TEXT                        -- JSON
 );
@@ -47,7 +48,7 @@ CREATE INDEX IF NOT EXISTS pages_sort ON pages(sort_key);
 
 def slugify(name: str) -> str:
     s = re.sub(r"[^\w\-. ]+", "", name, flags=re.UNICODE).strip().replace(" ", "_")
-    return s or "Projekt"
+    return s or "Project"
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Page:
 
     @property
     def key(self) -> str:
-        """Name für Cache-Dateien, z. B. s000123_L."""
+        """Name for cache files, e.g. s000123_L."""
         return f"s{self.capture_id:06d}_{self.part}"
 
 
@@ -76,7 +77,7 @@ class Project:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
         self.name = self.root.name
-        for sub in ("raw", "cache/geometry", "cache/processed", "cache/ocr", "calibration", "pdf", "debug", "seiten"):
+        for sub in ("raw", "cache/geometry", "cache/processed", "cache/ocr", "calibration", "pdf", "debug", "pages"):
             (self.root / sub).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "project.db", timeout=10, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -86,7 +87,7 @@ class Project:
         self._lock_path = self.root / ".lock"
         self._locked = False
 
-    # ---------- anlegen / öffnen ----------
+    # ---------- create / open ----------
     @classmethod
     def create(cls, name: str, base: Path | None = None, layout: str | None = None) -> "Project":
         root = (base or SCANS_ROOT).expanduser() / slugify(name)
@@ -104,7 +105,7 @@ class Project:
         if not (path / "project.db").exists():
             path = (base or SCANS_ROOT).expanduser() / slugify(name_or_path)
         if not (path / "project.db").exists():
-            raise FileNotFoundError(f"Kein Projekt gefunden: {name_or_path}")
+            raise FileNotFoundError(f"No project found: {name_or_path}")
         return cls(path)
 
     @staticmethod
@@ -115,22 +116,22 @@ class Project:
         return sorted((p for p in b.iterdir() if (p / "project.db").exists()),
                       key=lambda p: (p / "project.db").stat().st_mtime, reverse=True)
 
-    # ---------- Sperre ----------
+    # ---------- lock ----------
     def check_lock(self):
-        """Wirft ProjectLocked mit verständlicher Meldung, wenn ein anderes Programm das Projekt benutzt."""
+        """Raise ProjectLocked with an understandable message if another program is using the project."""
         if self._lock_path.exists():
             try:
                 pid = int(self._lock_path.read_text().strip())
                 try:
                     os.kill(pid, 0)
                 except PermissionError:
-                    pass                                     # Prozess existiert (anderer Benutzer)
+                    pass                                     # process exists (other user)
             except (ValueError, ProcessLookupError):
-                self._lock_path.unlink(missing_ok=True)      # verwaiste Sperre aufräumen
+                self._lock_path.unlink(missing_ok=True)      # clean up a stale lock
                 return
             if pid != os.getpid():
-                raise ProjectLocked(f"Das Projekt wird gerade von einem anderen Programm (Prozess {pid}) benutzt – "
-                                    "z. B. ein Scan im Terminal. Dort beenden oder die Datei .lock im Projektordner löschen.")
+                raise ProjectLocked(f"The project is currently in use by another program (process {pid}) – "
+                                    "e.g. a scan in the terminal. Stop it there or delete the .lock file in the project folder.")
 
     def lock(self):
         if self._lock_path.exists():
@@ -138,9 +139,9 @@ class Project:
                 pid = int(self._lock_path.read_text().strip())
                 os.kill(pid, 0)
                 if pid != os.getpid():
-                    raise ProjectLocked(f"Projekt wird bereits von Prozess {pid} benutzt.")
+                    raise ProjectLocked(f"Project is already in use by process {pid}.")
             except (ValueError, ProcessLookupError, PermissionError):
-                pass  # verwaiste Sperre
+                pass  # stale lock
         self._lock_path.write_text(str(os.getpid()))
         self._locked = True
 
@@ -154,7 +155,7 @@ class Project:
         self.write_json_mirror()
         self.db.close()
 
-    # ---------- Einstellungen / Metadaten ----------
+    # ---------- settings / metadata ----------
     def setting(self, key: str):
         r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return json.loads(r[0]) if r else DEFAULTS.get(key)
@@ -181,7 +182,7 @@ class Project:
     def metadata(self) -> dict:
         return {r[0]: r[1] for r in self.db.execute("SELECT key, value FROM metadata")}
 
-    # ---------- Sitzungen ----------
+    # ---------- sessions ----------
     def start_session(self, mode: str, layout: str, note: str = "") -> int:
         cur = self.db.execute("INSERT INTO sessions(started, mode, layout, note) VALUES (?,?,?,?)",
                               (time.time(), mode, layout, note))
@@ -193,10 +194,10 @@ class Project:
     def sessions(self):
         return self.db.execute("SELECT * FROM sessions ORDER BY id").fetchall()
 
-    # ---------- Aufnahmen ----------
+    # ---------- captures ----------
     def next_capture_id(self) -> int:
         r = self.db.execute("SELECT MAX(id) FROM captures").fetchone()[0] or 0
-        # auch verwaiste Dateien berücksichtigen, damit nie eine Nummer doppelt vergeben wird
+        # also consider orphaned files so that a number is never assigned twice
         mx = r
         for f in (self.root / "raw").rglob("s*.jpg"):
             m = re.match(r"s(\d{6,})_", f.name)
@@ -213,11 +214,11 @@ class Project:
     def add_capture(self, jpeg_bytes: bytes, session_id: int | None, mode: str, layout: str,
                     info: dict | None = None, after_position: int | None = None,
                     replace_position: int | None = None) -> tuple[int, list[int]]:
-        """Speichert eine Aufnahme atomar und legt die zugehörigen Seiten an.
+        """Store a capture atomically and create the corresponding pages.
 
-        after_position: 1-basierte Buchposition, nach der eingefügt wird (0 = ganz vorne).
-        replace_position: Buchposition, deren Aufnahme ersetzt wird.
-        Gibt (capture_id, [page_ids]) zurück.
+        after_position: 1-based book position after which to insert (0 = at the very front).
+        replace_position: book position whose capture is replaced.
+        Returns (capture_id, [page_ids]).
         """
         ts = time.time()
         cid = self.next_capture_id()
@@ -269,17 +270,17 @@ class Project:
         return [lo + step * (i + 1) for i in range(n)]
 
     def _replace_keys(self, position: int, n: int) -> list[float]:
-        """Ersetzt die Aufnahme, zu der Seite `position` gehört (alle ihre Teile)."""
+        """Replace the capture that page `position` belongs to (all its parts)."""
         pages = self.pages()
         if not (1 <= position <= len(pages)):
-            raise IndexError(f"Seite {position} existiert nicht (1..{len(pages)})")
+            raise IndexError(f"Page {position} does not exist (1..{len(pages)})")
         cap = pages[position - 1].capture_id
         old = [p for p in pages if p.capture_id == cap]
         first_idx = pages.index(old[0])
         last_idx = pages.index(old[-1])
         lo = pages[first_idx - 1].sort_key if first_idx > 0 else old[0].sort_key - 1.0
         hi = pages[last_idx + 1].sort_key if last_idx + 1 < len(pages) else old[-1].sort_key + 1.0
-        # alte Seiten weg, Aufnahme als ersetzt markieren (bleibt im Archiv)
+        # old pages out, mark the capture as replaced (stays in the archive)
         self.db.execute("UPDATE pages SET status='trash' WHERE capture_id=?", (cap,))
         self.db.execute("UPDATE captures SET status='replaced' WHERE id=?", (cap,))
         step = (hi - lo) / (n + 1)
@@ -295,7 +296,7 @@ class Project:
         if own:
             self.db.execute("COMMIT")
 
-    # ---------- Seiten ----------
+    # ---------- pages ----------
     def pages(self, include_trash: bool = False) -> list[Page]:
         q = ("SELECT p.*, c.file FROM pages p JOIN captures c ON c.id=p.capture_id "
              + ("" if include_trash else "WHERE p.status='ok' AND c.status IN ('ok') ")
@@ -331,13 +332,13 @@ class Project:
         self.db.execute("UPDATE pages SET sort_key=? WHERE id=?", ((lo + hi) / 2, p.id))
 
     def set_page_mode(self, position: int, mode: str) -> list[int]:
-        """Seitenmodus von Hand: auto | normal | fullbleed (Vollbild/Poster) | spread (Bild über beide Seiten).
-        spread/normal gelten für beide Hälften der Aufnahme. Gibt die betroffenen Positionen zurück."""
+        """Set the page mode manually: auto | normal | fullbleed (full page/poster) | spread (picture across both pages).
+        spread/normal apply to both halves of the capture. Returns the affected positions."""
         if mode not in ("auto", "normal", "fullbleed", "spread"):
-            raise ValueError("Modus: auto | normal | fullbleed | spread")
+            raise ValueError("mode: auto | normal | fullbleed | spread")
         pages = self.pages()
         if not 1 <= position <= len(pages):
-            raise IndexError(f"Position {position} gibt es nicht (1..{len(pages)})")
+            raise IndexError(f"Position {position} does not exist (1..{len(pages)})")
         pg = pages[position - 1]
         targets = [q for q in pages if q.capture_id == pg.capture_id] if mode in ("spread", "normal", "auto") else [pg]
         for q in targets:
@@ -349,43 +350,40 @@ class Project:
             self.update_page(q.id, overrides=ov)
         return [pages.index(q) + 1 for q in targets]
 
-    def set_stitch(self, positions: list[int] | None, clear_at: int | None = None) -> list[int]:
-        """Ausklappseite aus mehreren Aufnahmen: die Aufnahmen dieser Positionen werden zu EINEM Bild zusammengesetzt
-        (Vollbild). Das erste Blatt trägt das Ergebnis, die übrigen Seiten dieser Aufnahmen entfallen.
-        clear_at=<Position> hebt eine Gruppe wieder auf."""
+    def set_stitch(self, positions: list[int] | None, clear_at: int | None = None) -> list[str]:
+        """Fold-out/map from several captures: the pages at these positions (one per capture, photographed slightly
+        shifted) are stitched into ONE image (full-bleed). The first carries the result, the others drop out.
+        clear_at=<position> dissolves a group again."""
         pages = self.pages()
         if clear_at is not None:
             pg = pages[clear_at - 1]
             for q in pages:
                 ov = dict(q.overrides)
-                if ov.get("stitch") or ov.get("stitch_into") == pg.key or q.key == pg.key:
+                if q.key == pg.key or ov.get("stitch_into") == pg.key or ov.get("stitch_into") == (pg.overrides or {}).get("stitch_into"):
                     for k in ("stitch", "stitch_into", "mode"):
                         ov.pop(k, None)
                     self.update_page(q.id, overrides=ov)
             return []
-        caps: list[int] = []
+        sel: list[Page] = []
         for pos in positions or []:
             if not 1 <= pos <= len(pages):
-                raise IndexError(f"Position {pos} gibt es nicht (1..{len(pages)})")
-            cid = pages[pos - 1].capture_id
-            if cid not in caps:
-                caps.append(cid)
-        if len(caps) < 2:
-            raise ValueError("Mindestens zwei Aufnahmen (verschiedene Positionen) angeben.")
-        first = next(q for q in pages if q.capture_id == caps[0])
-        for q in pages:
-            if q.capture_id not in caps:
-                continue
+                raise IndexError(f"Position {pos} does not exist (1..{len(pages)})")
+            if pages[pos - 1] not in sel:
+                sel.append(pages[pos - 1])
+        if len(sel) < 2:
+            raise ValueError("Give at least two different pages.")
+        head = sel[0]
+        for q in sel:
             ov = dict(q.overrides)
             ov["mode"] = "fullbleed"
-            if q.key == first.key:
-                ov["stitch"] = caps
+            if q is head:
+                ov["stitch"] = [x.key for x in sel]
                 ov.pop("stitch_into", None)
             else:
-                ov["stitch_into"] = first.key
+                ov["stitch_into"] = head.key
                 ov.pop("stitch", None)
             self.update_page(q.id, overrides=ov)
-        return caps
+        return [x.key for x in sel]
 
     def update_page(self, page_id: int, **fields):
         if "overrides" in fields and isinstance(fields["overrides"], dict):
@@ -393,14 +391,14 @@ class Project:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.db.execute(f"UPDATE pages SET {cols} WHERE id=?", (*fields.values(), page_id))
 
-    # ---------- Konsistenz ----------
+    # ---------- consistency ----------
     def check_consistency(self) -> list[str]:
-        """Trägt verwaiste Rohdateien nach und markiert fehlende. Gibt Meldungen zurück."""
+        """Register orphaned raw files and flag missing ones. Returns messages."""
         msgs = []
         known = {r["file"]: r["id"] for r in self.db.execute("SELECT id, file FROM captures")}
         for f in sorted((self.root / "raw").rglob("s*.tmp")):
             f.unlink()
-            msgs.append(f"Unvollständige Datei entfernt: {f.name}")
+            msgs.append(f"Incomplete file removed: {f.name}")
         for f in sorted((self.root / "raw").rglob("s*.jpg")):
             rel = str(f.relative_to(self.root))
             if rel in known:
@@ -416,17 +414,21 @@ class Project:
                             (cid, rel, meta.get("ts", f.stat().st_mtime), meta.get("session"), meta.get("mode"), layout, "{}"))
             for part, k in zip(["L", "R"] if layout == "double" else ["F"], self._keys_after(None, 2)):
                 self.db.execute("INSERT INTO pages(capture_id, part, sort_key) VALUES (?,?,?)", (cid, part, k))
-            msgs.append(f"Nachgetragen: {f.name}")
+            msgs.append(f"Registered: {f.name}")
         for r in self.db.execute("SELECT id, file FROM captures WHERE status='ok'").fetchall():
             if not (self.root / r["file"]).exists():
                 self.db.execute("UPDATE captures SET status='missing' WHERE id=?", (r["id"],))
-                msgs.append(f"Rohbild fehlt: {r['file']}")
+                msgs.append(f"Raw image missing: {r['file']}")
         return msgs
 
-    # ---------- Ansichten ----------
-    def rebuild_seiten(self) -> int:
-        """Ordner seiten/: Hardlinks in Buchreihenfolge, z. B. 0120_S98_s000123_L.jpg"""
-        d = self.root / "seiten"
+    # ---------- views ----------
+    def rebuild_pages_dir(self) -> int:
+        """Folder pages/: hard links in book order, e.g. 0120_S98_s000123_L.jpg"""
+        d = self.root / "pages"
+        d.mkdir(exist_ok=True)
+        old = self.root / "seiten"          # legacy folder name of earlier versions
+        if old.exists():
+            shutil.rmtree(old, ignore_errors=True)
         for f in d.glob("*.jpg"):
             f.unlink()
         pages = self.pages()

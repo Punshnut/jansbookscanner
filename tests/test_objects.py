@@ -1,7 +1,7 @@
-"""Regressionstest Gegenstands-Erkennung: echte Aufnahmen + synthetische Fälle.
+"""Regression test for object detection: real captures + synthetic cases.
 
-Aufruf:  .venv/bin/python -m tests.test_objects
-Referenz: tests/fixtures/objects_expected.json (Bereiche in relativen Koordinaten 0..1, die maskiert bzw. frei bleiben müssen).
+Usage:  .venv/bin/python -m tests.test_objects
+Reference: tests/fixtures/objects_expected.json (regions in relative coordinates 0..1 that must be masked / stay free).
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ FIX = Path(__file__).parent / "fixtures" / "objects_expected.json"
 
 
 def detect(path: str) -> np.ndarray:
-    """Maske wie in der Pipeline: erkannte Gegenstände ODER alles außerhalb der Seitenfläche (Tisch/Überhang)."""
+    """Mask as in the pipeline: detected objects OR everything outside the page area (table/overhang)."""
     img = cv2.imread(path)
     s = 2304 / img.shape[1]
     sm = cv2.resize(img, (2304, int(img.shape[0] * s)), interpolation=cv2.INTER_AREA)
@@ -45,20 +45,20 @@ def main() -> int:
         hits = sorted(glob.glob(str(FIX.parent / case["file"])))
         path = hits[0] if hits else ""
         if not path or not os.path.exists(path):
-            print(f"übersprungen (Datei fehlt): {case['file']}")
+            print(f"skipped (file missing): {case['file']}")
             continue
         m = detect(path)
         for box in case.get("must_mask", []):
             f = frac(m, box)
             ok = f >= 0.6
             bad += not ok
-            print(("OK  " if ok else "FEHL"), case["name"], "maskiert", box, f"{f:.2f}")
+            print(("OK  " if ok else "FAIL"), case["name"], "masked", box, f"{f:.2f}")
         for box in case.get("must_keep", []):
             f = frac(m, box)
             ok = f <= 0.05
             bad += not ok
-            print(("OK  " if ok else "FEHL"), case["name"], "frei    ", box, f"{f:.2f}")
-    print("Ergebnis:", "alles ok" if not bad else f"{bad} Fehler")
+            print(("OK  " if ok else "FAIL"), case["name"], "free    ", box, f"{f:.2f}")
+    print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 
 

@@ -1,16 +1,19 @@
-"""Selbstprüfung: Auffälligkeiten pro Seite/Aufnahme finden, melden und zum erneuten Scan anbieten.
+"""Self-check: find anomalies per page/capture, report them and offer to rescan.
 
-Stufen:
-  1. Während der Berechnung (pipeline.process_capture): mehrere Falz-Kandidaten, Prüfung auf zerschnittenen Text,
-     automatische Wiederholung mit der besten Alternative.
-  2. Hier: alle Kennzahlen einer Seite bewerten → Liste von Problemen mit Schweregrad, Erklärung und Vorschlag.
-  3. Ausgabe: Tabelle im Terminal, Bericht (Markdown mit Links), `cache/issues.json`, Angebot „jetzt neu aufnehmen“.
+Stages:
+  1. During processing (pipeline.process_capture): several gutter candidates, check for text cut apart,
+     automatic retry with the best alternative.
+  2. Here: assess all measurements of a page -> list of problems with severity, explanation and suggestion.
+  3. Output: terminal table, report (markdown with links), `cache/issues.json`, offer "rescan now".
+
+Every issue has a stable `code` and `params`; the message/action are English templates (TEXT) filled with the
+params. The web UI translates by code, so the template placeholders are part of the contract.
 """
 from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -24,106 +27,136 @@ console = Console()
 SEV_ORDER = {"error": 0, "warn": 1, "info": 2}
 SEV_ICON = {"error": "[red]✗[/]", "warn": "[yellow]![/]", "info": "[cyan]i[/]"}
 
+# code -> (message, action). Placeholders use str.format syntax and are filled from the issue params.
+TEXT: dict[str, tuple[str, str]] = {
+    "no_page": ("Page could not be detected (no book / too little paper in the image).", "Rescan"),
+    "gutter_wrong": ("Page split uncertain: text is cut at the gutter ({pct:.0f} % of the lines affected{tried_txt}).",
+                     "Lay the book straight/centred and rescan, keep the gutter visible"),
+    "gutter_tight": ("Gutter tight: text reaches very close to the cut ({pct:.0f} %){better_txt}.",
+                     "Check the page image; rescan if necessary"),
+    "gutter_corrected": ("Gutter was first detected wrongly and corrected automatically (variant \"{variant}\").", ""),
+    "object_on_text": ("An object covers {pct:.0f} % of the page (text underneath is missing).",
+                       "Put weights at the edge and rescan"),
+    "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
+    "few_lines": ("Only {n} text lines detected – dewarping is estimated.", "Check"),
+    "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
+    "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Check edges/corners"),
+    "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
+                          "Check the page image in case something is missing there"),
+    "fragments_left": ("{n} larger fragment(s) outside text/picture not removed ({area:.1f} % of the page) – object or edge shadow?",
+                       "Check the page; if it is content (poster/photo) set mode 'fullbleed', otherwise rescan"),
+    "spread_possible": ("The picture runs up to the gutter – probably a double page / fold-out.",
+                        "Set mode 'spread' (Pages -> detail -> mode) so it is not split at the gutter"),
+    "spread_auto": ("Double page treated automatically as one wide image.", "On a false alarm set mode 'normal'"),
+    "stitch_failed": ("The captures could not be stitched (too little overlap?) – only the first one is used.",
+                      "Retake the second capture with about 30 % overlap"),
+    "stitched": ("Stitched from {n} captures.", ""),
+    "fullbleed_auto": ("Full-bleed detected automatically ({reason}): no border cleanup.", "On a false alarm set mode 'normal'"),
+    "glare": ("Glare/reflections on {pct:.1f} % of the page.", "Lower the lamp or tilt the book slightly"),
+    "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
+    "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
+    "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
+    "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
+    "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
+    "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
+    "folio_backwards": ("Folio jumps backwards ({a} -> {b}).", "Check the order"),
+}
+
+
+def describe(code: str, params: dict) -> tuple[str, str]:
+    """English message and suggested action of an issue."""
+    msg, act = TEXT.get(code, (code, ""))
+    try:
+        return msg.format(**params), act.format(**params)
+    except (KeyError, IndexError, ValueError):
+        return msg, act
+
 
 @dataclass
 class Issue:
-    pos: int                       # Position im Buch (1-basiert)
-    key: str                       # z. B. s000123_L
+    pos: int                       # position in the book (1-based)
+    key: str                       # e.g. s000123_L
     capture: int
     severity: str                  # error | warn | info
     code: str
     message: str
-    action: str = ""               # Vorschlag
-    label: str | None = None       # gedruckte Seitenzahl
+    action: str = ""               # suggestion
+    label: str | None = None       # printed folio
     files: dict = field(default_factory=dict)
+    params: dict = field(default_factory=dict)
 
 
-def _fmt_pct(x: float) -> str:
-    return f"{x * 100:.0f} %"
-
-
-def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, str, str]]:
-    """Bewertet eine Seite. Rückgabe: Liste (severity, code, message, action)."""
-    out = []
+def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
+    """Assess one page. Returns a list of (severity, code, params)."""
+    out: list[tuple[str, str, dict]] = []
     if f and f.get("skip"):
         return []
     if not f or not f.get("ok"):
-        return [("error", "keine_seite", "Seite konnte nicht erkannt werden (kein Buch/zu wenig Papier im Bild).",
-                 "neu aufnehmen")]
+        return [("error", "no_page", {})]
     m, me, li = f["model"], f["measure"], f["light"]
-    # Falz / Schnitt
+    # gutter / cut
     sc = f.get("spine_score", 0.0)
     att = f.get("attempts") or []
     tried = len(att)
     if sc >= 0.45:
-        out.append(("error", "falz_falsch",
-                    f"Seitentrennung unsicher: Text wird am Falz zerschnitten ({_fmt_pct(sc)} der Zeilen betroffen"
-                    + (f", {tried} Falz-Varianten probiert" if tried > 1 else "") + ").",
-                    "Buch gerade/mittig legen und neu aufnehmen, Falz sichtbar lassen"))
+        out.append(("error", "gutter_wrong", {"pct": sc * 100, "tried": tried,
+                                              "tried_txt": f", {tried} gutter variants tried" if tried > 1 else ""}))
     elif sc >= 0.25:
-        out.append(("warn", "falz_knapp",
-                    f"Falz knapp: Text reicht sehr nah an den Schnitt ({_fmt_pct(sc)})"
-                    + (f"; automatisch bessere Variante gewählt ({att[-1]['spine']})" if tried > 1 else "") + ".",
-                    "Seitenbild prüfen; ggf. neu aufnehmen"))
+        out.append(("warn", "gutter_tight", {"pct": sc * 100, "variant": att[-1]["spine"] if tried > 1 else "",
+                                             "better_txt": f"; a better variant was chosen automatically ({att[-1]['spine']})" if tried > 1 else ""}))
     elif tried > 1:
-        out.append(("info", "falz_korrigiert",
-                    f"Falz zunächst falsch erkannt, automatisch korrigiert (Variante „{f['attempts'][-1]['spine']}“).", ""))
-    # Gegenstände
-    occ, core = li.get("occluded", 0.0), li.get("occluded_core", 0.0)
+        out.append(("info", "gutter_corrected", {"variant": att[-1]["spine"]}))
+    # objects
+    core = li.get("occluded_core", 0.0)
     if core > 0.06:
-        out.append(("warn" if core < 0.15 else "error", "gegenstand_auf_text",
-                    f"Gegenstand verdeckt {_fmt_pct(core)} der Seite (Text darunter fehlt).",
-                    "Beschwerer an den Rand legen und neu aufnehmen"))
-    # Geometrie
+        out.append(("warn" if core < 0.15 else "error", "object_on_text", {"pct": core * 100}))
+    # geometry
     th = abs(m["pose"].get("theta", 0.0))
     if th > 10:
-        out.append(("warn", "stark_gedreht", f"Buch stark gedreht ({th:.0f}°).", "gerader legen"))
+        out.append(("warn", "strongly_rotated", {"deg": th}))
     if me["ptype"] in ("text", "mixed", "chapter"):
         if m["n_lines"] < 5:
-            out.append(("warn", "wenig_zeilen", f"Nur {m['n_lines']} Textzeilen erkannt – Entzerrung geschätzt.", "prüfen"))
+            out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif m["rms"] > 2.8:
-            out.append(("warn", "zeilen_wellig", f"Zeilen nach Entzerrung nicht ganz gerade (Restfehler {m['rms']:.1f} px).",
-                        "Buch flacher drücken / neu aufnehmen"))
+            out.append(("warn", "wavy_lines", {"rms": m["rms"]}))
     if size_ref and me.get("mode") not in ("fullbleed", "spread"):
         w, h = me["W"], me["H"]
         if abs(w - size_ref[0]) / size_ref[0] > 0.18 or abs(h - size_ref[1]) / size_ref[1] > 0.12:
-            out.append(("warn", "groesse_weicht_ab",
-                        f"Seitengröße weicht von den anderen ab ({w}×{h} statt ≈{size_ref[0]:.0f}×{size_ref[1]:.0f}).",
-                        "Rand/Ecken prüfen"))
-    # Doppelcheck vor dem PDF: Fragmente, Modus
+            out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
+    # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}
     if fr.get("removed"):
-        out.append(("info", "fragmente_entfernt", f"{fr['removed']} Störfragment(e) außerhalb von Text/Bild entfernt "
-                    f"({fr['removed_area'] * 100:.2f} % der Seite).", "Seitenbild prüfen, falls dort etwas fehlen könnte"))
+        out.append(("info", "fragments_removed", {"n": fr["removed"], "area": fr["removed_area"] * 100}))
     if fr.get("left"):
-        out.append(("warn", "fragment_rest", f"{fr['left']} größere(s) Fragment(e) außerhalb von Text/Bild nicht entfernt "
-                    f"({fr['left_area'] * 100:.1f} % der Seite) – Gegenstand oder Randschatten?",
-                    "Seite prüfen; ist es Inhalt (Poster/Foto), Modus 'fullbleed' setzen, sonst neu aufnehmen"))
+        out.append(("warn", "fragments_left", {"n": fr["left"], "area": fr["left_area"] * 100}))
     mode = me.get("mode", "normal")
     part_single = f.get("partner_not_spread", True)
     if me.get("mode_auto") == "spread?" and mode != "spread":
-        out.append(("info" if mode == "normal" and not me.get("mode_manual") and part_single else "warn", "doppelseite_moeglich", "Das Bild läuft bis zum Falz – vermutlich eine Doppelseite/Ausklappseite.",
-                    "Modus 'spread' setzen (Seiten → Detail → Modus), damit sie nicht am Falz geteilt wird"))
+        sev = "info" if mode == "normal" and not me.get("mode_manual") and part_single else "warn"
+        out.append((sev, "spread_possible", {}))
     if mode == "spread" and not me.get("mode_manual") and f.get("spread"):
-        out.append(("info", "doppelseite_auto", "Doppelseite automatisch als ein breites Bild behandelt.", "bei Fehlalarm Modus 'normal' setzen"))
+        out.append(("info", "spread_auto", {}))
+    if f.get("stitch_failed"):
+        out.append(("warn", "stitch_failed", {}))
+    if f.get("stitched"):
+        out.append(("info", "stitched", {"n": len(f["stitched"])}))
     if mode == "fullbleed" and not me.get("mode_manual"):
-        out.append(("info", "vollbild_auto", f"Vollbild automatisch erkannt ({me.get('mode_reason')}): keine Randbereinigung.", "bei Fehlalarm Modus 'normal' setzen"))
-    # Licht
+        out.append(("info", "fullbleed_auto", {"reason": me.get("mode_reason") or ""}))
+    # light
     if li.get("glare", 0) > 0.012:
-        out.append(("warn", "glanz", f"Glanz/Reflexe auf {li['glare']:.1%} der Seite.", "Lampe dunkler oder Buch leicht kippen"))
+        out.append(("warn", "glare", {"pct": li["glare"] * 100}))
     if li.get("unevenness_after", 0) > 0.07:
-        out.append(("warn", "licht_ungleich", f"Beleuchtung nach Korrektur ungleichmäßig ({li['unevenness_after']:.1%}).", "Licht prüfen"))
-    # Aufnahme: Buch angeschnitten
+        out.append(("warn", "uneven_light", {"pct": li["unevenness_after"] * 100}))
+    # capture: book cropped by the image border
     if raw:
         rep = raw.get("report") or {}
         if rep.get("touches"):
-            out.append(("warn", "angeschnitten", "Buch reicht bis an den Bildrand: " + ", ".join(rep["touches"]) + ".",
-                        "Buch weiter in die Bildmitte schieben"))
+            out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
     return out
 
 
-def label_issues(pages, labels) -> list[tuple[int, str, str, str, str]]:
-    """Seitenzahlen-Folge: Sprünge/Dubletten. Rückgabe (pos, severity, code, message, action)."""
+def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
+    """Folio sequence: jumps/duplicates. Returns (pos, severity, code, params)."""
     out = []
     prev = None   # (pos, value)
     for i, (p, (lab, c)) in enumerate(zip(pages, labels), 1):
@@ -132,20 +165,21 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, str, str]]:
             if prev:
                 dpos, dv = i - prev[0], v - prev[1]
                 if dv == 0 and dpos == 1:
-                    out.append((i, "warn", "seitenzahl_doppelt", f"Seitenzahl {v} kommt doppelt vor.", "Aufnahme prüfen"))
+                    out.append((i, "warn", "folio_duplicate", {"v": v}))
                 elif dv != dpos and dv > 0 and dpos > 0:
                     gap = dv - dpos
-                    out.append((i, "warn", "seite_fehlt" if gap > 0 else "seitenzahl_sprung",
-                                f"Zwischen Seite {prev[1]} und {v} {'fehlen ' + str(gap) + ' Seite(n)' if gap > 0 else 'stimmt die Reihenfolge nicht'}.",
-                                "fehlende Seite nachscannen: scan --nach " + str(prev[0]) if gap > 0 else "Reihenfolge prüfen"))
+                    if gap > 0:
+                        out.append((i, "warn", "page_missing", {"gap": gap, "a": prev[1], "b": v, "pos": prev[0]}))
+                    else:
+                        out.append((i, "warn", "folio_jump", {"a": prev[1], "b": v}))
                 elif dv < 0:
-                    out.append((i, "warn", "seitenzahl_rueckwaerts", f"Seitenzahl springt rückwärts ({prev[1]} → {v}).", "Reihenfolge prüfen"))
+                    out.append((i, "warn", "folio_backwards", {"a": prev[1], "b": v}))
             prev = (i, v)
     return out
 
 
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
-    """Sammelt alle Probleme eines Projekts (nach process/export)."""
+    """Collect all problems of a project (after process/export)."""
     pages = res.pages
     feats = res.feats
     ok_sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in pages
@@ -165,68 +199,71 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         files = {"raw": str(project.root / p.file)}
         dbg = list((project.root / "debug").glob(f"{Path(p.file).stem}_geo.jpg"))
         if dbg:
-            files["analyse"] = str(dbg[0])
+            files["analysis"] = str(dbg[0])
         if f and f.get("flat"):
-            files["seite"] = f["flat"]
-        for sev, code, msg, act in page_issues(f, raw, ref):
-            issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files))
+            files["page"] = f["flat"]
+        for sev, code, params in page_issues(f, raw, ref):
+            msg, act = describe(code, params)
+            issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter"):
             conf = O.mean_conf(hocrs[p.key])
             if conf < 0.7:
-                issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_unsicher",
-                                    f"Texterkennung unsicher ({conf:.0%}).", "schärfer/heller neu aufnehmen", p.label, files))
+                params = {"pct": conf * 100}
+                msg, act = describe("ocr_uncertain", params)
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
     if labels:
-        for pos, sev, code, msg, act in label_issues(pages, labels):
+        for pos, sev, code, params in label_issues(pages, labels):
             p = pages[pos - 1]
+            msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label,
-                                {"raw": str(project.root / p.file)}))
+                                {"raw": str(project.root / p.file)}, params))
     issues.sort(key=lambda i: (SEV_ORDER[i.severity], i.pos))
     (project.root / "cache" / "issues.json").write_text(json.dumps([asdict(i) for i in issues], indent=1, ensure_ascii=False))
     return issues
 
 
-def print_issues(project, issues: list[Issue], title: str = "Prüfergebnis", limit: int = 40) -> None:
+def print_issues(project, issues: list[Issue], title: str = "Check result", limit: int = 40) -> None:
     if not issues:
-        console.print("[green]✓ Alles unauffällig – keine Probleme gefunden.[/]")
+        console.print("[green]✓ All clear – no problems found.[/]")
         return
     n_err = sum(i.severity == "error" for i in issues)
     n_warn = sum(i.severity == "warn" for i in issues)
-    t = Table(title=f"{title}: {n_err} Fehler, {n_warn} Warnungen", show_lines=False)
-    for c in ("", "Pos", "Seite", "Scan", "Problem", "Vorschlag"):
+    t = Table(title=f"{title}: {n_err} errors, {n_warn} warnings", show_lines=False)
+    for c in ("", "Pos", "Page", "Scan", "Problem", "Suggestion"):
         t.add_column(c, overflow="fold")
     shown = [i for i in issues if i.severity != "info"][:limit]
     for i in shown:
         t.add_row(SEV_ICON[i.severity], str(i.pos), i.label or "–", f"s{i.capture:06d}", i.message, i.action)
     console.print(t)
     if len(issues) > len(shown):
-        console.print(f"[dim]… {len([x for x in issues if x.severity != 'info']) - len(shown)} weitere, siehe Bericht.[/]")
+        console.print(f"[dim]… {len([x for x in issues if x.severity != 'info']) - len(shown)} more, see the report.[/]")
     worst = next((i for i in issues if i.severity == "error"), None) or next((i for i in issues if i.severity == "warn"), None)
     if worst:
-        console.print(f"Prüfen: [bold]open {worst.files.get('analyse') or worst.files.get('raw')}[/]")
-    console.print(f"Neu aufnehmen: [bold]./bookscan-run scan {project.name} --ersetze <Pos>[/]   "
-                  f"(Pos. aus der Tabelle)   ·   Neu berechnen: [bold]./bookscan-run export {project.name} --force[/]")
+        console.print(f"Inspect: [bold]open {worst.files.get('analysis') or worst.files.get('raw')}[/]")
+    console.print(f"Rescan: [bold]./bookscan-run scan {project.name} --replace <pos>[/]   "
+                  f"(pos from the table)   ·   Recompute: [bold]./bookscan-run export {project.name} --force[/]")
 
 
 def issues_markdown(issues: list[Issue], project_name: str) -> list[str]:
     md = []
     if not issues:
-        return ["Keine – alles im grünen Bereich ✓"]
-    md += ["| | Pos. | Seite | Scan | Problem | Vorschlag | Dateien |", "|---|---|---|---|---|---|---|"]
+        return ["None – all in the green ✓"]
+    md += ["| | Pos. | Page | Scan | Problem | Suggestion | Files |", "|---|---|---|---|---|---|---|"]
     ico = {"error": "✗", "warn": "!", "info": "i"}
     for i in issues:
         links = " · ".join(f"[{k}]({v})" for k, v in i.files.items())
-        redo = f"`./bookscan-run scan {project_name} --ersetze {i.pos}`" if i.severity != "info" else ""
+        redo = f"`./bookscan-run scan {project_name} --replace {i.pos}`" if i.severity != "info" else ""
         md.append(f"| {ico[i.severity]} | {i.pos} | {i.label or '–'} | s{i.capture:06d} | {i.message} | {i.action} {redo} | {links} |")
     return md
 
 
 def offer_rescan(project, issues: list[Issue]) -> int | None:
-    """Fragt (nur in einem Terminal), ob eine problematische Seite sofort neu aufgenommen werden soll."""
+    """Ask (in a terminal only) whether a problematic page should be rescanned right away."""
     errs = [i for i in issues if i.severity in ("error", "warn")]
     if not errs or not sys.stdin.isatty():
         return None
     from rich.prompt import Prompt
-    ans = Prompt.ask("Seite jetzt neu aufnehmen? Position eingeben (Enter = nein)", default="")
+    ans = Prompt.ask("Rescan a page now? Enter the position (Enter = no)", default="")
     if ans.strip().isdigit():
         return int(ans)
     return None

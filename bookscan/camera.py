@@ -1,4 +1,4 @@
-"""Kamerazugriff (UVC über AVFoundation/OpenCV) mit Hintergrund-Thread."""
+"""Camera access (UVC via AVFoundation/OpenCV) with a background capture thread."""
 from __future__ import annotations
 
 import re
@@ -12,7 +12,7 @@ import numpy as np
 
 
 def list_video_devices() -> list[str]:
-    """AVFoundation-Videogeräte in Index-Reihenfolge (über ffmpeg, falls vorhanden)."""
+    """AVFoundation video devices in index order (via ffmpeg, if available)."""
     if not shutil.which("ffmpeg"):
         return []
     try:
@@ -43,19 +43,19 @@ def find_camera_index(name: str) -> int | None:
 
 
 class Camera:
-    """Liest fortlaufend Bilder; `latest()` liefert das neueste Bild ohne Wartezeit."""
-    _good: dict = {}       # zuletzt funktionierender OpenCV-Index je Kameraname
-    _other: set = set()    # Indizes anderer Kameras
+    """Continuously reads frames; `latest()` returns the newest frame without waiting."""
+    _good: dict = {}       # last working OpenCV index per camera name
+    _other: set = set()    # indices that belong to other cameras
 
     def __init__(self, name: str = "ET13S", width: int = 4608, height: int = 3456, index: int | None = None):
         self.name = name
         if name.lower() not in " ".join(list_video_devices()).lower():
-            raise RuntimeError(f"Kamera '{name}' nicht gefunden. Ist der Scanner per USB verbunden?")
-        # Die Index-Reihenfolge von OpenCV und ffmpeg kann abweichen. Deshalb wird über die
-        # Auflösung geprüft: nur der ET13S liefert die volle Scanner-Auflösung.
+            raise RuntimeError(f"Camera '{name}' not found. Is the scanner connected via USB?")
+        # OpenCV and ffmpeg may order devices differently, so the camera is identified by its
+        # resolution: only the ET13S delivers the full scanner resolution.
         hint = index if index is not None else (Camera._good.get(name) if Camera._good.get(name) is not None else find_camera_index(name))
         self.cap, self.index = None, None
-        # Mehrere Versuche: direkt nach dem Schließen braucht macOS einen Moment, bis die Kamera wieder frei ist
+        # Several attempts: right after closing, macOS needs a moment before the camera is free again
         for attempt in range(4):
             order = ([hint] if hint is not None else []) + [i for i in range(8) if i != hint and i not in Camera._other]
             for i in order:
@@ -76,14 +76,14 @@ class Camera:
                     Camera._good[name] = i
                     break
                 if ok and f is not None and i != hint:
-                    Camera._other.add(i)            # andere Kamera (FaceTime, iPhone …): nicht noch einmal anfassen
+                    Camera._other.add(i)            # another camera (FaceTime, iPhone ...): do not touch it again
                 cap.release()
             if self.cap is not None:
                 break
             time.sleep(0.8)
         if self.cap is None:
-            raise RuntimeError(f"Keine Kamera mit {width}x{height} gefunden (Scanner verbunden und eingeschaltet, "
-                               "Kamerazugriff erlaubt, nicht von einem anderen Programm belegt?)")
+            raise RuntimeError(f"No camera with {width}x{height} found (scanner connected and switched on, "
+                               "camera access allowed, not in use by another program?)")
         self._frame: np.ndarray | None = None
         self._ts = 0.0
         self._seq = 0
@@ -118,7 +118,7 @@ class Camera:
             return self._frame, self._seq, self._ts
 
     def wait_new(self, after_seq: int, timeout: float = 3.0) -> tuple[np.ndarray | None, int, float]:
-        """Wartet auf ein Bild, das *nach* after_seq aufgenommen wurde."""
+        """Wait for a frame captured *after* after_seq."""
         end = time.time() + timeout
         with self._cond:
             while self._seq <= after_seq and time.time() < end:
@@ -126,13 +126,13 @@ class Camera:
             return self._frame, self._seq, self._ts
 
     def warmup(self, seconds: float = 1.5):
-        """Belichtung/Weißabgleich einschwingen lassen."""
+        """Let exposure/white balance settle."""
         end = time.time() + seconds
         _, seq, _ = self.latest()
         while time.time() < end or self._frame is None:
             _, seq, _ = self.wait_new(seq, timeout=1.0)
             if time.time() > end + 10:
-                raise RuntimeError("Kamera liefert keine Bilder.")
+                raise RuntimeError("Camera delivers no frames.")
 
     def release(self):
         self._run = False
@@ -148,8 +148,8 @@ def encode_jpeg(img: np.ndarray, quality: int = 95) -> bytes:
 
 
 class FakeCamera:
-    """Entwicklungs-/Testkamera: liefert ein Bild aus einer Datei (BOOKSCAN_FAKE_CAMERA=/pfad/bild.jpg), mit leichtem Rauschen.
-    Mit BOOKSCAN_FAKE_CAMERA=dir/ werden die Bilder des Ordners der Reihe nach „umgeblättert“ (alle 6 s)."""
+    """Development/test camera: serves an image from a file (BOOKSCAN_FAKE_CAMERA=/path/image.jpg) with slight noise.
+    With BOOKSCAN_FAKE_CAMERA=dir/ the folder's images are "turned" one after another (every 6 s)."""
 
     def __init__(self, source: str):
         import glob
@@ -177,7 +177,7 @@ class FakeCamera:
         while self._run:
             k = int((time.time() - self._t0) // 6) % len(self.imgs)
             base = self.imgs[k]
-            # beim Wechsel kurz „Hand“ (dunkler Streifen) einblenden
+            # when switching, briefly show a "hand" (dark stripe)
             f = base.copy()
             ph = (time.time() - self._t0) % 6
             if ph < 0.8 and len(self.imgs) > 1:

@@ -1,4 +1,4 @@
-"""Schnelle Bildbewertung während des Scans: Bewegung, Schärfe, Licht, Buchlage."""
+"""Fast frame assessment while scanning: motion, sharpness, light, book position."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -20,7 +20,7 @@ def motion(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def book_mask(img: np.ndarray, width: int = 640) -> tuple[np.ndarray, float]:
-    """Grobe Maske des Buchs (helles Papier vor dunklerem Hintergrund). Gibt (Maske, Skalierung) zurück."""
+    """Coarse book mask (bright paper on a darker background). Returns (mask, scale)."""
     h, w = img.shape[:2]
     scale = width / w
     s = cv2.resize(img, (width, int(h * scale)), interpolation=cv2.INTER_AREA)
@@ -36,16 +36,35 @@ def book_mask(img: np.ndarray, width: int = 640) -> tuple[np.ndarray, float]:
     return ((lab == big) * 255).astype(np.uint8), scale
 
 
+def special_parts(img: np.ndarray, layout: str = "double") -> dict:
+    """Detect colour-printed pages while capturing (map, poster, photo): share of strongly coloured pixels per half."""
+    m, sc = book_mask(img, 640)
+    s = cv2.resize(img, (m.shape[1], m.shape[0]), interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(s, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ch = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128) > 22
+    ys, xs = np.where(m > 0)
+    if len(xs) < 500:
+        return {}
+    x0, x1 = xs.min(), xs.max()
+    halves = {"L": (x0, (x0 + x1) // 2), "R": ((x0 + x1) // 2, x1)} if layout == "double" else {"F": (x0, x1)}
+    out = {}
+    for k, (a, b) in halves.items():
+        mm = m[:, a:b] > 0
+        if mm.sum() > 500:
+            out[k] = round(float(ch[:, a:b][mm].mean()), 3)
+    return out
+
+
 @dataclass
 class FrameReport:
     sharpness: float = 0.0
-    brightness: float = 0.0      # Papierhelligkeit (p90 im Buchbereich), 0..255
-    clipped: float = 0.0         # Anteil gesättigter Pixel im Buch
-    cast: float = 0.0            # Rotstich: (R-B)/Helligkeit
+    brightness: float = 0.0      # paper brightness (p90 inside the book area), 0..255
+    clipped: float = 0.0         # share of clipped pixels inside the book
+    cast: float = 0.0            # red cast: (R-B)/brightness
     noise: float = 0.0
-    coverage: float = 0.0        # Anteil des Buchs am Bild
-    angle: float = 0.0           # Drehung des Buchs in Grad
-    touches: list = field(default_factory=list)   # Ränder, an denen das Buch anstößt
+    coverage: float = 0.0        # share of the image covered by the book
+    angle: float = 0.0           # book rotation in degrees
+    touches: list = field(default_factory=list)   # image borders the book touches
     light: str = "ok"            # ok | on | brighter | darker | glare
     light_level: str = "green"   # green | yellow | red
     hints: list = field(default_factory=list)
@@ -57,10 +76,10 @@ class FrameReport:
 
 LIGHT_TEXT = {
     "ok": "Licht ok ✓",
-    "on": "💡 Lampe einschalten",
-    "brighter": "💡 Lampe heller stellen",
-    "darker": "💡 Lampe dunkler stellen (überstrahlt)",
-    "glare": "✨ Glanz/Reflexe – Lampe dunkler oder Buch leicht kippen",
+    "on": "💡 Switch the lamp on",
+    "brighter": "💡 Raise the lamp brightness",
+    "darker": "💡 Lower the lamp brightness (overexposed)",
+    "glare": "✨ Glare/reflections – lower the lamp or tilt the book slightly",
 }
 
 
@@ -80,11 +99,11 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
     paper = g[sel] >= np.percentile(vals, 60)
     if paper.any():
         r.cast = float((rr[paper].mean() - b[paper].mean()) / max(1.0, g[sel][paper].mean()))
-    # Rauschen: Differenz zum geglätteten Bild auf Papierflächen
+    # noise: difference to the smoothed image on paper areas
     blur = cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
     r.noise = float(np.median(np.abs(g.astype(np.float32) - blur)[sel]))
 
-    # Schärfe: Laplace-Varianz im mittleren Ausschnitt bei mittlerer Auflösung
+    # sharpness: Laplacian variance in the central crop at medium resolution
     H, W = img.shape[:2]
     if full_sharpness:
         crop = img[H // 4: 3 * H // 4, W // 4: 3 * W // 4]
@@ -103,12 +122,12 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
         r.angle = float(ang)
         x, y, bw, bh = cv2.boundingRect(c)
         m = 3
-        if x <= m: r.touches.append("links")
-        if y <= m: r.touches.append("oben")
-        if x + bw >= w - m: r.touches.append("rechts")
-        if y + bh >= h - m: r.touches.append("unten")
+        if x <= m: r.touches.append("left")
+        if y <= m: r.touches.append("top")
+        if x + bw >= w - m: r.touches.append("right")
+        if y + bh >= h - m: r.touches.append("bottom")
 
-    # Licht-Assistent
+    # light assistant
     if r.brightness < 90 or (r.brightness < 130 and r.cast > 0.25):
         r.light, r.light_level = "on", "red"
     elif r.brightness < 150:
@@ -120,20 +139,20 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
     if r.light != "ok":
         r.hints.append(LIGHT_TEXT[r.light])
 
-    # Lage-Hinweise
+    # position hints
     if r.coverage < 0.08:
-        r.hints.append("📖 Kein Buch erkannt")
+        r.hints.append("📖 No book detected")
     else:
         if r.touches:
-            opposite = {"links": "rechts", "rechts": "links", "oben": "unten", "unten": "oben"}
+            opposite = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
             if len(r.touches) >= 3:
-                r.hints.append("📖 Buch füllt das Bild – evtl. zu groß/zu nah")
+                r.hints.append("📖 Book fills the frame – maybe too large / too close")
             else:
-                r.hints.append("📖 Buch etwas nach " + " / ".join(opposite[t] for t in r.touches) + " schieben")
+                r.hints.append("📖 Move the book slightly to the " + " / ".join(opposite[t] for t in r.touches))
         if abs(r.angle) > 8:
-            r.hints.append(f"📐 Buch gerader legen ({r.angle:+.0f}°)")
+            r.hints.append(f"📐 Straighten the book ({r.angle:+.0f}°)")
 
-    # Gesamtscore für Best-of-N
+    # overall score for best-of-N
     expo = 1.0 - min(1.0, abs(r.brightness - 225) / 120.0)
     r.score = float(np.log1p(r.sharpness) * 10 + expo * 5 - r.clipped * 50 - abs(r.angle) * 0.1
                     - 3 * len(r.touches))

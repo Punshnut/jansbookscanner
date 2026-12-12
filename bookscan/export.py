@@ -1,4 +1,4 @@
-"""Export: 3 durchsuchbare PDFs (Farbe/Grau/SW), Volltext, Seitenzahlen, Lesezeichen, Bericht, Daumenkino."""
+"""Export: 3 searchable PDFs (color/gray/bw), full text, folios, bookmarks, report, flipbook."""
 from __future__ import annotations
 
 import os
@@ -19,6 +19,8 @@ from rich.progress import Progress
 from . import ocr as O
 from . import progress as PG
 from . import pipeline as P
+from .render import unsharp
+from .utils import workers
 from .config import APP_NAME, VARIANTS
 from .project import Project
 
@@ -27,7 +29,7 @@ PT = 72.0
 
 
 def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
-    """PDF-Seitenbeschriftung: römisch (r) / arabisch (D), fortlaufend ergänzt."""
+    """PDF page labels: roman (r) / arabic (D), continued consecutively."""
     nums = []
     prev_style, prev_val = None, None
     for i, lab in enumerate(labels):
@@ -63,7 +65,7 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
         if meta.get("publisher"):
             xmp["dc:publisher"] = [meta["publisher"]]
         desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}",
-                                      f"{n_pages} Seiten", f"Variante: {variant}"] if x)
+                                      f"{n_pages} pages", f"variant: {variant}"] if x)
         xmp["dc:description"] = desc
         xmp["xmp:CreatorTool"] = APP_NAME
     pdf.docinfo["/Title"] = title
@@ -110,21 +112,21 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     dpi = res.dpi
     pages = [p for p in res.pages if p.key in res.renders]
     if not pages:
-        raise RuntimeError("Keine verarbeitbaren Seiten.")
+        raise RuntimeError("No processable pages.")
 
-    # Doppelcheck vor der PDF-Erzeugung: Zusammenfassung der automatischen Bereinigung und Sonderseiten
+    # double check before PDF creation: summary of the automatic cleanup and special pages
     n_frag = sum((res.feats[p.key]["light"].get("fragments") or {}).get("removed", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
     n_left = sum((res.feats[p.key]["light"].get("fragments") or {}).get("left", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
     n_spec = [(i, res.feats[p.key]["measure"]["mode"]) for i, p in enumerate(pages, 1) if res.feats.get(p.key, {}).get("ok") and res.feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
-    console.print(f"[dim]Vor-PDF-Prüfung: {n_frag} Störfragmente entfernt, {n_left} ungeklärt · Sonderseiten: "
-                  + (", ".join(f"{i} ({m})" for i, m in n_spec) or "keine") + "[/]")
+    console.print(f"[dim]Pre-PDF check: {n_frag} stray fragments removed, {n_left} unresolved · special pages: "
+                  + (", ".join(f"{i} ({m})" for i, m in n_spec) or "none") + "[/]")
 
-    # OCR (auf der flachen Seite, unabhängig vom Layout → bleibt gecacht)
+    # OCR (on the flat page, independent of the layout -> stays cached)
     ocr_out = {}
     ocr_text_pdf = {}
     hocrs = {}
     if ocr:
-        # OCR auf hochskalierter, geschärfter Graustufen-Fassung der flachen Seite (besser für Tesseract)
+        # OCR on an upscaled, sharpened grayscale version of the flat page (better for Tesseract)
         ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
         items = []
         for p in pages:
@@ -136,10 +138,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 f_ = ocr_dpi / dpi
                 if f_ > 1.01:
                     g = cv2.resize(g, (int(g.shape[1] * f_), int(g.shape[0] * f_)), interpolation=cv2.INTER_LANCZOS4)
-                g = P._unsharp(g, 1.0 * f_, 0.8)
+                g = unsharp(g, 1.0 * f_, 0.8)
                 cv2.imwrite(str(dst), g)
             items.append((p.key, dst))
-        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, P._workers(s) + 1)
+        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, workers(s) + 1)
         for p in pages:
             if p.key in ocr_out:
                 try:
@@ -147,8 +149,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 except Exception:  # noqa: BLE001
                     pass
 
-    # Nachkorrektur typischer OCR-Fehler (ü/ii, ı, 1000/rooo, abgeschnittene Endbuchstaben) mit dem Wortschatz des Buchs,
-    # danach eigene unsichtbare Textebene aus dem korrigierten Text
+    # post-correct typical OCR errors (ü/ii, ı, 1000/rooo, truncated final letters) using the book's own vocabulary,
+    # then build our own invisible text layer from the corrected text
     if hocrs:
         vocab = O.build_vocab(hocrs.values())
         fixed = 0
@@ -159,7 +161,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
                 ocr_text_pdf[p.key] = tl
         if fixed:
-            console.print(f"[dim]OCR-Nachkorrektur: {fixed} Wörter angepasst[/]")
+            console.print(f"[dim]OCR post-correction: {fixed} words adjusted[/]")
 
     # Seitenzahlen
     raw = []
@@ -176,15 +178,15 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 lab, c = fl, fc
         raw.append((lab, c, man))
     pos_idx, c_ = [], 0
-    for p in pages:                      # eine zusammengeführte Doppelseite zählt als zwei gedruckte Seiten
+    for p in pages:                      # a merged double page counts as two printed pages
         pos_idx.append(c_)
         c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
     labels = O.correct_labels(raw, pos_idx)
     for p, (lab, c) in zip(pages, labels):
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
-    project.rebuild_seiten()
+    project.rebuild_pages_dir()
 
-    # Einträge für die PDFs
+    # entries for the PDFs
     entries = []
     for p in pages:
         f = res.feats[p.key]
@@ -201,7 +203,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     tmp.mkdir(parents=True)
     chunk = int(s["pdf_chunk"])
     outputs = {}
-    # Lesezeichen: Kapitelanfänge
+    # bookmarks: chapter starts
     outline = []
     for i, p in enumerate(pages):
         if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs:
@@ -236,27 +238,32 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         outputs[v] = final
     shutil.rmtree(tmp, ignore_errors=True)
 
-    # Volltext: Absätze statt Zeilen, Silbentrennung aufgelöst, Absätze über Seitenwechsel verbunden
+    # full text: paragraphs instead of lines, hyphenation resolved, paragraphs joined across page breaks
     if ocr_out:
         pg = []
         for p, (lab, c) in zip(pages, labels):
             if p.key in hocrs:
                 pg.append((lab, O.page_paragraphs(hocrs[p.key])))
         md = O.fulltext_markdown(meta.get("title", name), pg)
-        (pdf_dir / f"{name}_volltext.md").write_text(md)
-        outputs["volltext"] = pdf_dir / f"{name}_volltext.md"
+        (pdf_dir / f"{name}_fulltext.md").write_text(md)
+        outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
+        try:
+            from .library import export_epub
+            outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]EPUB skipped: {e}")
         plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
-        (pdf_dir / f"{name}_volltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
+        (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
 
-    # Daumenkino + Überlagerung
+    # flipbook + overlay
     if flipbook:
         try:
             outputs.update(_flipbook(root, pages, res.renders))
         except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Daumenkino übersprungen: {e}")
+            console.print(f"[yellow]Flipbook skipped: {e}")
 
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
-    outputs["bericht"] = rep
+    outputs["report"] = rep
     project.write_json_mirror()
     return outputs
 
@@ -273,12 +280,12 @@ def _flipbook(root: Path, pages, renders) -> dict:
     cv2.imwrite(str(ov), acc.astype(np.uint8))
     out = {"ueberlagerung": ov}
     if shutil.which("ffmpeg"):
-        lst = dbg / "daumenkino.txt"
+        lst = dbg / "flipbook.txt"
         lst.write_text("".join(f"file '{t}'\nduration 0.2\n" for t in thumbs))
-        mp4 = dbg / "daumenkino.mp4"
+        mp4 = dbg / "flipbook.mp4"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
                         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-r", "5", str(mp4)], check=True)
-        out["daumenkino"] = mp4
+        out["flipbook"] = mp4
     return out
 
 
@@ -293,19 +300,19 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     project.last_issues = issues
     n_err = sum(i.severity == "error" for i in issues)
     n_warn = sum(i.severity == "warn" for i in issues)
-    md = [f"# Qualitätsbericht – {project.get_meta('title', project.name)}", "",
-          f"Erstellt: {datetime.now():%Y-%m-%d %H:%M} · Dauer: {dur / 60:.1f} min", "",
-          "## Überblick", "",
-          f"- Seiten: **{len(pages)}** · Seitengröße: {lay['canvas'][0]}x{lay['canvas'][1]} px bei {res.dpi:.0f} dpi "
+    md = [f"# Quality report – {project.get_meta('title', project.name)}", "",
+          f"Created: {datetime.now():%Y-%m-%d %H:%M} · duration: {dur / 60:.1f} min", "",
+          "## Overview", "",
+          f"- Pages: **{len(pages)}** · page size: {lay['canvas'][0]}x{lay['canvas'][1]} px at {res.dpi:.0f} dpi "
           f"({lay['canvas'][0] / res.dpi * 25.4:.0f}x{lay['canvas'][1] / res.dpi * 25.4:.0f} mm)",
-          "- Seitentypen: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
-          f"- Satzspiegel-Versatz (Jitter): Median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
-          f"- Prüfung: **{n_err} Fehler, {n_warn} Warnungen**", "",
-          "## Dateien", ""]
+          "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
+          f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
+          f"- Check: **{n_err} errors, {n_warn} warnings**", "",
+          "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
-    md += ["", "## Auffälligkeiten (mit Verweis auf Scan und Option zum Wiederholen)", ""]
+    md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     md += V.issues_markdown(issues, project.name)
-    path = project.root / "pdf" / f"{project.name}_bericht.md"
+    path = project.root / "pdf" / f"{project.name}_report.md"
     path.write_text("\n".join(md) + "\n")
     return path

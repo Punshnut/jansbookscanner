@@ -1,4 +1,4 @@
-"""OCR mit Tesseract (deu+eng): einmal pro flacher Seite, Ergebnis gecacht (hOCR, Text, Text-PDF)."""
+"""OCR with Tesseract (deu+eng): once per flat page, result cached (hOCR, text, text PDF)."""
 from __future__ import annotations
 
 import hashlib
@@ -51,7 +51,7 @@ def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3) -> 
 
 
 def _score(base: Path) -> tuple[float, int]:
-    """Qualität eines OCR-Laufs: Summe (Konfidenz × Zeichen) / Zeichen, Anzahl Zeichen."""
+    """Quality of an OCR run: sum(confidence x characters) / characters, and the number of characters."""
     try:
         h = parse_hocr(base.with_suffix(".hocr"))
     except Exception:  # noqa: BLE001
@@ -63,7 +63,7 @@ def _score(base: Path) -> tuple[float, int]:
 
 
 def _variant_b(src: Path, dst: Path) -> None:
-    """Zweite Fassung für schwierige Seiten: Kontrast (CLAHE), leichtes Entrauschen, Binarisierung mit weicher Kante."""
+    """Second variant for difficult pages: contrast (CLAHE), light denoising, binarisation with a soft edge."""
     import cv2
     import numpy as np
     g = cv2.imread(str(src), cv2.IMREAD_GRAYSCALE)
@@ -75,8 +75,8 @@ def _variant_b(src: Path, dst: Path) -> None:
 
 
 def ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
-    """Tesseract (LSTM) auf der Seite. Ist die Erkennung unsicher, läuft eine zweite Fassung (Kontrast/Binarisierung)
-    und die bessere wird behalten. Gewählte Variante steht in <base>.variant."""
+    """Tesseract (LSTM) on the page. If recognition is uncertain a second variant (contrast/binarisation) is run
+    and the better one is kept. The chosen variant is stored in <base>.variant."""
     import shutil
     _tess(image, out_base, langs, dpi)
     score, n = _score(out_base)
@@ -101,7 +101,7 @@ def ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
 
 
 def run_ocr(items: list[tuple[str, Path]], ocr_dir: Path, langs: str, dpi: float, workers: int) -> dict[str, Path]:
-    """items: (key, flat_image). Gibt key → Basis-Pfad (…/key ohne Endung) zurück."""
+    """items: (key, flat_image). Returns key -> base path (.../key without extension)."""
     ocr_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
     todo = []
@@ -115,9 +115,9 @@ def run_ocr(items: list[tuple[str, Path]], ocr_dir: Path, langs: str, dpi: float
         todo.append((key, img, base, hp, h))
     if todo:
         with ThreadPoolExecutor(workers) as ex, Progress(console=console) as prog:
-            t = prog.add_task(f"Texterkennung ({langs})", total=len(todo))
+            t = prog.add_task(f"OCR ({langs})", total=len(todo))
             odone = 0
-            PG.report("Texterkennung", 0, len(todo))
+            PG.report("OCR", 0, len(todo))
             futs = {ex.submit(ocr_page, img, base, langs, dpi): (key, base, hp, h) for key, img, base, hp, h in todo}
             for fu in as_completed(futs):
                 key, base, hp, h = futs[fu]
@@ -129,7 +129,7 @@ def run_ocr(items: list[tuple[str, Path]], ocr_dir: Path, langs: str, dpi: float
                     console.print(f"[red]OCR {key}: {e}")
                 prog.advance(t)
                 odone += 1
-                PG.report("Texterkennung", odone, len(todo))
+                PG.report("OCR", odone, len(todo))
     return out
 
 
@@ -180,7 +180,7 @@ def parse_hocr(path: Path) -> _Hocr:
 
 
 def page_label_candidate(hocr: _Hocr) -> tuple[str | None, float]:
-    """Gedruckte Seitenzahl aus Kopf-/Fußbereich (arabisch oder römisch) + Konfidenz 0..1."""
+    """Printed folio from the header/footer area (arabic or roman) + confidence 0..1."""
     _, _, W, H = hocr.page
     best, bconf = None, 0.0
     for text, conf, x0, y0, x1, y1 in hocr.words:
@@ -207,7 +207,7 @@ def page_label_candidate(hocr: _Hocr) -> tuple[str | None, float]:
 
 
 def folio_ocr(image: Path, box: list[int], cache: Path) -> tuple[str | None, float]:
-    """Liest eine einzelne Seitenzahl gezielt aus ihrem Bereich (Tesseract übersieht einzelne Ziffern oft)."""
+    """Read a single folio specifically from its area (Tesseract often misses isolated digits)."""
     import cv2
     key = f"{file_hash(image)}:{box}"
     if cache.exists():
@@ -240,7 +240,7 @@ def folio_ocr(image: Path, box: list[int], cache: Path) -> tuple[str | None, flo
 
 
 def first_line(hocr: _Hocr, min_len: int = 3) -> str | None:
-    """Erste aussagekräftige Zeile (z. B. Kapitelüberschrift)."""
+    """First meaningful line (e.g. chapter heading)."""
     _, _, W, H = hocr.page
     for ln in sorted(hocr.lines, key=lambda l: l["bbox"][1]):
         txt = " ".join(ln["words"]).strip()
@@ -255,9 +255,9 @@ def mean_conf(hocr: _Hocr) -> float:
 
 
 def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None) -> list[tuple[str | None, float]]:
-    """Plausibilisiert gedruckte Seitenzahlen über die Folge.
+    """Check printed folios for plausibility along the sequence.
 
-    raw: pro Position (ocr_label, conf, manual_label). Rückgabe: (label, conf); conf < 0.6 → unsicher.
+    raw: per position (ocr_label, conf, manual_label). Returns (label, conf); conf < 0.6 -> uncertain.
     """
     n = len(raw)
     idx = idx or list(range(n))
@@ -279,7 +279,7 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             vals, counts = zip(*sorted({o: win.count(o) for o in win}.items(), key=lambda kv: -kv[1]))
             if counts[0] >= 2 and counts[0] >= 0.5 * len(win):
                 pred = idx[i] + vals[0]
-        if lab and not lab.isdigit():  # römisch: übernehmen
+        if lab and not lab.isdigit():  # roman: keep
             out.append((lab, c))
         elif lab and pred is not None and int(lab) == pred:
             out.append((lab, max(c, 0.95)))
@@ -292,7 +292,7 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
     return out
 
 
-# ---------------------------------------------------------------- Volltext: Absätze, Silbentrennung, Seitenübergänge
+# ---------------------------------------------------------------- full text: paragraphs, hyphenation, page transitions
 
 LIGATURES = {"\ufb01": "fi", "\ufb02": "fl", "\ufb00": "ff", "\ufb03": "ffi", "\ufb04": "ffl", "\u00ad": ""}
 END_PUNCT = tuple(".!?:;»«\"”“’)]…")
@@ -307,21 +307,21 @@ def _norm(t: str) -> str:
 
 
 def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
-    """Zeilen → Absätze einer Seite. Kopf-/Fußzeilen (Seitenzahl, Kolumnentitel) werden getrennt zurückgegeben.
+    """Lines -> paragraphs of one page. Header/footer lines (folio, running head) are returned separately.
 
-    Absatzgrenze, wenn Tesseract einen neuen Absatz meldet, die Zeile eingerückt beginnt oder die vorige Zeile kurz
-    endet. Rückgabe: Liste {"text", "kind": body|running, "lines": n, "indent": bool}.
+    Paragraph boundary when Tesseract reports a new paragraph, the line starts indented, or the previous line ends
+    short. Returns a list of {"text", "kind": body|running, "lines": n, "indent": bool}.
     """
     _, _, PW, PH = hocr.page
     lines = [l for l in hocr.lines if l["words"]]
     if not lines:
         return []
     lines.sort(key=lambda l: (l["bbox"][1] // max(8, int(PH * 0.006)), l["bbox"][0]))
-    # Zeilen auf gleicher Höhe (z. B. zwei Spalten) bleiben in Lesereihenfolge von Tesseract – hier einfach nach y
+    # lines at the same height (e.g. two columns) keep Tesseract's reading order – here simply sorted by y
     heights = sorted(l["bbox"][3] - l["bbox"][1] for l in lines)
     lh = heights[len(heights) // 2]
     x0s = sorted(l["bbox"][0] for l in lines)
-    left = x0s[len(x0s) // 5]                       # typischer linker Rand (20-%-Perzentil)
+    left = x0s[len(x0s) // 5]                       # typical left margin (20th percentile)
     rights = sorted(l["bbox"][2] for l in lines)
     right = rights[int(len(rights) * 0.8)]
     ragged = (rights[int(len(rights) * 0.8)] - rights[int(len(rights) * 0.2)]) > 6 * lh     # Flattersatz/Gedicht/Liste
@@ -356,9 +356,9 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
         else:
             t = cur["text"]
             if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", t) and txt[:1].islower():
-                cur["text"] = t[:-1] + txt                      # Silbentrennung auflösen (Kleinschreibung folgt)
+                cur["text"] = t[:-1] + txt                      # resolve hyphenation (lowercase follows)
             elif t.endswith(("-", "\u00ac")) and txt[:1].isupper():
-                cur["text"] = t + txt                           # Bindestrich bleibt (z. B. Baden-Württemberg)
+                cur["text"] = t + txt                           # hyphen stays (e.g. Baden-Württemberg)
             else:
                 cur["text"] = t + " " + txt
             cur["lines"] += 1
@@ -369,9 +369,9 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
 
 
 def assemble_fulltext(pages: list[tuple[str | None, list[dict]]]) -> list[dict]:
-    """Seiten → zusammenhängender Text. Absätze, die über einen Seitenwechsel gehen, werden verbunden.
+    """Pages -> continuous text. Paragraphs that run across a page break are joined.
 
-    pages: [(Seitenzahl, Absätze der Seite)]. Rückgabe: Liste {"label", "text", "kind"} (Kopfzeilen als eigener Typ).
+    pages: [(folio, paragraphs of the page)]. Returns a list of {"label", "text", "kind"} (running heads as a type of their own).
     """
     result: list[dict] = []
     carry = None
@@ -389,31 +389,31 @@ def assemble_fulltext(pages: list[tuple[str | None, list[dict]]]) -> list[dict]:
                 continue
             carry = {"label": label, "text": t, "kind": "body", "pages": [label]}
             result.append(carry)
-        # Kopfzeile dieser Seite merken (für Marker)
+        # remember the running head of this page (for the marker)
         run = [p["text"] for p in paras if p["kind"] == "running"]
         if result:
             result[-1].setdefault("running", [])
         carry = result[-1] if result and result[-1]["kind"] == "body" else None
-        # Absatz bleibt nur dann „offen“, wenn er nicht mit Satzzeichen endet
+        # a paragraph only stays "open" if it does not end with punctuation
         if carry is not None and carry["text"].rstrip().endswith(END_PUNCT):
             carry = None
     return result
 
 
 def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) -> str:
-    """Markdown mit Seitenmarkern als HTML-Kommentare (<!-- Seite 114 -->) und fließenden Absätzen."""
+    """Markdown with page markers as HTML comments (<!-- Page 114 -->) and flowing paragraphs."""
     lines = [f"# {title}", ""]
     carry_open = None
     for label, paras in pages:
-        lines.append(f"<!-- Seite {label or '?'} -->")
+        lines.append(f"<!-- Page {label or '?'} -->")
         body = [p for p in paras if p["kind"] == "body"]
         run = [p["text"] for p in paras if p["kind"] == "running"]
         if run:
-            lines.append(f"<!-- Kopfzeile: {' | '.join(run)} -->")
+            lines.append(f"<!-- Header: {' | '.join(run)} -->")
         for idx, p in enumerate(body):
             t = p["text"]
             if idx == 0 and carry_open is not None and not p["indent"] and (t[:1].islower() or t[:1].isdigit()):
-                # Fortsetzung des letzten Absatzes der vorigen Seite
+                # continuation of the last paragraph of the previous page
                 prev = lines[carry_open]
                 if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", prev):
                     lines[carry_open] = prev[:-1] + t
@@ -437,7 +437,7 @@ _WORD = re.compile(r"^([^\wÄÖÜäöüß]*)(.*?)([^\wÄÖÜäöüß]*)$", re.UN
 
 
 def build_vocab(hocrs) -> set[str]:
-    """Wortschatz aus sicher erkannten Wörtern des Dokuments (Konfidenz ≥ 92)."""
+    """Vocabulary from the confidently recognised words of the document (confidence >= 92)."""
     v = set()
     for h in hocrs:
         for text, conf, *_ in h.words:
@@ -452,12 +452,12 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
     lead, core, trail = m.group(1), m.group(2), m.group(3)
     if not core:
         return tok
-    t = core.replace("ı", "i")                         # punktloses i gibt es im Deutschen nicht
-    # Zahlen: 1000 wird als „rooo“/„Iooo“ gelesen
+    t = core.replace("ı", "i")                         # a dotless i does not exist in German
+    # numbers: 1000 is read as "rooo"/"Iooo"
     if re.fullmatch(r"[0-9rIlLoO]{2,}", t) and (re.search(r"\d", t) or re.search(r"[oO]{2,}", t)) and not t.isalpha() or \
        re.fullmatch(r"[rIlL]?[oO]{3,}", t):
         t = t.translate(str.maketrans({"r": "1", "I": "1", "l": "1", "L": "1", "o": "0", "O": "0"}))
-    # römische Zahl im Kapitelkopf
+    # roman numeral in the chapter head
     if prev.upper().startswith("KAPITEL") and re.fullmatch(r"[IlL|]{2,4}", t):
         t = "I" * len(t)
     low = t.lower()
@@ -478,7 +478,7 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
                     t = cand.capitalize() if core[:1].isupper() else cand
                     break
         else:
-            # Endbuchstabe (häufig am Seitenrand abgeschnitten)
+            # final letter (often cut off at the page edge)
             for a, b in (("y", "v"), ("s", "v"), ("t", "r"), ("c", "e")):
                 if low.endswith(a) and (low[:-1] + b) in vocab:
                     t = (low[:-1] + b)
@@ -488,7 +488,7 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
 
 
 def apply_corrections(h: _Hocr, vocab: set[str]) -> int:
-    """Korrigiert Wörter in h.words und h.lines in-place. Gibt die Zahl der Änderungen zurück."""
+    """Correct words in h.words and h.lines in place. Returns the number of changes."""
     changed = 0
     idx = 0
     prev = ""
@@ -509,7 +509,7 @@ def apply_corrections(h: _Hocr, vocab: set[str]) -> int:
 # ---------------------------------------------------------------- eigene, unsichtbare Textebene (korrigierter Text)
 
 def text_layer_pdf(h: _Hocr, out: Path, dpi: float) -> None:
-    """Erzeugt eine PDF-Seite nur mit unsichtbarem Text (Wortpositionen aus hOCR, korrigierter Text)."""
+    """Create a PDF page containing only invisible text (word positions from hOCR, corrected text)."""
     import pikepdf
     _, _, PW, PH = h.page
     wpt, hpt = PW * 72.0 / dpi, PH * 72.0 / dpi
@@ -524,7 +524,7 @@ def text_layer_pdf(h: _Hocr, out: Path, dpi: float) -> None:
         bw = max(1.0, (x1 - x0) * k)
         bh = max(1.0, (y1 - y0) * k)
         size = max(2.0, bh * 0.85)
-        # natürliche Breite in Helvetica ≈ 0.5·size pro Zeichen → horizontal skalieren, damit das Wort exakt passt
+        # natural width in Helvetica ≈ 0.5*size per character -> scale horizontally so the word fits exactly
         nat = max(0.1, 0.5 * size * max(1, len(t)))
         tz = min(400.0, max(20.0, bw / nat * 100.0))
         esc = t.encode("cp1252", errors="replace").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")

@@ -1,2 +1,2 @@
-"""jansbookscanner – Umblättern. Fertig. Durchsuchbar."""
+"""jansbookscanner – Turn the page. Done. Searchable."""
 __version__ = "0.1.0"

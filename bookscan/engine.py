@@ -1,4 +1,4 @@
-"""Scan-Engine ohne Fenster: läuft im Hintergrund, steuerbar per API (start/pause/modus/auslösen/rückgängig/stop)."""
+"""Headless scan engine: runs in the background, controllable via the API (start/pause/mode/trigger/undo/stop)."""
 from __future__ import annotations
 
 import threading
@@ -16,7 +16,7 @@ from .project import Project
 
 
 class CameraHub:
-    """Teilt eine Kamera zwischen Vorschau und Scan. Wird bei Leerlauf wieder freigegeben."""
+    """Share one camera between preview and scan. Released again when idle."""
 
     def __init__(self, idle_s: float = 25.0):
         self.cam: Camera | None = None
@@ -72,9 +72,9 @@ class CameraHub:
 
 
 class OverlayWorker:
-    """Berechnet langsam (≈ 1×/s) Buchumriss, Gegenstände (Klammern, Finger, Beschwerer) und Falz für die Live-Vorschau.
+    """Slowly (≈ 1x/s) computes book outline, objects (clamps, fingers, weights) and gutter for the live preview.
 
-    Läuft nur, solange die Vorschau jemand abruft. Alle Koordinaten sind relativ (0..1)."""
+    Runs only while someone fetches the preview. All coordinates are relative (0..1)."""
 
     def __init__(self, hub: "CameraHub"):
         self.hub = hub
@@ -144,9 +144,9 @@ class ScanEngine:
         self.paused = False
         self.running = False
         self.state = "wait_turn"
-        self.status = "Starte Kamera …"
+        self.status = "Starting camera …"
         self.pages_total = len(project.pages())
-        self.captured: list[tuple[int, int]] = []     # (scan-id, anzahl seiten)
+        self.captured: list[tuple[int, int]] = []     # (scan id, number of pages)
         self.rejected = 0
         self.report: Q.FrameReport | None = None
         self.motion = 0.0
@@ -162,8 +162,9 @@ class ScanEngine:
         self.last_capture_small: np.ndarray | None = None
         self.last_scan_id: int | None = None
         self.error: str | None = None
+        self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
 
-    # ---------- Steuerung (aus API-Threads) ----------
+    # ---------- control (from API threads) ----------
     def start(self):
         self.p.lock()
         self.running = True
@@ -181,14 +182,14 @@ class ScanEngine:
 
     def pause(self, on: bool | None = None):
         self.paused = (not self.paused) if on is None else on
-        self.status = "Pause" if self.paused else "Weiter – umblättern"
+        self.status = "Paused" if self.paused else "Resumed – turn the page"
         self.event("pause", {"paused": self.paused})
 
     def set_mode(self, mode: str):
         if mode in ("auto", "manual"):
             self.mode = mode
             self.state = "wait_turn"
-            self.status = "Bereit – umblättern" if mode == "auto" else "Bereit – Leertaste/Taste"
+            self.status = "Ready – turn the page" if mode == "auto" else "Ready – space bar / key"
             self.event("mode", {"mode": mode})
 
     def event(self, kind: str, data: dict | None = None):
@@ -210,7 +211,7 @@ class ScanEngine:
                        "brightness": round(r.brightness), "coverage": round(r.coverage, 2), "angle": round(r.angle, 1)}
                       if r else None),
             "rate_per_min": round(rate, 1) if rate else None, "elapsed_s": round(dur), "last_scan": self.last_scan_id,
-            "error": self.error, "last_event": self.ev_id,
+            "error": self.error, "last_event": self.ev_id, "shift_pending": self.shift_pending,
         }
 
     # ---------- Hauptschleife ----------
@@ -231,8 +232,46 @@ class ScanEngine:
         self.last_capture_small = Q.small_gray(img)
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
-        self.status = f"✓ Seite {first}–{self.pages_total}" if len(pids) > 1 else f"✓ Seite {self.pages_total}"
+        self.status = f"✓ Page {first}–{self.pages_total}" if len(pids) > 1 else f"✓ Page {self.pages_total}"
         self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": rep.hints if rep else []})
+        try:
+            self._shift_logic(img, cid)
+        except Exception as e:  # noqa: BLE001
+            self.event("info", {"message": f"Second-capture logic: {e}"})
+
+    def _page_pos(self, cid: int, part: str | None = None) -> int | None:
+        for i, q in enumerate(self.p.pages(), 1):
+            if q.capture_id == cid and (part is None or q.part == part):
+                return i
+        return None
+
+    def _shift_logic(self, img: np.ndarray, cid: int):
+        """Default for maps/posters/graphics: ask for a second, slightly shifted capture and stitch both."""
+        if not self.s.get("shift_second_shot", True):
+            return
+        parts = Q.special_parts(img, self.layout)
+        if self.shift_pending:
+            pend = self.shift_pending
+            self.shift_pending = None
+            part = pend["part"]
+            a, b = self._page_pos(pend["scan"], part), self._page_pos(cid, part if part in ("L", "R") else None)
+            if a and b and a != b:
+                self.p.set_stitch([a, b])
+                self.status = f"✓ Second capture – pages {a} + {b} will be stitched"
+                self.event("shift_done", {"positions": [a, b]})
+            return
+        special = {k: v for k, v in parts.items() if v > 0.2}
+        if special:
+            part = max(special, key=special.get)
+            self.shift_pending = {"scan": cid, "part": part, "pos": self._page_pos(cid, part), "reason": "coloured page (map/poster/graphic)"}
+            self.status = "Map/poster detected – please shift the book slightly and capture again"
+            self.event("shift_needed", {"scan": cid, "part": part})
+
+    def skip_shift(self):
+        if self.shift_pending:
+            self.shift_pending = None
+            self.status = "Second capture skipped"
+            self.event("shift_skipped", {})
 
     def _burst(self, cam: Camera):
         n = max(1, int(self.s["auto_shots"]))
@@ -244,7 +283,7 @@ class ScanEngine:
                 continue
             sg = Q.small_gray(f)
             if ref is not None and Q.motion(sg, ref) > self.s["motion_on"]:
-                self.state, self.status = "moving", "Bewegung – warte auf Ruhe"
+                self.state, self.status = "moving", "Motion – waiting for calm"
                 return
             ref = sg
             rep = Q.analyze(f)
@@ -255,8 +294,8 @@ class ScanEngine:
             return
         frames.sort(key=lambda t: t[0], reverse=True)
         _, best, rep = frames[0]
-        if self.last_capture_small is not None and Q.motion(Q.small_gray(best), self.last_capture_small) < self.s["duplicate_thresh"]:
-            self.state, self.status = "wait_turn", "Gleiche Seite – bitte umblättern"
+        if self.last_capture_small is not None and not self.shift_pending and Q.motion(Q.small_gray(best), self.last_capture_small) < self.s["duplicate_thresh"]:
+            self.state, self.status = "wait_turn", "Same page – please turn the page"
             self.rejected += 1
             return
         self.report = rep
@@ -268,7 +307,7 @@ class ScanEngine:
             cam = self.hub.acquire(self.s)
         except Exception as e:  # noqa: BLE001
             self.error = str(e)
-            self.status = "Kamera nicht verfügbar"
+            self.status = "Camera not available"
             self.running = False
             p.unlock()
             self.event("error", {"message": str(e)})
@@ -277,7 +316,7 @@ class ScanEngine:
             for m in p.check_consistency():
                 self.event("info", {"message": m})
             self.sid = p.start_session(self.mode, self.layout)
-            self.status = "Bereit – umblättern" if self.mode == "auto" else "Bereit – Leertaste/Taste"
+            self.status = "Ready – turn the page" if self.mode == "auto" else "Ready – space bar / key"
             self.event("started", {})
             prev_small, last_motion_t, last_seq, rep_t, light_warned = None, time.time(), -1, 0.0, None
             while not self._stop.is_set():
@@ -303,23 +342,23 @@ class ScanEngine:
                             changed = (self.last_capture_small is not None and
                                        Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
                             if moved or changed:
-                                self.state, self.status = "moving", "Umblättern …"
+                                self.state, self.status = "moving", "Turning the page …"
                         elif self.state == "moving":
                             if time.time() - last_motion_t > 0.15:
-                                self.state, self.status = "settling", "Halt still …"
+                                self.state, self.status = "settling", "Hold still …"
                         elif self.state == "settling":
                             if self.motion > self.s["motion_off"]:
-                                self.state, self.status = "moving", "Umblättern …"
+                                self.state, self.status = "moving", "Turning the page …"
                             elif time.time() - last_motion_t >= self.s["settle_s"]:
                                 if self.report and self.report.coverage < 0.08:
-                                    self.status = "Kein Buch erkannt"
+                                    self.status = "No book detected"
                                 else:
-                                    self.state, self.status = "burst", "Aufnahme …"
+                                    self.state, self.status = "burst", "Capturing …"
                                     self._burst(cam)
                 if self._trigger.is_set():
                     self._trigger.clear()
                     if not self.paused:
-                        self.status = "Aufnahme …"
+                        self.status = "Capturing …"
                         _, sq, _ = cam.latest()
                         f, _, _ = cam.wait_new(sq)
                         if f is not None:
@@ -329,12 +368,13 @@ class ScanEngine:
                     self._undo.clear()
                     if self.captured:
                         cid, n = self.captured.pop()
+                        self.shift_pending = None
                         p.trash_capture(cid)
                         self.pages_total -= n
                         if self.after is not None:
                             self.after -= n
                         self.last_capture_small = None
-                        self.status = "Letzte Aufnahme verworfen"
+                        self.status = "Last capture discarded"
                         self.event("undone", {"scan": cid, "total": self.pages_total})
                 time.sleep(0.04)
         except Exception as e:  # noqa: BLE001
@@ -344,10 +384,10 @@ class ScanEngine:
             self.hub.release()
             try:
                 p.end_session(self.sid)
-                p.rebuild_seiten()
+                p.rebuild_pages_dir()
                 p.write_json_mirror()
             finally:
                 p.unlock()
             self.running = False
-            self.status = "Beendet"
+            self.status = "Stopped"
             self.event("stopped", {"captures": len(self.captured)})

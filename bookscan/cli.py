@@ -1,8 +1,9 @@
-"""Befehlszeile: ./bookscan-run <befehl> …   (ohne Befehl: interaktives Menü)"""
+"""Command line: ./bookscan-run <command> ...   (without a command: interactive menu)."""
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -15,12 +16,24 @@ from .config import DEFAULTS, MOTTO, SCANS_ROOT, VARIANTS
 from .project import Project
 
 console = Console()
+META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords")
+MODE_TEXT = {"auto": "automatic", "normal": "normal text page",
+             "fullbleed": "full-bleed/poster (no border cleanup, own size)",
+             "spread": "double page as ONE wide image (no cut at the gutter)"}
 
 
 def _open(name: str) -> Project:
     return Project.open(name)
 
 
+def _page_at(project: Project, pos: int):
+    pages = project.pages()
+    if not 1 <= pos <= len(pages):
+        raise SystemExit(f"Position {pos} does not exist (1..{len(pages)})")
+    return pages[pos - 1]
+
+
+# ---------------------------------------------------------------- setup & information
 def cmd_doctor(a):
     from .doctor import run_doctor
     return 0 if run_doctor(test_camera=not a.no_camera) else 1
@@ -33,17 +46,16 @@ def cmd_probe(a):
 
 def cmd_new(a):
     p = Project.create(a.name, Path(a.base) if a.base else None, layout=a.layout)
-    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
-        v = getattr(a, k, None)
-        if v:
-            p.set_meta(k, v)
+    for k in META_KEYS:
+        if getattr(a, k, None):
+            p.set_meta(k, getattr(a, k))
     p.write_json_mirror()
-    console.print(f"[green]Projekt angelegt:[/] {p.root}  (Layout: {p.setting('layout')})")
+    console.print(f"[green]Project created:[/] {p.root}  (layout: {p.setting('layout')})")
 
 
-def cmd_list(a):
-    t = Table(title=f"Projekte in {SCANS_ROOT}")
-    for c in ("Name", "Seiten", "Aufnahmen", "Layout", "Zuletzt"):
+def cmd_list(_a):
+    t = Table(title=f"Projects in {SCANS_ROOT}")
+    for c in ("Name", "Pages", "Captures", "Layout", "Last"):
         t.add_column(c)
     for path in Project.list_all():
         p = Project(path)
@@ -55,78 +67,13 @@ def cmd_list(a):
 
 def cmd_info(a):
     p = _open(a.project)
-    s = p.summary()
-    console.print_json(json.dumps({**s, "metadata": p.metadata(), "settings": p.settings()}, default=str))
-
-
-def cmd_scan(a):
-    from .scan import ScanSession
-    p = _open(a.project)
-    issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.nach, replace=a.ersetze, preview=not a.no_preview).run()
-    if issues and not a.no_preview:
-        _rescan_loop(str(Project.open(a.project).root), issues)
-
-
-def cmd_process(a):
-    from . import pipeline
-    p = _open(a.project)
-    res = pipeline.run(p, only_new=not a.force)
-    lay = res.layout
-    console.print(f"[green]{len(res.renders)} Seiten verarbeitet[/] · Seitengröße {lay['canvas']} · "
-                  f"Jitter Median {lay.get('jitter_median_mm') or 0:.2f} mm")
-
-
-def _rescan_loop(name_or_path: str, issues):
-    """Bietet nach einer Prüfung an, problematische Seiten sofort neu aufzunehmen."""
-    from .scan import ScanSession
-    from . import verify as V
-    while True:
-        p = _open(name_or_path)
-        pos = V.offer_rescan(p, issues)
-        if pos is None:
-            p.close()
-            return
-        p.db.close()
-        issues = ScanSession(Project(p.root), replace=pos).run() or []
-        V.print_issues(Project.open(str(p.root)), issues, "Prüfung nach dem Neuaufnehmen")
-
-
-def cmd_check(a):
-    """Verarbeitet (inkrementell) und prüft alle Seiten auf Auffälligkeiten."""
-    from . import pipeline, verify as V
-    p = _open(a.project)
-    res = pipeline.run(p, only_new=not a.force)
-    hocrs = None
-    issues = V.collect(p, res, hocrs, None)
-    V.print_issues(p, issues, "Prüfung")
-    if not a.no_ask:
-        _rescan_loop(str(p.root), issues)
-
-
-def cmd_export(a):
-    from .export import export
-    p = _open(a.project)
-    if a.force:
-        import shutil
-        for sub in ("cache/geometry", "cache/render"):
-            shutil.rmtree(p.root / sub, ignore_errors=True)
-            (p.root / sub).mkdir(parents=True, exist_ok=True)
-    variants = a.variants.split(",") if a.variants else VARIANTS
-    out = export(p, variants=variants, ocr=not a.no_ocr)
-    console.rule("[green]Fertig")
-    for k, v in out.items():
-        console.print(f"  {k:14} {v}")
-    from . import verify as V
-    issues = getattr(p, "last_issues", [])
-    V.print_issues(p, issues)
-    if not a.no_ask:
-        _rescan_loop(str(p.root), issues)
+    console.print_json(json.dumps({**p.summary(), "metadata": p.metadata(), "settings": p.settings()}, default=str))
 
 
 def cmd_pages(a):
     p = _open(a.project)
-    t = Table(title=f"{p.name} – Seiten")
-    for c in ("Pos", "Seite", "Scan", "Teil", "Typ"):
+    t = Table(title=f"{p.name} – pages")
+    for c in ("Pos", "Page", "Scan", "Part", "Type"):
         t.add_column(c)
     for i, pg in enumerate(p.pages(), 1):
         t.add_row(str(i), (pg.label or "–") + ("?" if pg.label and (pg.label_conf or 0) < 0.6 else ""),
@@ -136,10 +83,9 @@ def cmd_pages(a):
 
 def cmd_meta(a):
     p = _open(a.project)
-    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
-        v = getattr(a, k)
-        if v is not None:
-            p.set_meta(k, v)
+    for k in META_KEYS:
+        if getattr(a, k) is not None:
+            p.set_meta(k, getattr(a, k))
     console.print(p.metadata())
     p.write_json_mirror()
 
@@ -147,33 +93,126 @@ def cmd_meta(a):
 def cmd_set(a):
     p = _open(a.project)
     if a.key not in DEFAULTS:
-        console.print(f"[red]Unbekannte Einstellung {a.key}. Möglich: {', '.join(DEFAULTS)}")
+        console.print(f"[red]Unknown setting {a.key}. Possible: {', '.join(DEFAULTS)}")
         return 1
     try:
-        val = json.loads(a.value)
+        value = json.loads(a.value)
     except json.JSONDecodeError:
-        val = a.value
-    p.set_setting(a.key, val)
-    console.print(f"{a.key} = {val!r}")
+        value = a.value
+    p.set_setting(a.key, value)
+    console.print(f"{a.key} = {value!r}")
 
 
-def _page_at(p: Project, pos: int):
-    pages = p.pages()
-    if not 1 <= pos <= len(pages):
-        raise SystemExit(f"Position {pos} gibt es nicht (1..{len(pages)})")
-    return pages[pos - 1]
+# ---------------------------------------------------------------- scanning, processing, export
+def cmd_scan(a):
+    from .scan import ScanSession
+    p = _open(a.project)
+    issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.after, replace=a.replace, preview=not a.no_preview).run()
+    if issues and not a.no_preview:
+        _rescan_loop(str(Project.open(a.project).root), issues)
 
 
+def cmd_process(a):
+    from . import pipeline
+    p = _open(a.project)
+    res = pipeline.run(p, only_new=not a.force)
+    lay = res.layout
+    console.print(f"[green]{len(res.renders)} pages processed[/] · page size {lay['canvas']} · "
+                  f"jitter median {lay.get('jitter_median_mm') or 0:.2f} mm")
+
+
+def _rescan_loop(name_or_path: str, issues):
+    """After a check, offer to rescan problematic pages right away."""
+    from . import verify as V
+    from .scan import ScanSession
+    while True:
+        p = _open(name_or_path)
+        pos = V.offer_rescan(p, issues)
+        if pos is None:
+            p.close()
+            return
+        p.db.close()
+        issues = ScanSession(Project(p.root), replace=pos).run() or []
+        V.print_issues(Project.open(str(p.root)), issues, "Check after rescanning")
+
+
+def cmd_check(a):
+    from . import pipeline
+    from . import verify as V
+    p = _open(a.project)
+    res = pipeline.run(p, only_new=not a.force)
+    issues = V.collect(p, res, None, None)
+    V.print_issues(p, issues, "Check")
+    if not a.no_ask:
+        _rescan_loop(str(p.root), issues)
+
+
+def _export_one(p: Project, variants, ocr: bool, force: bool) -> dict:
+    from .export import export
+    if force:
+        for sub in ("cache/geometry", "cache/render"):
+            shutil.rmtree(p.root / sub, ignore_errors=True)
+            (p.root / sub).mkdir(parents=True, exist_ok=True)
+    return export(p, variants=variants, ocr=ocr)
+
+
+def cmd_export(a):
+    from . import verify as V
+    p = _open(a.project)
+    out = _export_one(p, a.variants.split(",") if a.variants else VARIANTS, not a.no_ocr, a.force)
+    console.rule("[green]Done")
+    for k, v in out.items():
+        console.print(f"  {k:14} {v}")
+    issues = getattr(p, "last_issues", [])
+    V.print_issues(p, issues)
+    if not a.no_ask:
+        _rescan_loop(str(p.root), issues)
+
+
+def cmd_export_all(a):
+    """Batch mode: export several projects one after another (e.g. overnight); a failing project does not stop the run."""
+    names = a.projects or [path.name for path in Project.list_all()]
+    failed = []
+    for name in names:
+        console.rule(name)
+        try:
+            p = _open(name)
+            if not p.pages():
+                console.print("[dim]no pages – skipped")
+                continue
+            _export_one(p, VARIANTS, not a.no_ocr, a.force)
+            console.print(f"[green]{name}: done")
+        except Exception as e:  # noqa: BLE001
+            failed.append(name)
+            console.print(f"[red]{name}: {e}")
+    console.rule("Batch finished")
+    console.print(f"{len(names) - len(failed)} of {len(names)} projects exported" + (f" · failed: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+def cmd_search(a):
+    from .library import search
+    hits = search(a.query, limit=a.limit)
+    t = Table(title=f"{len(hits)} hits for '{a.query}'")
+    for c in ("Project", "Page", "Context"):
+        t.add_column(c, overflow="fold")
+    for h in hits:
+        t.add_row(h["project"], h["page"], h["snippet"])
+    console.print(t)
+
+
+# ---------------------------------------------------------------- page editing
 def cmd_label(a):
     p = _open(a.project)
     pg = _page_at(p, a.pos)
     ov = dict(pg.overrides)
-    if a.label in ("-", "auto"):
+    auto = a.label in ("-", "auto")
+    if auto:
         ov.pop("label", None)
     else:
         ov["label"] = a.label
     p.update_page(pg.id, overrides=ov)
-    console.print(f"Position {a.pos}: Seitenzahl {'automatisch' if a.label in ('-', 'auto') else a.label}")
+    console.print(f"Position {a.pos}: page number {'automatic' if auto else a.label}")
 
 
 def cmd_type(a):
@@ -185,81 +224,70 @@ def cmd_type(a):
     else:
         ov["ptype"] = a.ptype
     p.update_page(pg.id, overrides=ov)
-    console.print(f"Position {a.pos}: Typ {a.ptype}")
-
-
-def cmd_stitch(a):
-    p = _open(a.project)
-    if a.aus:
-        p.set_stitch(None, clear_at=a.pos[0])
-        console.print("Gruppe aufgehoben.")
-    else:
-        caps = p.set_stitch(a.pos)
-        console.print(f"Aufnahmen {caps} werden beim nächsten `export` zu einer Ausklappseite zusammengesetzt.")
+    console.print(f"Position {a.pos}: type {a.ptype}")
 
 
 def cmd_mode(a):
     p = _open(a.project)
     pos = p.set_page_mode(a.pos, a.mode)
-    names = {"auto": "automatisch", "normal": "normale Textseite", "fullbleed": "Vollbild/Poster (keine Randbereinigung, eigene Größe)",
-             "spread": "Doppelseite als EIN breites Bild (kein Schnitt am Falz)"}
-    console.print(f"Position {', '.join(map(str, pos))}: {names[a.mode]} – wirkt beim nächsten `export`.")
+    console.print(f"Position {', '.join(map(str, pos))}: {MODE_TEXT[a.mode]} – takes effect on the next `export`.")
+
+
+def cmd_stitch(a):
+    p = _open(a.project)
+    if a.off:
+        p.set_stitch(None, clear_at=a.pos[0])
+        console.print("Group dissolved.")
+    else:
+        keys = p.set_stitch(a.pos)
+        console.print(f"Pages {keys} will be stitched into one image on the next `export`.")
 
 
 def cmd_move(a):
     p = _open(a.project)
-    p.move_position(a.pos, a.nach)
-    p.rebuild_seiten()
-    console.print(f"Seite {a.pos} → nach {a.nach}")
+    p.move_position(a.pos, a.to)
+    p.rebuild_pages_dir()
+    console.print(f"Page {a.pos} -> after {a.to}")
 
 
 def cmd_delete(a):
     p = _open(a.project)
     pg = _page_at(p, a.pos)
-    if a.aufnahme:
+    if a.capture:
         p.trash_capture(pg.capture_id)
     else:
         p.trash_position(a.pos)
-    p.rebuild_seiten()
-    console.print("In den Papierkorb gelegt (wiederherstellen mit restore).")
+    p.rebuild_pages_dir()
+    console.print("Moved to the trash (restore with `restore`).")
 
 
 def cmd_restore(a):
     p = _open(a.project)
     p.restore_capture(a.scan)
-    p.rebuild_seiten()
-    console.print(f"Scan s{a.scan:06d} wiederhergestellt.")
+    p.rebuild_pages_dir()
+    console.print(f"Scan s{a.scan:06d} restored.")
 
 
 def cmd_calibrate(a):
-    """Lampenprofil: weißes Blatt auflegen, pro Lampenstufe aufnehmen."""
-    from .camera import Camera
+    """Lamp profile: put a white sheet on the table and capture once per lamp level."""
     from . import light as Lt
+    from .camera import Camera
     p = _open(a.project)
     s = p.settings()
     cam = Camera(s["camera_name"], s["width"], s["height"])
     cam.warmup(s["warmup_s"])
-    console.print(f"Weißes Blatt (Größe ≥ Buch) auflegen, Lampe auf Stufe [bold]{a.level}[/]. Enter drücken …")
+    console.print(f"Put a white sheet (at least book size) on the table, lamp at level [bold]{a.level}[/]. Press Enter …")
     input()
     frames = []
     _, seq, _ = cam.latest()
     for _ in range(6):
-        f, seq, _ = cam.wait_new(seq)
-        frames.append(f)
+        frame, seq, _ = cam.wait_new(seq)
+        frames.append(frame)
         time.sleep(0.2)
     cam.release()
-    prof = Lt.build_lamp_profile(frames)
     path = p.root / "calibration" / f"lamp_{a.level}.npz"
-    Lt.save_profile(path, prof, a.level)
-    console.print(f"[green]Lampenprofil gespeichert:[/] {path}")
-
-
-def _load_issues(p: Project):
-    from .verify import Issue
-    f = p.root / "cache" / "issues.json"
-    if not f.exists():
-        return []
-    return [Issue(**d) for d in json.loads(f.read_text())]
+    Lt.save_profile(path, Lt.build_lamp_profile(frames), a.level)
+    console.print(f"[green]Lamp profile saved:[/] {path}")
 
 
 def cmd_ui(a):
@@ -267,179 +295,120 @@ def cmd_ui(a):
     serve(port=a.port, open_browser=not a.no_browser)
 
 
+# ---------------------------------------------------------------- interactive menu
+def _load_issues(p: Project):
+    from .verify import Issue
+    f = p.root / "cache" / "issues.json"
+    return [Issue(**d) for d in json.loads(f.read_text())] if f.exists() else []
+
+
 def cmd_menu(_a=None):
     console.rule(f"[bold]jansbookscanner[/] · {MOTTO}")
-    projects = Project.list_all()
-    choices = [pp.name for pp in projects]
-    console.print("Projekte: " + (", ".join(choices[:10]) if choices else "noch keine"))
-    name = Prompt.ask("Projekt (Name, neu = neues Projekt)", default=choices[0] if choices else "neu")
-    if name == "neu" or name not in choices:
-        if name == "neu":
-            name = Prompt.ask("Name des neuen Projekts (z. B. Buchtitel)")
+    choices = [pp.name for pp in Project.list_all()]
+    console.print("Projects: " + (", ".join(choices[:10]) if choices else "none yet"))
+    name = Prompt.ask("Project (name, 'new' = new project)", default=choices[0] if choices else "new")
+    if name == "new" or name not in choices:
+        if name == "new":
+            name = Prompt.ask("Name of the new project (e.g. the book title)")
         layout = Prompt.ask("Layout", choices=["double", "single"], default="double")
-        base = Prompt.ask("Basisordner", default=str(SCANS_ROOT))
+        base = Prompt.ask("Base folder", default=str(SCANS_ROOT))
         p = Project.create(name, Path(base), layout=layout)
-        author = Prompt.ask("Autor (optional)", default="")
+        author = Prompt.ask("Author (optional)", default="")
         if author:
             p.set_meta("author", author)
-        console.print(f"[green]Angelegt:[/] {p.root}")
+        console.print(f"[green]Created:[/] {p.root}")
     else:
         p = Project.open(name)
     while True:
         s = p.summary()
-        console.rule(f"{s['name']} · {s['pages']} Seiten · {s['layout']}")
-        act = Prompt.ask("Aktion", choices=["scan", "einfügen", "ersetzen", "export", "seiten", "meta", "ende"], default="scan")
-        if act == "ende":
+        console.rule(f"{s['name']} · {s['pages']} pages · {s['layout']}")
+        act = Prompt.ask("Action", choices=["scan", "insert", "replace", "export", "pages", "meta", "quit"], default="scan")
+        if act == "quit":
             break
-        if act in ("scan", "einfügen", "ersetzen"):
+        if act in ("scan", "insert", "replace"):
             from .scan import ScanSession
-            after = IntPrompt.ask("Nach welcher Seite einfügen?") if act == "einfügen" else None
-            repl = IntPrompt.ask("Welche Seite ersetzen?") if act == "ersetzen" else None
-            mode = Prompt.ask("Modus", choices=["auto", "manual"], default=p.setting("mode"))
+            after = IntPrompt.ask("Insert after which page?") if act == "insert" else None
+            repl = IntPrompt.ask("Replace which page?") if act == "replace" else None
+            mode = Prompt.ask("Mode", choices=["auto", "manual"], default=p.setting("mode"))
             p.db.close()
             ScanSession(Project(p.root), mode=mode, after=after, replace=repl).run()
             p = Project(p.root)
-            _rescan_loop(str(p.root), [i for i in __import__("json").loads((p.root / "cache" / "issues.json").read_text())
-                                       and []] if False else _load_issues(p))
+            _rescan_loop(str(p.root), _load_issues(p))
         elif act == "export":
             from .export import export
-            out = export(p)
-            for k, v in out.items():
+            for k, v in export(p).items():
                 console.print(f"  {k:14} {v}")
-        elif act == "seiten":
+        elif act == "pages":
             cmd_pages(argparse.Namespace(project=str(p.root)))
         elif act == "meta":
-            for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
-                v = Prompt.ask(k, default=p.get_meta(k, "") or "")
-                p.set_meta(k, v)
-            if Confirm.ask("Speichern?", default=True):
+            for k in META_KEYS:
+                p.set_meta(k, Prompt.ask(k, default=p.get_meta(k, "") or ""))
+            if Confirm.ask("Save?", default=True):
                 p.write_json_mirror()
 
 
-def main(argv=None):
+# ---------------------------------------------------------------- argument parser
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="bookscan", description=f"jansbookscanner – {MOTTO}")
     sub = ap.add_subparsers(dest="cmd")
 
-    x = sub.add_parser("ui", help="Weboberfläche starten (http://127.0.0.1:8765)")
-    x.add_argument("--port", type=int, default=8765)
-    x.add_argument("--no-browser", action="store_true")
-    x.set_defaults(fn=cmd_ui)
+    def cmd(name: str, fn, help_text: str, *args: tuple):
+        """Register a sub-command; each arg is (names..., kwargs)."""
+        x = sub.add_parser(name, help=help_text)
+        for spec in args:
+            *names, kw = spec
+            x.add_argument(*names, **kw)
+        x.set_defaults(fn=fn)
+        return x
 
-    x = sub.add_parser("doctor", help="Systemcheck (Werkzeuge, Kamera, Licht)")
-    x.add_argument("--no-camera", action="store_true")
-    x.set_defaults(fn=cmd_doctor)
+    project = ("project", {})
+    pos = ("pos", {"type": int})
+    cmd("ui", cmd_ui, "start the web UI (http://127.0.0.1:8765)",
+        ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}))
+    cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
+    cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
+    cmd("new", cmd_new, "create a project", ("name", {}), ("--layout", {"choices": ["double", "single"], "default": None}),
+        ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k}", {}) for k in META_KEYS])
+    cmd("list", cmd_list, "list projects")
+    cmd("info", cmd_info, "project information", project)
+    cmd("scan", cmd_scan, "scan (preview window, auto/manual, pedal)", project,
+        ("--mode", {"choices": ["auto", "manual"]}), ("--layout", {"choices": ["double", "single"]}),
+        ("--after", {"type": int, "help": "insert new pages after position N (0 = at the front)"}),
+        ("--replace", {"type": int, "help": "replace the capture of position N"}), ("--no-preview", {"action": "store_true"}))
+    cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
+    cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
+        ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
+        ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
+        ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
+    cmd("export-all", cmd_export_all, "batch: export several projects (default: all)", ("projects", {"nargs": "*"}),
+        ("--no-ocr", {"action": "store_true"}), ("--force", {"action": "store_true"}))
+    cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers – with an option to rescan", project,
+        ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
+    cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
+        ("--limit", {"type": int, "default": 50}))
+    cmd("pages", cmd_pages, "list pages", project)
+    cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
+    cmd("set", cmd_set, "change a setting (JSON value)", project, ("key", {}), ("value", {}))
+    cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
+    cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|auto", project, pos,
+        ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "auto"]}))
+    cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed (full page/poster) | spread (picture across the gutter)",
+        project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread"]}))
+    cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,
+        ("pos", {"type": int, "nargs": "+"}), ("--off", {"action": "store_true", "help": "dissolve the group at the first position"}))
+    cmd("move", cmd_move, "move a page", project, pos, ("to", {"type": int}))
+    cmd("delete", cmd_delete, "move a page (or the whole capture) to the trash", project, pos,
+        ("--capture", {"action": "store_true"}))
+    cmd("restore", cmd_restore, "restore a capture (scan number)", project, ("scan", {"type": int}))
+    cmd("calibrate", cmd_calibrate, "record a lamp profile (white sheet)", project, ("--level", {"default": "1"}))
+    return ap
 
-    x = sub.add_parser("probe-pedal", help="Zeigt, was das Fußpedal sendet")
-    x.add_argument("--seconds", type=int, default=30)
-    x.set_defaults(fn=cmd_probe)
 
-    x = sub.add_parser("new", help="Neues Projekt")
-    x.add_argument("name")
-    x.add_argument("--layout", choices=["double", "single"], default=None)
-    x.add_argument("--base", help=f"Basisordner (Standard {SCANS_ROOT})")
-    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
-        x.add_argument(f"--{k}")
-    x.set_defaults(fn=cmd_new)
-
-    sub.add_parser("list", help="Projekte auflisten").set_defaults(fn=cmd_list)
-
-    x = sub.add_parser("info", help="Projektinfo")
-    x.add_argument("project")
-    x.set_defaults(fn=cmd_info)
-
-    x = sub.add_parser("scan", help="Scannen (Vorschaufenster, Auto/Manuell, Pedal)")
-    x.add_argument("project")
-    x.add_argument("--mode", choices=["auto", "manual"])
-    x.add_argument("--layout", choices=["double", "single"])
-    x.add_argument("--nach", type=int, help="Neue Seiten nach Position N einfügen (0 = vorne)")
-    x.add_argument("--ersetze", type=int, help="Aufnahme der Position N ersetzen")
-    x.add_argument("--no-preview", action="store_true")
-    x.set_defaults(fn=cmd_scan)
-
-    x = sub.add_parser("process", help="Seiten entzerren/korrigieren/setzen (ohne PDF)")
-    x.add_argument("project")
-    x.add_argument("--force", action="store_true")
-    x.set_defaults(fn=cmd_process)
-
-    x = sub.add_parser("export", help="PDFs (Farbe/Grau/SW) mit OCR, Volltext, Bericht")
-    x.add_argument("project")
-    x.add_argument("--variants", help="z. B. farbe,grau")
-    x.add_argument("--no-ocr", action="store_true")
-    x.add_argument("--force", action="store_true", help="Geometrie und Render neu berechnen")
-    x.add_argument("--no-ask", action="store_true", help="nicht nach dem Neuaufnehmen fragen")
-    x.set_defaults(fn=cmd_export)
-
-    x = sub.add_parser("check", help="Seiten prüfen: Falz, Gegenstände, Licht, Seitenzahlen – mit Option zum Neuscannen")
-    x.add_argument("project")
-    x.add_argument("--force", action="store_true", help="alles neu berechnen")
-    x.add_argument("--no-ask", action="store_true")
-    x.set_defaults(fn=cmd_check)
-
-    x = sub.add_parser("pages", help="Seitenliste")
-    x.add_argument("project")
-    x.set_defaults(fn=cmd_pages)
-
-    x = sub.add_parser("meta", help="Metadaten setzen")
-    x.add_argument("project")
-    for k in ("title", "author", "year", "publisher", "isbn", "language", "keywords"):
-        x.add_argument(f"--{k}")
-    x.set_defaults(fn=cmd_meta)
-
-    x = sub.add_parser("set", help="Einstellung setzen (JSON-Wert)")
-    x.add_argument("project")
-    x.add_argument("key")
-    x.add_argument("value")
-    x.set_defaults(fn=cmd_set)
-
-    x = sub.add_parser("label", help="Gedruckte Seitenzahl für Position setzen (auto = automatisch)")
-    x.add_argument("project")
-    x.add_argument("pos", type=int)
-    x.add_argument("label")
-    x.set_defaults(fn=cmd_label)
-
-    x = sub.add_parser("type", help="Seitentyp überschreiben: text|image|blank|chapter|mixed|auto")
-    x.add_argument("project")
-    x.add_argument("pos", type=int)
-    x.add_argument("ptype", choices=["text", "image", "blank", "chapter", "mixed", "auto"])
-    x.set_defaults(fn=cmd_type)
-
-    x = sub.add_parser("stitch", help="Ausklappseite aus mehreren Aufnahmen zusammensetzen (Positionen angeben)")
-    x.add_argument("project")
-    x.add_argument("pos", type=int, nargs="+")
-    x.add_argument("--aus", action="store_true", help="Gruppe an der ersten Position aufheben")
-    x.set_defaults(fn=cmd_stitch)
-    x = sub.add_parser("mode", help="Seitenmodus: auto | normal | fullbleed (Vollbild/Poster) | spread (Bild über den Falz)")
-    x.add_argument("project")
-    x.add_argument("pos", type=int)
-    x.add_argument("mode", choices=["auto", "normal", "fullbleed", "spread"])
-    x.set_defaults(fn=cmd_mode)
-
-    x = sub.add_parser("move", help="Seite verschieben")
-    x.add_argument("project")
-    x.add_argument("pos", type=int)
-    x.add_argument("nach", type=int)
-    x.set_defaults(fn=cmd_move)
-
-    x = sub.add_parser("delete", help="Seite (oder ganze Aufnahme) in den Papierkorb")
-    x.add_argument("project")
-    x.add_argument("pos", type=int)
-    x.add_argument("--aufnahme", action="store_true")
-    x.set_defaults(fn=cmd_delete)
-
-    x = sub.add_parser("restore", help="Aufnahme wiederherstellen (Scan-Nummer)")
-    x.add_argument("project")
-    x.add_argument("scan", type=int)
-    x.set_defaults(fn=cmd_restore)
-
-    x = sub.add_parser("calibrate", help="Lampenprofil aufnehmen (weißes Blatt)")
-    x.add_argument("project")
-    x.add_argument("--level", default="1")
-    x.set_defaults(fn=cmd_calibrate)
-
-    a = ap.parse_args(argv)
-    if not a.cmd:
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if not args.cmd:
         return cmd_menu()
-    return a.fn(a) or 0
+    return args.fn(args) or 0
 
 
 if __name__ == "__main__":
