@@ -60,7 +60,7 @@ def cmd_list(_a):
     for path in Project.list_all():
         p = Project(path)
         s = p.summary()
-        t.add_row(s["name"], str(s["pages"]), str(s["captures"]), s["layout"], s["last"] or "–")
+        t.add_row(s["name"], str(s["pages"]), str(s["captures"]), s["layout"], s["last"] or "-")
         p.db.close()
     console.print(t)
 
@@ -72,12 +72,12 @@ def cmd_info(a):
 
 def cmd_pages(a):
     p = _open(a.project)
-    t = Table(title=f"{p.name} – pages")
+    t = Table(title=f"{p.name} - pages")
     for c in ("Pos", "Page", "Scan", "Part", "Type"):
         t.add_column(c)
     for i, pg in enumerate(p.pages(), 1):
-        t.add_row(str(i), (pg.label or "–") + ("?" if pg.label and (pg.label_conf or 0) < 0.6 else ""),
-                  f"s{pg.capture_id:06d}", pg.part, pg.ptype or "–")
+        t.add_row(str(i), (pg.label or "-") + ("?" if pg.label and (pg.label_conf or 0) < 0.6 else ""),
+                  f"s{pg.capture_id:06d}", pg.part, pg.ptype or "-")
     console.print(t)
 
 
@@ -180,7 +180,7 @@ def cmd_export_all(a):
         try:
             p = _open(name)
             if not p.pages():
-                console.print("[dim]no pages – skipped")
+                console.print("[dim]no pages - skipped")
                 continue
             _export_one(p, VARIANTS, not a.no_ocr, a.force)
             console.print(f"[green]{name}: done")
@@ -232,7 +232,7 @@ def cmd_type(a):
 def cmd_mode(a):
     p = _open(a.project)
     pos = p.set_page_mode(a.pos, a.mode)
-    console.print(f"Position {', '.join(map(str, pos))}: {MODE_TEXT[a.mode]} – takes effect on the next `export`.")
+    console.print(f"Position {', '.join(map(str, pos))}: {MODE_TEXT[a.mode]} - takes effect on the next `export`.")
 
 
 def cmd_toc(a):
@@ -240,17 +240,17 @@ def cmd_toc(a):
     p = _open(a.project)
     f = p.root / "cache" / "toc.json"
     if not f.exists():
-        console.print("[yellow]No table of contents yet – run `export` first (OCR is needed).[/]")
+        console.print("[yellow]No table of contents yet - run `export` first (OCR is needed).[/]")
         return 1
     d = json.loads(f.read_text())
     if a.json:
         console.print_json(json.dumps(d, ensure_ascii=False))
         return 0
-    t = Table(title=f"Contents of {p.name}: TOC pages (positions) {', '.join(str(i + 1) for i in d['pages']) or '–'}")
+    t = Table(title=f"Contents of {p.name}: TOC pages (positions) {', '.join(str(i + 1) for i in d['pages']) or '-'}")
     for c in ("Level", "Title", "Page", "Target pos.", "Sure", "Note"):
         t.add_column(c, overflow="fold")
     for e in d["entries"]:
-        t.add_row("·" * e["level"] or "–", e["title"], e["number"], str(e["target"] + 1) if e["target"] is not None else "–",
+        t.add_row("·" * e["level"] or "-", e["title"], e["number"], str(e["target"] + 1) if e["target"] is not None else "-",
                   f"{e['confidence']:.0%}", e["note"])
     console.print(t)
 
@@ -400,7 +400,7 @@ def cmd_menu(_a=None):
 
 # ---------------------------------------------------------------- argument parser
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="jbs", description=f"jansbookscanner – {MOTTO}")
+    ap = argparse.ArgumentParser(prog="jbs", description=f"jansbookscanner - {MOTTO}")
     sub = ap.add_subparsers(dest="cmd")
 
     def cmd(name: str, fn, help_text: str, *args: tuple, aliases: tuple = ()):
@@ -415,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
     project = ("project", {})
     pos = ("pos", {"type": int})
     cmd("menu", cmd_menu, "terminal menu: pick a project, scan, export")
-    cmd("start", cmd_ui, "open the web UI (http://127.0.0.1:8765) – also what plain `jbs` does",
+    cmd("start", cmd_ui, "open the web UI (http://127.0.0.1:8765) - also what plain `jbs` does",
         ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}),
         ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}), aliases=("ui",))
     cmd("stop", cmd_stop, "stop all running web UI servers")
@@ -439,7 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
     cmd("export-all", cmd_export_all, "batch: export several projects (default: all)", ("projects", {"nargs": "*"}),
         ("--no-ocr", {"action": "store_true"}), ("--force", {"action": "store_true"}))
-    cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers – with an option to rescan", project,
+    cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers - with an option to rescan", project,
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
     cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
         ("--limit", {"type": int, "default": 50}))

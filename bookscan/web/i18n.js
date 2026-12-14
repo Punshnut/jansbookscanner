@@ -1,25 +1,25 @@
 "use strict";
 // UI translation. English texts are the keys; every other language is one JSON file in web/lang/ (see README there).
-// t(key, vars)    – UI text with {placeholders}
-// tsrv(text)      – translate texts that come from the server (statuses, errors, hints) by exact match or pattern
-// issueText(issue)– message + suggestion of a finding in the current language (templates keyed by issue code)
-// setLang(l)      – switch language; app.js re-renders the open view afterwards (see applyLanguage)
+// t(key, vars)    - UI text with {placeholders}
+// tsrv(text)      - translate texts that come from the server (statuses, errors, hints) by exact match or pattern
+// issueText(issue)- message + suggestion of a finding in the current language (templates keyed by issue code)
+// setLang(l)      - switch language; app.js re-renders the open view afterwards (see applyLanguage)
 let LANG = "en";
 let L = null;           // table of the current language; null = English, the keys themselves
 let LANGUAGES = [{ code: "en", name: "English" }];
 
 // server texts with variable parts: [id, regex]; the translation is patterns[id] with $1, $2 …
 const PATTERNS = [
-  ["page_range", /^Page (\d+)–(\d+)$/],
+  ["page_range", /^Page (\d+)-(\d+)$/],
   ["page_saved", /^Page (\d+)$/],
-  ["stitch_pair", /^Second capture – pages (\d+) \+ (\d+) will be stitched$/],
+  ["stitch_pair", /^Second capture - pages (\d+) \+ (\d+) will be stitched$/],
   ["move_book", /^Move the book slightly to the (.+)$/],
   ["straighten", /^Straighten the book \((.+)\)$/],
   ["pdf", /^PDF (color|gray|bw)$/],
   ["ocr_langs", /^OCR \((.+)\)$/],
   ["scan_running", /^A scan is already running \(project: (.+)\)\. Stop it first\.$/],
-  ["insert_after", /^Cannot insert after page (\d+) – the project has (\d+) pages \(0 = at the very front\)\.$/],
-  ["no_such_page", /^Page (\d+) does not exist – the project has (\d+) pages\.$/],
+  ["insert_after", /^Cannot insert after page (\d+) - the project has (\d+) pages \(0 = at the very front\)\.$/],
+  ["no_such_page", /^Page (\d+) does not exist - the project has (\d+) pages\.$/],
   ["no_such_position", /^Position (\d+) does not exist \(1\.\.(\d+)\)$/],
   ["camera_error", /^Camera not available: (.+)$/],
   ["no_project", /^No project found: (.+)$/],

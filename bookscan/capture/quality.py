@@ -79,7 +79,7 @@ LIGHT_TEXT = {
     "on": "Switch the lamp on",
     "brighter": "Raise the lamp brightness",
     "darker": "Lower the lamp brightness (overexposed)",
-    "glare": "Glare/reflections – lower the lamp or tilt the book slightly",
+    "glare": "Glare/reflections - lower the lamp or tilt the book slightly",
 }
 
 
@@ -146,7 +146,7 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
         if r.touches:
             opposite = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
             if len(r.touches) >= 3:
-                r.hints.append("Book fills the frame – maybe too large / too close")
+                r.hints.append("Book fills the frame - maybe too large / too close")
             else:
                 r.hints.append("Move the book slightly to the " + " / ".join(opposite[t] for t in r.touches))
         if abs(r.angle) > 8:

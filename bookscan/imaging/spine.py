@@ -118,7 +118,7 @@ def ends_visible(img: np.ndarray, quad: np.ndarray) -> tuple[bool, bool]:
 
 
 def standing_spine(img: np.ndarray) -> np.ndarray | None:
-    """The corners if the picture shows a standing book and nothing else – strict enough to switch modes by itself."""
+    """The corners if the picture shows a standing book and nothing else - strict enough to switch modes by itself."""
     q = spine_quad(img)
     if q is None:
         return None

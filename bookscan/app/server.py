@@ -570,10 +570,10 @@ class Handler(BaseHTTPRequestHandler):
                 n_pages = len(p.pages())
                 if after is not None and not 0 <= after <= n_pages:
                     p.db.close()
-                    raise ValueError(f"Cannot insert after page {after} – the project has {n_pages} pages (0 = at the very front).")
+                    raise ValueError(f"Cannot insert after page {after} - the project has {n_pages} pages (0 = at the very front).")
                 if repl is not None and not 1 <= repl <= n_pages:
                     p.db.close()
-                    raise ValueError(f"Page {repl} does not exist – the project has {n_pages} pages.")
+                    raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
                 ENGINE.on_finished = lambda name: JOBS.create(name, "check", {})
                 ENGINE.start()

@@ -34,7 +34,7 @@ def _font(size: int):
 
 def _strip_emoji(text: str) -> str:
     """The OpenCV/PIL fonts have no emoji glyphs: keep only characters below U+2000 and a few symbols."""
-    return "".join(ch for ch in text if ord(ch) < 0x2000 or ch in "–·…").strip()
+    return "".join(ch for ch in text if ord(ch) < 0x2000 or ch in "-·…").strip()
 
 
 def play(sound: str = "Tink"):
@@ -149,7 +149,7 @@ class ScanSession:
                 if self.s["speech"]:
                     say(f"Page {self.engine.pages_total}")
             elif kind == "shift_needed":
-                console.print("[cyan]Map/poster detected – shift the book slightly and capture again (or press N to skip).[/]")
+                console.print("[cyan]Map/poster detected - shift the book slightly and capture again (or press N to skip).[/]")
             elif kind == "shift_done":
                 console.print(f"[green]Second capture stitched (pages {ev['positions']}).[/]")
             elif kind == "undone":

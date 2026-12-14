@@ -36,6 +36,8 @@ def main() -> int:
     check("map between pages is not counted", folios("20 21 - 22 23 24", parts=False, unpaged=(2,)) == "20 21 - 22 23 24")
     check("picture page that counts keeps its number", folios("20 21 - 23 24 25", parts=False, unpaged=(2,)) == "20 21 22 23 24 25")
     check("clipped digits do not count against", folios("0 1 2 13") == "10 11 12 13")
+    plates = folios("158 159 160 - - - - - - - - 161 162 163", unpaged=tuple(range(3, 11)))
+    check("a section of plates is not counted", plates == "158 159 160 - - - - - - - - 161 162 163")
     check("manual number wins", folios("5! - - -") == "5 6 7 8")
     page = SimpleNamespace(words=[(f"wort{i}",) for i in range(80)])
     other = SimpleNamespace(words=[(f"anders{i}",) for i in range(80)])

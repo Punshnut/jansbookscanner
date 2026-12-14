@@ -16,11 +16,12 @@ from . import light as Lt
 from . import objects as O
 from ..core import progress as PG
 from .composite import merge_spreads, stitch_groups
-from .gloss import combine_glare, flatten_cover
+from .figures import figure_mask, print_mask
+from .gloss import clear_cones, combine_glare, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
 from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
-                        remove_edge_clamps, trim_paper_strip)
+                        remove_edge_clamps, trim_paper_strip, intruding_only)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
 from ..core.utils import PARAMS_VERSION, stable_hash, workers
@@ -64,8 +65,11 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     cover = any((o or {}).get("mode") == "cover" for o in overrides.values()) and layout != "double"
     if layout != "double" and any((o or {}).get("mode") == "spine" for o in overrides.values()):
         return [cover_page(stitch_spine([img, *others]), Path(out_dir), keys[0], flat_already=True, reason="spine")]
-    if others:
+    if others and (cover or any((o or {}).get("mode") in ("glossy", "spine") for o in overrides.values())):
         img, _ = combine_glare([img, *others], cover=cover)         # a cover comes back straightened
+    elif others:
+        for other in others:                                        # pages: take the lamp cones off the pictures
+            img = clear_cones(img, other)
     if cover:
         return [cover_page(img, Path(out_dir), keys[0], flat_already=bool(others))]
     if lamp_profile_path:
@@ -87,7 +91,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
                                                            debug=True, spine=cand)
         # both halves of a book bulge about alike: a page that comes out far more magnified than its partner is a
-        # fit gone wrong (it would be printed too small) – fit it again, starting from the partner
+        # fit gone wrong (it would be printed too small) - fit it again, starting from the partner
         if len(models) == 2 and all(m.ok for m in models):
             mag = [float(np.median(m.k(np.linspace(m.x_spine, m.x_outer, 9), 0.5 * (m.y_top + m.y_bottom)))) for m in models]
             for i in (0, 1):
@@ -160,7 +164,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             m.pose["colorful"] = True
         special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
         if special:
-            # full-bleed/poster/double picture: content is not paper – no illumination/object correction;
+            # full-bleed/poster/double picture: content is not paper - no illumination/object correction;
             # small remnants outside the page area are left untouched
             illum, imask, lst = np.full(flat.shape, 245, np.float32), np.zeros(flat.shape[:2], np.uint8), {
                 "paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True}
@@ -197,12 +201,18 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         out_page = cv2.erode(out_page, np.ones((5, 5), np.uint8)) & edge_zone
         if out_page.any():
             obj = np.maximum(obj, out_page)
+        obj = intruding_only(obj)
+        obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
         illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
         corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+        words = print_mask(flat) > 0
+        obj = np.where(words, 0, obj).astype(np.uint8)
+        clean = corr.copy()
         corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
+        corr[words] = clean[words]                                  # the fill may grow; letters stay
         pages.append([m, flat, obj, imask, lst, corr, skew])
 
-    # keystone/shear: applies to the whole capture (camera tilt) – estimate both pages together
+    # keystone/shear: applies to the whole capture (camera tilt) - estimate both pages together
     ks = [G.margin_lines(p[5]) for p in pages if p is not None]
     keystone = [g for g in (k.get("g") for k in ks) if g is not None]
     g_shared = float(np.median(keystone)) if keystone else None
@@ -222,6 +232,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         meas = measure_page(corr)
         ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
         meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
+        meas["pictures"] = round(float((figure_mask(corr) > 0).mean()), 3)
         ei = edge_ink(corr)
         auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
         mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)
@@ -232,8 +243,10 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
                      "mode_manual": bool(ov.get("mode"))})
         frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
         if mode == "normal":
+            pictures, before = figure_mask(corr) > 0, corr.copy()
             corr = clean_outer_edge(corr, meas, m.part)
             corr, frag = clean_fragments(corr, meas)
+            corr[pictures] = before[pictures]                  # cleanup is for paper only
         if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
             meas["ptype"] = ov["ptype"]
         lst["fragments"] = frag

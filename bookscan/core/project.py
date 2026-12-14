@@ -133,7 +133,7 @@ class Project:
                 self._lock_path.unlink(missing_ok=True)      # clean up a stale lock
                 return
             if pid != os.getpid():
-                raise ProjectLocked(f"The project is currently in use by another program (process {pid}) – "
+                raise ProjectLocked(f"The project is currently in use by another program (process {pid}) - "
                                     "e.g. a scan in the terminal. Stop it there or delete the .lock file in the project folder.")
 
     def lock(self):

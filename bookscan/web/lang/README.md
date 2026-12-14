@@ -7,7 +7,7 @@ One JSON file per language; the file name is the language code (`de.json`, `fr.j
    yourself to `_meta.authors`.
 3. Translate the **values**, never the keys. Keep placeholders such as `{n}`, `{pct:.0f}` or `$1` exactly as they are.
 4. Check: `python -m tests.test_i18n` (needs `node`).
-5. Reload the web UI – the language appears in the menu. Then open a pull request.
+5. Reload the web UI - the language appears in the menu. Then open a pull request.
 
 For a right-to-left script add `"dir": "rtl"` to `_meta` (the layout has not been tried with one yet).
 

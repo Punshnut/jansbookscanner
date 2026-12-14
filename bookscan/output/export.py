@@ -225,10 +225,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
     inner = [i for i, p in enumerate(pages) if p.key not in outer]          # covers and spine carry no page number
     found = O.correct_labels([raw[i] for i in inner], [pos_idx[i] for i in inner], [pages[i].part for i in inner],
-                             [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype == "image" for i in inner])
+                             [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype == "image"
+                              or res.feats[pages[i].key]["measure"].get("pictures", 0.0) > 0.05 for i in inner])
     by_page = dict(zip(inner, found))
     labels = [by_page.get(i, (outer.get(p.key), 1.0)) for i, p in enumerate(pages)]
     for p, (lab, c) in zip(pages, labels):
+        p.label = lab                       # report and checks show the new numbers
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
     project.rebuild_pages_dir()
     if toc.pages:
@@ -372,7 +374,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     project.last_issues = issues
     n_err = sum(i.severity == "error" for i in issues)
     n_warn = sum(i.severity == "warn" for i in issues)
-    md = [f"# Quality report – {project.get_meta('title', project.name)}", "",
+    md = [f"# Quality report - {project.get_meta('title', project.name)}", "",
           f"Created: {datetime.now():%Y-%m-%d %H:%M} · duration: {dur / 60:.1f} min", "",
           "## Overview", "",
           f"- Pages: **{len(pages)}** · page size: {lay['canvas'][0]}x{lay['canvas'][1]} px at {res.dpi:.0f} dpi "

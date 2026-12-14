@@ -35,20 +35,22 @@ TEXT: dict[str, tuple[str, str]] = {
     "gutter_tight": ("Gutter tight: text reaches very close to the cut ({pct:.0f} %){better_txt}.",
                      "Check the page image; rescan if necessary"),
     "gutter_corrected": ("Gutter was first detected wrongly and corrected automatically (variant \"{variant}\").", ""),
+    "large_removal": ("A large area ({pct:.0f} % of the page) was treated as an object.",
+                      "Compare with the raw image; take hands away and rescan if content is missing"),
     "object_on_text": ("An object covers {pct:.0f} % of the page (text underneath is missing).",
                        "Put weights at the edge and rescan"),
     "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
-    "few_lines": ("Only {n} text lines detected – dewarping is estimated.", "Check"),
+    "few_lines": ("Only {n} text lines detected - dewarping is estimated.", "Check"),
     "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
     "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Check edges/corners"),
     "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
                           "Check the page image in case something is missing there"),
-    "fragments_left": ("{n} larger fragment(s) outside text/picture not removed ({area:.1f} % of the page) – object or edge shadow?",
+    "fragments_left": ("{n} larger fragment(s) outside text/picture not removed ({area:.1f} % of the page) - object or edge shadow?",
                        "Check the page; if it is content (poster/photo) set mode 'fullbleed', otherwise rescan"),
-    "spread_possible": ("The picture runs up to the gutter – probably a double page / fold-out.",
+    "spread_possible": ("The picture runs up to the gutter - probably a double page / fold-out.",
                         "Set mode 'spread' (Pages -> detail -> mode) so it is not split at the gutter"),
     "spread_auto": ("Double page treated automatically as one wide image.", "On a false alarm set mode 'normal'"),
-    "stitch_failed": ("The captures could not be stitched (too little overlap?) – only the first one is used.",
+    "stitch_failed": ("The captures could not be stitched (too little overlap?) - only the first one is used.",
                       "Retake the second capture with about 30 % overlap"),
     "stitched": ("Stitched from {n} captures.", ""),
     "fullbleed_auto": ("Full-bleed detected automatically ({reason}): no border cleanup.", "On a false alarm set mode 'normal'"),
@@ -56,8 +58,8 @@ TEXT: dict[str, tuple[str, str]] = {
     "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
-    "crooked": ("The text margin is slanted – lines may be distorted or cut off.", "Flatten the page and rescan"),
-    "double_capture": ("Same text as page {other} – probably captured twice.", "Delete one of the two"),
+    "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
+    "double_capture": ("Same text as page {other} - probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
@@ -113,8 +115,10 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     if slope > 0.035 and f.get("measure", {}).get("mode") == "normal":
         out.append(("warn", "crooked", {}))
     core = li.get("occluded_core", 0.0)
-    if core > 0.06:
-        out.append(("warn" if core < 0.15 else "error", "object_on_text", {"pct": core * 100}))
+    if core > 0.15:                              # a real weight is small: this may be a picture or a hand
+        out.append(("error", "large_removal", {"pct": core * 100}))
+    elif core > 0.06:
+        out.append(("warn", "object_on_text", {"pct": core * 100}))
     # geometry
     th = abs(m["pose"].get("theta", 0.0))
     if th > 10:
@@ -164,11 +168,15 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
     """Folio sequence: jumps/duplicates. Returns (pos, severity, code, params)."""
     out = []
     prev = None   # (pos, value)
+    n = 0         # pages that count: unnumbered plates and covers do not take part
     for i, (p, (lab, c)) in enumerate(zip(pages, labels), 1):
+        if not lab:
+            continue
+        n += 1
         if lab and lab.isdigit() and c >= 0.6:
             v = int(lab)
             if prev:
-                dpos, dv = i - prev[0], v - prev[1]
+                dpos, dv = n - prev[2], v - prev[1]
                 if dv == 0 and dpos == 1:
                     out.append((i, "warn", "folio_duplicate", {"v": v}))
                 elif dv != dpos and dv > 0 and dpos > 0:
@@ -179,7 +187,7 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
                         out.append((i, "warn", "folio_jump", {"a": prev[1], "b": v}))
                 elif dv < 0:
                     out.append((i, "warn", "folio_backwards", {"a": prev[1], "b": v}))
-            prev = (i, v)
+            prev = (i, v, n)
     return out
 
 
@@ -248,7 +256,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
 
 def print_issues(project, issues: list[Issue], title: str = "Check result", limit: int = 40) -> None:
     if not issues:
-        console.print("[green]All clear – no problems found.[/]")
+        console.print("[green]All clear - no problems found.[/]")
         return
     n_err = sum(i.severity == "error" for i in issues)
     n_warn = sum(i.severity == "warn" for i in issues)
@@ -257,7 +265,7 @@ def print_issues(project, issues: list[Issue], title: str = "Check result", limi
         t.add_column(c, overflow="fold")
     shown = [i for i in issues if i.severity != "info"][:limit]
     for i in shown:
-        t.add_row(SEV_ICON[i.severity], str(i.pos), i.label or "–", f"s{i.capture:06d}", i.message, i.action)
+        t.add_row(SEV_ICON[i.severity], str(i.pos), i.label or "-", f"s{i.capture:06d}", i.message, i.action)
     console.print(t)
     if len(issues) > len(shown):
         console.print(f"[dim]… {len([x for x in issues if x.severity != 'info']) - len(shown)} more, see the report.[/]")
@@ -271,13 +279,13 @@ def print_issues(project, issues: list[Issue], title: str = "Check result", limi
 def issues_markdown(issues: list[Issue], project_name: str) -> list[str]:
     md = []
     if not issues:
-        return ["None – all in the green"]
+        return ["None - all in the green"]
     md += ["| | Pos. | Page | Scan | Problem | Suggestion | Files |", "|---|---|---|---|---|---|---|"]
     ico = {"error": "x", "warn": "!", "info": "i"}
     for i in issues:
         links = " · ".join(f"[{k}]({v})" for k, v in i.files.items())
         redo = f"`jbs scan {project_name} --replace {i.pos}`" if i.severity != "info" else ""
-        md.append(f"| {ico[i.severity]} | {i.pos} | {i.label or '–'} | s{i.capture:06d} | {i.message} | {i.action} {redo} | {links} |")
+        md.append(f"| {ico[i.severity]} | {i.pos} | {i.label or '-'} | s{i.capture:06d} | {i.message} | {i.action} {redo} | {links} |")
     return md
 
 

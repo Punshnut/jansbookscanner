@@ -38,7 +38,7 @@ def stitch_groups(project: Project, pages: list[Page], feats: dict, proc_dir: Pa
             st.setPanoConfidenceThresh(0.3)
             code, pano = st.stitch(imgs)
             if code != cv2.Stitcher_OK:
-                console.print(f"[yellow]Map/poster {hp.key}: stitching not possible (code {code}) – too little overlap? "
+                console.print(f"[yellow]Map/poster {hp.key}: stitching not possible (code {code}) - too little overlap? "
                               "Only the first capture is used.")
                 drop -= {p.key for p in pages if (p.overrides or {}).get("stitch_into") == hp.key}
                 feats[hp.key] = {**feats[hp.key], "stitch_failed": True}

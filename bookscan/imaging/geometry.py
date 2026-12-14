@@ -100,7 +100,7 @@ def is_colorful(small: np.ndarray) -> bool:
 
 def paper_mask(small: np.ndarray) -> np.ndarray:
     """Book area: bright, weakly saturated paper. If the page is colour-printed (poster, full-page photo) this mask
-    shrinks strongly – then the purely brightness-based mask is used, provided it yields a compact, rectangular area."""
+    shrinks strongly - then the purely brightness-based mask is used, provided it yields a compact, rectangular area."""
     m1 = _paper_mask(small, True)
     a1 = float((m1 > 0).mean())
     if a1 < 0.45:
@@ -121,7 +121,7 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
     t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     m = ((v > t) & ((hsv[..., 1] < 90) if use_sat else True)).astype(np.uint8) * 255
-    if use_sat:       # a hand holding the book is bright and only weakly saturated too, but reddish – paper is not
+    if use_sat:       # a hand holding the book is bright and only weakly saturated too, but reddish - paper is not
         cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
         m[(cr >= 137) & (hsv[..., 1] >= 50)] = 0
     k = max(5, small.shape[1] // 150)
@@ -288,7 +288,7 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
         ya = int(y0 + (y1 - y0) * i / bands)
         yb = int(y0 + (y1 - y0) * (i + 1) / bands)
         if mask[ya:yb, lo:hi].mean() < 255 * 0.9:
-            continue          # band not completely on the book (edge, table) – unreliable
+            continue          # band not completely on the book (edge, table) - unreliable
         prof = g[ya:yb, lo:hi].mean(axis=0)
         prof = np.convolve(prof, np.ones(9) / 9, mode="same")
         # gutter = narrow valley: clearly brighter on the left AND right (picture blocks have only one bright side)
@@ -559,7 +559,7 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
     pr = np.asarray(prior) if prior is not None and len(prior) == NB else np.zeros(NB)
     p0 = np.r_[pr, y0_init, 0.0]
     try:
-        # two passes: free first (finds the right scale), then stiff over the height – without text near the outer edge
+        # two passes: free first (finds the right scale), then stiff over the height - without text near the outer edge
         # a free height term bends the lines into stairs; starting stiff can end in a squeezed solution
         res = least_squares(resid, p0, loss="soft_l1", f_scale=2.0, max_nfev=300)
         stiff[0] = 2.0
@@ -603,7 +603,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     per = mat_grid_period(small, mask)
     mat_dpi = per / s * 2.54 if per else None
 
-    # book rotation from the mask (coarse) – fine value later from the lines
+    # book rotation from the mask (coarse) - fine value later from the lines
     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     allc = np.vstack(cnts) if cnts else np.array([[[0, 0]], [[W, H]]])
     (_, _), (rw, rh), ang = cv2.minAreaRect(allc)
@@ -1011,7 +1011,7 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
     """Cut the flat page (extended by `ext_px` beyond the gutter) in the middle of the white gutter margin.
 
     The gutter line is never pixel-exact; a fixed cut would split letters. Here the gutter side is deliberately
-    dewarped generously and then cut at the text-free gap between the two text blocks – both pages meet
+    dewarped generously and then cut at the text-free gap between the two text blocks - both pages meet
     at the same place of the double page.
     Returns (flat, extra, cut info).
     """
@@ -1113,7 +1113,7 @@ def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
     fb = unwrap_page(img, b, xspine=xs)
     h = min(fa.shape[0], fb.shape[0])
     fa, fb = fa[:h], fb[:h]
-    # equalise brightness at the gutter (shadow remnants) – gentle cross-fade over a narrow strip
+    # equalise brightness at the gutter (shadow remnants) - gentle cross-fade over a narrow strip
     bw = max(6, int(0.012 * (fa.shape[1] + fb.shape[1])))
     wide = np.hstack([fa, fb]).astype(np.float32)
     x = fa.shape[1]
@@ -1140,7 +1140,7 @@ def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):
 
 
 def flat_colorfulness(flat: np.ndarray) -> float:
-    """Share of strongly coloured pixels (Lab chroma) on the dewarped page – maps, photos, posters; paper stays below."""
+    """Share of strongly coloured pixels (Lab chroma) on the dewarped page - maps, photos, posters; paper stays below."""
     sm = cv2.resize(flat, None, fx=0.2, fy=0.2, interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
     ch = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)

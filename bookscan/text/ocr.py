@@ -183,8 +183,12 @@ def page_label_candidate(hocr: _Hocr) -> tuple[str | None, float]:
     """Printed folio from the header/footer area (arabic or roman) + confidence 0..1."""
     _, _, W, H = hocr.page
     best, bconf = None, 0.0
+    previous = ""
     for text, conf, x0, y0, x1, y1 in hocr.words:
-        t = text.strip(".,;:-–—()[]·*")
+        caption, previous = previous.rstrip(".").lower() in ("abb", "fig", "abbildung", "figure", "tafel", "plate"), text
+        if caption:                                            # "Abb. 8" is the number of a picture, not of the page
+            continue
+        t = text.strip(".,;:-\u2013\u2014()[]·*")
         if not t:
             continue
         in_band = y1 < H * 0.11 or y0 > H * 0.89
@@ -292,7 +296,7 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             c += 0.3
         return c
 
-    change, skip = 1.5, 0.2
+    change, skip = 1.5, 0.1        # leaving out a whole section of plates must be cheaper than one jump
     best = {(o, False): cost(0, o) for o in offsets}          # (offset, page left out of the count) -> cost
     back: list[dict] = [{}]
     for i in range(1, n):
@@ -358,7 +362,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     if not lines:
         return []
     lines.sort(key=lambda l: (l["bbox"][1] // max(8, int(PH * 0.006)), l["bbox"][0]))
-    # lines at the same height (e.g. two columns) keep Tesseract's reading order – here simply sorted by y
+    # lines at the same height (e.g. two columns) keep Tesseract's reading order - here simply sorted by y
     heights = sorted(l["bbox"][3] - l["bbox"][1] for l in lines)
     lh = heights[len(heights) // 2]
     x0s = sorted(l["bbox"][0] for l in lines)

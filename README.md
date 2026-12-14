@@ -1,12 +1,12 @@
 <div align="center">
 
-# 📚 jansbookscanner
+# jansbookscanner
 
 ### Turn the page. Done. Searchable.
 
 **Turn any webcam scanner into a book scanner.** Put the book under it and turn the pages: the pages are
 straightened and cleaned, the text is recognised (OCR), and you get searchable PDFs and an EPUB.
-Everything stays on your laptop – no cloud, no account, no subscription.
+Everything stays on your laptop - no cloud, no account, no subscription.
 
 ![Status](https://img.shields.io/badge/status-in%20development-orange)
 ![macOS](https://img.shields.io/badge/macOS-tested-success?logo=apple)
@@ -15,35 +15,20 @@ Everything stays on your laptop – no cloud, no account, no subscription.
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Lizenz](https://img.shields.io/badge/license-AGPL--3.0-lightgrey)
 
-[Get started](#-get-started-in-3-minutes) · [Examples](#-how-people-use-it) · [Features](#-features) ·
-[Commands](#-commands) · [Limits](#-current-limits) · [Docs](docs/README.md)
+[Get started](#get-started-in-3-minutes) · [Examples](#how-people-use-it) · [Features](#features) ·
+[Commands](#commands) · [Limits](#current-limits) · [Docs](docs/README.md)
 
 </div>
 
 ---
 
-## 🕯️ Why this exists
-
-Books are being cut apart and thrown away to feed AI training. This project watches that with great concern. A book
-is more than its text: paper, binding, typography, the margin notes of a stranger – someone made it, and others kept
-it.
-
-jansbookscanner gives students and everyone else a state-of-the-art, open-source tool to digitise their own or
-borrowed books for their own use: **the book stays whole**, and its content becomes searchable, quotable and
-comfortable to read on modern devices. Nothing is uploaded anywhere.
-
-> Art begins where someone cares enough to make something that did not exist before. Every page you scan was once a
-> blank one that a person dared to fill. That is worth protecting – so read it, keep it, and then make your own.
-
----
-
-## 🚀 Get started in 3 minutes
+## Get started in 3 minutes
 
 You need **[uv](https://docs.astral.sh/uv/)** (fetches Python and all packages), **Tesseract** (text recognition) and a
-browser – we recommend **[Firefox](https://www.mozilla.org/firefox/)** or **[Zen](https://zen-browser.app/)**.
+browser - we recommend **[Firefox](https://www.mozilla.org/firefox/)** or **[Zen](https://zen-browser.app/)**.
 
 <details open>
-<summary><b>🍎 macOS</b></summary>
+<summary><b>macOS</b></summary>
 
 ```sh
 brew install uv tesseract tesseract-lang ffmpeg
@@ -54,7 +39,7 @@ Or double-click `bookscan/scripts/start-macos.command`.
 </details>
 
 <details>
-<summary><b>🐧 Linux</b> (experimental)</summary>
+<summary><b>Linux</b> (experimental)</summary>
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -65,7 +50,7 @@ cd jansbookscanner
 </details>
 
 <details>
-<summary><b>🪟 Windows</b> (experimental)</summary>
+<summary><b>Windows</b> (experimental)</summary>
 
 ```powershell
 winget install astral-sh.uv UB-Mannheim.TesseractOCR Gyan.FFmpeg
@@ -80,7 +65,7 @@ Your browser opens at **http://127.0.0.1:8765**. Check your setup with `./jbs do
 
 **Run it from anywhere:** `uv tool install .` adds the commands `jansbookscanner` and, for short, `jbs`.
 
-## 🎒 How people use it
+## How people use it
 
 ### “The paper is due tomorrow and the book goes back today”
 ```sh
@@ -102,30 +87,30 @@ search, copy quotes.
 ```
 
 ### “I want the cover too”
-Switch to **📕 Book cover** while scanning. If it reflects the lamp, the program asks you to move it again – until
+Switch to ** Book cover** while scanning. If it reflects the lamp, the program asks you to move it again - until
 everything has been seen without glare.
 
-📘 Step by step: [Quickstart](docs/quickstart.md)
+ Step by step: [Quickstart](docs/quickstart.md)
 
-## ✨ Features
+## Features
 
 | | |
 |---|---|
-| 📷 **Scanning** | page turns detected, best of three · manual by key · light indicator · insert, replace, continue for days |
-| 📐 **Pages** | gutter detection, dewarping, calm layout · clamps and fingers at the edge removed |
-| ✨ **Special cases** | book covers and spine, glossy pages, posters, maps, double pages |
-| 🔎 **Output** | three searchable PDFs (colour, gray, b/w) · full text · EPUB · bookmarks and clickable contents |
-| 🔢 **Page numbers** | from context: unnumbered pages count, misreads are corrected |
-| 🩺 **Checks** | reports crooked, covered, missing and duplicate pages, with one-click rescan |
+| **Scanning** | page turns detected, best of three · manual by key · light indicator · insert, replace, continue for days |
+| **Pages** | gutter detection, dewarping, calm layout · clamps and fingers at the edge removed |
+| **Special cases** | book covers and spine, glossy pages, posters, maps, double pages |
+| **Output** | three searchable PDFs (colour, gray, b/w) · full text · EPUB · bookmarks and clickable contents |
+| **Page numbers** | from context: unnumbered pages count, misreads are corrected |
+| **Checks** | reports crooked, covered, missing and duplicate pages, with one-click rescan |
 
-## 📸 Scanners and computers
+## Scanners and computers
 
 - **Tested:** CZUR ET13S on a MacBook (Apple Silicon).
 - **Any camera that shows up as a webcam** (experimental): `./jbs cameras`, then
   `./jbs set <project> camera_name "<name>"` and `width`/`height` `0` for full resolution.
 - **Mid-range laptops:** the number of worker processes follows cores and memory; 8 GB should do (not measured yet).
 
-## 🧰 Commands
+## Commands
 
 | Command | Purpose |
 |---|---|
@@ -140,32 +125,55 @@ everything has been seen without glare.
 
 All commands: [docs/command-line.md](docs/command-line.md).
 
-## ⚙️ How it works
+## How it works
 
 ```mermaid
 flowchart LR
-    A[📷 Capture] --> B[Find gutter] --> C[Dewarp] --> D[Light & objects]
-    D --> E[Layout] --> F[OCR & page numbers] --> G[📚 PDF · EPUB · Text]
+    A[ Capture] --> B[Find gutter] --> C[Dewarp] --> D[Light & objects]
+    D --> E[Layout] --> F[OCR & page numbers] --> G[ PDF · EPUB · Text]
 ```
 
-## 🚧 Current limits
+## Why this exists
 
-- Linux and Windows are experimental – try it and report what happens, issues and pull requests welcome
+Books are being cut apart and thrown away to feed AI training. This project watches that with great concern. A book
+is more than its text: paper, binding, typography, the margin notes of a stranger - someone made it, and others kept
+it.
+
+jansbookscanner gives students and everyone else a state-of-the-art, open-source tool to digitise their own or
+borrowed books for their own use: **the book stays whole**, and its content becomes searchable, quotable and
+comfortable to read on modern devices. Nothing is uploaded anywhere.
+
+> Art begins where someone cares enough to make something that did not exist before. Every page you scan was once a
+> blank one that a person dared to fill. That is worth protecting - so read it, keep it, and then make your own.
+
+---
+
+## Current limits
+
+- Linux and Windows are experimental - try it and report what happens, issues and pull requests welcome
 - Objects lying on the text hide it for good
 - Edges of maps and fold-outs are not perfect
 - Gutter and cover detection have been tried with one book so far
 
-## 🌐 Translations
+## Translations
 
-The interface speaks **English, Deutsch, Español** and **Irish**. Adding a language is one JSON file – see
+The interface speaks **English, Deutsch, Español** and **Irish**. Adding a language is one JSON file - see
 [how to contribute a translation](bookscan/web/lang/README.md). Pull requests welcome.
 
-## 🛠️ Development
+## Development
 
 See [docs/development.md](docs/development.md).
 
-## ⚖️ Licence & fair use
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Using AI to contribute? Read [AI_POLICY.md](AI_POLICY.md) first.
+
+## Support
+
+[Website](https://feuerbacher.me) - [GitHub](https://github.com/Punshnut) - [Donate (Ko-fi)](https://ko-fi.com/janfeuerbacher)
+
+## Licence & fair use
 
 [GNU AGPL 3.0 or later](LICENSE) · © 2026 Jan Feuerbacher
 
-Only scan what you are allowed to – a private copy is not a licence to share.
+Only scan what you are allowed to - a private copy is not a licence to share.

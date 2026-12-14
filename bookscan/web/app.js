@@ -1,5 +1,5 @@
 "use strict";
-// jansbookscanner web UI – plain JS, no dependencies. Everything goes through the JSON API under /api.
+// jansbookscanner web UI - plain JS, no dependencies. Everything goes through the JSON API under /api.
 // All visible texts go through t() (see i18n.js): English keys, German translations, live language switch.
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstChild; };
@@ -21,7 +21,7 @@ const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad")
 const scanId = (n) => "s" + String(n).padStart(6, "0");
 async function fillProjSel() {
   const list = await api("projects"); const sel = $("#projSel");
-  sel.innerHTML = `<option value="">${esc(t("– choose project –"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || p.name)} (${p.pages})</option>`).join("");
+  sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || p.name)} (${p.pages})</option>`).join("");
   sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" ? "scan" : S.view); } };
 }
 function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); }
@@ -46,17 +46,17 @@ $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button"
 async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
-  v.innerHTML = `<h2>${esc(list.length ? t("Projects") : t("Welcome – let's create your first book"))}</h2>
+  v.innerHTML = `<h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2>
   ${list.length ? `<div class="grid cols3" id="plist"></div><h3>${esc(t("New project"))}</h3>` : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
   <div class="card"><div class="row">
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
-    <label>${esc(t("Layout"))}<select id="npLayout"><option value="double">${esc(t("Book open – double page"))}</option><option value="single">${esc(t("Single sheets"))}</option></select></label>
+    <label>${esc(t("Layout"))}<select id="npLayout"><option value="double">${esc(t("Book open - double page"))}</option><option value="single">${esc(t("Single sheets"))}</option></select></label>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button></div></div>`;
   const pl = $("#plist", v);
   (list || []).forEach((p) => {
     const c = el(`<div class="card proj"><div class="pcard">${p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}">` : '<img alt="">'}
-      <div><b>${esc(p.title || p.name)}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "–")}</div>
+      <div><b>${esc(p.title || p.name)}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}</div>
       <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button></div></div></div></div>`);
     c.onclick = async (e) => { const a = e.target.closest("[data-a]"); setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
     if (p.name === S.project) c.style.borderColor = "var(--acc)";
@@ -65,7 +65,7 @@ async function viewProjects() {
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
     const r = await api("projects", "POST", { name, layout: $("#npLayout", v).value, author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
-    setProject(r.name); await refreshInfo(); toast(t("Project created – put the book under the scanner and start"), "ok"); go("scan");
+    setProject(r.name); await refreshInfo(); toast(t("Project created - put the book under the scanner and start"), "ok"); go("scan");
   };
 }
 
@@ -88,8 +88,8 @@ function viewScan() {
   </div>
   <div>
   <div class="card">
-    <div class="count" id="cnt">–<small>${esc(t("pages"))}</small></div>
-    <div class="light" style="margin-top:8px"><div class="lamp" id="lamp"></div><div><div id="lightTxt">${esc(t("Light: –"))}</div><div class="hints" id="hints"></div></div></div>
+    <div class="count" id="cnt">-<small>${esc(t("pages"))}</small></div>
+    <div class="light" style="margin-top:8px"><div class="lamp" id="lamp"></div><div><div id="lightTxt">${esc(t("Light: -"))}</div><div class="hints" id="hints"></div></div></div>
     <div class="bar" style="margin:10px 0"><i id="mot"></i></div>
     <div class="row">
       <button class="b pri" id="bStart" style="font-size:17px;padding:12px 22px">${esc(t("Start scan"))}</button>
@@ -103,7 +103,7 @@ function viewScan() {
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))}</button>
     </div>
     <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div></div>
-    <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still – the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
+    <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still - the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
   <div class="card" style="margin-top:14px" id="whereCard">
     <b>${esc(t("Where does it continue?"))}</b>
@@ -114,7 +114,7 @@ function viewScan() {
   <div class="card hidden" style="margin-top:14px" id="doneCard"></div>
   </div></div>`;
   $("#pvBtn").onclick = () => ($("#pv").dataset.on ? stopPreview() : startPreview());
-  $("#pv").onerror = () => { delete $("#pv").dataset.on; $("#pvph").textContent = t("Camera not reachable – is the scanner plugged in?"); };
+  $("#pv").onerror = () => { delete $("#pv").dataset.on; $("#pvph").textContent = t("Camera not reachable - is the scanner plugged in?"); };
   $("#pv").onload = () => ($("#pvph").textContent = "");
   v.querySelectorAll("[data-ov]").forEach((c) => (c.onchange = () => api("camera/overlay", "POST", { [c.dataset.ov]: c.checked })));
   $("#bStart").onclick = startScan;
@@ -144,7 +144,7 @@ async function startScan() {
   if (S.place === "after") { if (n === "") return toast(t("Please say after which page to insert"), "bad"); body.after = Number(n); }
   if (S.place === "replace") { if (n === "") return toast(t("Please say which page to replace"), "bad"); body.replace = Number(n); }
   banner(""); $("#bStart").disabled = true;
-  try { await api("scan/start", "POST", body); S.shots = []; startPreview(); toast(t("Scan running – turn the page now"), "ok"); }
+  try { await api("scan/start", "POST", body); S.shots = []; startPreview(); toast(t("Scan running - turn the page now"), "ok"); }
   catch (e) { banner(`<b>${esc(t("Scan could not start:"))}</b> ${esc(tsrv(e.message))} <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`); }
   finally { $("#bStart").disabled = false; }
 }
@@ -155,13 +155,14 @@ function heroState() {
   if (s.error && !run) return ["bad", "", t("Problem"), tsrv(s.error)];
   if (!run) { const n = S.info ? S.info.pages : 0; return ["idle", "", n ? t("Ready to continue scanning") : t("Ready to scan"), t("Put the book under the scanner, check the light (traffic light on the right), then press.")]; }
   if (s.paused) return ["wait", "", t("Paused"), t("Press “Resume” to continue.")];
+  if (s.shift_pending && s.shift_pending.kind === "cone") return ["wait", "", t("Reflections detected"), tsrv(s.status)];
   if (s.shift_pending && s.shift_pending.kind === "spine") return ["wait", "", t("Book spine"), tsrv(s.status)];
-  if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "", t("Reflections detected"), t("Move or turn the book a little and capture again – until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
-  if (s.shift_pending) return ["wait", "", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again – both captures are stitched into one image.")];
+  if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "", t("Reflections detected"), t("Move or turn the book a little and capture again - until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
+  if (s.shift_pending) return ["wait", "", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again - both captures are stitched into one image.")];
   if (S.flash && Date.now() - S.flash < 1500) return ["ok", "", tsrv(s.status), t("Now turn the page.")];
   if (s.mode === "manual") return ["turn", "", t("Capture with the space bar"), t("Turn the page, then press the space bar or the button.")];
   return ({
-    wait_turn: ["turn", "", t("Turn the page"), t("Then hold still briefly – it is captured automatically.")],
+    wait_turn: ["turn", "", t("Turn the page"), t("Then hold still briefly - it is captured automatically.")],
     moving: ["turn", "", t("Turning the page …"), ""], settling: ["wait", "", t("Hold still …"), t("Almost there.")], burst: ["wait", "", t("Capturing …"), ""],
   })[s.state] || ["turn", "", tsrv(s.status), ""];
 }
@@ -169,7 +170,7 @@ let SAID = "";
 function sayInstruction() {                       // spoken guidance: the user looks at the book, not at the screen
   const s = S.scan, st = (S.info || {}).settings || {};
   const text = s.shift_pending && s.status ? tsrv(s.status) : "";
-  if (text && text !== SAID && (st.speech || (st.sound && s.shift_pending.kind === "spine")) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
+  if (text && text !== SAID && (st.speech || (st.sound && ["spine", "cone"].includes(s.shift_pending.kind))) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
   SAID = text;
 }
 function paintScan() {
@@ -180,7 +181,7 @@ function paintScan() {
   const [cls, , big, sub] = heroState();
   $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
   if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(s.shift_pending.kind !== undefined ? t("Finish now") : t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
-  $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "–")}<small>${esc(t("pages"))}</small>`;
+  $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "-")}<small>${esc(t("pages"))}</small>`;
   const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
   document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : "page")));
@@ -196,11 +197,11 @@ function paintScan() {
   const i = S.info;
   if (i && i.last_scan) { $("#lastImg").src = `/api/${P("images/thumb/" + i.last_scan)}`; $("#lastImg").style.visibility = "visible"; } else if ($("#lastImg")) $("#lastImg").style.visibility = "hidden";
   const where = S.place === "append" ? t("Turn to the spot in the book that comes next.") : S.place === "after" ? t("New pages go after the given position.") : t("The capture of the given page is retaken (the old one stays in the archive).");
-  $("#lastTxt").innerHTML = i && i.pages ? `${t("Last scanned: <b>page {n}</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet – put the book down and start."));
+  $("#lastTxt").innerHTML = i && i.pages ? `${t("Last scanned: <b>page {n}</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
   const d = $("#doneCard");
   if (!run && S.doneSummary) {
     d.classList.remove("hidden");
-    d.innerHTML = `${t("<b>Scan finished</b> – {n} captures.", { n: S.doneSummary.captures })}<div class="row" style="margin-top:8px"><button class="b pri" id="dChk">${esc(t("Check now"))}</button><button class="b" id="dPg">${esc(t("View pages"))}</button><button class="b" id="dEx">${esc(t("To the export"))}</button></div>`;
+    d.innerHTML = `${t("<b>Scan finished</b> - {n} captures.", { n: S.doneSummary.captures })}<div class="row" style="margin-top:8px"><button class="b pri" id="dChk">${esc(t("Check now"))}</button><button class="b" id="dPg">${esc(t("View pages"))}</button><button class="b" id="dEx">${esc(t("To the export"))}</button></div>`;
     $("#dChk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); go("issues"); };
     $("#dPg").onclick = () => go("pages"); $("#dEx").onclick = () => go("export");
   } else d.classList.add("hidden");
@@ -213,7 +214,7 @@ function paintMonitor() {
   const s = S.scan, L = s.light, [cls, , big, sub] = heroState();
   const lvl = L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "";
   m.className = "monitor " + cls;
-  m.innerHTML = `<div class="mcount">${s.running ? s.pages : (S.info ? S.info.pages : "–")}</div><div class="mlabel">${esc(t("pages"))}</div>
+  m.innerHTML = `<div class="mcount">${s.running ? s.pages : (S.info ? S.info.pages : "-")}</div><div class="mlabel">${esc(t("pages"))}</div>
     <div class="mstat">${esc(big)}</div><div class="msub">${esc(sub)}</div><div class="lamp ${lvl}" style="width:54px;height:54px;margin-top:20px"></div>
     <div class="msub" style="margin-top:30px">${esc(t("Click or press Esc to close"))}</div>`;
 }
@@ -230,7 +231,7 @@ async function viewPages() {
   const [pages, issues] = await Promise.all([api(P("pages")), api(P("issues"))]);
   S.pages = pages; S.issues = issues; badge();
   const sev = {}; issues.forEach((i) => { if (!sev[i.pos] || SEV_RANK[i.severity] > SEV_RANK[sev[i.pos]]) sev[i.pos] = i.severity; });
-  if (!pages.length) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(t("Scan the first pages – they appear here."))}<br><br><button class="b pri" onclick="go('scan')">${esc(t("To scanning"))}</button></div>`; return; }
+  if (!pages.length) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(t("Scan the first pages - they appear here."))}<br><br><button class="b pri" onclick="go('scan')">${esc(t("To scanning"))}</button></div>`; return; }
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
     <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
@@ -246,7 +247,7 @@ async function viewPages() {
     S.shown.forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
       const mark = p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
-      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "–"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
+      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "-"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
       c.ondragover = (e) => { e.preventDefault(); c.classList.add("drop"); };
@@ -268,7 +269,7 @@ async function viewPages() {
   $("#stitchBtn").onclick = async () => {
     const pos = [...S.sel].sort((a, b) => a - b); if (pos.length < 2) return;
     await api(P(`pages/${pos[0]}/stitch`), "POST", { positions: pos.slice(1) });
-    S.selecting = false; S.sel.clear(); toast(t("Stitched – takes effect on the next export"), "ok"); viewPages();
+    S.selecting = false; S.sel.clear(); toast(t("Stitched - takes effect on the next export"), "ok"); viewPages();
   };
   draw();
 }
@@ -303,7 +304,7 @@ function pageDetail(p) {
     await api(P(`pages/${p.pos}/label`), "POST", { label: $("#dLab").value });
     await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
     if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
-    toast(t("Saved – takes effect on the next export"), "ok"); closeModal(); viewPages();
+    toast(t("Saved - takes effect on the next export"), "ok"); closeModal(); viewPages();
   };
   $("#dMoveGo").onclick = async () => { await api(P(`pages/${p.pos}/move`), "POST", { after: Number($("#dMove").value) }); closeModal(); viewPages(); };
   $("#dDel").onclick = async () => { if (confirm(t("Move this page to the trash?"))) { await api(P(`pages/${p.pos}/delete`), "POST", {}); closeModal(); viewPages(); } };
@@ -326,10 +327,10 @@ async function viewIssues() {
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
   const b = $("#ibody");
-  if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet – “Check pages”)."))}</div>`; return; }
+  if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
   b.innerHTML = `<div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${issues.map((i) => {
     const x = issueText(i);
-    return `<tr><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "–")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
+    return `<tr><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
      <td style="white-space:nowrap">${i.files.analysis ? `<a class="b" target="_blank" href="/api/${P("images/analysis/" + i.capture)}">${esc(t("Analysis"))}</a> ` : ""}<a class="b" target="_blank" href="/api/${P("images/raw/" + i.capture)}">${esc(t("Raw"))}</a>
      ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""}</td></tr>`; }).join("")}</table></div>`;
   b.onclick = (e) => { const r = e.target.closest("[data-rs]"); if (r) { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = r.dataset.rs; paintScan(); toast(t("Replacing page {n}: start the scan", { n: r.dataset.rs })); }, 80); } };

@@ -5,7 +5,7 @@ Idea: a weight is neither paper nor a printed picture. It
   - usually reaches beyond the book edge (lies *on* the book, part of it outside the book outline),
   - or has an irregular shape (printed pictures are almost always rectangular).
 Detected areas are filled with paper in the flat page and noted in the report.
-Text underneath cannot be recovered – hence the "occluded" hint.
+Text underneath cannot be recovered - hence the "occluded" hint.
 """
 from __future__ import annotations
 
@@ -164,9 +164,9 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     near_hull = cv2.dilate(hull, np.ones((int(0.07 * W) | 1, int(0.07 * W) | 1), np.uint8))
     cand[near_hull == 0] = 0
     col_u8[near_hull == 0] = 0
-    # dark areas outside the page area are table – only colour/skin counts there (a clamp reaching over the edge)
+    # dark areas outside the page area are table - only colour/skin counts there (a clamp reaching over the edge)
     cand[(pf == 0) & ~skin] = 0
-    # bright, smooth areas with sharp, straight edges (ruler) – not along the book edge (page edge of the book block)
+    # bright, smooth areas with sharp, straight edges (ruler) - not along the book edge (page edge of the book block)
     lo = light_obj.astype(np.uint8) * 255
     lo[hull == 0] = 0
     lo = cv2.morphologyEx(lo, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))
@@ -202,7 +202,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         reason = None
         outside = (paper_filled[comp] > 0).mean() < 0.3
         if outside and not ((colored[comp] | skin[comp]).mean() > 0.5):
-            continue                                  # outside the page (table, overhang) – the page mask takes over
+            continue                                  # outside the page (table, overhang) - the page mask takes over
         near_border = (cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)[border].any()
         ys, xs = np.nonzero(comp)
         pts = np.stack([xs, ys], 1).astype(np.float32)
@@ -230,7 +230,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         elif edge_hug:
             continue                                  # page edge/cut of the book block
         elif f_col >= 0.2 and (f_col + f_skin) > 0.5:
-            # strong colour: clamp/wood – but not if in the middle of a printed picture
+            # strong colour: clamp/wood - but not if in the middle of a printed picture
             in_print = prints[comp].mean() > 0.15 and not near_border
             near_edge = d90 < 0.09 * W or near_border
             if not in_print and (near_edge or elong > 4 or f_dark > 0.15):
@@ -253,7 +253,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
             if debug is not None:
                 debug.setdefault("objects", []).append({"reason": reason, "bbox": [int(x) for x in st[i, :4]], "area": int(area)})
     if out.any():
-        # take along adjacent smooth, non-white parts (caps, housing edges, clamp body) – no print
+        # take along adjacent smooth, non-white parts (caps, housing edges, clamp body) - no print
         smooth_nonpaper = ((gn < 0.8) & (sd < 0.04)) | dark
         zone = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
         out = _grow(out, ((smooth_nonpaper) & (zone > 0)).astype(np.uint8) * 255)

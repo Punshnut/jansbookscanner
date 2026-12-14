@@ -2,15 +2,15 @@
 
 Works on the hOCR of every page (see `ocr._Hocr`) and the printed page numbers ("labels") of the book:
 
-  1. `detect_pages`    – a page is a TOC page when many lines end in a right-aligned page number whose values rise
+  1. `detect_pages`    - a page is a TOC page when many lines end in a right-aligned page number whose values rise
                           (dot leaders, indentation and a heading such as "Inhalt"/"Contents" help). A TOC may span up to
                           16 pages, from single-page or double-page scans; pages without heading are accepted when they sit
                           next to a TOC page. Pages can also be forced/excluded by hand (page type "toc").
-  2. `parse_entries`   – lines are grouped into entries (a title may wrap over several lines, the number sits on the
+  2. `parse_entries`   - lines are grouped into entries (a title may wrap over several lines, the number sits on the
                           last one), the hierarchy level comes from indentation and numbering style (IV / 3. / 3.2).
-  3. `resolve_targets` – printed page number -> position in the book (via the labels, or an offset from the nearest
+  3. `resolve_targets` - printed page number -> position in the book (via the labels, or an offset from the nearest
                           labelled page), refined by comparing the entry title with the text at the target page.
-  4. `apply_to_pdf`    – nested bookmarks (outline) and clickable link rectangles over the entries on the TOC pages.
+  4. `apply_to_pdf`    - nested bookmarks (outline) and clickable link rectangles over the entries on the TOC pages.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ HEADING_WORDS = {"inhalt", "inhaltsverzeichnis", "inhaltsübersicht", "inhaltsub
                  "sommaire", "índice", "indice", "inhoud", "innehåll", "obsah", "spis treści", "tartalom"}
 ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.IGNORECASE)
 MARKER = re.compile(r"^(?:\d+\.|[IVXLivxlrT|]{1,4}\.?)$")          # numbering token at the start of an entry (3. / IV / r. as an old-style 1.)
-LEADERS = re.compile(r"^[.·•…_\-–—\s]{2,}$")
+LEADERS = re.compile(r"^[.·•…_\-\u2013\u2014\s]{2,}$")
 STOPWORDS = {"der", "die", "das", "und", "ein", "eine", "von", "vom", "zum", "zur", "mit", "für", "im", "in", "den", "dem", "des", "the", "and",
              "of", "a", "an", "to", "for", "bis", "ab", "vs", "vs."}
 
@@ -93,7 +93,7 @@ def _clean_title(words: list[str]) -> str:
     out = [w for w in out if w]
     t = " ".join(out)
     t = re.sub(r"\s*[.·•…]{2,}\s*$", "", t)
-    return re.sub(r"\s+", " ", t).strip(" .·•…_-–—")
+    return re.sub(r"\s+", " ", t).strip(" .·•…_-\u2013\u2014")
 
 
 # ---------------------------------------------------------------- stage 1: which pages are TOC pages
@@ -261,7 +261,7 @@ def rescan_number_column(h, image, min_conf: int = 40) -> int:
         if " ".join(w[0] for w in r["words"]).strip().lower().strip(":. ") in HEADING_WORDS:
             continue                                            # the heading is not an entry
         nxt = rs[ri + 1] if ri + 1 < len(rs) else None
-        if nxt is not None and nxt["bbox"][1] - y1 < 1.6 * lh and re.match(r"^[(\[a-zäöüß,–—-]", nxt["words"][0][0]) \
+        if nxt is not None and nxt["bbox"][1] - y1 < 1.6 * lh and re.match(r"^[(\[a-zäöüß,\u2013\u2014-]", nxt["words"][0][0]) \
                 and not any(_is_number(w[0]) and w[3] >= lo for w in r["words"]):
             continue                                            # wrapped title: its number sits on the continuation row below
         title_words = [w for w in r["words"] if w[3] < lo]
@@ -399,7 +399,7 @@ def _words(text: str) -> set[str]:
 
 
 def _page_text(h, top_fraction: float = 0.45) -> str:
-    """Text of the upper part of a page (headings, running heads) – where a chapter title is expected."""
+    """Text of the upper part of a page (headings, running heads) - where a chapter title is expected."""
     _, _, PW, PH = h.page
     return " ".join(t for t, _c, _x0, y0, _x1, _y1 in h.words if y0 < PH * top_fraction)
 

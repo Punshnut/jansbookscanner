@@ -23,7 +23,7 @@ def _run(cmd: list[str]) -> str:
 
 
 def run_doctor(camera_name: str = "ET13S", test_camera: bool = True) -> bool:
-    t = Table(title="jansbookscanner – system check", show_lines=False)
+    t = Table(title="jansbookscanner - system check", show_lines=False)
     t.add_column("Check")
     t.add_column("Status")
     t.add_column("Details", overflow="fold")
@@ -113,6 +113,6 @@ def probe_pedal(seconds: int = 30):
         console.print("Register as pedal key with: [bold]jbs set <project> pedal_keys '[\"<name>\"]'")
     else:
         console.print("[yellow]Nothing received.[/] The pedal apparently sends no keys on the Mac "
-                      "(probably only for the CZUR software). Use auto mode or the space bar – "
+                      "(probably only for the CZUR software). Use auto mode or the space bar - "
                       "or any USB foot pedal with keyboard emulation.")
     return seen

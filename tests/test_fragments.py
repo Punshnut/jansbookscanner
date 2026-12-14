@@ -9,6 +9,8 @@ import sys
 import cv2
 import numpy as np
 
+from bookscan.imaging.pageclean import clean_fragments
+
 from bookscan.imaging import pipeline as P
 
 rng = np.random.default_rng(3)
@@ -21,6 +23,17 @@ def page_with_text():
     cv2.putText(img, "DER BAUERNKRIEG", (170, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (40, 40, 40), 2)
     cv2.putText(img, "114", (740, 2110), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (40, 40, 40), 2)
     return img
+
+
+def line_starts_kept() -> bool:
+    """The first letter of a line sticking out of the measured text block is print, not dirt."""
+    img = np.full((2000, 1400, 3), 245, np.uint8)
+    for row in range(400, 1500, 60):
+        cv2.putText(img, "ein Satz der hier steht und weiter geht", (300, row), 0, 1.2, (20, 20, 20), 2)
+    cv2.putText(img, "V", (268, 400), 0, 1.2, (20, 20, 20), 2)
+    cv2.circle(img, (80, 900), 9, (20, 20, 20), -1)                       # real dirt far from the text
+    out, info = clean_fragments(img, {"text_box": [360, 370, 1250, 1490], "ptype": "text", "mode": "normal"})
+    return bool((out[375:405, 268:296] < 120).any() and (out[890:912, 70:92] > 200).all())
 
 
 def main() -> int:
@@ -52,6 +65,10 @@ def main() -> int:
     ok = info2["removed"] == 0
     bad += not ok
     print(("OK  " if ok else "FAIL"), "full-bleed is not cleaned")
+    if not line_starts_kept():
+        print("FAIL line starts kept")
+        return 1
+    print("OK   line starts kept, dirt removed")
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

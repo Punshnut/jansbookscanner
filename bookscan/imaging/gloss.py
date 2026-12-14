@@ -4,6 +4,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .figures import figure_mask
 from .geometry import paper_mask
 from ..capture.quality import book_mask
 
@@ -14,7 +15,7 @@ GLARE_MAX_SHOTS = 6      # ... or after this many
 
 def glare_map(img: np.ndarray) -> np.ndarray:
     """Pixels blown out by a reflection. White print is blown out too, but ends sharply; a reflection has a soft
-    bright fringe – that is how the two are told apart."""
+    bright fringe - that is how the two are told apart."""
     low = img.min(axis=2)
     m = (low >= 246).astype(np.uint8)
     k = max(3, img.shape[1] // 600) | 1
@@ -213,3 +214,74 @@ def flatten_cover(img: np.ndarray, quick: bool = False) -> np.ndarray:
     h = int(round((np.linalg.norm(q[3] - q[0]) + np.linalg.norm(q[2] - q[1])) / 2))
     M = cv2.getPerspectiveTransform(q, np.float32([[0, 0], [w, 0], [w, h], [0, h]]))
     return cv2.warpPerspective(img, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+# ---------------------------------------------------------------- lamp cones on glossy picture pages
+
+CONE_WORTH_IT = 0.04       # share of the pictures under a lamp reflection that justifies a second shot
+
+
+PICTURE_WORTH_IT = 0.08    # printed pictures above this share of the book: glossy plates glare, take a second shot
+
+
+def _book_pictures(img: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """(the book cut out of a capture, mask of its printed pictures)."""
+    small = cv2.resize(img, (1200, int(img.shape[0] * 1200 / img.shape[1])), interpolation=cv2.INTER_AREA)
+    ys, xs = np.nonzero(paper_mask(small))
+    if len(xs) < 1000:
+        return None
+    book = small[ys.min():ys.max(), xs.min():xs.max()]
+    return book, figure_mask(book) > 0
+
+
+def picture_share(img: np.ndarray) -> float:
+    """Share of the book covered by printed pictures."""
+    found = _book_pictures(img)
+    return float(found[1].mean()) if found else 0.0
+
+
+def cone_share(img: np.ndarray) -> float:
+    """Share of the printed pictures of a capture that is washed out by the lamp reflections."""
+    found = _book_pictures(img)
+    if not found or found[1].mean() < 0.04:
+        return 0.0
+    book, pictures = found
+    hsv = cv2.cvtColor(book, cv2.COLOR_BGR2HSV)
+    haze = ((book.min(axis=2) > 150) & (hsv[..., 1] < 80) & pictures).astype(np.uint8)
+    haze = cv2.morphologyEx(haze, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    haze = cv2.morphologyEx(haze, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))       # a cone, not bright paint strokes
+    return float(haze.sum() / max(1, pictures.sum()))
+
+
+def clear_cones(a: np.ndarray, b: np.ndarray, moved: list | None = None) -> np.ndarray:
+    """Two shots of a page, the book moved a little in between: where `a` is clearly brighter than the aligned `b`,
+    a reflection lies on `a` - take `b` there. The lamp stays put, the page does not."""
+    sc = 1600 / a.shape[1]
+    ga, gb = (cv2.cvtColor(cv2.resize(x, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for x in (a, b))
+    sift = cv2.SIFT_create(5000)
+    masks = [cv2.erode(paper_mask(cv2.cvtColor(x, cv2.COLOR_GRAY2BGR)), np.ones((15, 15), np.uint8)) for x in (ga, gb)]
+    (ka, da), (kb, db) = sift.detectAndCompute(ga, masks[0]), sift.detectAndCompute(gb, masks[1])
+    if da is None or db is None:
+        return a
+    pairs = [m for m, n in (p for p in cv2.BFMatcher().knnMatch(da, db, k=2) if len(p) == 2) if m.distance < 0.75 * n.distance]
+    if len(pairs) < 30:
+        return a
+    pa = np.float32([ka[m.queryIdx].pt for m in pairs]) / sc
+    pb = np.float32([kb[m.trainIdx].pt for m in pairs]) / sc
+    H, inliers = cv2.findHomography(pb, pa, cv2.RANSAC, 6.0)
+    if H is None or inliers.sum() < 30:
+        return a
+    if moved is not None:                      # how far the page travelled between the shots, share of the width
+        moved.append(float(np.median(np.linalg.norm(pa - pb, axis=1)) / a.shape[1]))
+    size = (a.shape[1], a.shape[0])
+    wb = cv2.warpPerspective(b, H, size, flags=cv2.INTER_CUBIC)
+    covered = cv2.warpPerspective(np.full(b.shape[:2], 255, np.uint8), H, size) > 250
+    k = max(5, a.shape[1] // 100) | 1
+    la, lb = (cv2.GaussianBlur(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), (0, 0), k / 2).astype(np.float32) for x in (a, wb))
+    if covered.sum() < 1000:
+        return a
+    offset = float(np.median((la - lb)[covered]))                        # overall exposure difference
+    w = np.clip((la - lb - offset - 8) / 18.0, 0, 1) * covered
+    w = cv2.GaussianBlur(cv2.erode(w.astype(np.float32), np.ones((3, 3), np.uint8)), (0, 0), k / 2)[..., None]
+    out = a.astype(np.float32) * (1 - w) + np.clip(wb.astype(np.float32) + offset, 0, 255) * w
+    return np.clip(out, 0, 255).astype(np.uint8)

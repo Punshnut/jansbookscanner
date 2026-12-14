@@ -9,10 +9,11 @@ import cv2
 import numpy as np
 
 from . import quality as Q
+from .presence import HAND_SHARE, SAME_PAGE, hand_share, same_page
 import os
 
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
-from ..imaging.gloss import GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
+from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
 from ..core.project import Project
 
@@ -168,6 +169,7 @@ class ScanEngine:
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
         self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
         self.refocus = False
+        self.last_capture_img: np.ndarray | None = None
         self.initial = False                        # auto mode: capture the page that lies there when the scan starts
         self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
@@ -189,7 +191,7 @@ class ScanEngine:
 
     def pause(self, on: bool | None = None):
         self.paused = (not self.paused) if on is None else on
-        self.status = "Paused" if self.paused else "Resumed – turn the page"
+        self.status = "Paused" if self.paused else "Resumed - turn the page"
         self.event("pause", {"paused": self.paused})
 
     def set_kind(self, kind: str):
@@ -204,7 +206,7 @@ class ScanEngine:
             self.mode = mode
             self.initial = mode == "auto"          # a page may already lie there; the unchanged-page check prevents duplicates
             self.state = "wait_turn"
-            self.status = "Ready – turn the page" if mode == "auto" else "Ready – space bar / key"
+            self.status = "Ready - turn the page" if mode == "auto" else "Ready - space bar / key"
             self.event("mode", {"mode": mode})
 
     def event(self, kind: str, data: dict | None = None):
@@ -237,6 +239,12 @@ class ScanEngine:
         if self.shift_pending and self.shift_pending.get("kind") == "glare":
             self._save_second(data, img)
             return
+        if (self.shift_pending and self.shift_pending.get("kind") == "cone" and self.last_capture_img is not None
+                and same_page(self.last_capture_img, img) < SAME_PAGE):
+            self.shift_pending = None                      # the page was turned: never swallow it as a second shot
+        if self.shift_pending and self.shift_pending.get("kind") == "cone":
+            self._cone_shot(data, img)
+            return
         if self.shift_pending and self.shift_pending.get("kind") == "spine":
             self._spine_shot(data, img)
             return
@@ -256,9 +264,10 @@ class ScanEngine:
         self.last_scan_id = cid
         self.times.append(time.time())
         self.last_capture_small = Q.small_gray(img)
+        self.last_capture_img = img
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
-        self.status = f"Page {first}–{self.pages_total}" if len(pids) > 1 else f"Page {self.pages_total}"
+        self.status = f"Page {first}-{self.pages_total}" if len(pids) > 1 else f"Page {self.pages_total}"
         self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": rep.hints if rep else []})
         try:
             if kind in ("cover", "spine"):
@@ -266,7 +275,7 @@ class ScanEngine:
             self._mark(pids, kind)
             if kind == "spine":
                 self._spine_start(img, cid)
-            elif not self._glare_logic(img, cid, kind) and kind != "cover":
+            elif not self._glare_logic(img, cid, kind) and not self._cone_logic(img, cid, kind) and kind != "cover":
                 self._shift_logic(img, cid)
         except Exception as e:  # noqa: BLE001
             self.event("info", {"message": f"Second-capture logic: {e}"})
@@ -289,7 +298,7 @@ class ScanEngine:
                               "shots": 1, "left": round(found, 4)}
         self._glare_picture = self._small_view(img, kind == "cover")
         self._glare_cover, self._glare_stale = kind == "cover", 0
-        self.status = "Reflections detected – please move the book slightly and capture again"
+        self.status = "Reflections detected - please move the book slightly and capture again"
         self.event("shift_needed", {"scan": cid, "kind": "glare"})
         return True
 
@@ -317,14 +326,14 @@ class ScanEngine:
         elif not s["lower"]:
             step, text = "lower", "Spine: move the book up until its lower end is visible"
         elif s["glare"] > GLARE_WORTH_IT and s["asked"] < 2 and not s["stale"]:
-            step, text = "glare", "Spine: reflections – turn or tilt the book a little"
+            step, text = "glare", "Spine: reflections - turn or tilt the book a little"
             s["asked"] += 1
         else:
-            step, text = "done", "✓ Spine captured – lay the book down again"
+            step, text = "done", "Spine captured - lay the book down again"
         if s["shots"] >= 6:
-            step, text = "done", "Spine: stopping here – lay the book down again"
+            step, text = "done", "Spine: stopping here - lay the book down again"
         s["step"] = step
-        self.status = text.lstrip("✓ ")
+        self.status = text
         if step == "done":
             self.shift_pending = None
             self.event("shift_done", {"kind": "spine"})
@@ -358,6 +367,41 @@ class ScanEngine:
                 have = q.overrides.get("glare_with") or []
                 self.p.update_page(q.id, overrides={**q.overrides, "glare_with": have + [str(second.relative_to(self.p.root))]})
 
+    # ---------- glossy picture pages: a second shot with the book moved, so the two lamps can be computed away ----------
+    def _cone_logic(self, img: np.ndarray, cid: int, kind: str) -> bool:
+        if kind != "page" or not self.s.get("glare_second_shot", True):
+            return False
+        if picture_share(img) < PICTURE_WORTH_IT and cone_share(img) < CONE_WORTH_IT:
+            return False
+        self.shift_pending = {"scan": cid, "kind": "cone", "pos": self._page_pos(cid), "shots": 1}
+        self._cone_picture = img
+        self.status = "Glossy picture - move the book a few centimetres up or down for a second shot"
+        self.event("shift_needed", {"scan": cid, "kind": "cone"})
+        return True
+
+    def _cone_shot(self, data: bytes, img: np.ndarray):
+        pend = self.shift_pending
+        self.status = "Checking reflections …"
+        moved: list[float] = []
+        before = cone_share(self._cone_picture)
+        combined = clear_cones(self._cone_picture, img, moved)
+        self.last_capture_small, self.last_capture_img = Q.small_gray(img), img
+        self.state = "wait_turn"
+        short = not moved or moved[0] < 0.025                        # the lamps still cover the same spots
+        left = cone_share(combined)
+        if not short:
+            self._attach(pend["scan"], data, pend["shots"])
+            self._cone_picture, pend["shots"] = combined, pend["shots"] + 1
+        pend["asked"] = pend.get("asked", 0) + 1
+        if pend["asked"] < 2 and (short or (left >= CONE_WORTH_IT and left < 0.8 * before)):
+            self.status = ("Hardly moved - move the book a bit further" if short else
+                           "Good - move the book once more, in another direction")
+            self.event("shift_needed", {"scan": pend["scan"], "kind": "cone"})
+            return
+        self.shift_pending = None
+        self.status = "Second capture - the reflection will be removed" if pend["shots"] > 1 else "Stopping here - turn the page"
+        self.event("shift_done", {"kind": "cone"})
+
     @staticmethod
     def _small_view(img: np.ndarray, cover: bool) -> np.ndarray:
         """Reduced picture to judge how much glare is left (the export works on full resolution)."""
@@ -377,12 +421,12 @@ class ScanEngine:
         pend.update(shots=n + 1, left=round(left, 4))
         self.state = "wait_turn"
         if left <= GLARE_WORTH_IT:
-            self.status, done = "Enough captures – the reflections are gone", True
+            self.status, done = "Enough captures - the reflections are gone", True
         elif n + 1 >= GLARE_MAX_SHOTS or self._glare_stale >= 2:
-            self.status, done = "Stopping here – some reflections remain (change the lamp or the angle)", True
+            self.status, done = "Stopping here - some reflections remain (change the lamp or the angle)", True
         else:
-            self.status, done = ("Good – move the book once more" if not self._glare_stale else
-                                 "Hardly any change – move or turn the book further"), False
+            self.status, done = ("Good - move the book once more" if not self._glare_stale else
+                                 "Hardly any change - move or turn the book further"), False
         if done:
             self.shift_pending = None
         self.event("shift_done" if done else "shift_needed", {"kind": "glare", "shots": n + 1, "left": pend["left"]})
@@ -405,7 +449,7 @@ class ScanEngine:
             a, b = self._page_pos(pend["scan"], part), self._page_pos(cid, part if part in ("L", "R") else None)
             if a and b and a != b:
                 self.p.set_stitch([a, b])
-                self.status = f"Second capture – pages {a} + {b} will be stitched"
+                self.status = f"Second capture - pages {a} + {b} will be stitched"
                 self.event("shift_done", {"positions": [a, b]})
             return
         special = {k: v for k, v in parts.items() if v > 0.2}
@@ -415,7 +459,7 @@ class ScanEngine:
         if special:
             part = max(special, key=special.get)
             self.shift_pending = {"scan": cid, "part": part, "pos": self._page_pos(cid, part), "reason": "coloured page (map/poster/graphic)"}
-            self.status = "Map/poster detected – please shift the book slightly and capture again"
+            self.status = "Map/poster detected - please shift the book slightly and capture again"
             self.event("shift_needed", {"scan": cid, "part": part})
 
     def skip_shift(self):
@@ -447,6 +491,7 @@ class ScanEngine:
             self.refocus = False
         n = max(1, int(self.s["auto_shots"]))
         frames, ref = [], None
+        hands = False
         _, seq, _ = cam.latest()
         for i in range(n):
             f, seq, _ = cam.wait_new(seq)
@@ -454,7 +499,7 @@ class ScanEngine:
                 continue
             sg = Q.small_gray(f)
             if ref is not None and Q.motion(sg, ref) > self.s["motion_on"]:
-                self.state, self.status = "moving", "Motion – waiting for calm"
+                self.state, self.status = "moving", "Motion - waiting for calm"
                 return
             ref = sg
             rep = Q.analyze(f)
@@ -464,9 +509,19 @@ class ScanEngine:
         if not frames:
             return
         frames.sort(key=lambda t: t[0], reverse=True)
-        _, best, rep = frames[0]
+        clear = [t for t in frames if hand_share(t[1]) < HAND_SHARE]
+        if not clear:
+            self.state, self.status = "moving", "Take your hands off the page"
+            return
+        _, best, rep = clear[0]
+        if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None
+                and same_page(self.last_capture_img, best) > SAME_PAGE):
+            self.state, self.status = "wait_turn", "Same page - please turn the page"
+            self.rejected += 1
+            self.last_capture_small = Q.small_gray(best)          # where the book lies now
+            return
         if self.last_capture_small is not None and not self.shift_pending and Q.motion(Q.small_gray(best), self.last_capture_small) < self.s["duplicate_thresh"]:
-            self.state, self.status = "wait_turn", "Same page – please turn the page"
+            self.state, self.status = "wait_turn", "Same page - please turn the page"
             self.rejected += 1
             return
         self.report = rep
@@ -496,9 +551,10 @@ class ScanEngine:
                     img0 = cv2.imread(str(p.root / last["file"]))
                     if img0 is not None:
                         self.last_capture_small = Q.small_gray(img0)
+                        self.last_capture_img = img0
                 except Exception:  # noqa: BLE001
                     pass
-            self.status = "Ready – turn the page" if self.mode == "auto" else "Ready – space bar / key"
+            self.status = "Ready - turn the page" if self.mode == "auto" else "Ready - space bar / key"
             self.event("started", {})
             self.knock = None
             if self.s.get("knock_trigger"):

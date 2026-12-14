@@ -101,8 +101,13 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
     dark = (g < 150).astype(np.uint8)
     n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
     rm = np.zeros((h, w), np.uint8)
+    # print hangs together along the line: whatever touches the protected text across a letter or word gap is print
+    _, words = cv2.connectedComponents(cv2.dilate(dark, np.ones((1, max(3, int(0.022 * w)) | 1), np.uint8)))
+    printed = set(np.unique(words[(prot > 0) & (dark > 0)])) - {0}
     for i in range(1, n):
         x, y, bw, bh, a = st[i]
+        if bh < 0.025 * h and bw < 0.08 * w and words[lab == i][0] in printed:
+            continue
         if a < 14:
             continue
         sub = prot[y:y + bh, x:x + bw]
@@ -128,6 +133,24 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
         out = (img * (1 - soft) + out * soft).astype(np.uint8)
         return out, info
     return img, info
+
+
+def intruding_only(obj: np.ndarray, reach: float = 0.015, small: float = 0.004) -> np.ndarray:
+    """Weights, clamps and fingers reach into a page from outside. Anything surrounded by paper on all sides is part
+    of the page (a picture, a drawing, a frame) and must never be painted over. Only tiny specks near the edge stay."""
+    if obj is None or not obj.any():
+        return obj
+    H, W = obj.shape[:2]
+    m = max(2, int(W * reach))
+    n, lab, st, _ = cv2.connectedComponentsWithStats((obj > 0).astype(np.uint8), 8)
+    out = np.zeros_like(obj)
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        outside = x <= m or y <= m or x + w >= W - m or y + h >= H - m
+        speck = a < small * H * W and (x < 0.08 * W or x + w > 0.92 * W or y < 0.06 * H or y + h > 0.94 * H)
+        if outside or speck:
+            out[lab == i] = obj[lab == i]
+    return out
 
 
 def prune_interior(obj: np.ndarray, inset: float = 0.12) -> tuple[np.ndarray, int]:
@@ -167,7 +190,7 @@ def trim_paper_strip(flat: np.ndarray, side: str, max_frac: float = 0.10) -> np.
 
 
 def crop_to_pagemask(flat: np.ndarray, pm: np.ndarray, max_cut: float = 0.15) -> tuple[np.ndarray, np.ndarray]:
-    """Full-bleed/map: cut off table/mat at the border – only rows/columns that are mostly page area, limited."""
+    """Full-bleed/map: cut off table/mat at the border - only rows/columns that are mostly page area, limited."""
     H, W = flat.shape[:2]
     if pm is None or pm.shape[:2] != (H, W) or not pm.any():
         return flat, pm
