@@ -577,6 +577,8 @@ class Handler(BaseHTTPRequestHandler):
                 eng.set_mode(self._body().get("mode", "auto"))
             elif act == "trigger":
                 eng.trigger()
+            elif act == "kind":
+                eng.set_kind(str(self._body().get("kind", "page")))
             elif act == "skip_shift":
                 eng.skip_shift()
             elif act == "undo":

@@ -379,6 +379,9 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
         if mk is not None:
             has_roman = any(_marker_level(e.title) == 0 for e in entries)
             lvl = mk if (has_roman or mk == 0) else min(lvl, 1) if lvl else 0
+        title = entries[ei].title
+        if mk is None and title.isupper() and len(title) > 3:
+            lvl = 0                                  # EPILOG, ANHANG: a heading in capitals is a top-level entry
         entries[ei].level = min(lvl, 3)
     for e in entries:
         e.title = _repair_numbering(e.title, e.level)

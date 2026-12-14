@@ -79,7 +79,8 @@ class ScanSession:
     """Interactive terminal scan. `run()` returns the issues found in the new captures."""
 
     def __init__(self, project: Project, mode: str | None = None, layout: str | None = None,
-                 after: int | None = None, replace: int | None = None, preview: bool = True):
+                 after: int | None = None, replace: int | None = None, preview: bool = True, kind: str = "page"):
+        self.kind = kind
         self.p = project
         if layout and layout != project.settings()["layout"]:
             project.set_setting("layout", layout)
@@ -87,6 +88,7 @@ class ScanSession:
         self.preview = preview
         self.hub = CameraHub(idle_s=1.0)
         self.engine = ScanEngine(self.hub, project, mode=mode, after=after, replace=replace)
+        self.engine.set_kind(self.kind)
         self.fonts = (_font(44), _font(26), _font(20))
         self.flash_until = 0.0
         self.seen_event = 0
@@ -217,6 +219,10 @@ class ScanSession:
                 elif key in (ord("m"), ord("M")):
                     eng.set_mode("manual" if eng.mode == "auto" else "auto")
                     console.print(f"Mode: [bold]{eng.mode}")
+                elif key in (ord("g"), ord("G")):
+                    eng.set_kind("page" if eng.kind == "glossy" else "glossy")
+                elif key in (ord("c"), ord("C")):
+                    eng.set_kind("page" if eng.kind == "cover" else "cover")
                 elif key in (ord("p"), ord("P")):
                     eng.pause()
                 elif key in (ord("n"), ord("N")):

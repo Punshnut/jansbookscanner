@@ -16,6 +16,7 @@ from . import light as Lt
 from . import objects as O
 from . import progress as PG
 from .composite import merge_spreads, stitch_groups
+from .gloss import combine_glare, flatten_cover
 from .layout import book_layout, measure_page
 from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
                         remove_edge_clamps, trim_paper_strip)
@@ -26,6 +27,29 @@ from .utils import PARAMS_VERSION, stable_hash, workers
 console = Console()
 
 
+def brighten_print(img: np.ndarray) -> np.ndarray:
+    """Maps and posters are not light-corrected (their colours are content), but the scanner photographs them dim
+    and tinted: stretch so that the brightest paper becomes white, the same gain in the whole picture."""
+    top = np.percentile(img.reshape(-1, 3), 98.5, axis=0)          # per channel: also removes the colour cast
+    gain = np.clip(238.0 / np.maximum(top, 1.0), 1.0, 1.4)
+    gain = np.minimum(gain, gain.min() * 1.15)                     # correct a cast, but never recolour a blue cover
+    return np.clip(img.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+
+
+def cover_page(img: np.ndarray, out: Path, key: str, flat_already: bool = False) -> dict:
+    """Closed book: straightened to its outline, colours kept, no paper processing."""
+    flat = brighten_print(img if flat_already else flatten_cover(img))
+    fp = out / f"{key}_flat.jpg"
+    cv2.imwrite(str(fp), flat, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    cv2.imwrite(str(out / f"{key}_imask.png"), np.zeros((flat.shape[0] // 4, flat.shape[1] // 4), np.uint8))
+    meas = {"W": flat.shape[1], "H": flat.shape[0], "ink": 0.0, "image_frac": 1.0, "folio": None, "header": None,
+            "pitch": None, "ptype": "image", "text_box": None, "image_boxes": [], "mode": "fullbleed",
+            "mode_auto": "fullbleed", "mode_reason": "cover", "mode_manual": True, "margin_slope": 0.0, "edge_ink": {}}
+    model = G.PageModel(part="F", ok=True, scale=1.0, source="cover", edges={})
+    return {"key": key, "ok": True, "model": model.to_dict(), "skew": 0.0, "shear": 0.0, "measure": meas,
+            "light": {"special": True, "occluded": 0.0, "occluded_core": 0.0, "glare": 0.0}, "flat": str(fp)}
+
+
 def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, settings: dict,
                     priors: dict | None, lamp_profile_path: str | None, overrides: dict) -> list[dict]:
     """Runs in a worker process. Produces a flat, corrected image plus measurements for every page."""
@@ -33,6 +57,14 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     img = cv2.imread(raw_path, cv2.IMREAD_COLOR)
     if img is None:
         raise RuntimeError(f"Raw image not readable: {raw_path}")
+    more = next((o.get("glare_with") for o in overrides.values() if o and o.get("glare_with")), [])
+    more = [more] if isinstance(more, str) else more
+    others = [x for x in (cv2.imread(str(Path(raw_path).parents[2] / f), cv2.IMREAD_COLOR) for f in more) if x is not None]
+    cover = any((o or {}).get("mode") == "cover" for o in overrides.values()) and layout != "double"
+    if others:
+        img, _ = combine_glare([img, *others], cover=cover)         # a cover comes back straightened
+    if cover:
+        return [cover_page(img, Path(out_dir), keys[0], flat_already=bool(others))]
     if lamp_profile_path:
         d = np.load(lamp_profile_path)
         img = Lt.apply_profile(img, d["profile"])
@@ -51,6 +83,17 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     def evaluate(cand):
         models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
                                                            debug=True, spine=cand)
+        # both halves of a book bulge about alike: a page that comes out far more magnified than its partner is a
+        # fit gone wrong (it would be printed too small) – fit it again, starting from the partner
+        if len(models) == 2 and all(m.ok for m in models):
+            mag = [float(np.median(m.k(np.linspace(m.x_spine, m.x_outer, 9), 0.5 * (m.y_top + m.y_bottom)))) for m in models]
+            for i in (0, 1):
+                if mag[i] > 1.12 * mag[1 - i]:
+                    start = {models[i].part: list(models[1 - i].coef)}
+                    again = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=start, spine=cand)[0][i]
+                    if again.ok and float(np.median(again.k(np.linspace(again.x_spine, again.x_outer, 9),
+                                                            0.5 * (again.y_top + again.y_bottom)))) < mag[i] - 0.05:
+                        models[i] = again
         stage, cut, widths, gaps = [], 0.0, [], []
         for key, m in zip(keys, models):
             if not m.ok:
@@ -112,7 +155,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         m.pose["flat_colorful"] = round(fcol, 3)
         if fcol > 0.30:
             m.pose["colorful"] = True
-        special = (ovm in ("fullbleed", "spread")) or (bool(m.pose.get("colorful")) and ovm != "normal")
+        special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
         if special:
             # full-bleed/poster/double picture: content is not paper – no illumination/object correction;
             # small remnants outside the page area are left untouched
@@ -131,6 +174,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             if layout == "double" and m.part in ("L", "R") and ovm != "spread":
                 flat_s = trim_paper_strip(flat_s, "right" if m.part == "L" else "left")
             flat_s, nrem = remove_edge_clamps(flat_s)
+            flat_s = brighten_print(flat_s)
             lst["edge_objects_removed"] = nrem
             imask = np.zeros(flat_s.shape[:2], np.uint8)
             pages.append([m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew])
@@ -173,9 +217,12 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
         lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
         meas = measure_page(corr)
+        ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
+        meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
         ei = edge_ink(corr)
         auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
         mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)
+        mode = "fullbleed" if mode in ("glossy", "cover") else mode      # laid out like a full page
         if not ov.get("mode") and lst.get("special") and mode == "normal":
             mode = "fullbleed"      # coloured page (map, photo): never treat as a text page
         meas.update({"mode": mode, "mode_auto": auto_mode, "mode_reason": why, "edge_ink": ei,
@@ -258,10 +305,10 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                   s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
         return (str(raw), str(proc_dir), keys_all, layout_c, s, priors, lamp, ov), h
 
-    def run_jobs(jobs: dict, label: str):
+    def run_jobs(jobs: dict, label: str, suffix: str = ""):
         todo = {}
         for cid, (args, h) in jobs.items():
-            gp = geo_dir / f"s{cid:06d}.json"
+            gp = geo_dir / f"s{cid:06d}{suffix}.json"
             if only_new and gp.exists():
                 d = json.loads(gp.read_text())
                 if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
@@ -285,7 +332,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                     res = []
                 for x in res:
                     feats[x["key"]] = x
-                (geo_dir / f"s{cid:06d}.json").write_text(json.dumps({"hash": h, "pages": res}, default=float))
+                (geo_dir / f"s{cid:06d}{suffix}.json").write_text(json.dumps({"hash": h, "pages": res}, default=float))
                 prog.advance(t)
                 done_n += 1
                 PG.report(label, done_n, len(todo))
@@ -314,7 +361,14 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                 weak_caps.setdefault(p.capture_id, {})[part] = [float(v) for v in np.median(np.array(neigh), axis=0)]
     if weak_caps:
         jobs2 = {cid: cap_job(cid, caps[cid], pri) for cid, pri in weak_caps.items()}
-        run_jobs(jobs2, "Weak pages with neighbour model")
+        run_jobs(jobs2, "Weak pages with neighbour model", "_prior")      # own cache: must not evict pass 1
+
+    stale = {cid: jobs[cid] for cid in caps if cid not in weak_caps and (geo_dir / f"s{cid:06d}_prior.json").exists()}
+    if stale:
+        for cid in stale:
+            (geo_dir / f"s{cid:06d}_prior.json").unlink()
+            (geo_dir / f"s{cid:06d}.json").unlink(missing_ok=True)
+        run_jobs(stale, "Dewarping pages")
 
     if upto == "geometry":
         return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)

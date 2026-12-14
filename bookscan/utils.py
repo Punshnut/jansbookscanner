@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 # Cache version: changes automatically whenever the processing code changes
-_FILES = ("geometry.py", "light.py", "objects.py", "pipeline.py", "pageclean.py", "layout.py", "render.py", "composite.py")
+_FILES = ("geometry.py", "light.py", "objects.py", "pipeline.py", "pageclean.py", "layout.py", "render.py", "composite.py", "gloss.py")
 PARAMS_VERSION = hashlib.sha1(b"".join((Path(__file__).parent / f).read_bytes() for f in _FILES)).hexdigest()[:10]
 
 

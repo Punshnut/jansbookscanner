@@ -102,6 +102,7 @@ function viewScan() {
       <button class="b" id="bShot" disabled>📸 ${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>↶ ${esc(t("Undo"))}</button>
     </div>
+    <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">✨ ${esc(t("Glossy page"))}</button><button data-kd="cover">📕 ${esc(t("Book cover"))}</button></div></div>
     <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still – the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
   <div class="card" style="margin-top:14px" id="whereCard">
@@ -122,6 +123,7 @@ function viewScan() {
   $("#bShot").onclick = () => api("scan/trigger", "POST");
   $("#bUndo").onclick = () => api("scan/undo", "POST");
   $("#bMonitor").onclick = () => { S.monitor = true; paintMonitor(); };
+  $("#kindSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) { if (!S.scan.running) toast(t("Start the scan first")); else api("scan/kind", "POST", { kind: b.dataset.kd }); } };
   $("#modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
   $("#placeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) { S.place = b.dataset.p; paintScan(); } };
   startPreview(); paintScan(); renderStrip(); pollOverlay();
@@ -153,6 +155,7 @@ function heroState() {
   if (s.error && !run) return ["bad", "⚠️", t("Problem"), tsrv(s.error)];
   if (!run) { const n = S.info ? S.info.pages : 0; return ["idle", "📖", n ? t("Ready to continue scanning") : t("Ready to scan"), t("Put the book under the scanner, check the light (traffic light on the right), then press ▶.")]; }
   if (s.paused) return ["wait", "⏸", t("Paused"), t("Press “Resume” to continue.")];
+  if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "✨", t("Reflections detected"), t("Move or turn the book a little and capture again – until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
   if (s.shift_pending) return ["wait", "🗺️", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again – both captures are stitched into one image.")];
   if (S.flash && Date.now() - S.flash < 1500) return ["ok", "✅", tsrv(s.status), t("Now turn the page.")];
   if (s.mode === "manual") return ["turn", "👆", t("Capture with the space bar"), t("Turn the page, then press the space bar or the button.")];
@@ -167,10 +170,11 @@ function paintScan() {
   const s = S.scan, run = !!s.running;
   const [cls, ico, big, sub] = heroState();
   $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div class="ico">${ico}</div><div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
-  if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
+  if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(s.shift_pending.kind === "glare" ? t("Finish now") : t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
   $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "–")}<small>${esc(t("pages"))}</small>`;
   const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
+  document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : "page")));
   $("#bStart").classList.toggle("hidden", run); $("#bStop").classList.toggle("hidden", !run); $("#bPause").classList.toggle("hidden", !run);
   $("#bPause").textContent = s.paused ? "▶ " + t("Resume") : "⏸ " + t("Pause"); $("#bShot").disabled = !run; $("#bUndo").disabled = !run;
   const L = s.light;
@@ -259,7 +263,7 @@ async function viewPages() {
   };
   draw();
 }
-const MODE_LABELS = () => ({ auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
+const MODE_LABELS = () => ({ glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
 function pageDetail(p) {
   S.cur = p;
   const iss = S.issues.filter((i) => i.pos === p.pos);
@@ -270,7 +274,7 @@ function pageDetail(p) {
   ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}` : ""}
   <h3>${esc(t("Actions"))}</h3><div class="row">
     <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="auto"></label>
-    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
+    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>

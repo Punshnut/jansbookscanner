@@ -11,6 +11,7 @@ import numpy as np
 from . import quality as Q
 import os
 
+from .gloss import GLARE_DONE, GLARE_MAX_SHOTS, GLARE_SHARE, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
 from .project import Project
 
@@ -163,6 +164,7 @@ class ScanEngine:
         self.last_scan_id: int | None = None
         self.error: str | None = None
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
+        self.kind = "page"                          # "page" | "glossy" (reflections/poster) | "cover" (closed book)
         self.initial = False                        # auto mode: capture the page that lies there when the scan starts
         self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
@@ -187,6 +189,12 @@ class ScanEngine:
         self.status = "Paused" if self.paused else "Resumed – turn the page"
         self.event("pause", {"paused": self.paused})
 
+    def set_kind(self, kind: str):
+        """What the next captures are. Cover switches back to normal pages after one capture, glossy stays on."""
+        if kind in ("page", "glossy", "cover"):
+            self.kind = kind
+            self.event("kind", {"kind": kind})
+
     def set_mode(self, mode: str):
         if mode in ("auto", "manual"):
             self.mode = mode
@@ -206,7 +214,7 @@ class ScanEngine:
         if len(self.times) >= 2 and self.times[-1] > self.times[0]:
             rate = 60.0 * (len(self.times) - 1) / (self.times[-1] - self.times[0])
         return {
-            "running": self.running, "project": self.p.name, "mode": self.mode, "paused": self.paused,
+            "running": self.running, "project": self.p.name, "mode": self.mode, "kind": self.kind, "paused": self.paused,
             "state": self.state, "status": self.status, "pages": self.pages_total,
             "captures": len(self.captured), "rejected": self.rejected, "motion": round(self.motion, 2),
             "layout": self.layout, "insert_after": self.after, "replace": self.replace,
@@ -221,9 +229,14 @@ class ScanEngine:
     def _save(self, img: np.ndarray, rep: Q.FrameReport | None, extra: dict | None = None):
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
         data = encode_jpeg(img, self.s["jpeg_quality"])
+        if self.shift_pending and self.shift_pending.get("kind") == "glare":
+            self._save_second(data, img)
+            return
+        kind = self.kind
+        layout = "single" if kind == "cover" else self.layout
         rep_pos = self.replace
         self.replace = None
-        cid, pids = self.p.add_capture(data, self.sid, self.mode, self.layout, info,
+        cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
                                        after_position=self.after, replace_position=rep_pos)
         if self.after is not None:
             self.after += len(pids)
@@ -238,9 +251,71 @@ class ScanEngine:
         self.status = f"✓ Page {first}–{self.pages_total}" if len(pids) > 1 else f"✓ Page {self.pages_total}"
         self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": rep.hints if rep else []})
         try:
-            self._shift_logic(img, cid)
+            if kind == "cover":
+                self.kind = "page"
+            self._mark(pids, kind)
+            if not self._glare_logic(img, cid, kind) and kind != "cover":
+                self._shift_logic(img, cid)
         except Exception as e:  # noqa: BLE001
             self.event("info", {"message": f"Second-capture logic: {e}"})
+
+    def _mark(self, pids: list[int], kind: str):
+        if kind == "page":
+            return
+        for q in self.p.pages():
+            if q.id in pids:
+                self.p.update_page(q.id, overrides={**q.overrides, "mode": kind})
+
+    def _glare_logic(self, img: np.ndarray, cid: int, kind: str) -> bool:
+        """Reflections (cover or glossy page): ask for further shots with the book moved until every spot was seen."""
+        if not self.s.get("glare_second_shot", True):
+            return False
+        found = max(glare_share(img, "single" if kind == "cover" else self.layout).values(), default=0.0)
+        if found < GLARE_SHARE:
+            return False
+        self.shift_pending = {"scan": cid, "kind": "glare", "pos": self._page_pos(cid), "reason": "reflections",
+                              "shots": 1, "left": round(found, 4)}
+        self._glare_picture = self._small_view(img, kind == "cover")
+        self._glare_cover, self._glare_stale = kind == "cover", 0
+        self.status = "Reflections detected – please move the book slightly and capture again"
+        self.event("shift_needed", {"scan": cid, "kind": "glare"})
+        return True
+
+    @staticmethod
+    def _small_view(img: np.ndarray, cover: bool) -> np.ndarray:
+        """Reduced picture to judge how much glare is left (the export works on full resolution)."""
+        small = cv2.resize(img, (1536, int(img.shape[0] * 1536 / img.shape[1])), interpolation=cv2.INTER_AREA)
+        return flatten_cover(small, quick=True) if cover else small
+
+    def _save_second(self, data: bytes, img: np.ndarray):
+        """Further shots against reflections create no pages: they are stored next to the capture they repair."""
+        pend = self.shift_pending
+        row = self.p.db.execute("SELECT file FROM captures WHERE id=?", (pend["scan"],)).fetchone()
+        first = self.p.root / row["file"]
+        n = pend["shots"]
+        second = first.with_name(f"{first.stem}_glare{n}.jpg")
+        second.write_bytes(data)
+        for q in self.p.pages():
+            if q.capture_id == pend["scan"]:
+                have = q.overrides.get("glare_with") or []
+                self.p.update_page(q.id, overrides={**q.overrides, "glare_with": have + [str(second.relative_to(self.p.root))]})
+        self.last_capture_small = Q.small_gray(img)
+        self.status = "Checking reflections …"
+        self._glare_picture, _ = merge_glare(self._glare_picture, self._small_view(img, self._glare_cover), on_book=not self._glare_cover)
+        left = float((glare_map(self._glare_picture) > 0).mean())
+        self._glare_stale = self._glare_stale + 1 if left > 0.8 * pend["left"] else 0
+        pend.update(shots=n + 1, left=round(left, 4))
+        self.state = "wait_turn"
+        if left <= GLARE_DONE:
+            self.status, done = "✓ Enough captures – the reflections are gone", True
+        elif n + 1 >= GLARE_MAX_SHOTS or self._glare_stale >= 3:
+            self.status, done = "Stopping here – some reflections remain (change the lamp or the angle)", True
+        else:
+            self.status, done = ("Good – move the book once more" if not self._glare_stale else
+                                 "Hardly any change – move or turn the book further"), False
+        if done:
+            self.shift_pending = None
+        self.event("shift_done" if done else "shift_needed", {"kind": "glare", "shots": n + 1, "left": pend["left"]})
 
     def _page_pos(self, cid: int, part: str | None = None) -> int | None:
         for i, q in enumerate(self.p.pages(), 1):

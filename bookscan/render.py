@@ -55,6 +55,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         xb, yb = min(cw, dx + iw), min(ch, dy + ih)
         if xb > xa and yb > ya:
             mcan[ya:yb, xa:xb] = im[ya - dy:yb - dy, xa - dx:xb - dx]
+    if pl.get("anchor") == "fullbleed":
+        q = {**q, "picture": True}
     return enhance_and_save(canvas_img, mcan, out_base, black, q)
 
 
@@ -87,7 +89,8 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     den = cv2.fastNlMeansDenoisingColored(color, None, q["denoise"], q["denoise"], 5, 15) if q["denoise"] > 0 else color
     # tones: book-wide black point -> 12, paper -> 252
     f = den.astype(np.float32)
-    f = np.clip((f - black) / (245.0 - black), 0, 1.1) * 240.0 + 12.0
+    if not q.get("picture"):                        # covers, maps, posters keep their own tones
+        f = np.clip((f - black) / (245.0 - black), 0, 1.1) * 240.0 + 12.0
     # picture areas: a little more colour
     if imgmask.any():
         hsv = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -97,7 +100,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     col = np.clip(f, 0, 255).astype(np.uint8)
     W2, H2 = int(round(cw * up_c)), int(round(ch * up_c))
     col_up = cv2.resize(col, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else col
-    col_up = unsharp(col_up, 1.0 * up_c, q["sharpen"])
+    col_up = unsharp(col_up, 1.0 * up_c, q["sharpen"] * (0.4 if q.get("picture") else 1.0))
     p_color = out_base + "_color.jpg"
     cv2.imwrite(p_color, col_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     out["color"] = p_color

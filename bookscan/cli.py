@@ -109,7 +109,7 @@ def cmd_set(a):
 def cmd_scan(a):
     from .scan import ScanSession
     p = _open(a.project)
-    issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.after, replace=a.replace, preview=not a.no_preview).run()
+    issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.after, replace=a.replace, preview=not a.no_preview, kind=a.kind).run()
     if issues and not a.no_preview:
         _rescan_loop(str(Project.open(a.project).root), issues)
 
@@ -324,6 +324,13 @@ def cmd_ui(a):
     serve(port=a.port, open_browser=not a.no_browser, keep=a.keep)
 
 
+def cmd_cameras(_a):
+    from .camera import list_video_devices
+    found = [n for n in list_video_devices() if not n.startswith("Capture screen")]
+    console.print("\n".join(found) if found else "No cameras found (is ffmpeg installed?)")
+    console.print('[dim]Use one: ./buch set <project> camera_name "<name>"  (and width/height 0 for its maximum)[/]')
+
+
 def cmd_stop(_a):
     from . import instances
     found = instances.stop_all()
@@ -412,6 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}))
     cmd("stop", cmd_stop, "stop all running web UI servers")
     cmd("status", cmd_status, "show running web UI servers")
+    cmd("cameras", cmd_cameras, "list the cameras that can be used as a scanner")
     cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
     cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
     cmd("new", cmd_new, "create a project", ("name", {}), ("--layout", {"choices": ["double", "single"], "default": None}),
@@ -421,7 +429,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("scan", cmd_scan, "scan (preview window, auto/manual, pedal)", project,
         ("--mode", {"choices": ["auto", "manual"]}), ("--layout", {"choices": ["double", "single"]}),
         ("--after", {"type": int, "help": "insert new pages after position N (0 = at the front)"}),
-        ("--replace", {"type": int, "help": "replace the capture of position N"}), ("--no-preview", {"action": "store_true"}))
+        ("--replace", {"type": int, "help": "replace the capture of position N"}),
+        ("--kind", {"choices": ["page", "glossy", "cover"], "default": "page", "help": "cover: closed book (one capture); glossy: shiny pages"}), ("--no-preview", {"action": "store_true"}))
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
@@ -439,8 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
     cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|toc|auto (toc = page belongs to the table of contents)", project, pos,
         ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))
-    cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed (full page/poster) | spread (picture across the gutter)",
-        project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread"]}))
+    cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed | spread (picture across the gutter) | glossy | cover",
+        project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread", "glossy", "cover"]}))
     cmd("toc", cmd_toc, "show the detected table of contents (after export)", project, ("--json", {"action": "store_true"}))
     cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,
         ("pos", {"type": int, "nargs": "+"}), ("--off", {"action": "store_true", "help": "dissolve the group at the first position"}))

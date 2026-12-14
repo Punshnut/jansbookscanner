@@ -540,6 +540,9 @@ def apply_corrections(h: _Hocr, vocab: set[str]) -> int:
         for wi, w in enumerate(line["words"]):
             conf = h.words[idx][1] if idx < len(h.words) else 100
             new = fix_token(w, conf, vocab, prev)
+            after = line["words"][wi + 1] if wi + 1 < len(line["words"]) else ""
+            if new == "$" and after[:1].isdigit():
+                new = "§"                            # "§ 44b" is read as a dollar sign
             if new != w:
                 line["words"][wi] = new
                 if idx < len(h.words):

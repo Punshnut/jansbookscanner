@@ -180,11 +180,54 @@ def notch_spine(mask: np.ndarray) -> tuple[float, float, float] | None:
     return float(a), float(tx - a * ty), td + bd
 
 
+def fold_evidence(gray: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(crease, ink) maps: how much a pixel looks like the thin dark line between the pages / like a letter."""
+    H, W = gray.shape
+    g = gray.astype(np.float32)
+    k = max(3, int(W * 0.004)) | 1
+    low = cv2.erode(g, np.ones((1, 5), np.uint8))                      # darkest pixel within +-2 px
+    crease = np.clip(cv2.blur(g, (4 * k + 1, 1)) - low - 6, 0, 40) / 40
+    bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    bw[mask == 0] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    letter = (st[:, cv2.CC_STAT_HEIGHT] < H * 0.035) & (st[:, cv2.CC_STAT_WIDTH] < W * 0.05) & (st[:, cv2.CC_STAT_AREA] >= 6)
+    letter &= st[:, cv2.CC_STAT_HEIGHT] < 3.5 * np.maximum(1, st[:, cv2.CC_STAT_WIDTH])     # not a piece of the crease
+    letter[0] = False
+    ink = cv2.dilate(letter[lab].astype(np.uint8), np.ones((3, 7), np.uint8))
+    return crease, ink.astype(np.float32)
+
+
+def refine_fold(gray: np.ndarray, mask: np.ndarray, a0: float, b0: float) -> tuple[float, float]:
+    """The gutter line near a first estimate that runs through no print and follows the visible crease best.
+
+    The outline of the book or a shadow alone can be a few millimetres off; a cut there destroys the ends of all lines.
+    """
+    H, W = gray.shape
+    rows = np.nonzero(mask.any(axis=1))[0]
+    if len(rows) < 100:
+        return a0, b0
+    crease, ink = fold_evidence(gray, mask)
+    ys = np.arange(int(rows[0] + 0.05 * len(rows)), int(rows[-1] - 0.05 * len(rows)), 3)
+    ym = float(ys.mean())
+    x0 = a0 * ym + b0
+    mids = np.arange(x0 - W * 0.03, x0 + W * 0.03 + 1, 1.0)
+    best = (-1e9, a0, b0)
+    for a in np.arange(a0 - 0.05, a0 + 0.0501, 0.0025):
+        X = np.clip(np.rint(mids[:, None] + a * (ys - ym)[None, :]).astype(int), 0, W - 1)
+        Y = np.broadcast_to(ys, X.shape)
+        score = (8.0 * crease[Y, X].mean(axis=1) - 120.0 * ink[Y, X].mean(axis=1)
+                 - 0.6 * ((mids - x0) / (W * 0.02)) ** 2 - 0.4 * ((a - a0) / 0.03) ** 2)
+        i = int(np.argmax(score))
+        if score[i] > best[0]:
+            best = (float(score[i]), float(a), float(mids[i] - a * ym))
+    return best[1], best[2]
+
+
 def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, float, float, str]]:
     """Several independent estimates of the gutter line (a, b, strength, name), best first, without duplicates."""
     notch = notch_spine(mask)
     if notch:
-        return [(*notch, "notch")]          # reliable: do not let the text-cut heuristic move it elsewhere
+        return [(*refine_fold(gray, mask, notch[0], notch[1]), notch[2], "notch")]   # reliable: keep it
     cands = []
     for mode in ("auto", "gap", "valley", "mid"):
         a, b, st = find_spine(gray, mask, mode)
@@ -202,7 +245,7 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
     if mode == "auto":
         notch = notch_spine(mask)
         if notch:
-            return notch
+            return (*refine_fold(gray, mask, notch[0], notch[1]), notch[2])
     ys, xs = np.nonzero(mask)
     if len(xs) < 100:
         return 0.0, W / 2, 0.0
@@ -1008,6 +1051,12 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
     if not runs:
         # print runs into the fold: keep a few millimetres beyond it rather than cut through the last letters
         cutx = min(w, nominal + slack) if part == "L" else max(0, nominal - slack)
+        # a bent fold is not a straight line: follow letters that reach a little further, up to the first clean column
+        step, limit = (1, min(w - 1, nominal + 3 * slack)) if part == "L" else (-1, max(0, nominal - 3 * slack))
+        x = int(np.clip(cutx, 0, w - 1))
+        while x != limit and col[x] > thr:
+            x += step
+        cutx = x + step * 2
         info = {"cut": cutx * f, "gap": 0}
     else:
         # largest gap; for similar size the one closest to the nominal gutter

@@ -141,7 +141,8 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
     if not ok:
         place0 = {p.key: {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                           "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]} for p in special}
-        return {"canvas": [0, 0], "place": place0}
+        big = max((pl["canvas"] for pl in place0.values()), key=lambda c: c[0] * c[1], default=[0, 0])
+        return {"canvas": list(big), "place": place0}
     sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in ok]
     good_sizes = [sz for p, sz in zip(ok, sizes)
                   if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")]
@@ -161,6 +162,12 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
             sc = 1.0
             if edges.get("top") and edges.get("bottom"):
                 sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
+            # both halves of a double page are set with the same line spacing: a smaller one was dewarped too small
+            other = feats.get(p.key[:-1] + {"L": "R", "R": "L"}.get(p.part, "?"), {}).get("measure", {})
+            if m["ptype"] == "text" and other.get("ptype") == "text" and m.get("pitch") and other.get("pitch"):
+                ratio = other["pitch"] / m["pitch"]
+                if 1.05 < ratio < 1.25:
+                    sc *= ratio
             scale.append(sc)
             tb = m.get("text_box")
             if tb and m["ptype"] in ("text", "mixed"):

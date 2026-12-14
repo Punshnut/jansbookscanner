@@ -51,6 +51,9 @@ def slugify(name: str) -> str:
     return s or "Project"      # no leading dots: ".." must never address a parent folder
 
 
+PAGE_MODES = ("auto", "normal", "fullbleed", "spread", "glossy", "cover")
+
+
 @dataclass
 class Page:
     id: int
@@ -332,14 +335,17 @@ class Project:
         self.db.execute("UPDATE pages SET sort_key=? WHERE id=?", ((lo + hi) / 2, p.id))
 
     def set_page_mode(self, position: int, mode: str) -> list[int]:
-        """Set the page mode manually: auto | normal | fullbleed (full page/poster) | spread (picture across both pages).
+        """Set the page mode manually: auto | normal | fullbleed (full page/poster) | spread (picture across both pages)
+        | glossy (shiny page, poster: colours untouched) | cover (closed book, only for single-page captures).
         spread/normal apply to both halves of the capture. Returns the affected positions."""
-        if mode not in ("auto", "normal", "fullbleed", "spread"):
-            raise ValueError("mode: auto | normal | fullbleed | spread")
+        if mode not in PAGE_MODES:
+            raise ValueError("mode: " + " | ".join(PAGE_MODES))
         pages = self.pages()
         if not 1 <= position <= len(pages):
             raise IndexError(f"Position {position} does not exist (1..{len(pages)})")
         pg = pages[position - 1]
+        if mode == "cover" and pg.part != "F":
+            raise ValueError("cover: only for a capture of the closed book (capture it in cover mode)")
         targets = [q for q in pages if q.capture_id == pg.capture_id] if mode in ("spread", "normal", "auto") else [pg]
         for q in targets:
             ov = dict(q.overrides)
@@ -400,6 +406,8 @@ class Project:
             f.unlink()
             msgs.append(f"Incomplete file removed: {f.name}")
         for f in sorted((self.root / "raw").rglob("s*.jpg")):
+            if "_glare" in f.stem:
+                continue                                  # second shot against reflections, belongs to a capture
             rel = str(f.relative_to(self.root))
             if rel in known:
                 continue

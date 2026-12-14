@@ -22,6 +22,7 @@ DEFAULTS: dict = {
     "layout": "double",
     # Trigger: "auto" or "manual"
     "mode": "auto",
+    "glare_second_shot": True,  # reflections: ask for a second, slightly moved capture and replace the shiny spots
     "shift_second_shot": True,  # maps/posters: ask for a second, slightly shifted capture and stitch both
     "auto_shots": 3,            # Best-of-N
     "auto_shot_gap_s": 0.35,
@@ -61,7 +62,7 @@ RANGES: dict[str, tuple[float, float]] = {
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
-    "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (320, 10000), "height": (240, 10000),
+    "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
 CHOICES = {"layout": ("single", "double"), "mode": ("auto", "manual")}
 

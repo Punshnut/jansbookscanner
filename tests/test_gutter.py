@@ -1,7 +1,7 @@
-"""Gutter position on real captures that used to fail (hand holding the book, blank page, fold-out map, tilted fold).
+"""Gutter position on real captures that used to fail (hand, blank page, fold-out map, shadows, curved pages).
 
-Expected values: x of the fold near the top and the bottom edge of the book, analysis width 2304. The values come from the
-outline notch and were each confirmed by eye on the image, so the test guards against regressions.
+A wrong gutter destroys the ends of all lines, so two things are checked: the line lies at the fold (x near the top
+and near the bottom, analysis width 2304, each confirmed by eye) and it runs through no print.
 Run: python -m tests.test_gutter
 """
 from __future__ import annotations
@@ -9,28 +9,37 @@ from __future__ import annotations
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from bookscan import geometry as G
 
 FIX = Path(__file__).parent / "fixtures" / "gutter"
-TOL = 25            # px of 2304 = about 3 mm
+TOL = 15                      # px of 2304, about 2 mm
+MAX_INK = 0.006               # share of the line that may lie on letters
 
-#            name            (y, x) top      (y, x) bottom
-EXPECTED = {"hand13": ((344, 1291), (1500, 1266)), "hand14": ((344, 1287), (1499, 1258)),
-            "hand15": ((342, 1282), (1499, 1255)), "blankleft": ((371, 1172), (1555, 1197)),
-            "map": ((368, 1496), (1542, 1479)), "text10": ((373, 1145), (1557, 1188)),
-            "toc2": ((371, 1163), (1555, 1189)), "clamps_leas6": ((362, 1092), (1545, 1164)),
-            "title_leas2": ((377, 1119), (1557, 1168)), "steckbrief": ((368, 1197), (1497, 1192))}
+#            name            x at y=450, x at y=1450
+EXPECTED = {"hand13": (1294, 1263), "hand14": (1284, 1253), "hand15": (1277, 1263), "blankleft": (1165, 1189),
+            "map": (1510, 1500), "text10": (1181, 1207), "toc2": (1161, 1200), "clamps_leas6": (1090, 1149),
+            "title_leas2": (1118, 1157), "steckbrief": (1206, 1214), "himmel": (1223, 1219), "muentzer": (1227, 1197)}
+OPEN_GAP = {"steckbrief", "himmel", "muentzer"}   # a black gap between the pages counts as "ink" itself
+WIDE = {"map": 30}            # the fold-out has no visible crease: anywhere in the narrow blank strip is right
 
 
 def main() -> int:
     bad = 0
-    for name, points in EXPECTED.items():
+    for name, (top, bottom) in EXPECTED.items():
         img = cv2.imread(str(FIX / f"{name}.jpg"))
         a, b = G.capture_spine_candidates(img)[0][:2]
-        err = max(abs(a * y + b - x) for y, x in points)
-        bad += err > TOL
-        print(f"{'OK  ' if err <= TOL else 'FAIL'} {name:14s} off by {err:5.0f} px")
+        err = max(abs(a * 450 + b - top), abs(a * 1450 + b - bottom))
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        mask = G.paper_mask(img)
+        _, ink = G.fold_evidence(gray, mask)
+        rows = np.nonzero(mask.any(axis=1))[0]
+        ys = np.arange(int(rows[0] + 0.05 * len(rows)), int(rows[-1] - 0.05 * len(rows)), 3)
+        crossed = float(ink[ys, np.clip(np.rint(a * ys + b).astype(int), 0, gray.shape[1] - 1)].mean())
+        ok = err <= WIDE.get(name, TOL) and (crossed <= MAX_INK or name in OPEN_GAP)
+        bad += not ok
+        print(f"{'OK  ' if ok else 'FAIL'} {name:14s} off by {err:4.0f} px, on letters {crossed:.3f}")
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

@@ -51,6 +51,9 @@ class Camera:
         self.name = name
         if name.lower() not in " ".join(list_video_devices()).lower():
             raise RuntimeError(f"Camera '{name}' not found. Is the scanner connected via USB?")
+        largest = not width or not height      # any other webcam scanner: take whatever it offers at most
+        if largest:
+            width, height = 10000, 10000
         # OpenCV and ffmpeg may order devices differently, so the camera is identified by its
         # resolution: only the ET13S delivers the full scanner resolution.
         hint = index if index is not None else (Camera._good.get(name) if Camera._good.get(name) is not None else find_camera_index(name))
@@ -71,7 +74,7 @@ class Camera:
                     if ok and f is not None:
                         break
                     time.sleep(0.25)
-                if ok and f is not None and f.shape[1] == width and f.shape[0] == height:
+                if ok and f is not None and (largest and i == hint or f.shape[1] == width and f.shape[0] == height):
                     self.cap, self.index = cap, i
                     Camera._good[name] = i
                     break

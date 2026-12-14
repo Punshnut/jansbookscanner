@@ -56,6 +56,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
+    "crooked": ("The text margin is slanted – lines may be distorted or cut off.", "Flatten the page and rescan"),
     "double_capture": ("Same text as page {other} – probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
@@ -108,6 +109,9 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     elif tried > 1:
         out.append(("info", "gutter_corrected", {"variant": att[-1]["spine"]}))
     # objects
+    slope = f.get("measure", {}).get("margin_slope", 0.0)
+    if slope > 0.035 and f.get("measure", {}).get("mode") == "normal":
+        out.append(("warn", "crooked", {}))
     core = li.get("occluded_core", 0.0)
     if core > 0.06:
         out.append(("warn" if core < 0.15 else "error", "object_on_text", {"pct": core * 100}))
