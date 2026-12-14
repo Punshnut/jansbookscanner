@@ -1,12 +1,27 @@
 [project]
 name = "jansbookscanner"
-version = "0.1.0"
-description = "Buchscanner-Workflow für den CZUR ET13S: Umblättern. Fertig. Durchsuchbar."
+version = "0.2.0"
+description = "Cross-platform book scanner for any webcam: straightens pages, recognises text (OCR), creates searchable PDFs and EPUBs."
+readme = "README.md"
 requires-python = ">=3.13"
+license = "AGPL-3.0-or-later"
 dependencies = [
-  "opencv-python", "numpy", "scipy", "img2pdf", "ocrmypdf", "pikepdf",
-  "pillow", "rich", "textual", "pynput",
+  "opencv-python", "numpy", "scipy", "img2pdf", "pikepdf", "pillow", "rich",
 ]
 
+[project.optional-dependencies]
+pedal = ["pynput"]     # foot pedal in the terminal preview
+
 [project.scripts]
-bookscan = "bookscan.cli:main"
+jansbookscanner = "bookscan.app.cli:main"
+jbs = "bookscan.app.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["bookscan*"]
+
+[tool.setuptools.package-data]
+bookscan = ["web/*", "web/lang/*", "scripts/*"]

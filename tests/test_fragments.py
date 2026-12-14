@@ -9,7 +9,7 @@ import sys
 import cv2
 import numpy as np
 
-from bookscan import pipeline as P
+from bookscan.imaging import pipeline as P
 
 rng = np.random.default_rng(3)
 

@@ -14,7 +14,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from bookscan import geometry as G, objects as O
+from bookscan.imaging import geometry as G
+from bookscan.imaging import objects as O
 
 FIX = Path(__file__).parent / "fixtures" / "objects_expected.json"
 

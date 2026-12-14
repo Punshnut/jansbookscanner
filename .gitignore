@@ -1,8 +1,16 @@
+# environment and build output
 .venv/
 __pycache__/
 *.pyc
+*.egg-info/
+build/
+dist/
 .DS_Store
-scans/
+
+# never published: notes, planning, sample scans
+
+# local scans
+/scans/
 
 # private notes and photos (kept on the working branch only)
 /internal/

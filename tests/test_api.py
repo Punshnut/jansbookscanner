@@ -73,12 +73,12 @@ def wait_for(fn, timeout=60.0, step=0.3):
 
 
 def main() -> int:
-    tmp = Path(tempfile.mkdtemp(prefix="bookscan-test-"))
+    tmp = Path(tempfile.mkdtemp(prefix="jbs-test-"))
     cam_dir = tmp / "cam"
     cam_dir.mkdir()
     for name in ("real4.jpg", "real5.jpg", "erster.jpg"):
         shutil.copy(FIX / name, cam_dir / name)
-    env = {**os.environ, "BOOKSCAN_ROOT": str(tmp / "Scans"), "BOOKSCAN_FAKE_CAMERA": str(cam_dir)}
+    env = {**os.environ, "JBS_HOME": str(tmp / "Scans"), "JBS_FAKE_CAMERA": str(cam_dir)}
 
     def start_server():
         port = free_port()
@@ -151,7 +151,7 @@ def run_checks(c: Client, tmp: Path):
     check("host header check", c.get("/api/health", headers={"Host": "evil.example.com"})[0] == 403)
     check("origin check on POST", c.post("/api/projects", {"name": "x"}, headers={"Origin": "http://evil.example.com"})[0] == 403)
     check("unknown endpoint -> 404", c.get("/api/nope")[0] == 404)
-    check("static traversal blocked", c.get("/../bookscan/project.py")[0] in (403, 404) and c.get("/%2e%2e/bookscan/project.py")[0] in (403, 404))
+    check("static traversal blocked", c.get("/../core/project.py")[0] in (403, 404) and c.get("/%2e%2e/core/project.py")[0] in (403, 404))
     check("invalid JSON -> 400", c.call("POST", "/api/projects", raw=b"{not json", headers={"Content-Type": "application/json"})[0] == 400)
     check("JSON array body -> 400", c.call("POST", "/api/projects", raw=b"[1,2]", headers={"Content-Type": "application/json"})[0] == 400)
     try:     # the server may refuse before the whole body is sent (broken pipe) or answer 400/413
@@ -267,7 +267,7 @@ def run_checks(c: Client, tmp: Path):
     # ---- search + EPUB + library
     check("search too short -> 400", c.get("/api/search?q=a")[0] == 400)
     check("search works", c.get("/api/search?q=zzzzqq")[0] == 200)
-    from bookscan.library import _pages_of_markdown, export_epub
+    from bookscan.output.library import _pages_of_markdown, export_epub
     md = tmp / "t_fulltext.md"
     md.write_text("# T\n\n<!-- Page 1 -->\nHello needle world.\n\n<!-- Page 2 -->\nSecond page.\n")
     check("markdown pages parsed", _pages_of_markdown(md.read_text()) == [("1", "Hello needle world."), ("2", "Second page.")])
@@ -276,7 +276,7 @@ def run_checks(c: Client, tmp: Path):
     z = zipfile.ZipFile(epub)
     check("epub structure", z.namelist()[0] == "mimetype" and "OEBPS/content.opf" in z.namelist() and z.testzip() is None)
 
-    from bookscan.library import find_isbns
+    from bookscan.output.library import find_isbns
     check("ISBN detection with checksum", find_isbns("ISBN 978-3-16-148410-0 / 978-3-16-148410-1 / ISBN-10: 0-306-40615-2") == ["9783161484100", "0306406152"])
 
     # ---- SSE

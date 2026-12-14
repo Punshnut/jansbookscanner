@@ -23,17 +23,17 @@ def check(name: str, cond: bool, detail=""):
 
 
 def main() -> int:
-    tmp = Path(tempfile.mkdtemp(prefix="bookscan-engine-"))
+    tmp = Path(tempfile.mkdtemp(prefix="jbs-engine-"))
     cam = tmp / "cam"
     cam.mkdir()
     shutil.copy(FIX / "erster.jpg", cam / "page.jpg")
-    os.environ["BOOKSCAN_ROOT"] = str(tmp / "Scans")
-    os.environ["BOOKSCAN_FAKE_CAMERA"] = str(cam)
-    import bookscan.config as C
-    import bookscan.project as PR
+    os.environ["JBS_HOME"] = str(tmp / "Scans")
+    os.environ["JBS_FAKE_CAMERA"] = str(cam)
+    import bookscan.core.config as C
+    import bookscan.core.project as PR
     C.SCANS_ROOT = PR.SCANS_ROOT = tmp / "Scans"
-    from bookscan.engine import CameraHub, ScanEngine
-    from bookscan.project import Project
+    from bookscan.capture.engine import CameraHub, ScanEngine
+    from bookscan.core.project import Project
 
     def run(secs: float) -> tuple[int, str]:
         p = Project.open("StartT")

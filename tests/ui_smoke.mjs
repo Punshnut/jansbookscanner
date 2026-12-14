@@ -9,7 +9,7 @@ import { join } from "node:path";
 const [port, project] = process.argv.slice(2);
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const dbg = 9300 + Math.floor(Math.random() * 500);
-const profile = mkdtempSync(join(tmpdir(), "bookscan-ui-"));
+const profile = mkdtempSync(join(tmpdir(), "jbs-ui-"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -35,6 +35,8 @@ async function main() {
 
   await send("Page.navigate", { url: `http://127.0.0.1:${port}/#project=${encodeURIComponent(project)}&view=scan` });
   await sleep(2500);
+  // start from English whatever the language of this machine is
+  await ev("localStorage.setItem('lang','en')"); await send("Page.reload"); await sleep(2500);
   check("page loads, nav translated (EN)", (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
 
   const views = ["projects", "scan", "pages", "issues", "export", "library", "settings"];
@@ -43,14 +45,26 @@ async function main() {
     const html = await ev(`document.querySelector('#v-${v}').innerHTML.length`);
     check(`view ${v} renders (EN)`, html > 100, html);
   }
+  // the tests switch through the picker itself, like a user
+  await ev("window.pickLanguage=(c)=>{if(document.querySelector('#langPop').classList.contains('hidden'))document.querySelector('#langBtn').click();document.querySelector(`#langPop li[data-code=${c}]`).click()}");
+  await ev("document.querySelector('#langBtn').click()");
+  const names = await ev("document.querySelector('#langPop ul').innerText");
+  check("picker lists all languages by their own names", ["Deutsch", "English", "Español", "Irish"].every((n) => names.includes(n)), names);
+  await ev("const q=document.querySelector('#langPop input');q.value='espanol';q.dispatchEvent(new Event('input'))");
+  check("picker search ignores accents", (await ev("document.querySelectorAll('#langPop li').length")) === 1);
+  await ev("document.querySelector('#langBtn').click()");
+  for (const [c, word] of [["es", "Páginas"], ["ga", "Leathanaigh"], ["en", "Pages"]]) {
+    await ev(`window.pickLanguage('${c}')`); await sleep(500);
+    check(`switches to ${c}`, (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === word);
+  }
   // live language switch: re-render without reload
   for (const v of views) {
     await ev(`go('${v}')`); await sleep(500);
-    await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(1200);
+    await ev("window.pickLanguage('de')"); await sleep(1200);
     const nav = await ev("document.querySelector('nav button[data-v=pages]').textContent");
     const body = await ev(`document.querySelector('#v-${v}').innerText`);
     check(`${v}: switched to German live`, nav === "Seiten" && !/\b(Continue scanning|Create and start|Start scan|Select|Raw image|Save|Search the full text)\b/.test(body), body.slice(0, 120));
-    await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(600);
+    await ev("window.pickLanguage('en')"); await sleep(600);
     check(`${v}: back to English`, (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
   }
   // page detail modal + compare + language inside the modal
@@ -61,7 +75,7 @@ async function main() {
     check("page detail opens", !(await ev("document.querySelector('#modal').classList.contains('hidden')")));
     await ev("document.querySelector('#dSeg button[data-k=compare]').click()"); await sleep(500);
     check("compare slider present", (await ev("!!document.querySelector('#cmpR')")) === true);
-    await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(800);
+    await ev("window.pickLanguage('de')"); await sleep(800);
     const mtxt = await ev("document.querySelector('#modalBody').innerText");
     check("modal re-rendered in German", mtxt.toLowerCase().includes("aktionen"), `${mtxt.slice(0, 100)} hidden=${await ev("document.querySelector('#modal').classList.contains('hidden')")}`);
     await ev("closeModal()");
@@ -75,17 +89,17 @@ async function main() {
   check("preview keeps its size when many captures were taken", w0 === w1 && pageW, `${w0} -> ${w1}, no horizontal overflow: ${pageW}`);
   await ev("S.shots=[];renderStrip()");
   // second-capture request for maps/posters (state injected like an SSE update), in both languages
-  await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(500);
+  await ev("window.pickLanguage('en')"); await sleep(500);
   await ev("go('scan')"); await sleep(700);
   await ev("S.scan={running:true,pages:3,mode:'auto',state:'wait_turn',status:'x',shift_pending:{scan:1,part:'L'},light:null,motion:0,layout:'double'};paintScan()");
   let hero = await ev("document.querySelector('#hero').innerText");
   check("shift request shown (EN) with skip button", hero.includes("Map / poster detected") && hero.includes("Skip"), hero);
   // the SSE stream keeps overwriting S.scan with the real (idle) state, so inject again right after the switch
-  await ev("document.querySelector('#lang').value='de';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(900);
+  await ev("window.pickLanguage('de')"); await sleep(900);
   await ev("S.scan={running:true,pages:3,mode:'auto',state:'wait_turn',status:'x',shift_pending:{scan:1,part:'L'},light:null,motion:0,layout:'double'};paintScan()");
   hero = await ev("document.querySelector('#hero').innerText");
   check("shift request shown (DE) with skip button", hero.includes("Karte / Poster erkannt") && hero.includes("Überspringen"), hero);
-  await ev("S.scan={running:false}"); await ev("document.querySelector('#lang').value='en';document.querySelector('#lang').dispatchEvent(new Event('change'))"); await sleep(400);
+  await ev("S.scan={running:false}"); await ev("window.pickLanguage('en')"); await sleep(400);
   // monitor
   await ev("S.monitor=true;paintMonitor()"); await sleep(300);
   check("monitor opens", !!(await ev("document.querySelector('#monitor')")));

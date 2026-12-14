@@ -1,0 +1,121 @@
+"""Everything that differs between macOS, Linux and Windows lives here."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import cv2
+
+MAC = sys.platform == "darwin"
+WINDOWS = os.name == "nt"
+
+
+def camera_backend() -> int:
+    return cv2.CAP_AVFOUNDATION if MAC else cv2.CAP_DSHOW if WINDOWS else cv2.CAP_V4L2
+
+
+def list_cameras() -> list[str]:
+    """Camera names in index order; empty if this system gives no way to list them (cameras are then probed)."""
+    if not MAC and not WINDOWS:
+        names = sorted(Path("/sys/class/video4linux").glob("video*"), key=lambda p: int(p.name[5:]))
+        return [(p / "name").read_text().strip() for p in names if (p / "name").exists()]
+    if not shutil.which("ffmpeg"):
+        return []
+    fmt = "avfoundation" if MAC else "dshow"
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-f", fmt, "-list_devices", "true", "-i", "" if MAC else "dummy"],
+                             capture_output=True, text=True, timeout=15, errors="replace").stderr
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if WINDOWS:
+        return re.findall(r'"([^"]+)"\s+\(video\)', out)
+    devs, video = [], False
+    for line in out.splitlines():
+        if "video devices" in line:
+            video = True
+            continue
+        if "audio devices" in line:
+            break
+        m = re.search(r"\]\s\[(\d+)\]\s(.+?)(\s+\[uid:.*)?$", line)
+        if video and m:
+            devs.append(m.group(2).strip())
+    return devs
+
+
+def pid_alive(pid: int) -> bool:
+    if WINDOWS:                                     # os.kill(pid, 0) would send a console event on Windows
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)       # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return code.value == 259                    # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def beep(name: str = "Tink"):
+    if MAC:
+        _quiet(["afplay", f"/System/Library/Sounds/{name}.aiff"])
+    elif WINDOWS:
+        import winsound
+        winsound.MessageBeep()
+    else:
+        print("\a", end="", flush=True)
+
+
+def speak(text: str):
+    if MAC:
+        _quiet(["say", text])
+    elif not WINDOWS and shutil.which("spd-say"):
+        _quiet(["spd-say", text])                   # the web UI speaks through the browser on every system
+
+
+def _quiet(cmd: list[str]):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+FONTS = ["/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/Helvetica.ttc",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+         "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"]
+
+
+def memory_gb() -> float:
+    try:
+        if WINDOWS:
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(f"v{i}", ctypes.c_ulonglong) for i in range(7)]
+            st = Status()
+            st.length = ctypes.sizeof(st)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+            return st.v0 / 2**30
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (OSError, ValueError, AttributeError):
+        return 8.0
+
+
+def install_hint(tool: str) -> str:
+    """How to get a missing external program on this system."""
+    if MAC:
+        return f"brew install {'tesseract tesseract-lang' if tool == 'tesseract' else tool}"
+    if WINDOWS:
+        return {"tesseract": "winget install UB-Mannheim.TesseractOCR (tick German and English)",
+                "ffmpeg": "winget install Gyan.FFmpeg"}.get(tool, f"winget search {tool}")
+    return {"tesseract": "sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng"}.get(tool, f"sudo apt install {tool}")

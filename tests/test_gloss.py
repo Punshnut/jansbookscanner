@@ -10,12 +10,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-os.environ.setdefault("BOOKSCAN_ROOT", tempfile.mkdtemp(prefix="bookscan-gloss-"))
+os.environ.setdefault("JBS_HOME", tempfile.mkdtemp(prefix="jbs-gloss-"))
 
-from bookscan import gloss as G                    # noqa: E402
-from bookscan.config import DEFAULTS               # noqa: E402
-from bookscan.pipeline import process_capture      # noqa: E402
-from bookscan.project import Project               # noqa: E402
+from bookscan.imaging import gloss as G                    # noqa: E402
+from bookscan.core.config import DEFAULTS               # noqa: E402
+from bookscan.imaging.pipeline import process_capture      # noqa: E402
+from bookscan.core.project import Project               # noqa: E402
 
 BAD: list[str] = []
 
@@ -62,7 +62,7 @@ def main() -> int:
     cover = G.flatten_cover(clean)
     check(f"cover straightened and cut out ({cover.shape[1]}x{cover.shape[0]})", abs(cover.shape[1] - 1100) < 60 and abs(cover.shape[0] - 900) < 60)
 
-    p = Project.create("Gloss", Path(os.environ["BOOKSCAN_ROOT"]), layout="double")
+    p = Project.create("Gloss", Path(os.environ["JBS_HOME"]), layout="double")
     jpg = cv2.imencode(".jpg", clean)[1].tobytes()
     cid, _ = p.add_capture(jpg, None, "manual", "single")
     p.set_page_mode(1, "cover")

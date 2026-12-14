@@ -1,12 +1,12 @@
 :root{--bg:#14171c;--panel:#1d222a;--panel2:#252b35;--line:#323a47;--fg:#e8ecf2;--dim:#8d97a6;--acc:#5aa9ff;--ok:#43c46b;--warn:#f2c14e;--bad:#ef5b4f}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Helvetica,Arial,sans-serif}
-header{display:flex;align-items:center;gap:18px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
-.brand{display:flex;align-items:center;gap:10px}.brand .logo{font-size:26px}.brand small{display:block;color:var(--dim);font-size:12px}
-nav{display:flex;gap:4px;flex:1}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;max-width:260px}.brand small{display:block;color:var(--dim);font-size:12px}
+nav{display:flex;flex-wrap:wrap;gap:4px;flex:1}
 nav button{background:none;border:0;color:var(--dim);padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer}
 nav button:hover{background:var(--panel2);color:var(--fg)}nav button.on{background:var(--acc);color:#04121f;font-weight:600}
-.status{display:flex;gap:8px}.chip{padding:4px 10px;border-radius:99px;background:var(--panel2);font-size:12.5px;white-space:nowrap}.chip.dim{color:var(--dim)}
+.status{display:flex;flex-wrap:wrap;gap:8px;margin-inline-start:auto}.chip{padding:4px 10px;border-radius:99px;background:var(--panel2);font-size:12.5px;white-space:nowrap}.chip.dim{color:var(--dim)}
 .chip.rec{background:var(--bad);color:#fff}.chip.ok{background:#1f4d33;color:#9ff0bb}
 main{padding:18px;max-width:1500px;margin:0 auto}
 .view{display:none}.view.on{display:block}
@@ -51,7 +51,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padd
 .errbar{background:#4a1f1b;border-bottom:1px solid var(--bad);color:#ffd9d4;padding:10px 18px;display:flex;gap:12px;align-items:center}
 .errbar b{color:#fff}
 .hero{border-radius:14px;padding:16px 20px;margin-bottom:14px;display:flex;align-items:center;gap:16px;border:1px solid var(--line);background:var(--panel)}
-.hero .ico{font-size:38px}.hero .big{font-size:26px;font-weight:700;line-height:1.15}.hero .sub{color:var(--dim);margin-top:2px}
+.hero .big{font-size:26px;font-weight:700;line-height:1.15}.hero .sub{color:var(--dim);margin-top:2px}
 .hero.turn{background:#14304f;border-color:var(--acc)}.hero.wait{background:#4a3a10;border-color:var(--warn)}.hero.ok{background:#173b27;border-color:var(--ok)}
 .hero.bad{background:#4a1f1b;border-color:var(--bad)}.hero.idle{background:var(--panel)}
 .steps{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}.steps .st{padding:6px 12px;border-radius:99px;background:var(--panel2);color:var(--dim);font-size:13px}
@@ -73,4 +73,8 @@ mark{background:#6b5a12;color:#fff;border-radius:3px;padding:0 2px}
 .monitor.turn{background:#0f2a47}.monitor.wait{background:#3d300c}.monitor.ok{background:#12301f}.monitor.bad{background:#401915}
 .monitor .mcount{font-size:min(36vw,420px);font-weight:800;line-height:.9}.monitor .mlabel{font-size:28px;color:var(--dim)}
 .monitor .mstat{font-size:44px;font-weight:700;margin-top:24px}.monitor .msub{font-size:22px;color:var(--dim);max-width:900px;margin-top:6px}
-#lang{border:0;color:var(--fg);cursor:pointer}
+#langBox{position:relative}#langBtn{border:0;color:var(--fg);cursor:pointer;font:inherit;font-size:12.5px}
+#langPop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:60;width:230px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 12px 30px #0008}
+#langPop input{width:100%;box-sizing:border-box}#langPop ul{list-style:none;margin:8px 0 0;padding:0;max-height:min(360px,60vh);overflow:auto}
+#langPop li{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:6px;cursor:pointer}
+#langPop li.at,#langPop li:hover{background:var(--bg)}#langPop li[aria-selected="true"]{font-weight:600}#langPop small{color:var(--dim)}

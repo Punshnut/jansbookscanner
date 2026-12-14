@@ -92,17 +92,17 @@ function viewScan() {
     <div class="light" style="margin-top:8px"><div class="lamp" id="lamp"></div><div><div id="lightTxt">${esc(t("Light: –"))}</div><div class="hints" id="hints"></div></div></div>
     <div class="bar" style="margin:10px 0"><i id="mot"></i></div>
     <div class="row">
-      <button class="b pri" id="bStart" style="font-size:17px;padding:12px 22px">▶ ${esc(t("Start scan"))}</button>
-      <button class="b bad hidden" id="bStop">■ ${esc(t("Stop"))}</button>
+      <button class="b pri" id="bStart" style="font-size:17px;padding:12px 22px">${esc(t("Start scan"))}</button>
+      <button class="b bad hidden" id="bStop">${esc(t("Stop"))}</button>
       <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
-      <button class="b" id="bMonitor" title="${esc(t("Full-screen monitor, readable from afar"))}">🖥 ${esc(t("Monitor"))}</button>
+      <button class="b" id="bMonitor" title="${esc(t("Full-screen monitor, readable from afar"))}">${esc(t("Monitor"))}</button>
     </div>
     <div class="row" style="margin-top:10px">
       <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div>
-      <button class="b" id="bShot" disabled>📸 ${esc(t("Capture"))} <kbd>␣</kbd></button>
-      <button class="b" id="bUndo" disabled>↶ ${esc(t("Undo"))}</button>
+      <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
+      <button class="b" id="bUndo" disabled>${esc(t("Undo"))}</button>
     </div>
-    <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">✨ ${esc(t("Glossy page"))}</button><button data-kd="cover">📕 ${esc(t("Book cover"))}</button></div></div>
+    <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div></div>
     <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still – the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
   <div class="card" style="margin-top:14px" id="whereCard">
@@ -151,36 +151,45 @@ async function startScan() {
 // Big status field: [css class, icon, headline, sub text]
 function heroState() {
   const s = S.scan, run = !!s.running;
-  if (!S.project) return ["idle", "📖", t("Choose a project"), ""];
-  if (s.error && !run) return ["bad", "⚠️", t("Problem"), tsrv(s.error)];
-  if (!run) { const n = S.info ? S.info.pages : 0; return ["idle", "📖", n ? t("Ready to continue scanning") : t("Ready to scan"), t("Put the book under the scanner, check the light (traffic light on the right), then press ▶.")]; }
-  if (s.paused) return ["wait", "⏸", t("Paused"), t("Press “Resume” to continue.")];
-  if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "✨", t("Reflections detected"), t("Move or turn the book a little and capture again – until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
-  if (s.shift_pending) return ["wait", "🗺️", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again – both captures are stitched into one image.")];
-  if (S.flash && Date.now() - S.flash < 1500) return ["ok", "✅", tsrv(s.status), t("Now turn the page.")];
-  if (s.mode === "manual") return ["turn", "👆", t("Capture with the space bar"), t("Turn the page, then press the space bar or the button.")];
+  if (!S.project) return ["idle", "", t("Choose a project"), ""];
+  if (s.error && !run) return ["bad", "", t("Problem"), tsrv(s.error)];
+  if (!run) { const n = S.info ? S.info.pages : 0; return ["idle", "", n ? t("Ready to continue scanning") : t("Ready to scan"), t("Put the book under the scanner, check the light (traffic light on the right), then press.")]; }
+  if (s.paused) return ["wait", "", t("Paused"), t("Press “Resume” to continue.")];
+  if (s.shift_pending && s.shift_pending.kind === "spine") return ["wait", "", t("Book spine"), tsrv(s.status)];
+  if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "", t("Reflections detected"), t("Move or turn the book a little and capture again – until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
+  if (s.shift_pending) return ["wait", "", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again – both captures are stitched into one image.")];
+  if (S.flash && Date.now() - S.flash < 1500) return ["ok", "", tsrv(s.status), t("Now turn the page.")];
+  if (s.mode === "manual") return ["turn", "", t("Capture with the space bar"), t("Turn the page, then press the space bar or the button.")];
   return ({
-    wait_turn: ["turn", "📖", t("Turn the page"), t("Then hold still briefly – it is captured automatically.")],
-    moving: ["turn", "✋", t("Turning the page …"), ""], settling: ["wait", "✋", t("Hold still …"), t("Almost there.")], burst: ["wait", "📸", t("Capturing …"), ""],
-  })[s.state] || ["turn", "📖", tsrv(s.status), ""];
+    wait_turn: ["turn", "", t("Turn the page"), t("Then hold still briefly – it is captured automatically.")],
+    moving: ["turn", "", t("Turning the page …"), ""], settling: ["wait", "", t("Hold still …"), t("Almost there.")], burst: ["wait", "", t("Capturing …"), ""],
+  })[s.state] || ["turn", "", tsrv(s.status), ""];
+}
+let SAID = "";
+function sayInstruction() {                       // spoken guidance: the user looks at the book, not at the screen
+  const s = S.scan, st = (S.info || {}).settings || {};
+  const text = s.shift_pending && s.status ? tsrv(s.status) : "";
+  if (text && text !== SAID && (st.speech || (st.sound && s.shift_pending.kind === "spine")) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
+  SAID = text;
 }
 function paintScan() {
+  sayInstruction();
   paintMonitor();
   if (S.view !== "scan" || !$("#hero")) return;
   const s = S.scan, run = !!s.running;
-  const [cls, ico, big, sub] = heroState();
-  $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div class="ico">${ico}</div><div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
-  if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(s.shift_pending.kind === "glare" ? t("Finish now") : t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
+  const [cls, , big, sub] = heroState();
+  $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
+  if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(s.shift_pending.kind !== undefined ? t("Finish now") : t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
   $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "–")}<small>${esc(t("pages"))}</small>`;
   const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
   document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : "page")));
   $("#bStart").classList.toggle("hidden", run); $("#bStop").classList.toggle("hidden", !run); $("#bPause").classList.toggle("hidden", !run);
-  $("#bPause").textContent = s.paused ? "▶ " + t("Resume") : "⏸ " + t("Pause"); $("#bShot").disabled = !run; $("#bUndo").disabled = !run;
+  $("#bPause").textContent = s.paused ? "" + t("Resume") : "" + t("Pause"); $("#bShot").disabled = !run; $("#bUndo").disabled = !run;
   const L = s.light;
   $("#lamp").className = "lamp " + (L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "");
   $("#lightTxt").textContent = L ? tsrv(L.text) + "  " + t("(brightness {b})", { b: L.brightness }) : t("Light: measured as soon as the camera runs");
-  $("#hints").textContent = L ? L.hints.filter((h) => !h.startsWith("💡")).map(tsrv).join("  ·  ") : "";
+  $("#hints").textContent = L ? L.hints.filter((h) => !/^(Switch|Raise|Lower) the lamp/.test(h)).map(tsrv).join("  ·  ") : "";
   $("#mot").style.width = Math.min(100, (s.motion || 0) * 8) + "%";
   document.querySelectorAll("#placeSeg button").forEach((b) => { b.classList.toggle("on", b.dataset.p === S.place); b.disabled = run; });
   $("#placeWrap").classList.toggle("hidden", S.place === "append"); $("#placeN").disabled = run;
@@ -201,11 +210,11 @@ function paintMonitor() {
   let m = $("#monitor");
   if (!S.monitor) { if (m) m.remove(); return; }
   if (!m) { m = el('<div id="monitor" class="monitor"></div>'); m.onclick = () => { S.monitor = false; paintMonitor(); }; document.body.append(m); }
-  const s = S.scan, L = s.light, [cls, ico, big, sub] = heroState();
+  const s = S.scan, L = s.light, [cls, , big, sub] = heroState();
   const lvl = L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "";
   m.className = "monitor " + cls;
   m.innerHTML = `<div class="mcount">${s.running ? s.pages : (S.info ? S.info.pages : "–")}</div><div class="mlabel">${esc(t("pages"))}</div>
-    <div class="mstat">${ico} ${esc(big)}</div><div class="msub">${esc(sub)}</div><div class="lamp ${lvl}" style="width:54px;height:54px;margin-top:20px"></div>
+    <div class="mstat">${esc(big)}</div><div class="msub">${esc(sub)}</div><div class="lamp ${lvl}" style="width:54px;height:54px;margin-top:20px"></div>
     <div class="msub" style="margin-top:30px">${esc(t("Click or press Esc to close"))}</div>`;
 }
 function renderStrip() {
@@ -236,7 +245,7 @@ async function viewPages() {
     S.shown = pages.filter((p) => flt === "all" || sev[p.pos]);
     S.shown.forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
-      const mark = p.overrides.stitch ? "🧩" : p.overrides.stitch_into ? "↳🧩" : p.mode === "fullbleed" ? "▣" : p.mode === "spread" ? "◫" : "";
+      const mark = p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
       const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "–"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
@@ -263,7 +272,7 @@ async function viewPages() {
   };
   draw();
 }
-const MODE_LABELS = () => ({ glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
+const MODE_LABELS = () => ({ spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
 function pageDetail(p) {
   S.cur = p;
   const iss = S.issues.filter((i) => i.pos === p.pos);
@@ -274,12 +283,12 @@ function pageDetail(p) {
   ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}` : ""}
   <h3>${esc(t("Actions"))}</h3><div class="row">
     <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="auto"></label>
-    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
+    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>
     ${headPos ? `<button class="b" id="dUnstitch">${esc(t("Undo stitching"))}</button>` : ""}
-    <button class="b pri" id="dRescan">📸 ${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>`);
+    <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>`);
   const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; if (list[k]) pageDetail(list[k]); };
   $("#dPrev").onclick = () => nav(-1); $("#dNext").onclick = () => nav(1);
   $("#dSeg").onclick = (e) => {
@@ -317,7 +326,7 @@ async function viewIssues() {
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
   const b = $("#ibody");
-  if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("✓ No findings (or not checked yet – “Check pages”)."))}</div>`; return; }
+  if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet – “Check pages”)."))}</div>`; return; }
   b.innerHTML = `<div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${issues.map((i) => {
     const x = issueText(i);
     return `<tr><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "–")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
@@ -355,7 +364,7 @@ async function paintToc() {
   if (!d || !d.entries.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No table of contents found yet (needs an export with OCR)."))}</span>`; return; }
   const ok = d.entries.filter((e) => e.target !== null).length;
   box.innerHTML = `<div class="hint">${esc(t("{n} entries on {p} page(s), {k} linked", { n: d.entries.length, p: d.pages.length, k: ok }))}</div>` + d.entries.map((e) =>
-    `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} <span style="color:var(--dim)">… ${esc(e.number)}${e.target !== null ? "" : " ⚠"}</span></div>`).join("");
+    `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} <span style="color:var(--dim)">… ${esc(e.number)}${e.target !== null ? "" : ""}</span></div>`).join("");
   box.onclick = async (ev) => { const a = ev.target.closest("[data-tp]"); if (!a) return; ev.preventDefault(); const pages = await api(P("pages")); S.pages = pages; S.issues = S.issues || []; const pg = pages[Number(a.dataset.tp) - 1]; if (pg) pageDetail(pg); };
 }
 function paintJobs() {
@@ -430,11 +439,11 @@ function connect() {
 function feedback() {
   const st = (S.info && S.info.settings) || {};
   if (st.sound) { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.09); } catch {} }
-  if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = LANG === "de" ? "de-DE" : "en-US"; speechSynthesis.speak(u); }
+  if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
 }
 function paintChip() {
   const c = $("#scanChip"), s = S.scan;
-  c.className = "chip " + (s.running ? "rec" : "dim"); c.textContent = s.running ? t("● Scan running · {n} pages", { n: s.pages }) : t("Scan off");
+  c.className = "chip " + (s.running ? "rec" : "dim"); c.textContent = s.running ? t("Scan running · {n} pages", { n: s.pages }) : t("Scan off");
 }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }
@@ -463,9 +472,8 @@ function paintSys() {
   c.textContent = ok ? t("ready · {g} GB free", { g: h.free_gb }) : t("Tool missing"); c.className = "chip " + (ok ? "ok" : "dim");
   $("#motto").textContent = t(h.motto);
 }
-$("#lang").onchange = (e) => { setLang(e.target.value); applyLanguage(); };
 (async function init() {
-  $("#lang").value = LANG; applyStaticI18n();
+  await initLanguages(); languagePicker(applyLanguage); applyStaticI18n();
   try { HEALTH = await api("health"); paintSys(); } catch {}
   const hp = new URLSearchParams(location.hash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
   paintChip(); connect(); await fillProjSel().catch(() => {}); if (S.project) { setProject(S.project); await refreshInfo(); }

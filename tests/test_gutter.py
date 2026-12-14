@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from bookscan import geometry as G
+from bookscan.imaging import geometry as G
 
 FIX = Path(__file__).parent / "fixtures" / "gutter"
 TOL = 15                      # px of 2304, about 2 mm

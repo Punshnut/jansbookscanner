@@ -12,8 +12,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from bookscan.camera import encode_jpeg
-from bookscan.project import Project
+from bookscan.capture.camera import encode_jpeg
+from bookscan.core.project import Project
 
 W, H = 4608, 3456
 PAGE_W, PAGE_H = 1500, 2250        # flat page in pixels (≈ 150x225 mm at 254 dpi)

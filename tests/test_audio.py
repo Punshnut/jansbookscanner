@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from bookscan.audio import BLOCK, KnockDetector
+from bookscan.capture.audio import BLOCK, KnockDetector
 
 
 def main() -> int:

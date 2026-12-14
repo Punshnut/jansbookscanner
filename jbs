@@ -1,0 +1,16 @@
+#!/bin/sh
+# jansbookscanner (macOS, Linux): `./jbs` opens the web UI, `./jbs <command>` runs a command, from any folder.
+SELF="$0"
+while [ -L "$SELF" ]; do                      # follow links (e.g. ~/.local/bin/jbs)
+  L="$(readlink "$SELF")"
+  case "$L" in /*) SELF="$L" ;; *) SELF="$(dirname "$SELF")/$L" ;; esac
+done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+if [ -x "$DIR/.venv/bin/python" ]; then
+  PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec "$DIR/.venv/bin/python" -m bookscan "$@"
+fi
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --project "$DIR" jansbookscanner "$@"     # first start: uv fetches Python and the packages
+fi
+echo "Please install uv first: https://docs.astral.sh/uv/getting-started/installation/" >&2
+exit 1

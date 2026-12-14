@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from bookscan import ocr as O
-from bookscan.verify import repeated_pages
+from bookscan.text import ocr as O
+from bookscan.output.verify import repeated_pages
 
 BAD: list[str] = []
 

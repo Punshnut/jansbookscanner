@@ -1,144 +1,171 @@
 <div align="center">
 
-# 📖 jansbookscanner
+# 📚 jansbookscanner
 
-**Umblättern. Fertig. Durchsuchbar.**
+### Turn the page. Done. Searchable.
 
-Vom Buch unter der Kamera zum sauberen, durchsuchbaren PDF – komplett lokal, ohne Cloud.
+**Turn any webcam scanner into a book scanner.** Put the book under it and turn the pages: the pages are
+straightened and cleaned, the text is recognised (OCR), and you get searchable PDFs and an EPUB.
+Everything stays on your laptop – no cloud, no account, no subscription.
 
-![Status](https://img.shields.io/badge/Status-in%20Entwicklung-orange)
-![Plattform](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)
+![Status](https://img.shields.io/badge/status-in%20development-orange)
+![macOS](https://img.shields.io/badge/macOS-tested-success?logo=apple)
+![Linux](https://img.shields.io/badge/Linux-experimental-yellow?logo=linux&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-experimental-yellow)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![OCR](https://img.shields.io/badge/OCR-Tesseract%20deu%2Beng-blue)
-![Lizenz](https://img.shields.io/badge/Lizenz-AGPL--3.0%20geplant-lightgrey)
+![Lizenz](https://img.shields.io/badge/license-AGPL--3.0-lightgrey)
 
-[Schnellstart](#-schnellstart) · [Funktionen](#-funktionen) · [So funktioniert's](#-so-funktionierts) ·
-[Befehle](#-befehle) · [Grenzen](#-grenzen-heute) · [Roadmap](roadmap.md) · [Doku](docs/README.md)
+[Get started](#-get-started-in-3-minutes) · [Examples](#-how-people-use-it) · [Features](#-features) ·
+[Commands](#-commands) · [Limits](#-current-limits) · [Docs](docs/README.md)
 
 </div>
 
 ---
 
-## 🚀 Schnellstart
+## 🕯️ Why this exists
 
-Einmalig die [Voraussetzungen](prerequisites.md) installieren, dann:
+Books are being cut apart and thrown away to feed AI training. This project watches that with great concern. A book
+is more than its text: paper, binding, typography, the margin notes of a stranger – someone made it, and others kept
+it.
+
+jansbookscanner gives students and everyone else a state-of-the-art, open-source tool to digitise their own or
+borrowed books for their own use: **the book stays whole**, and its content becomes searchable, quotable and
+comfortable to read on modern devices. Nothing is uploaded anywhere.
+
+> Art begins where someone cares enough to make something that did not exist before. Every page you scan was once a
+> blank one that a person dared to fill. That is worth protecting – so read it, keep it, and then make your own.
+
+---
+
+## 🚀 Get started in 3 minutes
+
+You need **[uv](https://docs.astral.sh/uv/)** (fetches Python and all packages), **Tesseract** (text recognition) and a
+browser – we recommend **[Firefox](https://www.mozilla.org/firefox/)** or **[Zen](https://zen-browser.app/)**.
+
+<details open>
+<summary><b>🍎 macOS</b></summary>
 
 ```sh
-./buch            # Weboberfläche öffnen (http://127.0.0.1:8765)
+brew install uv tesseract tesseract-lang ffmpeg
+cd jansbookscanner
+./jbs
+```
+Or double-click `bookscan/scripts/start-macos.command`.
+</details>
+
+<details>
+<summary><b>🐧 Linux</b> (experimental)</summary>
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng ffmpeg
+cd jansbookscanner
+./jbs
+```
+</details>
+
+<details>
+<summary><b>🪟 Windows</b> (experimental)</summary>
+
+```powershell
+winget install astral-sh.uv UB-Mannheim.TesseractOCR Gyan.FFmpeg
+cd jansbookscanner
+.\jbs.cmd
+```
+Tick **German** and **English** in the Tesseract installer and add `C:\Program Files\Tesseract-OCR` to `PATH`.
+Or double-click `bookscan/scripts/start-windows.bat`.
+</details>
+
+Your browser opens at **http://127.0.0.1:8765**. Check your setup with `./jbs doctor`.
+
+**Run it from anywhere:** `uv tool install .` adds the commands `jansbookscanner` and, for short, `jbs`.
+
+## 🎒 How people use it
+
+### “The paper is due tomorrow and the book goes back today”
+```sh
+./jbs                       # press ▶ and turn the pages at your own pace
+```
+Scan, return the book to the library, click **Export**. Read the PDF later in your reader: highlight, annotate,
+search, copy quotes.
+
+### “Where was that sentence about the Twelve Articles?”
+```sh
+./jbs search "Zwölf Artikel"      # searches every book you have scanned
 ```
 
-Buch unter den Scanner legen, ▶ drücken, umblättern. Danach **Export** – fertig.
+### “Just one chapter for the seminar”
+```sh
+./jbs new "Seminar Reader" --layout double
+./jbs scan Seminar_Reader
+./jbs export Seminar_Reader
+```
 
-Alternativ per Doppelklick auf `Scanner-starten.command`. Damit `buch` aus jedem Ordner geht:
-`ln -s "$PWD/buch" ~/.local/bin/buch`
+### “I want the cover too”
+Switch to **📕 Book cover** while scanning. If it reflects the lamp, the program asks you to move it again – until
+everything has been seen without glare.
 
-📘 Kurzanleitungen: [Deutsch](docs/quickstart-de.md) · [English](docs/quickstart-en.md)
+📘 Step by step: [Quickstart](docs/quickstart.md)
 
-## ✨ Funktionen
+## ✨ Features
 
-### 📷 Scannen
-- **Auto-Modus:** erkennt das Umblättern, wartet auf Ruhe, nimmt die beste von mehreren Aufnahmen
-- **Manuell** per Taste, Fußpedal mit Tastenkürzel oder (experimentell) Klopfen auf den Tisch
-- **Licht-Assistent** mit Ampel und Tipps zur Lampe, Hinweise zur Buchlage
-- Einfügen, Ersetzen, Umsortieren, Fortsetzen über Tage – Rohbilder bleiben immer unverändert
+| | |
+|---|---|
+| 📷 **Scanning** | page turns detected, best of three · manual by key · light indicator · insert, replace, continue for days |
+| 📐 **Pages** | gutter detection, dewarping, calm layout · clamps and fingers at the edge removed |
+| ✨ **Special cases** | book covers and spine, glossy pages, posters, maps, double pages |
+| 🔎 **Output** | three searchable PDFs (colour, gray, b/w) · full text · EPUB · bookmarks and clickable contents |
+| 🔢 **Page numbers** | from context: unnumbered pages count, misreads are corrected |
+| 🩺 **Checks** | reports crooked, covered, missing and duplicate pages, with one-click rescan |
 
-### 📐 Aus dem Foto wird eine Seite
-- **Falzerkennung** am Umriss des aufgeschlagenen Buchs – auch mit Hand, Leerseite oder Karte
-- **Entkrümmen** anhand von Textzeilen und Seitenkanten, buchweit ruhiges Layout, mittig gesetzt
-- **Licht und Schatten** ausgleichen, Bilder schützen, optional Lampenprofil kalibrieren
-- **Klammern, Gewichte, Finger** am Rand erkennen und herausrechnen
-- Sonderseiten: Vollbild, Poster, Doppelseite als ein Blatt, Karten aus mehreren Aufnahmen
-- **Buchdeckel** (geschlossenes Buch, geradegerichtet) und **Glanzseiten**: Spiegelungen werden erkannt und mit
-  einer zweiten, leicht verschobenen Aufnahme ersetzt
+## 📸 Scanners and computers
 
-### 🔎 Ergebnis
-- **Drei PDFs** (Farbe, Graustufen, Schwarz/Weiß) mit Textebene und Metadaten
-- Volltext als `.txt`/`.md` mit zusammengeführten Absätzen, **EPUB**, Qualitätsbericht
-- **Seitenzahlen aus dem Zusammenhang:** Seiten ohne gedruckte Zahl zählen mit, verdeckte Ziffern und Lesefehler
-  werden korrigiert
-- **Inhaltsverzeichnis** wird zu Lesezeichen und klickbaren Links
-- Bibliothek mit **Volltextsuche** über alle Bücher, Stapel-Export
+- **Tested:** CZUR ET13S on a MacBook (Apple Silicon).
+- **Any camera that shows up as a webcam** (experimental): `./jbs cameras`, then
+  `./jbs set <project> camera_name "<name>"` and `width`/`height` `0` for full resolution.
+- **Mid-range laptops:** the number of worker processes follows cores and memory; 8 GB should do (not measured yet).
 
-### 🩺 Selbstprüfung
-Jede Seite wird geprüft: abgeschnittener Falz, verdeckter Text, schlechtes Licht, unsichere Texterkennung,
-fehlende oder **doppelt aufgenommene** Seiten – mit Angebot zum direkten Neuaufnehmen.
+## 🧰 Commands
 
-### 🖥️ Oberflächen
-Weboberfläche (**DE/EN**, Live-Vorschau mit Overlay, Scan-Monitor, Vorher/Nachher-Vergleich) und
-vollwertige Kommandozeile samt [JSON-API](api.md). Läuft nur auf `127.0.0.1`.
+| Command | Purpose |
+|---|---|
+| `jbs` | open the web UI |
+| `jbs status` · `jbs stop` | is it running? · stop everything |
+| `jbs menu` | do it all in the terminal |
+| `jbs doctor` · `jbs cameras` | system check · list cameras |
+| `jbs new "<title>"` | create a project |
+| `jbs scan <p>` | scan (`--after 120`, `--replace 57`, `--kind cover/glossy`) |
+| `jbs export <p>` · `jbs check <p>` | create PDFs · check pages |
+| `jbs search "<text>"` | search all books |
 
-## ⚙️ So funktioniert's
+All commands: [docs/command-line.md](docs/command-line.md).
+
+## ⚙️ How it works
 
 ```mermaid
 flowchart LR
-    A[📷 Aufnahme] --> B[Falz finden]
-    B --> C[Entkrümmen]
-    C --> D[Licht & Gegenstände]
-    D --> E[Layout & Mitte]
-    E --> F[OCR & Seitenzahlen]
-    F --> G[📚 PDF · EPUB · Text]
+    A[📷 Capture] --> B[Find gutter] --> C[Dewarp] --> D[Light & objects]
+    D --> E[Layout] --> F[OCR & page numbers] --> G[📚 PDF · EPUB · Text]
 ```
 
-Konzepte im Detail: [Entzerrung](dewarp.md) · [Datenmodell](datenmodell.md) · [Verarbeiten beim Scannen](hintergrund.md) (geplant)
+## 🚧 Current limits
 
-## 📸 Unterstützte Scanner
+- Linux and Windows are experimental – try it and report what happens, issues and pull requests welcome
+- Objects lying on the text hide it for good
+- Edges of maps and fold-outs are not perfect
+- Gutter and cover detection have been tried with one book so far
 
-| Gerät | Stand |
-|---|---|
-| **CZUR ET13S** (4608×3456) | ✅ entwickelt und getestet |
-| Andere Scanner und Kameras, die sich als Webcam (UVC) melden | 🧪 experimentell: `./buch cameras`, dann Name setzen, `width`/`height` 0 |
+## 🌐 Translations
 
-## 🧰 Befehle
+The interface speaks **English, Deutsch, Español** and **Irish**. Adding a language is one JSON file – see
+[how to contribute a translation](bookscan/web/lang/README.md). Pull requests welcome.
 
-| Befehl | Zweck |
-|---|---|
-| `./buch` · `status` · `stop` | Oberfläche öffnen, anzeigen, beenden |
-| `./buch menu` | Terminal-Menü |
-| `./buch doctor` | Systemcheck: Kamera, Licht, OCR-Sprachen |
-| `./buch new "<Titel>"` | Projekt anlegen (`--layout double/single`, `--author` …) |
-| `./buch scan <p>` | Scannen (`--after 120` einfügen, `--replace 57` ersetzen, `--kind cover/glossy`) |
-| `./buch export <p>` | PDFs, Volltext, EPUB, Bericht |
-| `./buch check <p>` | Prüfen und auf Wunsch neu aufnehmen |
-| `./buch search "<Text>"` | In allen Büchern suchen |
+## 🛠️ Development
 
-Alle Befehle: [docs/02-kommandozeile.md](docs/02-kommandozeile.md) oder `./buch --help`.
+See [docs/development.md](docs/development.md).
 
-## 🗂️ Projektordner
+## ⚖️ Licence & fair use
 
-```
-~/Scans/<Projekt>/
-  raw/       Rohaufnahmen (werden nie verändert)
-  pages/     Seiten in Buchreihenfolge
-  pdf/       PDFs, Volltext, EPUB, Bericht
-  debug/     Kontrollbilder
-  project.db
-```
+[GNU AGPL 3.0 or later](LICENSE) · © 2026 Jan Feuerbacher
 
-## 💡 Tipps für gute Scans
-
-- Dunkle, matte Unterlage; eine **Schneidematte mit 1-cm-Raster** liefert zusätzlich den Maßstab
-- Klammern möglichst **weit außen** ansetzen, damit die Seitenzahlen frei bleiben
-- Auf die Licht-Ampel achten
-
-## 🚧 Grenzen heute
-
-- Gegenstände mitten im Text: was darunter liegt, ist verloren
-- Karten und Ausklapper: Ränder noch nicht ganz sauber
-- Bisher nur an einem Buch erprobt
-- Das Pedal der ET13S sendet am Mac nichts
-- Nur macOS
-
-Alles Offene steht in der [Roadmap](roadmap.md).
-
-## 🛠️ Entwicklung
-
-```sh
-.venv/bin/python -m tests.test_gutter     # ebenso: api, engine, gloss, objects, fragments, toc, text, i18n, audio
-.venv/bin/python -m tests.synth TestBook 8   # synthetisches Buch, ohne Scanner
-```
-
-Mehr in [docs/10-entwicklung-tests.md](docs/10-entwicklung-tests.md).
-
-## 📄 Lizenz
-
-Derzeit ein **privates Projekt** ohne Lizenzdatei. Vorgesehen ist **AGPL-3.0**.
+Only scan what you are allowed to – a private copy is not a licence to share.

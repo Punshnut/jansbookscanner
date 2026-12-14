@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from bookscan import toc as T
+from bookscan.text import toc as T
 
 BAD: list[str] = []
 
@@ -153,14 +153,14 @@ def unit_tests():
 def e2e():
     from tests.synth import capture, make_page, make_toc_page
     import numpy as np
-    from bookscan.camera import encode_jpeg
-    from bookscan.project import Project
-    tmp = Path(tempfile.mkdtemp(prefix="bookscan-toc-"))
-    os.environ["BOOKSCAN_ROOT"] = str(tmp)
+    from bookscan.capture.camera import encode_jpeg
+    from bookscan.core.project import Project
+    tmp = Path(tempfile.mkdtemp(prefix="jbs-toc-"))
+    os.environ["JBS_HOME"] = str(tmp)
     try:
-        import bookscan.config as C
+        import bookscan.core.config as C
         C.SCANS_ROOT = tmp
-        import bookscan.project as PR
+        import bookscan.core.project as PR
         PR.SCANS_ROOT = tmp
         chapters = [(0, "I EINLEITUNG", 8), (1, "1. Die Quellenlage", 9), (1, "2. Forschungsstand", 11), (0, "II BAUERNHEER", 13),
                     (1, "1. Aufbruch im Frühjahr", 14), (1, "2. Der Marsch nach Süden", 16), (0, "III DER PROZESS", 19),
@@ -184,7 +184,7 @@ def e2e():
         p.end_session(sid)
         p.rebuild_pages_dir()
         p.close()
-        from bookscan.export import export
+        from bookscan.output.export import export
         p = Project.open("TocBook")
         out = export(p, variants=("color",), ocr=True, flipbook=False)
         toc = p.toc
