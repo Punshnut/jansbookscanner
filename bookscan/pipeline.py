@@ -58,7 +58,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
                 continue
             ext = EXT if layout == "double" else 0.0
             flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
-            ext_px = int(round(ext * flat.shape[1] / (1 + ext)))
+            ext_px = m.pose.get("fold_px", 0) if ext else 0
             flat, skew = G.residual_deskew(flat)
             if skew:
                 Hh, Ww = obj.shape[:2]
@@ -84,7 +84,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         if score < 0.25 and att["imbalance"] < 0.3:
             break          # good enough: the first candidate wins as long as it is not suspicious
     # still suspicious -> shift the gutter line systematically (fine search around the best candidate)
-    if layout == "double" and min(r[0] for r in runs) >= 0.25 and cands and cands[0] is not None:
+    if layout == "double" and min(r[0] for r in runs) >= 0.25 and cands and cands[0] is not None and cands[0][3] != "notch":
         base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]
         for off in (-12, 12, -24, 24, -40, 40):
             cand = (base[0], base[1] + off, base[2], f"{base[3]}{off:+d}")
@@ -135,6 +135,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             imask = np.zeros(flat_s.shape[:2], np.uint8)
             pages.append([m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew])
             continue
+        flat, (obj, pm) = G.trim_beyond_paper(flat, m.part, [obj, pm])
         obj, n_int = prune_interior(obj)
         junk = O.border_junk(flat)
         if junk.any():

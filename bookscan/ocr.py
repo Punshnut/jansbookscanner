@@ -254,41 +254,82 @@ def mean_conf(hocr: _Hocr) -> float:
     return sum(c) / len(c) / 100.0 if c else 0.0
 
 
-def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None) -> list[tuple[str | None, float]]:
-    """Check printed folios for plausibility along the sequence.
+def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None,
+                   parts: list[str] | None = None, unpaged: list[bool] | None = None) -> list[tuple[str | None, float]]:
+    """Page numbers follow from the whole sequence, not from a single page.
 
-    raw: per position (ocr_label, conf, manual_label). Returns (label, conf); conf < 0.6 -> uncertain.
+    Printed number = running index + offset. The offset is chosen for all positions together (dynamic programming):
+    - a page without a visible number (blank, chapter opener, clamp over it) still counts;
+    - a single misread number does not move the offset, several agreeing ones do (pages not scanned);
+    - a page flagged `unpaged` (map, plate) may be left out of the count if the numbers around it say so;
+    - on double pages left numbers are even and right ones odd.
+
+    raw: per position (ocr_label, conf, manual_label); idx: running index (a merged double page takes two).
+    Returns (label, conf); conf < 0.6 -> uncertain.
     """
     n = len(raw)
     idx = idx or list(range(n))
-    nums = []
-    for i, (lab, c, man) in enumerate(raw):
-        if man:
-            nums.append((i, man, 1.0))
-        elif lab and lab.isdigit():
-            nums.append((i, lab, c))
-    offsets = {i: int(l) - idx[i] for i, l, c in nums if c >= 0.5 and l.isdigit()}
-    out = []
-    for i, (lab, c, man) in enumerate(raw):
+    parts = parts or ["F"] * n
+    unpaged = unpaged or [False] * n
+    reads: list[tuple[int, float] | None] = []
+    for lab, c, man in raw:
+        val = man or lab
+        reads.append((int(val), 50.0 if man else c) if val and str(val).isdigit() and (man or c >= 0.2) else None)
+    offsets = {r[0] - idx[i] for i, r in enumerate(reads) if r}
+    if not offsets:
+        return [(man or lab, 1.0 if man else c) for lab, c, man in raw]
+    # an uncounted page shifts the offset down by one
+    offsets |= {o - k for o in offsets for k in range(1, sum(unpaged) + 1)}
+
+    def cost(i: int, off: int) -> float:
+        c = 0.0
+        if reads[i] and reads[i][0] - idx[i] != off:
+            got, want = str(reads[i][0]), str(idx[i] + off)
+            # a clamp or finger often hides a digit: "1" read where "11" is expected is hardly a contradiction
+            clipped = len(got) < len(want) and (want.startswith(got) or want.endswith(got))
+            c += reads[i][1] * (0.15 if clipped else 1.0)
+        if parts[i] in ("L", "R") and (idx[i] + off) % 2 != (0 if parts[i] == "L" else 1):
+            c += 0.3
+        return c
+
+    change, skip = 1.5, 0.2
+    best = {(o, False): cost(0, o) for o in offsets}          # (offset, page left out of the count) -> cost
+    back: list[dict] = [{}]
+    for i in range(1, n):
+        cur, ptr = {}, {}
+        cheapest = min(best, key=best.get)
+        for o in offsets:
+            stay = min(((best[k], k) for k in ((o, False), (o, True)) if k in best), default=(1e9, None))
+            jump = (best[cheapest] + change, cheapest)
+            val, prev = min(stay, jump, key=lambda t: t[0])
+            cur[(o, False)], ptr[(o, False)] = val + cost(i, o), prev
+            if unpaged[i] and not reads[i]:
+                left = min(((best[k], k) for k in ((o + 1, False), (o + 1, True)) if k in best), default=None)
+                if left:
+                    cur[(o, True)], ptr[(o, True)] = left[0] + skip, left[1]
+        best, back = cur, back + [ptr]
+    state = min(best, key=best.get)
+    path = [state]
+    for i in range(n - 1, 0, -1):
+        state = back[i][state]
+        path.append(state)
+    path.reverse()
+    support = [bool(reads[i]) and reads[i][0] - idx[i] == path[i][0] for i in range(n)]
+    out: list[tuple[str | None, float]] = []
+    for i, ((off, left_out), (lab, c, man)) in enumerate(zip(path, raw)):
+        num = idx[i] + off
         if man:
             out.append((man, 1.0))
-            continue
-        win = [o for j, o in offsets.items() if abs(idx[j] - idx[i]) <= 8 and j != i]
-        pred = None
-        if len(win) >= 2:
-            vals, counts = zip(*sorted({o: win.count(o) for o in win}.items(), key=lambda kv: -kv[1]))
-            if counts[0] >= 2 and counts[0] >= 0.5 * len(win):
-                pred = idx[i] + vals[0]
-        if lab and not lab.isdigit():  # roman: keep
-            out.append((lab, c))
-        elif lab and pred is not None and int(lab) == pred:
-            out.append((lab, max(c, 0.95)))
-        elif pred is not None and pred > 0:
-            out.append((str(pred), 0.9 if (lab is None and len(win) >= 4) else 0.5))
-        elif lab:
-            out.append((lab, c))
-        else:
+        elif lab and not str(lab).isdigit():
+            out.append((lab, c))                               # roman numbers of the front matter
+        elif left_out or num <= 0:
             out.append((None, 0.0))
+        elif support[i]:
+            out.append((str(num), max(c, 0.95)))
+        else:
+            before = any(support[j] and path[j][0] == off for j in range(i))
+            after = any(support[j] and path[j][0] == off for j in range(i + 1, n))
+            out.append((str(num), 0.9 if before and after else 0.7 if sum(support) >= 3 else 0.5))
     return out
 
 
@@ -412,8 +453,11 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
             lines.append(f"<!-- Header: {' | '.join(run)} -->")
         for idx, p in enumerate(body):
             t = p["text"]
-            if idx == 0 and carry_open is not None and not p["indent"] and (t[:1].islower() or t[:1].isdigit()):
-                # continuation of the last paragraph of the previous page
+            # a sentence that goes on: lower case after an unfinished line (also within a page, where a slanted
+            # margin looks like an indent); a number only counts as continuation across the page break
+            open_end = carry_open is not None and not lines[carry_open].rstrip().endswith(END_PUNCT)
+            if open_end and (t[:1].islower() or (idx == 0 and not p["indent"] and t[:1].isdigit())):
+                # continuation of the last paragraph
                 prev = lines[carry_open]
                 if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", prev):
                     lines[carry_open] = prev[:-1] + t

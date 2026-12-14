@@ -24,6 +24,8 @@ import numpy as np
 from . import __version__
 from . import progress as PG
 from . import quality as Q
+from .geometry import ANALYSIS_W, capture_spine_candidates
+from .instances import stop_when_orphaned
 from .config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from .engine import CameraHub, ScanEngine
 from .project import Project, slugify
@@ -127,6 +129,24 @@ def project_info(p: Project) -> dict:
     pg = p.pages()
     s["last_label"] = next((x.label for x in reversed(pg) if x.label), None)
     return s
+
+
+def side_thumb(p: Project, scan: int, part: str, width: int = 360) -> bytes:
+    """The half of a double-page capture that belongs to one page (split at the fold), so that left and right differ."""
+    d = p.root / "cache" / "thumbs"
+    f = d / f"s{scan:06d}_{part}_{width}.jpg"
+    if not f.exists():
+        thumb_for(p, scan, width)          # creates the folder and checks that the capture exists
+        row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
+        img = cv2.imread(str(p.root / row["file"]))
+        a, b = capture_spine_candidates(img)[0][:2]          # analysis coordinates
+        k = img.shape[1] / ANALYSIS_W
+        x = int((a * img.shape[0] / k / 2 + b) * k)           # fold at half height
+        half = img[:, :x] if part == "L" else img[:, x:]
+        w = max(1, int(width / 2))
+        h = int(half.shape[0] * w / half.shape[1])
+        cv2.imwrite(str(f), cv2.resize(half, (w, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
+    return f.read_bytes()
 
 
 def pages_json(p: Project) -> list[dict]:
@@ -476,7 +496,9 @@ class Handler(BaseHTTPRequestHandler):
             kind, key = seg[1], seg[2]
             w = int(q.get("w", ["0"])[0]) or None
             if kind == "thumb":
-                return self._send(200, thumb_for(p, int(key.lstrip("s").split("_")[0])), "image/jpeg")
+                scan, _, part = key.lstrip("s").partition("_")
+                data = side_thumb(p, int(scan), part) if part in ("L", "R") else thumb_for(p, int(scan))
+                return self._send(200, data, "image/jpeg")
             if kind == "raw":
                 row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
                 if not row:
@@ -641,9 +663,11 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def serve(port: int = PORT, open_browser: bool = True):
+def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     srv = Server(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
+    if not keep:
+        stop_when_orphaned(srv.shutdown)
     url = f"http://127.0.0.1:{port}"
     print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
     if open_browser:

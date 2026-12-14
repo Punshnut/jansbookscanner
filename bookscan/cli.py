@@ -5,6 +5,7 @@ import argparse
 import json
 import shutil
 import sys
+import webbrowser
 import time
 from pathlib import Path
 
@@ -312,8 +313,30 @@ def cmd_calibrate(a):
 
 
 def cmd_ui(a):
+    from . import instances
     from .server import serve
-    serve(port=a.port, open_browser=not a.no_browser)
+    url = f"http://127.0.0.1:{a.port}"
+    if instances.is_ours(a.port):
+        console.print(f"Already running at {url}   (`buch stop` ends it)")
+        if not a.no_browser:
+            webbrowser.open(url)
+        return 0
+    serve(port=a.port, open_browser=not a.no_browser, keep=a.keep)
+
+
+def cmd_stop(_a):
+    from . import instances
+    found = instances.stop_all()
+    console.print(f"Stopped {len(found)} server(s)." if found else "Nothing was running.")
+
+
+def cmd_status(_a):
+    from . import instances
+    found = instances.running()
+    for pid, port in found:
+        console.print(f"http://127.0.0.1:{port}   (process {pid})")
+    if not found:
+        console.print("Not running.")
 
 
 # ---------------------------------------------------------------- interactive menu
@@ -385,7 +408,10 @@ def build_parser() -> argparse.ArgumentParser:
     project = ("project", {})
     pos = ("pos", {"type": int})
     cmd("ui", cmd_ui, "start the web UI (http://127.0.0.1:8765)",
-        ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}))
+        ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}),
+        ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}))
+    cmd("stop", cmd_stop, "stop all running web UI servers")
+    cmd("status", cmd_status, "show running web UI servers")
     cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
     cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
     cmd("new", cmd_new, "create a project", ("name", {}), ("--layout", {"choices": ["double", "single"], "default": None}),

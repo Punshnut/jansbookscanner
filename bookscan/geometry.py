@@ -56,6 +56,7 @@ class PageModel:
     image_frac: float = 0.0
     curvature: float = 0.0         # max k - 1
     pose: dict = field(default_factory=dict)
+    fold: list = field(default_factory=list)   # the gutter as a line x = a*y + b in the rotated image
 
     def k(self, x0: np.ndarray, y0=None) -> np.ndarray:
         """Magnification k(x0, y0): cylinder (a) plus a linear change over the height (b, cone/tilt)."""
@@ -120,6 +121,9 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
     t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     m = ((v > t) & ((hsv[..., 1] < 90) if use_sat else True)).astype(np.uint8) * 255
+    if use_sat:       # a hand holding the book is bright and only weakly saturated too, but reddish – paper is not
+        cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
+        m[(cr >= 137) & (hsv[..., 1] >= 50)] = 0
     k = max(5, small.shape[1] // 150)
     # close text into paper, then remove thin bright structures (grid of a cutting mat, print on the mat)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
@@ -139,8 +143,48 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     return filled
 
 
+def notch_spine(mask: np.ndarray) -> tuple[float, float, float] | None:
+    """Gutter from the outline of the open book: both pages bulge up towards the fold, so the top edge dips and the
+    bottom edge rises in a V-shaped notch there. Unlike shadows and text gaps this does not depend on the print, a
+    hand holding the book or a blank page. Returns (a, b, depth in px) for x = a*y + b, or None.
+    """
+    m = mask > 0
+    H, W = m.shape
+    has = m.sum(axis=0) > 0.25 * H
+    r, near, smooth = int(W * 0.095), int(W * 0.039), 9
+    edges = []
+    for y_edge, sign in ((m.argmax(axis=0), 1.0), (H - 1 - m[::-1].argmax(axis=0), -1.0)):
+        e = np.convolve(np.where(has, y_edge, 0) * sign, np.ones(smooth) / smooth, "same")   # notch = local maximum
+        depth = np.zeros(W)
+        for x in range(max(r, int(W * 0.3)), min(W - r, int(W * 0.7))):
+            if has[x - r:x + r].all():
+                depth[x] = min(e[x] - e[x - r:x].min(), e[x] - e[x:x + r].min())
+        found = []
+        for x in np.argsort(depth)[::-1]:
+            if depth[x] <= W * 0.0018 or len(found) == 4:
+                break
+            tip = x - near + int(np.argmax(e[x - near:x + near]))        # deepest point of this notch
+            if all(abs(tip - f[0]) > W * 0.026 for f in found):
+                found.append((tip, float(depth[x]), float(abs(e[tip]))))
+        edges.append(found)
+    cols = np.nonzero(has)[0]
+    if len(cols) < 2:
+        return None
+    centre, width = (cols[0] + cols[-1]) / 2, cols[-1] - cols[0]      # a weight on the outline also makes a notch,
+    pairs = [(t, b) for t in edges[0] for b in edges[1]               # but the fold is never far from the middle
+             if abs(t[0] - b[0]) < W * 0.048 and b[2] - t[2] > H * 0.3 and abs((t[0] + b[0]) / 2 - centre) < 0.18 * width]
+    if not pairs:
+        return None
+    (tx, td, ty), (bx, bd, by) = max(pairs, key=lambda p: p[0][1] + p[1][1])
+    a = (bx - tx) / (by - ty)
+    return float(a), float(tx - a * ty), td + bd
+
+
 def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, float, float, str]]:
     """Several independent estimates of the gutter line (a, b, strength, name), best first, without duplicates."""
+    notch = notch_spine(mask)
+    if notch:
+        return [(*notch, "notch")]          # reliable: do not let the text-cut heuristic move it elsewhere
     cands = []
     for mode in ("auto", "gap", "valley", "mid"):
         a, b, st = find_spine(gray, mask, mode)
@@ -155,6 +199,10 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
     mode: auto (gap + shadow valley) | gap (middle of the text-free gap) | valley (shadow valley only) | mid (middle of the book)
     """
     H, W = gray.shape
+    if mode == "auto":
+        notch = notch_spine(mask)
+        if notch:
+            return notch
     ys, xs = np.nonzero(mask)
     if len(xs) < 100:
         return 0.0, W / 2, 0.0
@@ -442,6 +490,8 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
 
     B1 = _bspline_basis(np.array([1.0]))
 
+    stiff = [0.02]                       # weight of the height dependence
+
     def resid(p):
         coef, y0 = unpack(p)
         dth = p[-1]
@@ -455,8 +505,9 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
         r = ((Yr - cy) - k * (y0[cid] - cy)) * W8
         a, b = coef[:N_BASIS], coef[N_BASIS:]
         reg = [np.atleast_1d((B1 @ a)) * span * 0.5, np.atleast_1d(B1 @ b) * span * 0.5,
-               np.diff(a, 2) * span * 0.3, np.diff(b, 2) * span * 0.3, b * span * 0.02,
-               np.minimum(a, 0) * span * 2]
+               np.diff(a, 2) * span * 0.3, np.diff(b, 2) * span * 0.3, b * span * stiff[0],
+               np.minimum(a, 0) * span * 2,
+               np.maximum(a - 0.32, 0) * span * 4]    # a page is never 1.3x closer to the camera than its edge
         if prior is not None and len(prior) == NB:
             reg.append((coef - np.asarray(prior)) * span * 0.05)
         reg.append(np.atleast_1d(dth) * span * 0.05)
@@ -465,7 +516,11 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
     pr = np.asarray(prior) if prior is not None and len(prior) == NB else np.zeros(NB)
     p0 = np.r_[pr, y0_init, 0.0]
     try:
+        # two passes: free first (finds the right scale), then stiff over the height – without text near the outer edge
+        # a free height term bends the lines into stairs; starting stiff can end in a squeezed solution
         res = least_squares(resid, p0, loss="soft_l1", f_scale=2.0, max_nfev=300)
+        stiff[0] = 2.0
+        res = least_squares(resid, res.x, loss="soft_l1", f_scale=2.0, max_nfev=300)
         coef, y0 = unpack(res.x)
         model._dtheta = float(np.degrees(res.x[-1]))   # type: ignore[attr-defined]
         r = resid(res.x)[: len(X)] / W8
@@ -610,11 +665,22 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             model.y_bottom = y0e["bottom"]
         else:
             model.y_bottom = float(np.percentile(ys2, 99.5)) if not y0l else max(float(np.percentile(ys2, 99.5)), max(y0l) + 20)
+        # a failed fit can place an edge far inside the page and squeeze the page into a fraction of its height
+        top_m, bot_m = float(np.percentile(ys2, 2)), float(np.percentile(ys2, 98))
+        if model.y_top > top_m + 0.04 * (bot_m - top_m):
+            model.y_top = top_m
+        if model.y_bottom < bot_m - 0.04 * (bot_m - top_m):
+            model.y_bottom = bot_m
         # flat x extent: image position -> flat position
         for nm in ("x_spine", "x_outer"):
             xv = getattr(model, nm)
             yc = 0.5 * (model.y_top + model.y_bottom)
             setattr(model, nm, float(c[0] + (xv - c[0]) / model.k(np.array([xv]), yc)[0]))
+        if layout == "double" and strength > 0:
+            # the fold is rarely vertical once the text lines of this page are level: follow it as a line
+            p0, p1 = _rot(np.array([[b, 0.0], [a * H + b, H]]), -model.theta, c)
+            slope = float((p1[0] - p0[0]) / (p1[1] - p0[1]))
+            model.fold = [slope, float(p0[0] - slope * p0[1])]
         model.pose = {"colorful": colorful, "mat_dpi": mat_dpi, "theta": round(theta, 2), "spine_strength": round(float(strength), 1) if layout == "double" else None,
                       "x_l": x_l / s, "x_r": x_r / s}
         model.ok = True
@@ -664,11 +730,13 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
     sgn = 1.0 if m.x_spine > m.x_outer else -1.0
     xs0 = m.x_spine if xspine is None else xspine
     xsp = np.full(len(rows), xs0 + sgn * ext * abs(m.x_outer - m.x_spine))   # gutter: global value + overlap
+    if m.fold and xspine is None:
+        xsp = flat_x(m.fold, xs0) + sgn * ext * abs(m.x_outer - m.x_spine)
     xou = flat_x(m.side_outer, m.x_outer)
     xou = xou - sgn * outer_pad * abs(m.x_outer - m.x_spine)       # optionally extend past the outer edge
     # only accept if plausible (close to the global values)
     span = abs(m.x_outer - m.x_spine)
-    if np.any(np.abs(xsp - xs0) > 0.08 * span):
+    if not m.fold and np.any(np.abs(xsp - xs0) > 0.08 * span):
         xsp = np.full(len(rows), xs0)
     if np.any(np.abs(xou - m.x_outer) > (0.08 + outer_pad) * span):
         xou = np.full(len(rows), m.x_outer - sgn * outer_pad * span)
@@ -687,6 +755,12 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
     Hout = int(round(height_a / s))
     gw, gh = Wout // grid_step + 2, Hout // grid_step + 2
     uf = np.linspace(0.004, 0.996, gw)               # fraction of the arc length (from the gutter)
+    # where the fold itself lands (px from the gutter side): the arc is longer where the page is steep, so this is
+    # not simply the overlap's share of the width
+    true_x = xsp - sgn * ext * abs(m.x_outer - m.x_spine)
+    f_fold = float(np.median([np.interp(abs(true_x[i] - xsp[i]), np.abs(XS[i] - xsp[i]), arc[i] / total[i])
+                              for i in range(len(rows))]))
+    m.pose["fold_px"] = int(round(max(0.0, (f_fold - 0.004) / 0.992) * Wout)) if ext > 0 else 0
     v = np.linspace(y_top, y_bottom, gh)
     # per row: fraction -> x0 (rows interpolated)
     x0_rows = np.stack([np.interp(uf * total[i], arc[i], XS[i]) for i in range(len(rows))])
@@ -830,14 +904,18 @@ def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, 
     L0, R0 = cl[0] * ym + cl[1], cr[0] * ym + cr[1]
     width = R - L
     corr = float(np.max(np.abs(width / (R0 - L0) - 1)) * 100 + np.max(np.abs((L + R) / 2 - (L0 + R0) / 2)) / W * 100)
-    if corr < 0.15 or corr > 12:
+    if corr < 0.15 or corr > (25 if d.get("cl") and d.get("cr") else 12):
         return flat, 0.0, extra
-    xo = np.arange(W, dtype=np.float32)
     sc = (width / (R0 - L0)).astype(np.float32)
+    # widen the page as far as the straightening moves it: nothing may be pushed out of the frame
+    lo = int(np.floor(np.min(L0 - L / sc)))
+    hi = int(np.ceil(np.max(L0 + (W - L) / sc)))
+    xo = np.arange(min(0, lo), max(W, hi), dtype=np.float32)
     mapx = (L[:, None] + (xo[None, :] - L0) * sc[:, None]).astype(np.float32)
-    mapy = np.repeat(np.arange(H, dtype=np.float32)[:, None], W, axis=1)
-    ex = [cv2.remap(e, mapx, mapy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE) for e in extra]
-    return cv2.remap(flat, mapx, mapy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), corr, ex
+    mapy = np.repeat(np.arange(H, dtype=np.float32)[:, None], len(xo), axis=1)
+    ex = [cv2.remap(e, mapx, mapy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) for e in extra]
+    out = cv2.remap(flat, mapx, mapy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(245, 245, 245))
+    return out, corr, ex
 
 
 def margin_shear(flat: np.ndarray, extra: list | None = None):
@@ -923,9 +1001,13 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
     if cur is not None:
         runs.append(cur)
     nominal = (w - e) if part == "L" else e
+    # never keep a strip of the neighbouring page: the cut may move into this page, hardly beyond the fold
+    slack = int(0.01 * w)
+    runs = [[r[0], min(r[1], nominal + slack)] if part == "L" else [max(r[0], nominal - slack), r[1]] for r in runs]
     runs = [r for r in runs if r[1] - r[0] >= 3]
     if not runs:
-        cutx = nominal
+        # print runs into the fold: keep a few millimetres beyond it rather than cut through the last letters
+        cutx = min(w, nominal + slack) if part == "L" else max(0, nominal - slack)
         info = {"cut": cutx * f, "gap": 0}
     else:
         # largest gap; for similar size the one closest to the nominal gutter
@@ -940,6 +1022,23 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
         out = flat[:, cx:]
         ex = [e_[:, cx:] for e_ in extra]
     return out, ex, info
+
+
+def trim_beyond_paper(flat: np.ndarray, part: str, extra: list) -> tuple[np.ndarray, list]:
+    """Cut a flat page where the paper ends: from the first mostly dark column outwards there is only cover and table."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    W = g.shape[1]
+    dark = (g[int(g.shape[0] * 0.1): int(g.shape[0] * 0.9)] < 90).mean(axis=0) > 0.6
+    if part == "L":
+        dark = dark[::-1]
+    start = int(W * 0.55)
+    hits = np.nonzero(dark[start:])[0]
+    for h in hits:
+        x = start + h
+        if dark[x:x + max(8, W // 100)].all():          # a solid band, not a rule or a letter stroke
+            cut = lambda a: a[:, :x] if part != "L" else a[:, W - x:]
+            return cut(flat), [cut(e) for e in extra]
+    return flat, extra
 
 
 def unwrap_spread(img: np.ndarray, mL: PageModel, mR: PageModel):

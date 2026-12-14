@@ -12,12 +12,24 @@ Stand und Planung: [roadmap.md](roadmap.md). **Schnellstart: [docs/quickstart-de
 ## Weboberfläche (empfohlen)
 
 ```sh
-./bookscan-run ui          # oder Doppelklick auf Scanner-starten.command → http://127.0.0.1:8765
+./buch          # oder Doppelklick auf Scanner-starten.command → http://127.0.0.1:8765
 ```
 Ansichten: **Projekte** · **Scannen** (Live-Vorschau, großer Seitenzähler, Licht-Ampel, Auto/Manuell, Einfügen/Ersetzen)
 · **Seiten** (Raster, Detailansicht mit Rohbild/Seite/Analyse, Seitenzahl/Typ ändern, verschieben, löschen, neu aufnehmen)
 · **Prüfung** · **Export** (Fortschritt, Download der PDFs, Metadaten) · **Einstellungen**.
 Alles läuft über eine lokale JSON-API, siehe [api.md](api.md).
+
+## Kurzbefehle
+
+```sh
+./buch            # Oberfläche öffnen (läuft sie schon, nur den Browser)
+./buch status     # läuft etwas?
+./buch stop       # alles beenden
+./buch menu       # Terminal-Menü
+```
+
+Server beenden sich selbst, wenn das startende Terminal weg ist (`--keep` verhindert das). Damit `buch` von überall geht:
+`ln -s "$PWD/buch" ~/.local/bin/buch`.
 
 ## Schnellstart
 
@@ -110,7 +122,7 @@ und **Bildern über den Falz** wäre das falsch (der Inhalt ist kein Papier). De
 
 Automatisch erkannt werden bunt bedruckte Seiten (→ Vollbild; läuft die Fläche bis zum Falz beider Hälften → Doppelseite).
 Von Hand umschalten: Weboberfläche → Seiten → Detail → **Modus**, oder `./bookscan-run mode <Projekt> <Pos> spread`.
-Mehrteilige Ausklapper aus mehreren Aufnahmen werden noch nicht zusammengesetzt (siehe Roadmap).
+Mehrteilige Ausklapper lassen sich aus mehreren Aufnahmen zusammensetzen (siehe unten).
 
 ## Doppelcheck vor dem PDF
 

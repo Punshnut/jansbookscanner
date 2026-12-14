@@ -232,6 +232,23 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
             pl["dy"] += sy
         cw = int(max(cw, np.percentile(E[:, 2], 98) + sx + mx))
         ch = int(max(ch, np.percentile(E[:, 3], 98) + sy + my))
+    # centre the common text block on the sheet: one shift per side for all its pages, so their relation stays
+    for plist in groups.values():
+        boxes = []
+        for p in plist:
+            m = feats[p.key]["measure"]
+            tb, pl = m.get("text_box"), place[p.key]
+            if tb and m["ptype"] == "text":
+                sc = pl["scale"]
+                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+        if not boxes:
+            continue
+        B = np.array(boxes)
+        sx = cw / 2 - (float(np.median(B[:, 0])) + float(np.percentile(B[:, 2], 80))) / 2
+        sy = ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2
+        for p in plist:
+            place[p.key]["dx"] += sx
+            place[p.key]["dy"] += sy
     # jitter (deviation of the text box from the group median, in mm)
     px_mm = dpi / 25.4
     jit = []

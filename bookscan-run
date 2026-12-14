@@ -1,4 +1,9 @@
 #!/bin/sh
-# Startet jansbookscanner mit der Projekt-Umgebung (ohne Installation).
-DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$DIR/.venv/bin/python" -m bookscan "$@"
+# Startet jansbookscanner mit der Projekt-Umgebung (ohne Installation), aus jedem Ordner.
+SELF="$0"
+while [ -L "$SELF" ]; do                      # folge Verknüpfungen (z. B. ~/.local/bin/buch)
+  L="$(readlink "$SELF")"
+  case "$L" in /*) SELF="$L" ;; *) SELF="$(dirname "$SELF")/$L" ;; esac
+done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec "$DIR/.venv/bin/python" -m bookscan "$@"

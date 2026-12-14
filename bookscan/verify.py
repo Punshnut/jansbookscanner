@@ -56,6 +56,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
+    "double_capture": ("Same text as page {other} – probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
@@ -178,6 +179,19 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
     return out
 
 
+def repeated_pages(hocrs: list, near: int = 6, share: float = 0.7) -> list[tuple[int, int]]:
+    """(position, earlier position) of pages whose text is almost the same as one shortly before (double capture)."""
+    words = [{w[0].lower() for w in h.words if len(w[0]) > 3} if h else set() for h in hocrs]
+    out = []
+    for i, a in enumerate(words):
+        for j in range(max(0, i - near), i):
+            b = words[j]
+            if len(a) >= 40 and len(b) >= 40 and len(a & b) / len(a | b) > share:
+                out.append((i + 1, j + 1))
+                break
+    return out
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export)."""
     pages = res.pages
@@ -211,6 +225,12 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
+    for pos, other in repeated_pages([hocrs.get(p.key) if hocrs else None for p in pages]):
+        p = pages[pos - 1]
+        params = {"other": other}
+        msg, act = describe("double_capture", params)
+        issues.append(Issue(pos, p.key, p.capture_id, "warn", "double_capture", msg, act, p.label,
+                            {"raw": str(project.root / p.file)}, params))
     if labels:
         for pos, sev, code, params in label_issues(pages, labels):
             p = pages[pos - 1]

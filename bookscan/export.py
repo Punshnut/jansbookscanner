@@ -207,7 +207,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     for p in pages:                      # a merged double page counts as two printed pages
         pos_idx.append(c_)
         c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
-    labels = O.correct_labels(raw, pos_idx)
+    labels = O.correct_labels(raw, pos_idx, [p.part for p in pages],
+                              [res.feats[p.key]["measure"].get("mode") == "fullbleed" or p.ptype == "image" for p in pages])
     for p, (lab, c) in zip(pages, labels):
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
     project.rebuild_pages_dir()

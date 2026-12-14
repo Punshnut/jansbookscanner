@@ -22,12 +22,15 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     if band == 0:
         band = 1
     g0 = flat.mean(axis=2)
+    # print close to the edge (line ends at the gutter) must survive: only fade what is not near any glyph
+    ink = cv2.adaptiveThreshold(g0.astype(np.uint8), 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 20)
+    near_ink = cv2.dilate(ink, np.ones((9, 9), np.uint8)) > 0
     for sl, ramp in ((np.s_[:, :band], np.linspace(1, 0, band)[None, :]),
                      (np.s_[:, fw0 - band:], np.linspace(0, 1, band)[None, :]),
                      (np.s_[:band // 2, :], np.linspace(1, 0, band // 2)[:, None]),
                      (np.s_[fh0 - band // 2:, :], np.linspace(0, 1, band // 2)[:, None])):
         reg = flat[sl].astype(np.float32)
-        light_px = (g0[sl] > 120)[..., None]
+        light_px = ((g0[sl] > 120) & ~near_ink[sl])[..., None]
         w = (ramp[..., None] * light_px)
         if pl.get("anchor") not in ("fullbleed", "spread"):
             flat[sl] = (reg * (1 - w) + 245.0 * w).astype(np.uint8)

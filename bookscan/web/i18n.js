@@ -37,7 +37,7 @@ const DE = {
   "Please shift the book a little (about a third) and capture again – both captures are stitched into one image.": "Bitte das Buch ein Stück verschieben (ca. ein Drittel) und noch einmal aufnehmen – beide Aufnahmen werden zu einem Bild zusammengesetzt.",
   "Now turn the page.": "Jetzt umblättern.", "Capture with the space bar": "Aufnahme per Leertaste", "Turn the page, then press the space bar or the button.": "Seite umblättern, dann Leertaste oder Knopf.",
   "Turn the page": "Seite umblättern", "Then hold still briefly – it is captured automatically.": "Dann kurz stillhalten – es wird automatisch aufgenommen.",
-  "Turning the page …": "Umblättern …", "Hold still …": "Halt still …", "Almost there.": "Gleich geht’s los.", "Capturing …": "Aufnahme …",
+  "left": "links", "right": "rechts", "Turning the page …": "Umblättern …", "Hold still …": "Halt still …", "Almost there.": "Gleich geht’s los.", "Capturing …": "Aufnahme …",
   "Skip (only one capture)": "Überspringen (nur eine Aufnahme)", "Resume": "Weiter", "(brightness {b})": "(Helligkeit {b})", "Light: measured as soon as the camera runs": "Licht: wird gemessen, sobald die Kamera läuft",
   "Turn to the spot in the book that comes next.": "Blättere im Buch zu der Stelle, die als Nächstes kommt.", "New pages go after the given position.": "Neue Seiten kommen nach der angegebenen Position.",
   "The capture of the given page is retaken (the old one stays in the archive).": "Die Aufnahme der angegebenen Seite wird neu gemacht (die alte bleibt im Archiv).",
@@ -81,7 +81,7 @@ const DE = {
 // Server-originated texts: exact matches first, then patterns ([regex, German template with $1…])
 const DE_SRV = {
   "Ready – turn the page": "Bereit – umblättern", "Ready – space bar / key": "Bereit – Leertaste/Taste", "Paused": "Pause", "Resumed – turn the page": "Weiter – umblättern",
-  "Turning the page …": "Umblättern …", "Hold still …": "Halt still …", "Capturing …": "Aufnahme …", "No book detected": "Kein Buch erkannt", "Last capture discarded": "Letzte Aufnahme verworfen",
+  "Turning the page …": "Umblättern …", "Hold still …": "Halt still …", "Capturing …": "Aufnahme …", "Capturing the first page …": "Erste Seite wird aufgenommen …", "left": "links", "right": "rechts", "No book detected": "Kein Buch erkannt", "Last capture discarded": "Letzte Aufnahme verworfen",
   "Starting camera …": "Starte Kamera …", "Stopped": "Beendet", "Camera not available": "Kamera nicht verfügbar", "Same page – please turn the page": "Gleiche Seite – bitte umblättern",
   "Motion – waiting for calm": "Bewegung – warte auf Ruhe", "Second capture skipped": "Zweitaufnahme übersprungen",
   "Map/poster detected – please shift the book slightly and capture again": "Karte/Poster erkannt – bitte Buch leicht verschieben und noch einmal aufnehmen",
@@ -132,6 +132,7 @@ const ISSUE_DE = {
   ocr_uncertain: ["Texterkennung unsicher ({pct:.0f} %).", "schärfer/heller neu aufnehmen"],
   folio_duplicate: ["Seitenzahl {v} kommt doppelt vor.", "Aufnahme prüfen"],
   page_missing: ["Zwischen Seite {a} und {b} fehlen {gap} Seite(n).", "fehlende Seite nachscannen: scan --after {pos}"],
+  double_capture: ["Derselbe Text wie auf Seite {other} – vermutlich doppelt aufgenommen.", "eine der beiden löschen"],
   folio_jump: ["Zwischen Seite {a} und {b} stimmt die Reihenfolge nicht.", "Reihenfolge prüfen"],
   folio_backwards: ["Seitenzahl springt rückwärts ({a} → {b}).", "Reihenfolge prüfen"],
 };
