@@ -18,7 +18,15 @@ def workers(settings: dict) -> int:
     w = int(settings.get("workers") or 0)
     if w > 0:
         return w
-    return max(1, min((os.cpu_count() or 4) - 2, int(memory_gb() // 2.5)))       # each worker needs about 2 GB
+    n = max(1, min((os.cpu_count() or 4) - 2, int(memory_gb() // 2.5)))       # each worker needs about 2 GB
+    return min(n, 2) if settings.get("power_save") else n
+
+
+def background_workers(settings: dict) -> int:
+    """Workers for the work done while scanning: they must leave room for the camera and the browser (cores - 4)."""
+    if settings.get("power_save"):
+        return 1
+    return max(1, min(workers(settings), (os.cpu_count() or 4) - 4))
 
 
 def stable_hash(*parts) -> str:

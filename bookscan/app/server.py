@@ -26,6 +26,7 @@ from ..core import progress as PG
 from ..capture import quality as Q
 from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates
 from .instances import register, stop_when_orphaned, unregister
+from .background import Background
 from ..core.config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project, slugify
@@ -83,7 +84,11 @@ class Jobs:
                             for sub in ("cache/geometry", "cache/render"):
                                 shutil.rmtree(p.root / sub, ignore_errors=True)
                                 (p.root / sub).mkdir(parents=True, exist_ok=True)
-                        out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True))
+                        rng = prm.get("pages")
+                        if rng is not None:
+                            a, _, b = str(rng).partition("-")
+                            rng = (int(a), int(b or a))
+                        out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True), page_range=rng)
                         job["result"] = {k: str(v) for k, v in out.items()}
                     else:
                         raise ValueError("Unknown task")
@@ -99,6 +104,14 @@ class Jobs:
 
 
 JOBS = Jobs()
+
+
+def _engine_info():
+    e = ENGINE
+    return (e.p.name, e.state, bool(e.running)) if e else (None, None, False)
+
+
+BG = Background(JOBS.run_lock, _engine_info)
 
 
 # ---------------------------------------------------------------- helpers
@@ -391,6 +404,15 @@ class Handler(BaseHTTPRequestHandler):
         if head == "scan":
             return self._scan_api(method, seg[1:])
 
+        if head == "cameras" and method == "GET":
+            from ..capture.camera import list_video_devices
+            return self._json([n for n in list_video_devices() if not n.startswith("Capture screen")])
+
+        if head == "background":
+            if method == "POST":
+                BG.pause(bool(self._body().get("paused")))
+            return self._json(BG.status())
+
         # ---------- camera
         if head == "camera":
             if seg[1] == "snapshot.jpg":
@@ -498,6 +520,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json([dict(r) for r in rows])
         if what == "issues":
             return self._json(load_issues(p))
+        if what == "advice":
+            if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss":
+                BG.dismiss(p, advice_id=int(seg[1]))
+            elif method == "POST" and len(seg) >= 3 and seg[1] == "scan" and seg[2] == "dismiss":
+                BG.dismiss(p, scan=int(self._body()["scan"]))
+            return self._json(BG.advice(p))
         if what == "toc" and method == "GET":
             f = p.root / "cache" / "toc.json"
             return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
@@ -506,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             kind = b.get("kind")
             if kind not in ("process", "check", "export"):
                 raise ValueError("kind: process | check | export")
-            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr")}), 202)
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages")}), 202)
         if what == "images":
             kind, key = seg[1], seg[2]
             w = int(q.get("w", ["0"])[0]) or None
@@ -575,6 +603,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.db.close()
                     raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
+                BG.watch(p.name)
                 ENGINE.on_finished = lambda name: JOBS.create(name, "check", {})
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
@@ -598,6 +627,8 @@ class Handler(BaseHTTPRequestHandler):
                 eng.skip_shift()
             elif act == "undo":
                 eng.undo()
+            elif act == "replace":
+                eng.set_replace(int(self._body()["position"]))
             else:
                 raise KeyError("Unknown scan action")
             return self._json(eng.snapshot())
@@ -666,6 +697,7 @@ class Handler(BaseHTTPRequestHandler):
                         if ev["id"] > last_ev:
                             self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                             last_ev = ev["id"]
+                self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
                 jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 8)]
                 if jobs:
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
@@ -686,6 +718,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     if not keep:
         stop_when_orphaned(srv.shutdown)
     register(port)
+    BG.start()
     url = f"http://127.0.0.1:{port}"
     print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
     if open_browser:
@@ -695,6 +728,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     except KeyboardInterrupt:
         pass
     finally:
+        BG.stop()
         if ENGINE and ENGINE.running:
             ENGINE.stop()
             time.sleep(1.5)

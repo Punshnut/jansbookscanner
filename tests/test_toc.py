@@ -63,7 +63,50 @@ def text_page(seed: int = 0) -> FakeHocr:
     return FakeHocr(rows)
 
 
+def plain_toc_tests():
+    """A contents list without page numbers is linked through its titles."""
+    titles = [(0, "Vorwort"), (0, "Die Quellenlage"), (1, "Der Forschungsstand und seine Grenzen"), (0, "Der Bauernkrieg in Franken"),
+              (0, "Folgen und Nachwirkung"), (0, "Anhang")]
+    toc_rows = [(100, [("Inhalt", 150)])]
+    for k, (lvl, t) in enumerate(titles):
+        x, items = 120 + 50 * lvl, []
+        for w in t.split():
+            items.append((w, x))
+            x += 11 * len(w) + 12
+        toc_rows.append((200 + 60 * k, items))
+    toc = FakeHocr(toc_rows)
+
+    def chapter(title: str, seed: int):
+        pg = text_page(seed)
+        x, y = 120, 150
+        for w in title.split():
+            pg.words.append((w, 95, x, y, x + 11 * len(w), y + 30))
+            x += 11 * len(w) + 12
+        return pg
+
+    book = [text_page(0), toc, chapter("Vorwort", 1), text_page(2), chapter("Die Quellenlage", 3), chapter("Der Forschungsstand und seine Grenzen", 4),
+            text_page(5), chapter("Der Bauernkrieg in Franken", 6), text_page(7), chapter("Folgen und Nachwirkung", 8), text_page(9), chapter("Anhang", 10)]
+    r = T.detect_pages(book)
+    check("plain list: contents page found without numbers", r.pages == [1] and r.unnumbered == [1], (r.pages, r.unnumbered))
+    check("a page of body text is not taken for a plain list", T.detect_pages([text_page(3), text_page(4)]).pages == [])
+    ent = T.parse_entries(book, r)
+    check("plain list: six entries, no numbers", len(ent) == 6 and all(e.number == "" for e in ent), [e.title for e in ent])
+    check("plain list: levels from indentation", [e.level for e in ent] == [0, 0, 1, 0, 0, 0], [e.level for e in ent])
+    T.resolve_targets(ent, [None] * len(book), book, set(r.pages))
+    check("plain list: titles found in book order", [e.target for e in ent] == [2, 4, 5, 7, 9, 11], [e.target for e in ent])
+    check("plain list: found by title, medium confidence", all(0.5 <= e.confidence <= 0.7 for e in ent))
+    ocr_slip = chapter("Die Quellenlaqe", 3)                       # OCR slip: g read as q
+    book2 = list(book)
+    book2[4] = ocr_slip
+    ent2 = T.parse_entries(book2, r)
+    T.resolve_targets(ent2, [None] * len(book2), book2, set(r.pages))
+    check("plain list: a small OCR slip in the chapter title is tolerated", ent2[1].target == 4, ent2[1].target)
+    md = T.markdown(T.TocResult(pages=[1], entries=ent), [None] * len(book))
+    check("markdown without number column", "- Vorwort -> position 3" in md, md.splitlines()[2:4])
+
+
 def unit_tests():
+    plain_toc_tests()
     e1 = [(0, "I EINLEITUNG", "9"), (1, "1. Die Quellen", "11"), (1, "2. Der Forschungsstand und seine Grenzen", "15"), (0, "II HAUPTTEIL", "21"),
           (1, "1. Ausgangslage", "23"), (1, "2. Verlauf", "30")]
     p = toc_page(e1)

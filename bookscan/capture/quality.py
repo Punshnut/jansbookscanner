@@ -65,6 +65,7 @@ class FrameReport:
     coverage: float = 0.0        # share of the image covered by the book
     angle: float = 0.0           # book rotation in degrees
     touches: list = field(default_factory=list)   # image borders the book touches
+    center: list = field(default_factory=list)    # centre of the book in the image, 0..1 (x, y)
     light: str = "ok"            # ok | on | brighter | darker | glare
     light_level: str = "green"   # green | yellow | red
     hints: list = field(default_factory=list)
@@ -72,6 +73,23 @@ class FrameReport:
 
     def as_dict(self) -> dict:
         return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in self.__dict__.items()}
+
+
+def drift_hint(centers: list, limit: float = 0.07) -> str | None:
+    """The book creeps across the table while pages are turned. Say so early, before it reaches the image border:
+    `centers` are the book centres of the latest captures (x, y in 0..1). Returns the usual position hint or None."""
+    c = [v for v in centers[-8:] if v]
+    if len(c) < 4:
+        return None
+    opposite = {"x": ("right", "left"), "y": ("bottom", "top")}          # drift towards smaller / larger value -> move back
+    for ax, name in ((0, "x"), (1, "y")):
+        v = [p[ax] for p in c]
+        ref, cur = sorted(v[:3])[1], sum(v[-2:]) / 2
+        steps = [b - a for a, b in zip(v, v[1:])]
+        same = sum(1 for d in steps if d * (cur - ref) > 0)
+        if abs(cur - ref) > limit and same >= 0.6 * len(steps):
+            return "Move the book slightly to the " + opposite[name][0 if cur < ref else 1]
+    return None
 
 
 LIGHT_TEXT = {
@@ -121,6 +139,7 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
         ang = (ang + 45) % 90 - 45
         r.angle = float(ang)
         x, y, bw, bh = cv2.boundingRect(c)
+        r.center = [round((x + bw / 2) / w, 4), round((y + bh / 2) / h, 4)]
         m = 3
         if x <= m: r.touches.append("left")
         if y <= m: r.touches.append("top")

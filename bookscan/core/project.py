@@ -44,6 +44,26 @@ CREATE TABLE IF NOT EXISTS pages (
   overrides TEXT                        -- JSON
 );
 CREATE INDEX IF NOT EXISTS pages_sort ON pages(sort_key);
+CREATE TABLE IF NOT EXISTS tasks (        -- background work per capture; derived from the caches, so it can always be rebuilt
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                   -- geo | ocr
+  capture_id INTEGER NOT NULL,
+  prio INTEGER NOT NULL,                -- lower runs first
+  state TEXT NOT NULL DEFAULT 'wait',   -- wait | run | done | error
+  hash TEXT,                            -- input the result belongs to; a different hash means the task is stale
+  error TEXT, updated REAL,
+  UNIQUE(kind, capture_id)
+);
+CREATE TABLE IF NOT EXISTS advice (       -- early findings: "please retake"
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  capture_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,                   -- page (from the geometry) | book (from the text sequence)
+  part TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL, severity TEXT NOT NULL,
+  message TEXT, action TEXT, params TEXT, label TEXT,
+  dismissed INTEGER NOT NULL DEFAULT 0, created REAL,
+  UNIQUE(capture_id, kind, part, code)
+);
 """
 
 
@@ -111,7 +131,16 @@ class Project:
             path = (base or SCANS_ROOT).expanduser() / slugify(name_or_path)
         if not (path / "project.db").exists():
             raise FileNotFoundError(f"No project found: {name_or_path}")
-        return cls(path)
+        try:
+            p = cls(path)
+        except sqlite3.DatabaseError as e:
+            b = sorted((path / "backup").glob("project_*.db"))
+            raise RuntimeError(f"project.db is damaged ({e})" + (f" - newest backup: {b[-1]}" if b else "")) from e
+        bad = p.damaged()
+        if bad:
+            p.close()
+            raise RuntimeError(bad)
+        return p
 
     @staticmethod
     def list_all(base: Path | None = None) -> list[Path]:
@@ -192,6 +221,38 @@ class Project:
 
     def end_session(self, sid: int):
         self.db.execute("UPDATE sessions SET ended=? WHERE id=?", (time.time(), sid))
+        self.backup()
+
+    def backup(self, keep: int = 5) -> Path | None:
+        """Copy of the project database after every scanning session (the raw images are the real data, this is the
+        order, the labels and the corrections). The newest `keep` copies stay."""
+        try:
+            d = self.root / "backup"
+            d.mkdir(exist_ok=True)
+            dst = d / f"project_{time.strftime('%Y%m%d-%H%M%S')}.db"
+            out = sqlite3.connect(dst)
+            with out:
+                self.db.backup(out)
+            out.close()
+            for old in sorted(d.glob("project_*.db"))[:-keep]:
+                old.unlink()
+            return dst
+        except Exception:  # noqa: BLE001
+            return None
+
+    def damaged(self) -> str | None:
+        """None if the database is fine, else what is wrong and where the newest backup is."""
+        try:
+            ok = self.db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        except sqlite3.Error as e:
+            ok = False
+            why = str(e)
+        else:
+            why = "integrity check failed"
+        if ok:
+            return None
+        b = sorted((self.root / "backup").glob("project_*.db"))
+        return f"project.db is damaged ({why})" + (f" - newest backup: {b[-1]}" if b else "")
 
     def sessions(self):
         return self.db.execute("SELECT * FROM sessions ORDER BY id").fetchall()
@@ -305,6 +366,21 @@ class Project:
              + "ORDER BY p.sort_key")
         return [Page(r["id"], r["capture_id"], r["part"], r["sort_key"], r["label"], r["label_conf"],
                      r["ptype"], json.loads(r["overrides"] or "{}"), r["file"]) for r in self.db.execute(q)]
+
+    def resume_note(self) -> str | None:
+        """One line for the start of a later scanning session: where the book stands (None for a fresh project)."""
+        pages = self.pages()
+        if not pages:
+            return None
+        done = [s for s in self.sessions() if s["ended"]]
+        last = next((p.label for p in reversed(pages) if p.label and p.label.isdigit()), None)
+        parts = [f"{len(pages)} pages in {self.capture_count()} captures"]
+        if last:
+            parts.append(f"last printed page number seen: {last}")
+        if done:
+            parts.append(f"{len(done)} earlier session{'s' if len(done) != 1 else ''}, last on "
+                         + time.strftime("%Y-%m-%d %H:%M", time.localtime(done[-1]["ended"])))
+        return "Continuing: " + ", ".join(parts) + ". New pages are added at the end."
 
     def capture_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM captures WHERE status='ok'").fetchone()[0]

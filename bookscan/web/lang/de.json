@@ -234,7 +234,43 @@
   "double": "doppelt breit",
   "Book spine": "Buchrücken",
   "Website": "Webseite",
-  "Support on Ko-fi": "Auf Ko-fi unterstützen"
+  "Support on Ko-fi": "Auf Ko-fi unterstützen",
+  "of {n} pages": "von {n} Seiten",
+  "about {m} min left": "noch etwa {m} Min.",
+  "Book length (pages, 0 = unknown)": "Länge des Buchs (Seiten, 0 = unbekannt)",
+  "(probably page {l})": "(wohl Seite {l})",
+  "Retake": "Neu aufnehmen",
+  "It is fine": "Ist in Ordnung",
+  "{n} more findings in the check": "{n} weitere Hinweise in der Prüfung",
+  "Lay the page as before - the next capture replaces it": "Seite wie vorher hinlegen - die nächste Aufnahme ersetzt sie",
+  "Page {n}: please retake": "Seite {n}: bitte neu aufnehmen",
+  "Sound off": "Ton aus",
+  "Sound on": "Ton an",
+  "No sound and no speech at all": "Gar kein Ton und keine Ansage",
+  "Background work is off": "Arbeit im Hintergrund ist aus",
+  "Background work waits while capturing": "Hintergrundarbeit wartet während der Aufnahme",
+  "Background: {d} of {n} tasks done": "Hintergrund: {d} von {n} Aufgaben fertig",
+  "Background: everything computed so far is ready": "Hintergrund: alles bisher Aufgenommene ist berechnet",
+  "Mute everything (no sound, no speech)": "Alles stumm (kein Ton, keine Ansage)",
+  "Computer": "Rechner",
+  "Work while scanning (check = geometry, text and early findings)": "Arbeiten beim Scannen (check = Geometrie, Text und frühe Hinweise)",
+  "Power saving mode (fewer worker processes, for slow computers and batteries)": "Stromsparmodus (weniger Arbeitsprozesse, für langsame Rechner und Akkubetrieb)",
+  "Worker processes (0 = automatic)": "Arbeitsprozesse (0 = automatisch)",
+  "Only these pages (e.g. 1-100, empty = whole book)": "Nur diese Seiten (z. B. 1-100, leer = ganzes Buch)",
+  "{a} of {b} pages shown - scroll for more": "{a} von {b} Seiten angezeigt - weiter scrollen",
+  "Go to page": "Gehe zu Seite",
+  "Errors": "Fehler",
+  "Errors and warnings": "Fehler und Warnungen",
+  "Search findings": "Hinweise durchsuchen",
+  "{a} of {b} findings": "{a} von {b} Hinweisen",
+  "Show more": "Mehr anzeigen",
+  "Camera": "Kamera",
+  "Camera resolution (width, 0 = the largest the camera offers)": "Kameraauflösung (Breite, 0 = die größte der Kamera)",
+  "Camera resolution (height, 0 = the largest the camera offers)": "Kameraauflösung (Höhe, 0 = die größte der Kamera)",
+  "A changed camera is used from the next scan start.": "Eine geänderte Kamera gilt ab dem nächsten Scan-Start.",
+  "Pause background work": "Hintergrundarbeit pausieren",
+  "Resume background work": "Hintergrundarbeit fortsetzen",
+  "Background work is paused": "Hintergrundarbeit pausiert"
  },
  "server": {
   "Ready - turn the page": "Bereit - umblättern",
@@ -321,7 +357,8 @@
   "no_such_position": "Position $1 gibt es nicht (1..$2)",
   "camera_error": "Kamera nicht verfügbar: $1",
   "no_project": "Kein Projekt gefunden: $1",
-  "two_pages": "Mindestens zwei verschiedene Seiten angeben."
+  "two_pages": "Mindestens zwei verschiedene Seiten angeben.",
+  "retake_page": "Seite $1 neu aufnehmen: wie vorher hinlegen und aufnehmen"
  },
  "words": {
   "left": "links",
@@ -438,8 +475,20 @@
    "Reihenfolge prüfen"
   ],
   "large_removal": [
-   "Ein großer Bereich ({pct:.0f} % der Seite) wurde als Gegenstand behandelt.",
-   "Mit dem Rohbild vergleichen; Hände wegnehmen und neu aufnehmen, falls Inhalt fehlt"
+   "Ein großer Bereich sah nach Gegenstand aus (Hand oder Bild) und blieb wie fotografiert.",
+   "Seite ansehen; ohne Hände neu aufnehmen, falls etwas verdeckt ist"
+  ],
+  "pages_swapped": [
+   "Die gedruckten Seiten {a} bis {b} scheinen in falscher Reihenfolge gescannt.",
+   "Seiten in der Seitenansicht an die richtige Stelle schieben"
+  ],
+  "light_changed": [
+   "Das Licht weicht von den früheren Aufnahmen ab (Papierhelligkeit {b:.0f} statt etwa {ref:.0f}).",
+   "Lampe wenn möglich wie vorher einstellen; die Seiten werden angeglichen, aber bitte prüfen"
+  ],
+  "number_covered": [
+   "Ein Gegenstand verdeckt die Stelle der Seitenzahl ({pct:.0f} % des Streifens).",
+   "Klammern weiter außen ansetzen und neu aufnehmen; die Zahl wird aus der Folge ergänzt"
   ]
  },
  "reasons": {

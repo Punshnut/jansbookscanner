@@ -6,7 +6,7 @@ import numpy as np
 
 from bookscan.imaging.figures import figure_mask
 from bookscan.imaging.gloss import PICTURE_WORTH_IT, clear_cones, picture_share
-from bookscan.imaging.pageclean import intruding_only
+from bookscan.imaging.pageclean import intruding_only, limit_removal
 
 BAD: list[str] = []
 
@@ -60,6 +60,13 @@ def main() -> int:
     check(f"movement between the shots measured ({moved_by[0]:.2f} of the width)", 0.1 < moved_by[0] < 0.17)
     check("a page with a picture is noticed", picture_share(frame) > PICTURE_WORTH_IT)
     check(f"lamp cone taken from the second shot (error {err(first):.0f} -> {err(out):.0f})", err(out) < 0.4 * err(first))
+    big = np.zeros((2000, 1400), np.uint8)
+    big[0:1700, 0:900] = 255                                # "object" swallowing a picture and a hand
+    out, net = limit_removal(big)
+    check("safety net keeps the inside of the page", net and not out[300:1500, 300:800].any() and out[800, 20] > 0)
+    small = np.zeros((2000, 1400), np.uint8)
+    small[0:200, 0:150] = 255
+    check("a clamp is still removed", limit_removal(small)[1] is False)
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

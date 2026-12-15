@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,9 +22,10 @@ from .gloss import clear_cones, combine_glare, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
 from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
-                        remove_edge_clamps, trim_paper_strip, intruding_only)
+                        remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
+from ..core.system import keeps_awake
 from ..core.utils import PARAMS_VERSION, stable_hash, workers
 
 console = Console()
@@ -170,7 +172,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
                 "paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True}
             if layout == "double" and m.part in ("L", "R") and ovm != "spread":
                 # Re-unwrap without the gutter overlap but with a little extra at the outer edge (nothing of the map is lost)
-                flat2, (obj2, pm2) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=EXT, outer_pad=0.03)
+                flat2, (obj2, pm2) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=EXT, outer_pad=MAP_OUTER_PAD)
                 flat, _sk = G.residual_deskew(flat2)
                 pm = pm2
                 if _sk:
@@ -204,8 +206,11 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         obj = intruding_only(obj)
         obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
         illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
+        lst_net = limit_removal(obj)[1]
         corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+        obj, kept_back = limit_removal(obj)
         words = print_mask(flat) > 0
+        lst["kept_back"] = lst_net or kept_back
         obj = np.where(words, 0, obj).astype(np.uint8)
         clean = corr.copy()
         corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
@@ -226,9 +231,11 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         corr, shear, (imask, obj) = G.apply_margin_rect(corr, ks[ki], g_shared, [imask, obj])
         ki += 1
         lst["occluded"] = float((obj > 0).mean())
+        lst.setdefault("kept_back", False)
         hh_, ww_ = obj.shape[:2]
         core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
         lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
+        lst["edge_covered"] = round(band_cover(obj), 3)
         meas = measure_page(corr)
         ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
         meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
@@ -292,7 +299,61 @@ def _strong(f: dict) -> bool:
     return f.get("ok") and m.get("source") in ("lines", "edges") and (m.get("n_lines", 0) >= 6 or (m["edges"].get("top") and m["edges"].get("bottom")))
 
 
-def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render") -> ProcessResult:
+def lamp_profile(project: Project) -> str | None:
+    profiles = {f.stem: f for f in (project.root / "calibration").glob("lamp_*.npz")}
+    return str(next(iter(profiles.values()))) if len(profiles) == 1 else None
+
+
+def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None):
+    """(arguments for process_capture, cache hash) of one capture. Shared by the export and the background worker, so
+    that both find each other's results in the cache."""
+    cid = plist[0].capture_id
+    raw = project.root / plist[0].file
+    st = raw.stat()
+    layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
+    keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
+    ov = {p.key: p.overrides for p in plist}
+    h = stable_hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
+                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
+    return (str(raw), str(project.root / "cache" / "processed"), keys_all, layout_c, s, priors, lamp, ov), h
+
+
+def read_geometry(project: Project, cid: int, h: str, suffix: str = "") -> list | None:
+    """Cached result of one capture if it is valid for hash h."""
+    gp = project.root / "cache" / "geometry" / f"s{cid:06d}{suffix}.json"
+    try:
+        d = json.loads(gp.read_text())
+    except (OSError, ValueError):
+        return None
+    if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
+        return d["pages"]
+    return None
+
+
+def write_geometry(project: Project, cid: int, h: str, res: list, suffix: str = ""):
+    gp = project.root / "cache" / "geometry" / f"s{cid:06d}{suffix}.json"
+    tmp = gp.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"hash": h, "pages": res}, default=float))
+    os.replace(tmp, gp)               # a reader never sees half a file (the background worker and the export share it)
+
+
+def _low_priority():
+    try:
+        os.nice(10)
+    except (OSError, AttributeError):
+        pass
+
+
+MAP_OUTER_PAD = 0.03       # extra width beyond the detected outer edge of a full page (maps lose nothing)
+FREEZE_PAGES = 20        # text pages needed before the layout is fixed while scanning
+RENDER_TOL = 0.75        # a finished render stays valid if its placement moved by less than this many pixels
+
+
+@keeps_awake
+def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
+        freeze: bool = False) -> ProcessResult:
+    """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
+    pages fit in and the finished renders stay valid."""
     s = project.settings()
     root = project.root
     proc_dir = root / "cache" / "processed"
@@ -306,20 +367,11 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     caps: dict[int, list[Page]] = {}
     for p in pages:
         caps.setdefault(p.capture_id, []).append(p)
-    lamp_dir = root / "calibration"
-    profiles = {f.stem: f for f in lamp_dir.glob("lamp_*.npz")}
-    lamp = str(next(iter(profiles.values()))) if len(profiles) == 1 else None
+    lamp = lamp_profile(project)
     feats: dict[str, dict] = {}
 
     def cap_job(cid, plist, priors):
-        raw = root / plist[0].file
-        st = raw.stat()
-        layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
-        keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-        ov = {p.key: p.overrides for p in plist}
-        h = stable_hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
-                  s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
-        return (str(raw), str(proc_dir), keys_all, layout_c, s, priors, lamp, ov), h
+        return capture_job(project, s, plist, priors, lamp)
 
     def run_jobs(jobs: dict, label: str, suffix: str = ""):
         todo = {}
@@ -334,7 +386,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             todo[cid] = (args, h)
         if not todo:
             return
-        with ProcessPoolExecutor(workers(s)) as ex, Progress(console=console, disable=not progress) as prog:
+        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else None) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task(label, total=len(todo))
             done_n = 0
             PG.report(label, 0, len(todo))
@@ -348,7 +400,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                     res = []
                 for x in res:
                     feats[x["key"]] = x
-                (geo_dir / f"s{cid:06d}{suffix}.json").write_text(json.dumps({"hash": h, "pages": res}, default=float))
+                write_geometry(project, cid, h, res, suffix)
                 prog.advance(t)
                 done_n += 1
                 PG.report(label, done_n, len(todo))
@@ -403,7 +455,19 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         dpi = s["width"] / s["field_width_mm"] * 25.4
     pages = merge_spreads(project, pages, feats, proc_dir)
     pages = stitch_groups(project, pages, feats, proc_dir, lamp)
-    lay = book_layout(pages, feats, dpi)
+    frozen_path = root / "cache" / "layout_frozen.json"
+    frozen = None
+    if frozen_path.exists():
+        try:
+            frozen = json.loads(frozen_path.read_text())
+        except (OSError, ValueError):
+            frozen = None
+    if frozen and abs(frozen["dpi"] / dpi - 1) <= 0.03:
+        dpi = float(frozen["dpi"])
+    lay = book_layout(pages, feats, dpi, frozen["canvas"] if frozen else None)
+    if frozen and not lay.get("frozen"):
+        frozen = None                     # something no longer fits: back to the layout of the whole book
+        frozen_path.unlink(missing_ok=True)
     # book-wide black point
     blacks = []
     for p in pages[:: max(1, len(pages) // 40)]:
@@ -414,6 +478,15 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                 g = g[::4, ::4]
                 blacks.append(float(np.percentile(g[g < 140], 5)) if (g < 140).any() else 30.0)
     black = float(np.clip(np.median(blacks) if blacks else 30.0, 0, 60))
+    if frozen and abs(frozen["black"] - black) <= 3:
+        black = float(frozen["black"])
+    n_text = sum(1 for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"]["ptype"] == "text")
+    if freeze and not frozen and n_text >= FREEZE_PAGES:
+        cw0, ch0 = lay["canvas"]
+        frozen = {"canvas": [int(np.ceil(cw0 * 1.01)), int(np.ceil(ch0 * 1.01))], "dpi": dpi, "black": black, "pages": n_text}
+        lay = book_layout(pages, feats, dpi, frozen["canvas"])
+        if lay.get("frozen"):
+            frozen_path.write_text(json.dumps(frozen))
 
     # pass 4: render (target resolution, post-processing)
     qp = quality_params(s, dpi)
@@ -424,27 +497,35 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
-        h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, pl.get("canvas") or lay["canvas"], pl, black, s["keep_paper_tone"], qp)
+        canvas_p = pl.get("canvas") or lay["canvas"]
+        h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, black, s["keep_paper_tone"], qp)
+        fixed = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, s["keep_paper_tone"], qp,
+                            pl.get("anchor") in ("fullbleed", "spread"))
+        ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": black}
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
         if man.exists():
             d = json.loads(man.read_text())
-            if d.get("hash") == h and all(Path(v).exists() for v in d["files"].values() if isinstance(v, str)):
+            files_ok = all(Path(v).exists() for v in d["files"].values() if isinstance(v, str))
+            old = d.get("ctx")
+            near = bool(old and old.get("fixed") == fixed and abs(old["black"] - black) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
+                        and abs(old["pl"]["dx"] - ctx["pl"]["dx"]) < RENDER_TOL and abs(old["pl"]["dy"] - ctx["pl"]["dy"]) < RENDER_TOL)
+            if files_ok and (d.get("hash") == h or near):
                 renders[p.key] = d["files"]
                 continue
-        todo.append((p, f, pl, h, base, man))
+        todo.append((p, f, pl, h, base, man, ctx))
     if todo:
-        with ProcessPoolExecutor(workers(s)) as ex, Progress(console=console, disable=not progress) as prog:
+        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else None) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))
             futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
-                              str(base), black, s["keep_paper_tone"], qp): (p, h, man) for p, f, pl, h, base, man in todo}
+                              str(base), black, s["keep_paper_tone"], qp): (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
             for fu in as_completed(futs):
-                p, h, man = futs[fu]
+                p, h, man, ctx = futs[fu]
                 files = fu.result()
                 renders[p.key] = files
-                man.write_text(json.dumps({"hash": h, "files": files}))
+                man.write_text(json.dumps({"hash": h, "files": files, "ctx": ctx}))
                 prog.advance(t)
                 rdone += 1
                 PG.report("Rendering pages (3 variants)", rdone, len(todo))

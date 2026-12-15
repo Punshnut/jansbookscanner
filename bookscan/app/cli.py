@@ -149,19 +149,29 @@ def cmd_check(a):
         _rescan_loop(str(p.root), issues)
 
 
-def _export_one(p: Project, variants, ocr: bool, force: bool) -> dict:
+def _parse_range(text: str | None):
+    if not text:
+        return None
+    a, _, b = text.partition("-")
+    try:
+        return int(a), int(b or a)
+    except ValueError:
+        raise SystemExit(f"--pages: use FIRST-LAST, e.g. 1-100 (got {text!r})")
+
+
+def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None) -> dict:
     from ..output.export import export
     if force:
         for sub in ("cache/geometry", "cache/render"):
             shutil.rmtree(p.root / sub, ignore_errors=True)
             (p.root / sub).mkdir(parents=True, exist_ok=True)
-    return export(p, variants=variants, ocr=ocr)
+    return export(p, variants=variants, ocr=ocr, page_range=page_range)
 
 
 def cmd_export(a):
     from ..output import verify as V
     p = _open(a.project)
-    out = _export_one(p, a.variants.split(",") if a.variants else VARIANTS, not a.no_ocr, a.force)
+    out = _export_one(p, a.variants.split(",") if a.variants else VARIANTS, not a.no_ocr, a.force, _parse_range(a.pages))
     console.rule("[green]Done")
     for k, v in out.items():
         console.print(f"  {k:14} {v}")
@@ -436,6 +446,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
         ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
+        ("--pages", {"help": "only these pages as PDFs, e.g. 1-100 (no full text, EPUB or report)"}),
         ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
     cmd("export-all", cmd_export_all, "batch: export several projects (default: all)", ("projects", {"nargs": "*"}),
         ("--no-ocr", {"action": "store_true"}), ("--force", {"action": "store_true"}))

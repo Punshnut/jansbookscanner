@@ -35,8 +35,8 @@ TEXT: dict[str, tuple[str, str]] = {
     "gutter_tight": ("Gutter tight: text reaches very close to the cut ({pct:.0f} %){better_txt}.",
                      "Check the page image; rescan if necessary"),
     "gutter_corrected": ("Gutter was first detected wrongly and corrected automatically (variant \"{variant}\").", ""),
-    "large_removal": ("A large area ({pct:.0f} % of the page) was treated as an object.",
-                      "Compare with the raw image; take hands away and rescan if content is missing"),
+    "large_removal": ("A large area looked like an object (hand or picture) and was left as photographed.",
+                      "Check the page; rescan without hands if something covers it"),
     "object_on_text": ("An object covers {pct:.0f} % of the page (text underneath is missing).",
                        "Put weights at the edge and rescan"),
     "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
@@ -56,6 +56,11 @@ TEXT: dict[str, tuple[str, str]] = {
     "fullbleed_auto": ("Full-bleed detected automatically ({reason}): no border cleanup.", "On a false alarm set mode 'normal'"),
     "glare": ("Glare/reflections on {pct:.1f} % of the page.", "Lower the lamp or tilt the book slightly"),
     "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
+    "number_covered": ("An object covers the place of the page number ({pct:.0f} % of the strip).",
+                       "Put clamps further out, retake; the number is added from the sequence"),
+    "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
+                      "Set the lamp as before if you can; the pages are evened out, but check them"),
+    "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Move the pages into place in the Pages view"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
     "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
@@ -90,6 +95,15 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
+def _page_cut(model: dict) -> bool:
+    """The book touching the image border is only a problem when the page itself is cut there: clamps, a hand or the
+    side of the book also touch the border while the model still sees all page edges."""
+    edges = model.get("edges") or {}
+    if not edges:
+        return True            # no edge knowledge (cover, flat): trust the capture report
+    return not all(edges.get(k, True) for k in ("top", "bottom", "outer"))
+
+
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
     """Assess one page. Returns a list of (severity, code, params)."""
     out: list[tuple[str, str, dict]] = []
@@ -115,15 +129,19 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     if slope > 0.035 and f.get("measure", {}).get("mode") == "normal":
         out.append(("warn", "crooked", {}))
     core = li.get("occluded_core", 0.0)
-    if core > 0.15:                              # a real weight is small: this may be a picture or a hand
-        out.append(("error", "large_removal", {"pct": core * 100}))
+    if li.get("kept_back"):                      # hand or picture mistaken for an object: nothing was deleted
+        out.append(("warn", "large_removal", {"pct": core * 100}))
     elif core > 0.06:
         out.append(("warn", "object_on_text", {"pct": core * 100}))
+    if (li.get("edge_covered", 0.0) > 0.3 and me.get("folio") is None and me["ptype"] in ("text", "mixed", "chapter")
+            and me.get("pictures", 0.0) <= 0.05 and not (core > 0.06 or li.get("kept_back"))):
+        out.append(("warn", "number_covered", {"pct": li["edge_covered"] * 100}))
     # geometry
     th = abs(m["pose"].get("theta", 0.0))
     if th > 10:
         out.append(("warn", "strongly_rotated", {"deg": th}))
-    if me["ptype"] in ("text", "mixed", "chapter"):
+    pictures = me.get("pictures", 0.0) > 0.05       # warnings about lines and paper do not apply to pictures
+    if me["ptype"] in ("text", "mixed", "chapter") and not pictures:
         if m["n_lines"] < 5:
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif m["rms"] > 2.8:
@@ -154,12 +172,12 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     # light
     if li.get("glare", 0) > 0.012:
         out.append(("warn", "glare", {"pct": li["glare"] * 100}))
-    if li.get("unevenness_after", 0) > 0.07:
+    if li.get("unevenness_after", 0) > 0.07 and not pictures:
         out.append(("warn", "uneven_light", {"pct": li["unevenness_after"] * 100}))
     # capture: book cropped by the image border
     if raw:
         rep = raw.get("report") or {}
-        if rep.get("touches"):
+        if rep.get("touches") and _page_cut(m):
             out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
     return out
 
@@ -188,7 +206,48 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
                 elif dv < 0:
                     out.append((i, "warn", "folio_backwards", {"a": prev[1], "b": v}))
             prev = (i, v, n)
+    return _merge_swaps(out)
+
+
+def light_shifts(reports: list[tuple[int, float, float]], window: int = 10, dist: float = 18.0, cast_dist: float = 0.08) -> list[tuple[int, dict]]:
+    """(capture, brightness, red cast) in book order -> the captures where the light changed against the ones before
+    (new day, other lamp). Only the first capture of a changed stretch is reported."""
+    out, bad_before = [], False
+    for i, (cid, b, c) in enumerate(reports):
+        prev = reports[max(0, i - window):i]
+        if len(prev) < 4 or not b:
+            continue
+        ref_b = float(np.median([x[1] for x in prev if x[1]]))
+        ref_c = float(np.median([x[2] for x in prev]))
+        bad = abs(b - ref_b) > dist or abs(c - ref_c) > cast_dist
+        if bad and not bad_before:
+            out.append((cid, {"b": b, "ref": ref_b}))
+        bad_before = bad
     return out
+
+
+def _merge_swaps(out: list) -> list:
+    """A block of pages scanned out of order (10 11 14 15 12 13 16) shows up as a gap, a step back and a second gap.
+    Report it once, at the place where the gap began."""
+    drop: set[int] = set()
+    extra = []
+    for ix, (pos, _, code, prm) in enumerate(out):
+        if code != "page_missing" or ix in drop:
+            continue
+        for jx in range(ix + 1, len(out)):
+            pos2, _, code2, prm2 = out[jx]
+            if pos2 - pos > 40:
+                break
+            if code2 == "folio_backwards" and prm2["b"] == prm["a"] + 1:
+                drop |= {ix, jx}
+                for kx in range(jx + 1, len(out)):           # the gap that appears after the moved block is no real gap
+                    c3, p3 = out[kx][2], out[kx][3]
+                    if c3 == "page_missing" and p3["a"] == prm["b"] - 1 and p3["b"] == prm2["a"] + 1:
+                        drop.add(kx)
+                        break
+                extra.append((pos, "warn", "pages_swapped", {"a": prm["a"] + 1, "b": prm2["a"]}))
+                break
+    return sorted([o for k, o in enumerate(out) if k not in drop] + extra, key=lambda o: o[0])
 
 
 def repeated_pages(hocrs: list, near: int = 6, share: float = 0.7) -> list[tuple[int, int]]:
@@ -213,6 +272,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     ref = (float(np.median([s[0] for s in ok_sizes])), float(np.median([s[1] for s in ok_sizes]))) if ok_sizes else None
     issues: list[Issue] = []
     raw_cache: dict[int, dict] = {}
+    cropped_seen: set[int] = set()       # both halves of a double page share one capture: report it once
     for pos, p in enumerate(pages, 1):
         raw = raw_cache.get(p.capture_id)
         if raw is None:
@@ -229,6 +289,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         if f and f.get("flat"):
             files["page"] = f["flat"]
         for sev, code, params in page_issues(f, raw, ref):
+            if code == "cropped":
+                if p.capture_id in cropped_seen:
+                    continue
+                cropped_seen.add(p.capture_id)
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter"):
@@ -237,8 +301,22 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
+    reps, first = [], {}
+    for pos, p in enumerate(pages, 1):
+        r = (raw_cache.get(p.capture_id) or {}).get("report") or {}
+        if p.capture_id not in first:
+            first[p.capture_id] = (pos, p)
+            reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
+    for cid, params in light_shifts(reps):
+        pos, p = first[cid]
+        msg, act = describe("light_changed", params)
+        issues.append(Issue(pos, p.key, cid, "warn", "light_changed", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
+    dup_seen: set[int] = set()
     for pos, other in repeated_pages([hocrs.get(p.key) if hocrs else None for p in pages]):
         p = pages[pos - 1]
+        if p.capture_id in dup_seen:     # the second half of the same double page says the same
+            continue
+        dup_seen.add(p.capture_id)
         params = {"other": other}
         msg, act = describe("double_capture", params)
         issues.append(Issue(pos, p.key, p.capture_id, "warn", "double_capture", msg, act, p.label,
@@ -276,16 +354,32 @@ def print_issues(project, issues: list[Issue], title: str = "Check result", limi
                   f"(pos from the table)   ·   Recompute: [bold]jbs export {project.name} --force[/]")
 
 
-def issues_markdown(issues: list[Issue], project_name: str) -> list[str]:
-    md = []
+def issues_markdown(issues: list[Issue], project_name: str, chapters: list[tuple[int, str]] | None = None) -> list[str]:
+    """Findings as tables. In a long book (many findings, known chapters) they are grouped by chapter, in page order."""
     if not issues:
         return ["None - all in the green"]
-    md += ["| | Pos. | Page | Scan | Problem | Suggestion | Files |", "|---|---|---|---|---|---|---|"]
+    head = ["| | Pos. | Page | Scan | Problem | Suggestion | Files |", "|---|---|---|---|---|---|---|"]
     ico = {"error": "x", "warn": "!", "info": "i"}
-    for i in issues:
+
+    def row(i: Issue) -> str:
         links = " · ".join(f"[{k}]({v})" for k, v in i.files.items())
         redo = f"`jbs scan {project_name} --replace {i.pos}`" if i.severity != "info" else ""
-        md.append(f"| {ico[i.severity]} | {i.pos} | {i.label or '-'} | s{i.capture:06d} | {i.message} | {i.action} {redo} | {links} |")
+        return f"| {ico[i.severity]} | {i.pos} | {i.label or '-'} | s{i.capture:06d} | {i.message} | {i.action} {redo} | {links} |"
+
+    if not chapters or len(chapters) < 2 or len(issues) < 20:
+        return head + [row(i) for i in issues]
+    starts = sorted(chapters)
+    groups: dict[int, list[Issue]] = {}
+    for i in sorted(issues, key=lambda x: (x.pos, SEV_ORDER[x.severity])):
+        k = max([n for n, (pos, _) in enumerate(starts) if pos <= i.pos], default=-1)
+        groups.setdefault(k, []).append(i)
+    md = []
+    for k, items in sorted(groups.items()):
+        title = starts[k][1] if k >= 0 else "Before the first chapter"
+        first = starts[k][0] if k >= 0 else 1
+        last = starts[k + 1][0] - 1 if k + 1 < len(starts) else None
+        n_bad = sum(i.severity != "info" for i in items)
+        md += ["", f"### {title} (from page {first}{f' to {last}' if last else ''}) - {n_bad} to check", ""] + head + [row(i) for i in items]
     return md
 
 

@@ -16,6 +16,10 @@ from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
 from ..core.project import Project
+from ..core.system import KeepAwake, free_gb
+
+
+DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thresholds; typical size of a capture with its cache
 
 
 class CameraHub:
@@ -158,6 +162,7 @@ class ScanEngine:
         self.ev_id = 0
         self.t_start = time.time()
         self.times: deque = deque(maxlen=30)
+        self.centers: deque = deque(maxlen=12)      # where the book lay in the latest captures
         self._trigger = threading.Event()
         self._stop = threading.Event()
         self._undo = threading.Event()
@@ -193,6 +198,19 @@ class ScanEngine:
         self.paused = (not self.paused) if on is None else on
         self.status = "Paused" if self.paused else "Resumed - turn the page"
         self.event("pause", {"paused": self.paused})
+
+    def set_replace(self, position: int):
+        """The next capture replaces the page at this position (retake after an early finding)."""
+        n = len(self.p.pages())
+        if not 1 <= position <= n:
+            raise ValueError(f"Page {position} does not exist - the project has {n} pages.")
+        self.replace = position
+        self.after = None
+        self.shift_pending = None
+        self.last_capture_small = None                    # the same book position must not count as "same page"
+        self.initial = self.mode == "auto"
+        self.state, self.status = "wait_turn", f"Retake page {position}: lay it as before and capture"
+        self.event("replace", {"position": position})
 
     def set_kind(self, kind: str):
         """What the next captures are. Cover switches back to normal pages after one capture, glossy stays on."""
@@ -234,6 +252,8 @@ class ScanEngine:
     # ---------- Hauptschleife ----------
     def _save(self, img: np.ndarray, rep: Q.FrameReport | None, extra: dict | None = None):
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
+        if free_gb(self.p.root) < DISK_STOP_GB:                  # stop cleanly while everything so far is safe
+            raise RuntimeError(f"Disk almost full ({free_gb(self.p.root):.1f} GB free) - scanning stopped, nothing is lost")
         special = self.kind != "page" or self.shift_pending is not None
         data = encode_jpeg(img, max(self.s["jpeg_quality"], 98) if special else self.s["jpeg_quality"])
         if self.shift_pending and self.shift_pending.get("kind") == "glare":
@@ -268,7 +288,13 @@ class ScanEngine:
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
         self.status = f"Page {first}-{self.pages_total}" if len(pids) > 1 else f"Page {self.pages_total}"
-        self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": rep.hints if rep else []})
+        hints = list(rep.hints) if rep else []
+        if rep is not None and rep.center and rep.coverage >= 0.08:
+            self.centers.append(rep.center)
+            drift = Q.drift_hint(list(self.centers))
+            if drift and not any(h.startswith("Move the book") for h in hints):
+                hints.append(drift)                          # earlier than the border warning: the book is wandering
+        self.event("saved", {"scan": cid, "pages": len(pids), "total": self.pages_total, "hints": hints})
         try:
             if kind in ("cover", "spine"):
                 self.kind, self.refocus = "page", True
@@ -538,9 +564,18 @@ class ScanEngine:
             p.unlock()
             self.event("error", {"message": str(e)})
             return
+        awake = KeepAwake("jansbookscanner is scanning")
         try:
+            low = free_gb(p.root)
+            if low < DISK_STOP_GB:
+                raise RuntimeError(f"Disk almost full ({low:.1f} GB free) - free some space before scanning")
+            if low < DISK_WARN_GB:
+                self.event("info", {"message": f"Only {low:.1f} GB free: that is room for about {int(low * 1000 / CAPTURE_MB)} more captures"})
             for m in p.check_consistency():
                 self.event("info", {"message": m})
+            note = p.resume_note() if self.after is None and self.replace is None else None
+            if note:
+                self.event("info", {"message": note})
             self.sid = p.start_session(self.mode, self.layout)
             # Auto mode: what lies under the camera when the scan starts is a page too. Remember the last stored capture so that
             # an unchanged book (resuming) is not captured twice, but a new spread is captured right away.
@@ -633,6 +668,7 @@ class ScanEngine:
             self.error = str(e)
             self.event("error", {"message": str(e)})
         finally:
+            awake.stop()
             if getattr(self, "knock", None):
                 if self.knock.error:
                     self.event("info", {"message": f"Knock trigger: {self.knock.error}"})

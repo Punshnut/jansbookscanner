@@ -994,7 +994,8 @@ def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None)
         ob = cv2.resize(obj, (w, h), interpolation=cv2.INTER_NEAREST) > 0
         bw &= ~ob
     n, lab, st, _ = cv2.connectedComponentsWithStats(bw.astype(np.uint8), connectivity=8)
-    ok = (st[:, cv2.CC_STAT_AREA] >= 6)
+    # only letter-sized marks count: the shadow line of the fold is tall, not print
+    ok = (st[:, cv2.CC_STAT_AREA] >= 6) & (st[:, cv2.CC_STAT_HEIGHT] < 0.06 * h) & (st[:, cv2.CC_STAT_WIDTH] < 0.12 * w)
     ok[0] = False
     bw = np.isin(lab, np.nonzero(ok)[0])
     # text rows = rows with ink inside the text block (middle 60 %)
@@ -1063,6 +1064,14 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
         best = max(runs, key=lambda r: (r[1] - r[0]) - 0.15 * abs((r[0] + r[1]) / 2 - nominal))
         cutx = (best[0] + best[1]) // 2
         info = {"cut": cutx * f, "gap": (best[1] - best[0]) * f}
+    # leave a visible white rim between the last letter and the cut, as far as it stays clean
+    step = 1 if part == "L" else -1
+    for _ in range(8):
+        nxt = cutx + step
+        if not 0 <= nxt < w or col[nxt] > thr:
+            break
+        cutx = nxt
+        info["cut"] = cutx * f
     cx = int(cutx * f)
     if part == "L":
         out = flat[:, :cx]

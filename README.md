@@ -16,7 +16,7 @@ Everything stays on your laptop - no cloud, no account, no subscription.
 ![Lizenz](https://img.shields.io/badge/license-AGPL--3.0-lightgrey)
 
 [Get started](#get-started-in-3-minutes) · [Examples](#how-people-use-it) · [Features](#features) ·
-[Commands](#commands) · [Limits](#current-limits) · [Docs](docs/README.md)
+[Commands](#commands) · [Tips](docs/tips.md) · [Limits](#current-limits) · [Docs](docs/README.md)
 
 </div>
 

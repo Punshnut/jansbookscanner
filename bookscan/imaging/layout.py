@@ -133,7 +133,7 @@ def _rolling_median(vals: list, idx: int, radius: int = 6):
     return float(np.median(w)) if w else None
 
 
-def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
+def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None) -> dict:
     """Compute target size and placement (scale, offset) of all pages so that nothing jumps."""
     special = [p for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
     sp_keys = {p.key for p in special}
@@ -239,6 +239,11 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
             pl["dy"] += sy
         cw = int(max(cw, np.percentile(E[:, 2], 98) + sx + mx))
         ch = int(max(ch, np.percentile(E[:, 3], 98) + sy + my))
+    frozen_used = False
+    if frozen:           # a canvas fixed earlier (while scanning) keeps the renders valid, as long as everything fits
+        fw, fh = int(frozen[0]), int(frozen[1])
+        if cw <= fw <= 1.02 * cw and ch <= fh <= 1.02 * ch:
+            cw, ch, frozen_used = fw, fh, True
     # centre the common text block on the sheet: one shift per side for all its pages, so their relation stays
     for plist in groups.values():
         boxes = []
@@ -276,6 +281,6 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float) -> dict:
     for p in special:   # full-bleed/double page: own size, no shift, not part of the text-box statistics
         place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                         "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
-    return {"canvas": [cw, ch], "place": place, "dpi": dpi,
+    return {"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
             "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}

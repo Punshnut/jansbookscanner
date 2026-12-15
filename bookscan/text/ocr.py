@@ -100,25 +100,41 @@ def ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
     return out_base
 
 
-def run_ocr(items: list[tuple[str, Path]], ocr_dir: Path, langs: str, dpi: float, workers: int) -> dict[str, Path]:
-    """items: (key, flat_image). Returns key -> base path (.../key without extension)."""
+def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: int, quiet: bool = False) -> dict[str, Path]:
+    """items: (key, image) or (key, image, source, prepare). With a source the cache key comes from the source file and
+    `prepare()` writes the (large) image only when the page really has to be read; the image is deleted afterwards.
+    Returns key -> base path (.../key without extension)."""
     ocr_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
     todo = []
-    for key, img in items:
+    prep: dict = {}
+    for it in items:
+        key, img = it[0], it[1]
+        src, prepare = (it[2], it[3]) if len(it) > 2 else (None, None)
         base = ocr_dir / key
         hp = ocr_dir / f"{key}.hash"
-        h = file_hash(img) + langs + "v2"
+        h = (file_hash(src) + f"@{dpi:g}" if src else file_hash(img)) + langs + ("v3" if src else "v2")
         if hp.exists() and hp.read_text() == h and base.with_suffix(".pdf").exists() and base.with_suffix(".hocr").exists():
             out[key] = base
             continue
         todo.append((key, img, base, hp, h))
+        if prepare:
+            prep[key] = prepare
     if todo:
-        with ThreadPoolExecutor(workers) as ex, Progress(console=console) as prog:
+        with ThreadPoolExecutor(workers) as ex, Progress(console=console, disable=quiet) as prog:
             t = prog.add_task(f"OCR ({langs})", total=len(todo))
             odone = 0
-            PG.report("OCR", 0, len(todo))
-            futs = {ex.submit(ocr_page, img, base, langs, dpi): (key, base, hp, h) for key, img, base, hp, h in todo}
+            quiet or PG.report("OCR", 0, len(todo))
+            def job(key, img, base):
+                if key in prep:
+                    prep[key]()                      # written just before reading, removed right after
+                try:
+                    ocr_page(img, base, langs, dpi)
+                finally:
+                    if key in prep:
+                        Path(img).unlink(missing_ok=True)
+
+            futs = {ex.submit(job, key, img, base): (key, base, hp, h) for key, img, base, hp, h in todo}
             for fu in as_completed(futs):
                 key, base, hp, h = futs[fu]
                 try:
@@ -129,7 +145,7 @@ def run_ocr(items: list[tuple[str, Path]], ocr_dir: Path, langs: str, dpi: float
                     console.print(f"[red]OCR {key}: {e}")
                 prog.advance(t)
                 odone += 1
-                PG.report("OCR", odone, len(todo))
+                quiet or PG.report("OCR", odone, len(todo))
     return out
 
 

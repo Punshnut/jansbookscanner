@@ -146,6 +146,8 @@ def run_checks(c: Client, tmp: Path):
     # ---- basics, static files, security
     st, h = c.get("/api/health")
     check("health", st == 200 and h.get("motto") and "tools" in h, h)
+    st, cams = c.get("/api/cameras")
+    check("camera list", st == 200 and isinstance(cams, list), cams)
     for f in ("/", "/app.js", "/i18n.js", "/style.css"):
         check(f"static {f}", c.get(f)[0] == 200)
     check("host header check", c.get("/api/health", headers={"Host": "evil.example.com"})[0] == 403)
@@ -196,9 +198,13 @@ def run_checks(c: Client, tmp: Path):
     check("second start refused", c.post("/api/scan/start", {"project": name})[0] == 400)
     check("other project refused while scanning", c.post("/api/scan/start", {"project": p2["name"]})[0] == 400)
     time.sleep(1.5)
-    for _ in range(2):
+    for n in (1, 2):
         c.post("/api/scan/trigger")
-        time.sleep(2.2)
+        for _ in range(60):          # wait for the capture instead of a fixed pause (slow machines, parallel runs)
+            time.sleep(0.5)
+            if c.get("/api/scan")[1].get("captures", 0) >= n and c.get("/api/scan")[1].get("state") != "capturing":
+                break
+        time.sleep(0.6)
     st, s = c.get("/api/scan")
     check("two captures saved (4 pages)", s["pages"] == 4 and s["captures"] == 2, s)
     check("undo", c.post("/api/scan/undo")[0] in (200, 202) and wait_for(lambda: c.get("/api/scan")[1]["pages"] == 2, 10) is not None)

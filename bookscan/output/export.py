@@ -22,7 +22,8 @@ from ..text import toc as T
 from ..core import progress as PG
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
-from ..core.utils import workers
+from ..core.system import free_gb, keeps_awake
+from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
 from ..core.project import Project, OUTSIDE
 
@@ -116,6 +117,22 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
     pdf.save(out)
 
 
+def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> str:
+    """What a PDF block depends on: the page images, the text layers (by content) and the placement."""
+    import hashlib
+    h = hashlib.sha1(json.dumps([variant, list(canvas), dpi, PDF_PART_VERSION]).encode())
+    for e in entries:
+        img = Path(e["renders"][variant])
+        st = img.stat()
+        h.update(json.dumps([e["key"], str(img), st.st_size, st.st_mtime_ns, e["renders"].get(f"dpi_{variant}"), e["place"],
+                             e["flat_size"]], default=str).encode())
+        h.update(str(e.get("textsig")).encode())
+    return h.hexdigest()[:20]
+
+
+PDF_PART_VERSION = 1
+
+
 def outside_role(p) -> str | None:
     mode = (p.overrides or {}).get("mode")
     return mode if mode in OUTSIDE else None
@@ -132,9 +149,32 @@ def book_order(pages: list) -> tuple[list, dict[str, str]]:
     return front + [p for p in pages if p.key not in outer] + spines + back, names
 
 
-def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True) -> dict:
+def ocr_input_png(src: Path, dst: Path, dpi: float, ocr_dpi: float) -> Path:
+    """Upscaled, sharpened grayscale page for Tesseract; big, so it only exists while it is needed."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+        g = cv2.imread(str(src), cv2.IMREAD_GRAYSCALE)
+        f_ = ocr_dpi / dpi
+        if f_ > 1.01:
+            g = cv2.resize(g, (int(g.shape[1] * f_), int(g.shape[0] * f_)), interpolation=cv2.INTER_LANCZOS4)
+        g = unsharp(g, 1.0 * f_, 0.8)
+        tmp = dst.with_name(dst.stem + ".tmp.png")
+        cv2.imwrite(str(tmp), g)
+        os.replace(tmp, dst)
+    return dst
+
+
+@keeps_awake
+def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
+           page_range: tuple[int, int] | None = None) -> dict:
+    """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
+    full text, EPUB or report then."""
     t0 = time.time()
     s = project.settings()
+    n_pages = len(project.pages())
+    need_gb = n_pages * 4e6 / 1e9 + 1.0            # PDFs (three variants) and their kept blocks, plus room to work
+    if free_gb(project.root) < need_gb:
+        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
     res = P.run(project)
     root = project.root
     lay = res.layout
@@ -158,19 +198,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if ocr:
         # OCR on an upscaled, sharpened grayscale version of the flat page (better for Tesseract)
         ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
-        items = []
-        for p in pages:
-            src = Path(res.feats[p.key]["flat"])
-            dst = root / "cache" / "ocr" / f"{p.key}_in.png"
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
-                g = cv2.imread(str(src), cv2.IMREAD_GRAYSCALE)
-                f_ = ocr_dpi / dpi
-                if f_ > 1.01:
-                    g = cv2.resize(g, (int(g.shape[1] * f_), int(g.shape[0] * f_)), interpolation=cv2.INTER_LANCZOS4)
-                g = unsharp(g, 1.0 * f_, 0.8)
-                cv2.imwrite(str(dst), g)
-            items.append((p.key, dst))
+        def ocr_input(p) -> Path:
+            return ocr_input_png(Path(res.feats[p.key]["flat"]), root / "cache" / "ocr" / f"{p.key}_in.png", dpi, ocr_dpi)
+
+        items = [(p.key, root / "cache" / "ocr" / f"{p.key}_in.png", Path(res.feats[p.key]["flat"]),
+                  (lambda p=p: ocr_input(p))) for p in pages]
         ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, workers(s) + 1)
         for p in pages:
             if p.key in ocr_out:
@@ -197,8 +229,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         excluded = {i for i, p in enumerate(pages) if (p.overrides or {}).get("ptype") not in (None, "toc")}
         toc = T.detect_pages(order, forced, excluded)
         for i in toc.pages:
-            if order[i] is not None:
-                T.rescan_number_column(order[i], root / "cache" / "ocr" / f"{pages[i].key}_in.png")
+            if order[i] is not None and i not in toc.unnumbered:
+                png = ocr_input(pages[i])
+                T.rescan_number_column(order[i], png)
+                png.unlink(missing_ok=True)
         for p in pages:
             if p.key in hocrs:
                 tl = root / "cache" / "ocr" / f"{p.key}_text.pdf"
@@ -248,6 +282,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         f = res.feats[p.key]
         entries.append({"key": p.key, "renders": res.renders[p.key], "place": lay["place"][p.key],
                         "flat_size": (f["measure"]["W"], f["measure"]["H"]),
+                        "textsig": stable_hash(hocrs[p.key].words, hocrs[p.key].page) if p.key in hocrs else None,
                         "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
 
     meta = project.metadata()
@@ -257,6 +292,9 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     tmp = root / "cache" / "pdfchunks"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
+    parts_dir = root / "cache" / "pdfparts"          # finished blocks stay: a later export only builds what changed
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    keep_parts: set[str] = set()
     chunk = int(s["pdf_chunk"])
     outputs = {}
     # bookmarks: chapter starts
@@ -266,13 +304,27 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             t = O.first_line(hocrs[p.key])
             if t:
                 outline.append((t, i))
+    labels_pdf = [l for l, _ in labels]
+    suffix = ""
+    if page_range:
+        a, b = max(1, int(page_range[0])), min(len(entries), int(page_range[1]))
+        if a > b:
+            raise ValueError(f"Page range {page_range[0]}-{page_range[1]} is outside the book (1-{len(entries)})")
+        entries, labels_pdf = entries[a - 1:b], labels_pdf[a - 1:b]
+        outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
+        suffix = f"_p{a}-{b}"
     for v in variants:
         parts = []
         with Progress(console=console) as prog:
             t = prog.add_task(f"PDF {v}", total=len(entries))
             for ci in range(0, len(entries), chunk):
-                out = tmp / f"{v}_{ci // chunk:05d}.pdf"
-                _build_chunk(entries[ci:ci + chunk], v, canvas, dpi, out)
+                block = entries[ci:ci + chunk]
+                out = parts_dir / f"{v}_{_chunk_signature(block, v, canvas, dpi)}.pdf"
+                if not out.exists():
+                    part_tmp = out.with_suffix(".tmp")
+                    _build_chunk(block, v, canvas, dpi, part_tmp)
+                    os.replace(part_tmp, out)
+                keep_parts.add(out.name)
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
                 PG.report(f"PDF {v}", min(len(entries), ci + chunk), len(entries))
@@ -287,11 +339,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 whole.save(merged)
             for src in sources:
                 src.close()
-        final = pdf_dir / f"{name}_{v}.pdf"
+        final = pdf_dir / f"{name}{suffix}_{v}.pdf"
         with pikepdf.open(merged) as pdf:
             _set_metadata(pdf, meta, v, len(entries))
-            _labels_to_pdf(pdf, [l for l, _ in labels])
-            linked = any(e.target is not None for e in toc.entries)
+            _labels_to_pdf(pdf, labels_pdf)
+            linked = any(e.target is not None for e in toc.entries) and not page_range
             if linked:                 # clickable table of contents: nested bookmarks + link rectangles on the TOC pages
                 T.apply_to_pdf(pdf, toc, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi),
                                "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents")
@@ -303,6 +355,13 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
     shutil.rmtree(tmp, ignore_errors=True)
+    if page_range:
+        return outputs
+    for old in parts_dir.glob("*.pdf"):
+        if old.name not in keep_parts:
+            old.unlink(missing_ok=True)
+    for old in parts_dir.glob("*.tmp"):
+        old.unlink(missing_ok=True)
 
     # full text: paragraphs instead of lines, hyphenation resolved, paragraphs joined across page breaks
     if ocr_out:
@@ -381,15 +440,23 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           f"({lay['canvas'][0] / res.dpi * 25.4:.0f}x{lay['canvas'][1] / res.dpi * 25.4:.0f} mm)",
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
-          f"- Check: **{n_err} errors, {n_warn} warnings**", "",
-          "## Files", ""]
+          f"- Check: **{n_err} errors, {n_warn} warnings**"]
+    confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
+             if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
+    if confs:
+        low = sorted(confs)[:5]
+        md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
+                  + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
+    md += ["", "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
     isbns = getattr(project, "isbn_candidates", [])
     if isbns and not project.get_meta("isbn"):
         md.insert(md.index("## Files") - 1, f"- ISBN found in the text (not yet in the metadata): {', '.join(isbns)}  ->  `jbs meta {project.name} --isbn {isbns[0]}`")
     md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
-    md += V.issues_markdown(issues, project.name)
+    chapters = [(i, O.first_line(hocrs[p.key])) for i, p in enumerate(pages, 1)
+                if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and O.first_line(hocrs[p.key])]
+    md += V.issues_markdown(issues, project.name, chapters)
     path = project.root / "pdf" / f"{project.name}_report.md"
     path.write_text("\n".join(md) + "\n")
     return path

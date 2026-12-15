@@ -1,0 +1,429 @@
+"""Work while scanning: geometry and text of every new capture are computed in the background, and findings that
+call for a retake ("please retake page 12") are reported while the book still lies open at that spot.
+
+The work list lives in the project database (table `tasks`), but it is only a mirror of the caches: a task is done when
+its cache entry is valid for the current input hash. So a crash, a replaced capture or a changed setting never leaves
+anything wrong behind; the next pass simply finds what is missing. The results go to the same cache files as the
+export, which then finds nearly everything computed already.
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import threading
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+
+from ..core import progress as PG
+from ..core.project import Project
+from ..core.utils import background_workers, stable_hash
+from ..imaging import pipeline as P
+from ..output import verify as V
+from ..text import ocr as O
+
+PRIO = {"geo": 1, "ocr": 2, "render": 3}
+RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
+# findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
+RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered"}
+HEAVY = {"no_page", "gutter_wrong", "page_missing"}           # worth an announcement, not only a line in the bar
+BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
+PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
+
+
+def _nice():
+    try:
+        os.nice(10)
+    except (OSError, AttributeError):
+        pass
+
+
+class Background:
+    def __init__(self, run_lock: threading.Lock, engine_info):
+        """engine_info() -> (project name or None, engine state or None, scan running)."""
+        self.run_lock = run_lock
+        self.engine_info = engine_info
+        self.name: str | None = None
+        self.sizes: dict[tuple[str, int], tuple[float, float]] = {}
+        self.stat: dict = {"project": None, "waiting": 0, "running": 0, "done": 0, "total": 0, "paused": False, "mode": "check"}
+        self._pool: ProcessPoolExecutor | None = None
+        self._pool_n = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_sync = 0.0
+        self._last_work = time.time()
+        self.user_paused = False
+
+    # ---------- control ----------
+    def start(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="background")
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._pool:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def watch(self, name: str | None):
+        if name != self.name:
+            self.name = name
+            self._last_sync = 0.0
+
+    def pause(self, on: bool):
+        self.user_paused = bool(on)
+
+    def status(self) -> dict:
+        return {**self.stat, "user_paused": self.user_paused}
+
+    # ---------- the loop ----------
+    def _loop(self):
+        while not self._stop.is_set():
+            busy = False
+            try:
+                busy = self._tick()
+            except Exception as e:  # noqa: BLE001
+                self.stat["error"] = f"{type(e).__name__}: {e}"
+            self._stop.wait(0.3 if busy else 1.5)
+
+    def _tick(self) -> bool:
+        proj, state, running = self.engine_info()
+        if running and proj:
+            self.watch(proj)
+        if not self.name:
+            return False
+        try:
+            p = Project.open(self.name)
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            s = p.settings()
+            self.stat["mode"] = s.get("background", "check")
+            if s.get("background", "check") == "off":
+                self.stat.update(project=self.name, waiting=0, running=0, paused=False)
+                return False
+            if self.user_paused:
+                return False
+            if state in PAUSE_STATES:
+                self.stat["paused"] = True
+                return False
+            self.stat["paused"] = False
+            if time.time() - self._last_sync > 2.0:
+                self._sync(p, s)
+                self._last_sync = time.time()
+            todo = p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, "
+                                "CASE WHEN kind='geo' THEN -capture_id ELSE capture_id END LIMIT ?",
+                                (background_workers(s),)).fetchall()
+            if not todo:
+                if self._pool and time.time() - self._last_work > 90:      # idle: give the memory of the workers back
+                    self._pool.shutdown(wait=False)
+                    self._pool = None
+                return False
+            if not self.run_lock.acquire(blocking=False):        # an export or check is running: it has the machine
+                return False
+            try:
+                self._run_batch(p, s, todo)
+            finally:
+                self._last_work = time.time()
+                self.run_lock.release()
+            return True
+        finally:
+            p.close()
+
+    # ---------- work list ----------
+    def _sync(self, p: Project, s: dict):
+        """Make the task table agree with the caches (cheap; done every few seconds)."""
+        p.db.execute("UPDATE tasks SET state='wait' WHERE state='run'")      # left over from an interrupted run
+        pages = p.pages()
+        caps: dict[int, list] = {}
+        for pg in pages:
+            caps.setdefault(pg.capture_id, []).append(pg)
+        lamp = P.lamp_profile(p)
+        rows = {(r["kind"], r["capture_id"]): r for r in p.db.execute("SELECT * FROM tasks")}
+        langs = s["ocr_langs"]
+        p.db.execute("BEGIN")
+        try:
+            for (kind, cid) in list(rows):
+                if cid not in caps and kind != "render":
+                    p.db.execute("DELETE FROM tasks WHERE kind=? AND capture_id=?", (kind, cid))
+                    p.db.execute("DELETE FROM advice WHERE capture_id=?", (cid,))
+            for cid, plist in caps.items():
+                try:
+                    _, h = P.capture_job(p, s, plist, None, lamp)
+                except OSError:
+                    continue
+                geo = rows.get(("geo", cid))
+                if not (geo and geo["hash"] == h and geo["state"] in ("done", "error")):
+                    pagesf = P.read_geometry(p, cid, h)
+                    if pagesf is not None:
+                        self._remember(p, cid, pagesf)
+                        self._set(p, "geo", cid, "done", h)
+                    else:
+                        self._set(p, "geo", cid, "wait", h, keep_error=geo)
+                        continue
+                if geo and geo["state"] == "error" and geo["hash"] == h:
+                    continue
+                oh = stable_hash(h, langs)
+                ocr = rows.get(("ocr", cid))
+                if ocr and ocr["hash"] == oh and ocr["state"] in ("done", "error"):
+                    continue
+                if self._ocr_cached(p, cid, plist, oh):
+                    self._set(p, "ocr", cid, "done", oh)
+                else:
+                    self._set(p, "ocr", cid, "wait", oh, keep_error=ocr)
+            # rendering (layout, 3 variants): only when everything before it is done, and again every few captures
+            busy = p.db.execute("SELECT 1 FROM tasks WHERE kind IN ('geo','ocr') AND state IN ('wait','run','error') LIMIT 1").fetchone()
+            if caps and not busy and len(caps) >= RENDER_EVERY:
+                rh = stable_hash("render", len(caps) // RENDER_EVERY, max(caps))
+                rr = p.db.execute("SELECT * FROM tasks WHERE kind='render' AND capture_id=0").fetchone()
+                if not (rr and rr["hash"] == rh and rr["state"] in ("done", "error")):
+                    self._set(p, "render", 0, "wait", rh, keep_error=rr)
+            else:
+                p.db.execute("DELETE FROM tasks WHERE kind='render' AND state='wait'")
+            p.db.execute("COMMIT")
+        except Exception:
+            p.db.execute("ROLLBACK")
+            raise
+        c = {r[0]: r[1] for r in p.db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state")}
+        total = sum(c.values())
+        self.stat.update(project=p.name, waiting=c.get("wait", 0), running=c.get("run", 0), done=c.get("done", 0),
+                         errors=c.get("error", 0), total=total)
+
+    def _set(self, p, kind, cid, state, h, keep_error=None):
+        if keep_error is not None and keep_error["state"] == "error" and keep_error["hash"] == h:
+            return
+        p.db.execute("INSERT INTO tasks(kind, capture_id, prio, state, hash, updated) VALUES (?,?,?,?,?,?) "
+                     "ON CONFLICT(kind, capture_id) DO UPDATE SET state=excluded.state, hash=excluded.hash, "
+                     "error=NULL, updated=excluded.updated", (kind, cid, PRIO[kind], state, h, time.time()))
+
+    def _remember(self, p, cid, pagesf):
+        for x in pagesf:
+            if x.get("ok"):
+                self.sizes[(p.name, cid)] = (x["measure"]["W"], x["measure"]["H"])
+                break
+
+    def _ocr_cached(self, p, cid, plist, oh) -> bool:
+        base = p.root / "cache" / "ocr"
+        return all((base / f"s{cid:06d}_{x.part}.hocr").exists() and (base / f"s{cid:06d}_{x.part}.hash").exists() for x in plist)
+
+    # ---------- running tasks ----------
+    def _get_pool(self, n: int) -> ProcessPoolExecutor:
+        if self._pool is None or self._pool_n != n:
+            if self._pool:
+                self._pool.shutdown(wait=False)
+            self._pool = ProcessPoolExecutor(n, initializer=_nice)
+            self._pool_n = n
+        return self._pool
+
+    def _run_batch(self, p: Project, s: dict, todo: list):
+        geo = [r for r in todo if r["kind"] == "geo"]
+        ocr = [r for r in todo if r["kind"] == "ocr"]
+        ren = [r for r in todo if r["kind"] == "render"]
+        pages = p.pages()
+        caps: dict[int, list] = {}
+        for pg in pages:
+            caps.setdefault(pg.capture_id, []).append(pg)
+        lamp = P.lamp_profile(p)
+        n = background_workers(s)
+        if geo:
+            pool = self._get_pool(n)
+            futs = {}
+            for r in geo:
+                cid = r["capture_id"]
+                if cid not in caps:
+                    continue
+                p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+                args, h = P.capture_job(p, s, caps[cid], None, lamp)
+                futs[pool.submit(P.process_capture, *args)] = (r, cid, h)
+            for fu, (r, cid, h) in futs.items():
+                try:
+                    res = fu.result()
+                    P.write_geometry(p, cid, h, res)
+                    self._remember(p, cid, res)
+                    self._set(p, "geo", cid, "done", h)
+                    self._advice_page(p, cid, caps[cid], res)
+                    self._advice_light(p)
+                except Exception as e:  # noqa: BLE001
+                    p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+            self._last_sync = 0.0
+            return                       # the next pass does the text of what was just dewarped
+        if ren and not ocr:
+            r = ren[0]
+            p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+            try:
+                with PG.silent():
+                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True)
+                p.db.execute("UPDATE tasks SET state='done' WHERE id=?", (r["id"],))
+            except Exception as e:  # noqa: BLE001
+                p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+            self._last_sync = 0.0
+            return
+        done_any = False
+        with ThreadPoolExecutor(n) as ex:
+            futs = {}
+            for r in ocr:
+                cid = r["capture_id"]
+                if cid not in caps:
+                    continue
+                p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+                futs[ex.submit(self._ocr_capture, p, s, cid, caps[cid], lamp)] = (r, cid)
+            for fu, (r, cid) in futs.items():
+                try:
+                    oh = fu.result()
+                    self._set(p, "ocr", cid, "done", oh)
+                    done_any = True
+                except Exception as e:  # noqa: BLE001
+                    p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+        if done_any:
+            self._advice_book(p, s)
+        self._last_sync = 0.0
+
+    def _ocr_capture(self, p: Project, s: dict, cid: int, plist: list, lamp) -> str:
+        from ..output.export import ocr_input_png
+        _, h = P.capture_job(p, s, plist, None, lamp)
+        feats = P.read_geometry(p, cid, h)
+        if feats is None:
+            raise RuntimeError("geometry missing")
+        dpi = self._dpi(s, feats)
+        ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
+        ocr_dir = p.root / "cache" / "ocr"
+        items = []
+        for x in feats:
+            if not x.get("ok"):
+                continue
+            flat = Path(x["flat"])
+            dst = ocr_dir / f"{x['key']}_in.png"
+            items.append((x["key"], dst, flat, (lambda flat=flat, dst=dst: ocr_input_png(flat, dst, dpi, ocr_dpi))))
+        O.run_ocr(items, ocr_dir, s["ocr_langs"], ocr_dpi, 1, quiet=True)
+        return stable_hash(h, s["ocr_langs"])
+
+    @staticmethod
+    def _dpi(s: dict, feats: list) -> float:
+        if s.get("dpi"):
+            return float(s["dpi"])
+        for x in feats:
+            m = (x.get("model") or {}).get("pose", {}).get("mat_dpi") if x.get("ok") else None
+            if m and 120 <= m <= 500:
+                return float(m)
+        return s["width"] / s["field_width_mm"] * 25.4
+
+    # ---------- findings ----------
+    def _store(self, p: Project, cid: int, kind: str, items: list[dict]):
+        """Replace the findings of one kind for a capture; what was dismissed stays dismissed."""
+        old = {(r["part"], r["code"]): r["dismissed"] for r in
+               p.db.execute("SELECT part, code, dismissed FROM advice WHERE capture_id=? AND kind=?", (cid, kind))}
+        p.db.execute("DELETE FROM advice WHERE capture_id=? AND kind=?", (cid, kind))
+        for it in items:
+            p.db.execute("INSERT OR IGNORE INTO advice(capture_id, kind, part, code, severity, message, action, params, label, dismissed, created)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (cid, kind, it.get("part", ""), it["code"], it["severity"], it["message"], it["action"],
+                          json.dumps(it.get("params") or {}, default=float), it.get("label"),
+                          old.get((it.get("part", ""), it["code"]), 0), time.time()))
+
+    def _advice_page(self, p: Project, cid: int, plist: list, feats: list):
+        ref = None
+        sizes = [v for (n, c), v in self.sizes.items() if n == p.name and c != cid]
+        if len(sizes) >= 5:
+            ref = (statistics.median(v[0] for v in sizes), statistics.median(v[1] for v in sizes))
+        try:
+            raw = json.loads((p.root / plist[0].file).with_suffix(".json").read_text())
+        except (OSError, ValueError):
+            raw = {}
+        items, seen = [], set()
+        for x in feats:
+            part = x["key"].rsplit("_", 1)[-1]
+            for sev, code, params in V.page_issues(x, raw, ref):
+                if code not in RETAKE or sev == "info" or (code == "cropped" and code in seen):
+                    continue
+                if code == "cropped":
+                    seen.add(code)
+                msg, act = V.describe(code, params)
+                items.append({"part": part, "code": code, "severity": sev, "message": msg, "action": act, "params": params})
+        self._store(p, cid, "page", items)
+
+    def _advice_light(self, p: Project):
+        """Light that differs from the captures before (a new day, another lamp)."""
+        pages = p.pages()
+        reps, first = [], {}
+        for pg in pages:
+            if pg.capture_id in first:
+                continue
+            first[pg.capture_id] = pg
+            try:
+                r = json.loads((p.root / pg.file).with_suffix(".json").read_text()).get("report") or {}
+            except (OSError, ValueError):
+                r = {}
+            reps.append((pg.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
+        hits = dict(V.light_shifts(reps))
+        for cid, pg in first.items():
+            items = []
+            if cid in hits:
+                msg, act = V.describe("light_changed", hits[cid])
+                items = [{"part": "", "code": "light_changed", "severity": "warn", "message": msg, "action": act, "params": hits[cid]}]
+            self._store(p, cid, "light", items)
+
+    def _advice_book(self, p: Project, s: dict):
+        """Sequence checks from the text read so far: gaps, repeats and page-number jumps."""
+        pages = p.pages()
+        hocrs = []
+        for pg in pages:
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            if not f.exists():
+                break                                    # only the part that has been read completely counts
+            try:
+                hocrs.append(O.parse_hocr(f))
+            except Exception:  # noqa: BLE001
+                break
+        n = len(hocrs)
+        pages = pages[:n]
+        if n < 3:
+            return
+        raw = []
+        for pg, h in zip(pages, hocrs):
+            man = (pg.overrides or {}).get("label")
+            lab, c = O.page_label_candidate(h)
+            raw.append((lab, c, man))
+        labels = O.correct_labels(raw, list(range(n)), [pg.part for pg in pages], [pg.ptype == "image" for pg in pages])
+        per: dict[int, list] = {}
+        guess: dict[int, str] = {}
+        for i, (pg, (lab, c)) in enumerate(zip(pages, labels), 1):
+            if lab:
+                guess[pg.capture_id] = lab
+        for pos, sev, code, params in V.label_issues(pages, labels):
+            pg = pages[pos - 1]
+            msg, act = V.describe(code, params)
+            per.setdefault(pg.capture_id, []).append({"part": pg.part, "code": code, "severity": "error" if code in HEAVY else sev,
+                                                      "message": msg, "action": act, "params": params, "label": guess.get(pg.capture_id)})
+        for pos, other in V.repeated_pages(hocrs):
+            pg = pages[pos - 1]
+            msg, act = V.describe("double_capture", {"other": other})
+            per.setdefault(pg.capture_id, []).append({"part": pg.part, "code": "double_capture", "severity": "warn", "message": msg,
+                                                      "action": act, "params": {"other": other}, "label": guess.get(pg.capture_id)})
+        for cid in {pg.capture_id for pg in pages}:
+            self._store(p, cid, "book", per.get(cid, []))
+        (p.root / "cache" / "live_labels.json").write_text(json.dumps({pg.key: lab for pg, (lab, _) in zip(pages, labels) if lab}))
+
+    # ---------- for the API ----------
+    @staticmethod
+    def advice(p: Project) -> list[dict]:
+        pos_of = {}
+        for i, pg in enumerate(p.pages(), 1):
+            pos_of.setdefault(pg.capture_id, i)
+        rows = p.db.execute("SELECT * FROM advice WHERE dismissed=0 ORDER BY capture_id DESC, severity").fetchall()
+        out = []
+        for r in rows:
+            if r["capture_id"] not in pos_of:
+                continue
+            out.append({"id": r["id"], "scan": r["capture_id"], "pos": pos_of[r["capture_id"]], "part": r["part"], "kind": r["kind"],
+                        "code": r["code"], "severity": r["severity"], "message": r["message"], "action": r["action"],
+                        "params": json.loads(r["params"] or "{}"), "label": r["label"], "heavy": r["code"] in HEAVY or r["severity"] == "error"})
+        return out
+
+    @staticmethod
+    def dismiss(p: Project, advice_id: int | None = None, scan: int | None = None):
+        if advice_id is not None:
+            p.db.execute("UPDATE advice SET dismissed=1 WHERE id=?", (advice_id,))
+        if scan is not None:
+            p.db.execute("UPDATE advice SET dismissed=1 WHERE capture_id=?", (scan,))

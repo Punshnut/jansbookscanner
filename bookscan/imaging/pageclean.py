@@ -153,6 +153,24 @@ def intruding_only(obj: np.ndarray, reach: float = 0.015, small: float = 0.004) 
     return out
 
 
+MOST_AN_OBJECT_COVERS = 0.12     # of the page inside its margins; weights and clamps are far smaller
+
+
+def limit_removal(obj: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Safety net: if "objects" cover a large part of the page, the detector has swallowed content (a hand merged
+    with a picture, a dark photo). Then only the outer border zone may be painted; the rest stays as photographed.
+    Returns (mask, True if the net was needed)."""
+    if obj is None or not obj.any():
+        return obj, False
+    H, W = obj.shape[:2]
+    bx, by = int(W * 0.08), int(H * 0.08)
+    if float((obj[by: H - by, bx: W - bx] > 0).mean()) <= MOST_AN_OBJECT_COVERS:
+        return obj, False
+    out = obj.copy()
+    out[by: H - by, bx: W - bx] = 0
+    return out, True
+
+
 def prune_interior(obj: np.ndarray, inset: float = 0.12) -> tuple[np.ndarray, int]:
     """Weights/clamps/fingers sit at the edge, never in the middle of text or a picture: candidates lying completely in
     the interior (distance to the page edge > inset) are very probably picture content and are not masked."""
@@ -189,6 +207,9 @@ def trim_paper_strip(flat: np.ndarray, side: str, max_frac: float = 0.10) -> np.
     return flat[:, :W - cut] if side == "right" else flat[:, cut:]
 
 
+CROP_GENEROUS = 0.015       # share of the page that stays beyond the detected page area
+
+
 def crop_to_pagemask(flat: np.ndarray, pm: np.ndarray, max_cut: float = 0.15) -> tuple[np.ndarray, np.ndarray]:
     """Full-bleed/map: cut off table/mat at the border - only rows/columns that are mostly page area, limited."""
     H, W = flat.shape[:2]
@@ -202,6 +223,8 @@ def crop_to_pagemask(flat: np.ndarray, pm: np.ndarray, max_cut: float = 0.15) ->
     y0, y1 = np.where(rows)[0][[0, -1]]
     x0, x1 = min(x0, int(W * max_cut)), max(x1, int(W * (1 - max_cut)))
     y0, y1 = min(y0, int(H * max_cut)), max(y1, int(H * (1 - max_cut)))
+    gx, gy = int(W * CROP_GENEROUS), int(H * CROP_GENEROUS)      # a little of the margin stays: nothing of a map is cut off
+    x0, x1, y0, y1 = max(0, x0 - gx), min(W - 1, x1 + gx), max(0, y0 - gy), min(H - 1, y1 + gy)
     return flat[y0:y1 + 1, x0:x1 + 1], pm[y0:y1 + 1, x0:x1 + 1]
 
 
@@ -223,18 +246,28 @@ def remove_edge_clamps(flat: np.ndarray) -> tuple[np.ndarray, int]:
     cnt = 0
     for i in range(1, n):
         x, y, w, hgt, a = st[i]
-        if a < 0.002 * hh * ww or a > 0.12 * hh * ww:
+        if a > 0.12 * hh * ww:
             continue
         near = x < 0.04 * ww or y < 0.04 * hh or x + w > 0.96 * ww or y + hgt > 0.96 * hh
-        if not near or a / max(1, w * hgt) < 0.35:
+        fill = a / max(1, w * hgt)
+        touching = x <= 1 or y <= 1 or x + w >= ww - 1 or y + hgt >= hh - 1
+        # the visible rest of a clamp that is mostly outside the picture: small, compact, red, on the border
+        rest = touching and fill >= 0.6 and a >= 0.0008 * hh * ww and float(red[lab == i].mean()) >= 0.5
+        if a < 0.002 * hh * ww and not rest:
+            continue
+        if not near or (fill < 0.35):
             continue
         kill[lab == i] = 1
         cnt += 1
     if not cnt:
         return flat, 0
-    kill = cv2.dilate(kill, np.ones((9, 9), np.uint8))
-    km = cv2.resize(kill, (W, H), interpolation=cv2.INTER_NEAREST)
-    return cv2.inpaint(flat, km * 255, 9, cv2.INPAINT_TELEA), cnt
+    kill = cv2.dilate(kill, np.ones((11, 11), np.uint8))             # the glow around a clamp goes too
+    filled = cv2.inpaint(sm, kill * 255, 9, cv2.INPAINT_TELEA)        # on the small copy: smooth, no light smudge
+    up = cv2.resize(filled, (W, H), interpolation=cv2.INTER_CUBIC)
+    km = cv2.resize(kill, (W, H), interpolation=cv2.INTER_NEAREST) > 0
+    out = flat.copy()
+    out[km] = up[km]
+    return out, cnt
 
 
 def fill_empty_corners(img: np.ndarray) -> np.ndarray:
@@ -252,3 +285,17 @@ def fill_empty_corners(img: np.ndarray) -> np.ndarray:
     out = img.copy()
     out[hole > 0] = up[hole > 0]
     return out
+
+
+def band_cover(obj: np.ndarray, band: float = 0.09, window: float = 0.2) -> float:
+    """How much of the header or footer strip an object mask covers (best stretch, 0..1): the place of the page number."""
+    H, W = obj.shape[:2]
+    best = 0.0
+    for strip in (obj[: int(H * band)], obj[H - int(H * band):]):
+        if strip.size == 0:
+            continue
+        cols = (strip > 0).mean(axis=0)
+        w = max(1, int(W * window))
+        if len(cols) >= w:
+            best = max(best, float(np.convolve(cols, np.ones(w) / w, "valid").max()))
+    return best

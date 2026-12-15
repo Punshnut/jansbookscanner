@@ -234,7 +234,43 @@
   "double": "doble",
   "Book spine": "Lomo",
   "Website": "Sitio web",
-  "Support on Ko-fi": "Apoyar en Ko-fi"
+  "Support on Ko-fi": "Apoyar en Ko-fi",
+  "of {n} pages": "de {n} páginas",
+  "about {m} min left": "unos {m} min restantes",
+  "Book length (pages, 0 = unknown)": "Longitud del libro (páginas, 0 = desconocida)",
+  "(probably page {l})": "(probablemente página {l})",
+  "Retake": "Repetir",
+  "It is fine": "Está bien",
+  "{n} more findings in the check": "{n} avisos más en la revisión",
+  "Lay the page as before - the next capture replaces it": "Coloque la página como antes: la próxima captura la sustituye",
+  "Page {n}: please retake": "Página {n}: repetir, por favor",
+  "Sound off": "Sonido apagado",
+  "Sound on": "Sonido activado",
+  "No sound and no speech at all": "Ni sonido ni voz",
+  "Background work is off": "El trabajo en segundo plano está desactivado",
+  "Background work waits while capturing": "El trabajo en segundo plano espera durante la captura",
+  "Background: {d} of {n} tasks done": "Segundo plano: {d} de {n} tareas hechas",
+  "Background: everything computed so far is ready": "Segundo plano: todo lo capturado está calculado",
+  "Mute everything (no sound, no speech)": "Silenciar todo (sin sonido ni voz)",
+  "Computer": "Ordenador",
+  "Work while scanning (check = geometry, text and early findings)": "Trabajo al escanear (check = geometría, texto y avisos tempranos)",
+  "Power saving mode (fewer worker processes, for slow computers and batteries)": "Modo de ahorro (menos procesos, para ordenadores lentos y batería)",
+  "Worker processes (0 = automatic)": "Procesos de trabajo (0 = automático)",
+  "Only these pages (e.g. 1-100, empty = whole book)": "Solo estas páginas (p. ej. 1-100, vacío = todo el libro)",
+  "{a} of {b} pages shown - scroll for more": "{a} de {b} páginas mostradas - desplácese para ver más",
+  "Go to page": "Ir a la página",
+  "Errors": "Errores",
+  "Errors and warnings": "Errores y avisos",
+  "Search findings": "Buscar avisos",
+  "{a} of {b} findings": "{a} de {b} avisos",
+  "Show more": "Mostrar más",
+  "Camera": "Cámara",
+  "Camera resolution (width, 0 = the largest the camera offers)": "Resolución de la cámara (ancho, 0 = la mayor de la cámara)",
+  "Camera resolution (height, 0 = the largest the camera offers)": "Resolución de la cámara (alto, 0 = la mayor de la cámara)",
+  "A changed camera is used from the next scan start.": "Una cámara distinta se usa desde el próximo inicio de escaneo.",
+  "Pause background work": "Pausar el trabajo en segundo plano",
+  "Resume background work": "Reanudar el trabajo en segundo plano",
+  "Background work is paused": "Trabajo en segundo plano en pausa"
  },
  "server": {
   "Ready - turn the page": "Listo: pasa la página",
@@ -321,7 +357,8 @@
   "no_such_position": "La posición $1 no existe (1..$2)",
   "camera_error": "Cámara no disponible: $1",
   "no_project": "No se encontró el proyecto: $1",
-  "two_pages": "Indica al menos dos páginas distintas."
+  "two_pages": "Indica al menos dos páginas distintas.",
+  "retake_page": "Repetir la página $1: colóquela como antes y capture"
  },
  "words": {
   "left": "la izquierda",
@@ -438,8 +475,20 @@
    "Comprueba el orden"
   ],
   "large_removal": [
-   "Se trató como objeto una zona grande ({pct:.0f} % de la página).",
-   "Compárala con la imagen original; aparta las manos y repite si falta contenido"
+   "Una zona grande parecía un objeto (mano o imagen) y se dejó como en la foto.",
+   "Revisa la página; repite sin las manos si algo la tapa"
+  ],
+  "pages_swapped": [
+   "Las páginas impresas {a} a {b} parecen escaneadas en el orden equivocado.",
+   "Mueva las páginas a su lugar en la vista de páginas"
+  ],
+  "light_changed": [
+   "La luz difiere de las capturas anteriores (brillo del papel {b:.0f} en lugar de unos {ref:.0f}).",
+   "Si puede, ajuste la lámpara como antes; las páginas se igualan, pero revíselas"
+  ],
+  "number_covered": [
+   "Un objeto cubre el lugar del número de página ({pct:.0f} % de la franja).",
+   "Coloque las pinzas más afuera y repita; el número se completa por la secuencia"
   ]
  },
  "reasons": {

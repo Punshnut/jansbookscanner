@@ -235,7 +235,43 @@
   "double": "dúbailte",
   "Book spine": "Droim an leabhair",
   "Website": "Suíomh gréasáin",
-  "Support on Ko-fi": "Tacaigh ar Ko-fi"
+  "Support on Ko-fi": "Tacaigh ar Ko-fi",
+  "of {n} pages": "as {n} leathanach",
+  "about {m} min left": "thart ar {m} nóim. fágtha",
+  "Book length (pages, 0 = unknown)": "Fad an leabhair (leathanaigh, 0 = anaithnid)",
+  "(probably page {l})": "(leathanach {l} is dócha)",
+  "Retake": "Athghlac",
+  "It is fine": "Tá sé ceart go leor",
+  "{n} more findings in the check": "{n} thuilleadh nótaí sa seiceáil",
+  "Lay the page as before - the next capture replaces it": "Leag an leathanach mar a bhí - cuirfidh an chéad ghlacadh eile ina áit é",
+  "Page {n}: please retake": "Leathanach {n}: athghlac le do thoil",
+  "Sound off": "Fuaim múchta",
+  "Sound on": "Fuaim ar siúl",
+  "No sound and no speech at all": "Gan fuaim ná caint ar chor ar bith",
+  "Background work is off": "Tá obair sa chúlra múchta",
+  "Background work waits while capturing": "Fanann obair sa chúlra le linn glacadh",
+  "Background: {d} of {n} tasks done": "Cúlra: {d} as {n} tasc déanta",
+  "Background: everything computed so far is ready": "Cúlra: tá gach rud a glacadh go dtí seo ríofa",
+  "Mute everything (no sound, no speech)": "Gach rud a mhúchadh (gan fuaim, gan caint)",
+  "Computer": "Ríomhaire",
+  "Work while scanning (check = geometry, text and early findings)": "Obair le linn scanadh (check = céimseata, téacs agus nótaí luatha)",
+  "Power saving mode (fewer worker processes, for slow computers and batteries)": "Mód sábhála cumhachta (níos lú próiseas, do ríomhairí mall agus ceallraí)",
+  "Worker processes (0 = automatic)": "Próisis oibre (0 = uathoibríoch)",
+  "Only these pages (e.g. 1-100, empty = whole book)": "Na leathanaigh seo amháin (m.sh. 1-100, folamh = an leabhar ar fad)",
+  "{a} of {b} pages shown - scroll for more": "{a} as {b} leathanach ar taispeáint - scrollaigh le haghaidh tuilleadh",
+  "Go to page": "Téigh go leathanach",
+  "Errors": "Earráidí",
+  "Errors and warnings": "Earráidí agus rabhaidh",
+  "Search findings": "Cuardaigh nótaí",
+  "{a} of {b} findings": "{a} as {b} nóta",
+  "Show more": "Taispeáin níos mó",
+  "Camera": "Ceamara",
+  "Camera resolution (width, 0 = the largest the camera offers)": "Taifeach an cheamara (leithead, 0 = an ceann is mó atá ar fáil)",
+  "Camera resolution (height, 0 = the largest the camera offers)": "Taifeach an cheamara (airde, 0 = an ceann is mó atá ar fáil)",
+  "A changed camera is used from the next scan start.": "Úsáidtear ceamara athraithe ón chéad tús scanta eile.",
+  "Pause background work": "Cuir obair sa chúlra ar sos",
+  "Resume background work": "Lean ar obair sa chúlra",
+  "Background work is paused": "Obair sa chúlra ar sos"
  },
  "server": {
   "Ready - turn the page": "Réidh - iompaigh an leathanach",
@@ -322,7 +358,8 @@
   "no_such_position": "Níl suíomh $1 ann (1..$2)",
   "camera_error": "Níl an ceamara ar fáil: $1",
   "no_project": "Níor aimsíodh tionscadal: $1",
-  "two_pages": "Tabhair dhá leathanach éagsúla ar a laghad."
+  "two_pages": "Tabhair dhá leathanach éagsúla ar a laghad.",
+  "retake_page": "Athghlac leathanach $1: leag mar a bhí é agus glac"
  },
  "words": {
   "left": "ar chlé",
@@ -439,8 +476,20 @@
    "Seiceáil an t-ord"
   ],
   "large_removal": [
-   "Láimhseáladh limistéar mór ({pct:.0f} % den leathanach) mar réad.",
-   "Cuir i gcomparáid leis an íomhá amh; tóg do lámha agus scan arís má tá ábhar ar iarraidh"
+   "Bhí cuma réada ar limistéar mór (lámh nó pictiúr) agus fágadh mar a gabhadh é.",
+   "Seiceáil an leathanach; scan arís gan lámha má tá rud á chlúdach"
+  ],
+  "pages_swapped": [
+   "Is cosúil gur scanadh na leathanaigh clóite {a} go {b} san ord mícheart.",
+   "Bog na leathanaigh san áit cheart san amharc leathanach"
+  ],
+  "light_changed": [
+   "Tá an solas difriúil ó na glacthaí roimhe seo (gile páipéir {b:.0f} in ionad thart ar {ref:.0f}).",
+   "Socraigh an lampa mar a bhí más féidir; déantar na leathanaigh a chothromú, ach seiceáil iad"
+  ],
+  "number_covered": [
+   "Clúdaíonn réad áit an uimhir leathanaigh ({pct:.0f} % den stiall).",
+   "Cuir na clipeanna níos faide amach agus athghlac; cuirtear an uimhir leis ón sraith"
   ]
  },
  "reasons": {

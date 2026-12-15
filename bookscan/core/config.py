@@ -35,7 +35,10 @@ DEFAULTS: dict = {
     "knock_trigger": False,      # capture when you knock on the table (uses the scanner microphone via ffmpeg)
     "knock_ratio": 6.0,          # knock sensitivity: impulse must be this many times louder than the background
     "sound": True,
-    "speech": False,
+    "speech": False,            # say the page numbers
+    "mute": False,              # quick switch: no sound and no speech at all, whatever the two settings say
+    "background": "check",      # work while scanning: "check" = geometry, text and early checks per capture, "off" = only at export
+    "power_save": False,        # fewer worker processes, for slow computers and batteries
     # processing
     "dpi": None,                # fixed value; otherwise automatic (cutting mat) or from field_width_mm
     "field_width_mm": 460.0,    # fallback: width of the camera image at table height (for the DPI estimate)
@@ -49,7 +52,8 @@ DEFAULTS: dict = {
     "sharpen": 0.6,             # sharpening (0 = off)
     "jpeg_out": 90,             # JPEG quality inside the PDFs
     "ocr_langs": "deu+eng",
-    "pdf_chunk": 100,
+    "pdf_chunk": 25,
+    "expected_pages": 0,          # printed length of the book (0 = unknown): progress and time left while scanning
     "workers": 0,               # 0 = automatic (cores - 2)
 }
 
@@ -61,10 +65,10 @@ META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywor
 RANGES: dict[str, tuple[float, float]] = {
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
-    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
+    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
-CHOICES = {"layout": ("single", "double"), "mode": ("auto", "manual")}
+CHOICES = {"layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
 
 
 def validate_setting(key: str, value):

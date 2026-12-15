@@ -5,7 +5,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstChild; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const S = { project: localStorage.getItem("project") || null, view: "projects", scan: { running: false }, jobs: [], pages: [], issues: [],
-  info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false };
+  info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
 
 // ---------------------------------------------------------------- core helpers
 async function api(path, method = "GET", body) {
@@ -76,7 +76,7 @@ function stopPreview() { const i = $("#pv"); if (i) { i.removeAttribute("src"); 
 function viewScan() {
   const v = $("#v-scan");
   if (!S.project) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No project chosen yet"))}</div>${esc(t("Choose a project above or create a new one."))}<br><br><button class="b pri" onclick="go('projects')">${esc(t("To the projects"))}</button></div>`; return; }
-  v.innerHTML = `<div id="hero" class="hero idle"></div>
+  v.innerHTML = `<div id="advice"></div><div id="hero" class="hero idle"></div>
   <div class="grid cols2">
   <div>
     <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div></div>
@@ -96,7 +96,9 @@ function viewScan() {
       <button class="b bad hidden" id="bStop">${esc(t("Stop"))}</button>
       <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
       <button class="b" id="bMonitor" title="${esc(t("Full-screen monitor, readable from afar"))}">${esc(t("Monitor"))}</button>
+      <button class="b" id="bMute" title="${esc(t("No sound and no speech at all"))}"></button>
     </div>
+    <div class="row" style="margin-top:8px"><span class="hint" id="bgInfo"></span><button class="b" id="bgPause" style="padding:3px 12px;font-size:12.5px"></button></div>
     <div class="row" style="margin-top:10px">
       <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
@@ -118,6 +120,9 @@ function viewScan() {
   $("#pv").onload = () => ($("#pvph").textContent = "");
   v.querySelectorAll("[data-ov]").forEach((c) => (c.onchange = () => api("camera/overlay", "POST", { [c.dataset.ov]: c.checked })));
   $("#bStart").onclick = startScan;
+  refreshAdvice();
+  $("#bgPause").onclick = async () => { S.bg = await api("background", "POST", { paused: !(S.bg && S.bg.user_paused) }); paintScan(); };
+  $("#bMute").onclick = async () => { await api(P(), "PATCH", { settings: { mute: !muted() } }); await refreshInfo(); };
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
   $("#bPause").onclick = () => api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   $("#bShot").onclick = () => api("scan/trigger", "POST");
@@ -169,7 +174,7 @@ function heroState() {
 let SAID = "";
 function sayInstruction() {                       // spoken guidance: the user looks at the book, not at the screen
   const s = S.scan, st = (S.info || {}).settings || {};
-  const text = s.shift_pending && s.status ? tsrv(s.status) : "";
+  const text = s.shift_pending && s.status && !muted() ? tsrv(s.status) : "";
   if (text && text !== SAID && (st.speech || (st.sound && ["spine", "cone"].includes(s.shift_pending.kind))) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
   SAID = text;
 }
@@ -181,7 +186,15 @@ function paintScan() {
   const [cls, , big, sub] = heroState();
   $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
   if (s.shift_pending) { const b = el(`<button class="b" style="margin-top:6px">${esc(s.shift_pending.kind !== undefined ? t("Finish now") : t("Skip (only one capture)"))}</button>`); b.onclick = () => api("scan/skip_shift", "POST"); $("#hero").lastElementChild.append(b); }
-  $("#cnt").innerHTML = `${run ? s.pages : (S.info ? S.info.pages : "-")}<small>${esc(t("pages"))}</small>`;
+  const nPages = run ? s.pages : (S.info ? S.info.pages : "-"), exp = ((S.info || {}).settings || {}).expected_pages || 0;
+  let cntTxt = exp ? t("of {n} pages", { n: exp }) : t("pages");
+  if (exp && run && s.rate_per_min && typeof nPages === "number" && nPages < exp) cntTxt += " · " + t("about {m} min left", { m: Math.max(1, Math.round((exp - nPages) / (s.rate_per_min * (s.layout === "double" ? 2 : 1)))) });
+  $("#cnt").innerHTML = `${nPages}<small>${esc(cntTxt)}</small>`;
+  $("#bMute").textContent = muted() ? t("Sound off") : t("Sound on"); $("#bMute").classList.toggle("on", muted());
+  const bg = S.bg, bgOff = ((S.info || {}).settings || {}).background === "off";
+  $("#bgPause").classList.toggle("hidden", bgOff); $("#bgPause").textContent = bg && bg.user_paused ? t("Resume background work") : t("Pause background work");
+  $("#bgInfo").textContent = bg && bg.user_paused ? t("Background work is paused") : bgOff ? t("Background work is off") : !bg || !bg.total ? "" : bg.paused ? t("Background work waits while capturing") :
+    bg.waiting + bg.running ? t("Background: {d} of {n} tasks done", { d: bg.done, n: bg.total }) : t("Background: everything computed so far is ready");
   const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
   document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
   document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : "page")));
@@ -236,15 +249,21 @@ async function viewPages() {
     <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
     <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button></div>
+    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to page"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
     <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
     <div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))}</div>
     <div class="grid pages" id="pgrid" style="margin-top:10px"></div>`;
   let kind = "thumb", flt = "all";
   const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
-  const draw = () => {
-    const g = $("#pgrid"); g.innerHTML = "";
+  const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
+  const draw = (upto = CHUNK) => {
+    const g = $("#pgrid"); g.innerHTML = ""; rendered = 0;
     S.shown = pages.filter((p) => flt === "all" || sev[p.pos]);
-    S.shown.forEach((p) => {
+    more(upto);
+  };
+  const more = (upto) => {
+    const g = $("#pgrid"); if (io) io.disconnect(); g.querySelectorAll(".sentinel").forEach((x) => x.remove());
+    S.shown.slice(rendered, upto).forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
       const mark = p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
       const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "-"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
@@ -261,10 +280,21 @@ async function viewPages() {
       };
       g.append(c);
     });
+    rendered = Math.min(upto, S.shown.length);
+    if (rendered < S.shown.length) {
+      const sn = el(`<div class="sentinel hint" style="grid-column:1/-1;text-align:center">${esc(t("{a} of {b} pages shown - scroll for more", { a: rendered, b: S.shown.length }))}</div>`); g.append(sn);
+      io = new IntersectionObserver((en) => { if (en.some((x) => x.isIntersecting)) more(rendered + CHUNK); }, { rootMargin: "600px" }); io.observe(sn);
+    }
     updSel();
   };
   $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = b.dataset.k; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
   $("#fltSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; flt = b.dataset.f; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#goPg").onchange = () => {
+    const n = Number($("#goPg").value); if (!n || n < 1) return;
+    flt = "all"; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); draw(n + CHUNK);
+    const at = [...$("#pgrid").children].find((c) => c.querySelector && c.querySelector("b") && Number(c.querySelector("b").textContent) === n);
+    if (at) { at.scrollIntoView({ block: "center" }); at.classList.add("flash"); }
+  };
   $("#selBtn").onclick = () => { S.selecting = !S.selecting; S.sel.clear(); viewPages(); };
   $("#stitchBtn").onclick = async () => {
     const pos = [...S.sel].sort((a, b) => a - b); if (pos.length < 2) return;
@@ -328,11 +358,23 @@ async function viewIssues() {
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
   const b = $("#ibody");
   if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
-  b.innerHTML = `<div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${issues.map((i) => {
+  const fl = { sev: "warn", q: "", limit: 150 };
+  const paintIssues = () => {
+  const text = fl.q.toLowerCase();
+  const rows = issues.filter((i) => (fl.sev === "all" || (fl.sev === "warn" ? i.severity !== "info" : i.severity === "error")) && (!text || (issueText(i).message + " " + i.pos + " " + (i.label || "")).toLowerCase().includes(text)));
+  b.innerHTML = `<div class="row" style="margin-bottom:10px"><div class="seg" id="isev"><button data-s="error" class="${fl.sev === "error" ? "on" : ""}">${esc(t("Errors"))}</button><button data-s="warn" class="${fl.sev === "warn" ? "on" : ""}">${esc(t("Errors and warnings"))}</button><button data-s="all" class="${fl.sev === "all" ? "on" : ""}">${esc(t("All"))}</button></div>
+    <input id="iq" placeholder="${esc(t("Search findings"))}" value="${esc(fl.q)}"><span class="hint">${esc(t("{a} of {b} findings", { a: Math.min(rows.length, fl.limit), b: rows.length }))}</span></div>
+  <div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${rows.slice(0, fl.limit).map((i) => {
     const x = issueText(i);
     return `<tr><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
      <td style="white-space:nowrap">${i.files.analysis ? `<a class="b" target="_blank" href="/api/${P("images/analysis/" + i.capture)}">${esc(t("Analysis"))}</a> ` : ""}<a class="b" target="_blank" href="/api/${P("images/raw/" + i.capture)}">${esc(t("Raw"))}</a>
-     ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""}</td></tr>`; }).join("")}</table></div>`;
+     ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""}</td></tr>`; }).join("")}</table>
+  ${rows.length > fl.limit ? `<div class="row" style="margin-top:10px"><button class="b" id="imore">${esc(t("Show more"))}</button></div>` : ""}</div>`;
+  $("#isev").onclick = (e) => { const x = e.target.closest("button"); if (x) { fl.sev = x.dataset.s; fl.limit = 150; paintIssues(); } };
+  $("#iq").oninput = (e) => { fl.q = e.target.value; fl.limit = 150; const pos = e.target.selectionStart; paintIssues(); const q = $("#iq"); q.focus(); q.setSelectionRange(pos, pos); };
+  if ($("#imore")) $("#imore").onclick = () => { fl.limit += 300; paintIssues(); };
+  };
+  paintIssues();
   b.onclick = (e) => { const r = e.target.closest("[data-rs]"); if (r) { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = r.dataset.rs; paintScan(); toast(t("Replacing page {n}: start the scan", { n: r.dataset.rs })); }, 80); } };
 }
 
@@ -345,13 +387,14 @@ async function viewExport() {
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" checked> OCR (${esc(i.settings.ocr_langs)})</label>
-     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label></div>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
+     <label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label></div>
      <div id="jobs" style="margin-top:12px"></div></div>
    <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
    <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
-  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked }); toast(t("Started"), "ok"); }));
+  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
   $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a><span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
@@ -365,7 +408,7 @@ async function paintToc() {
   if (!d || !d.entries.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No table of contents found yet (needs an export with OCR)."))}</span>`; return; }
   const ok = d.entries.filter((e) => e.target !== null).length;
   box.innerHTML = `<div class="hint">${esc(t("{n} entries on {p} page(s), {k} linked", { n: d.entries.length, p: d.pages.length, k: ok }))}</div>` + d.entries.map((e) =>
-    `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} <span style="color:var(--dim)">… ${esc(e.number)}${e.target !== null ? "" : ""}</span></div>`).join("");
+    `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} ${e.number ? `<span style="color:var(--dim)">… ${esc(e.number)}</span>` : ""}</div>`).join("");
   box.onclick = async (ev) => { const a = ev.target.closest("[data-tp]"); if (!a) return; ev.preventDefault(); const pages = await api(P("pages")); S.pages = pages; S.issues = S.issues || []; const pg = pages[Number(a.dataset.tp) - 1]; if (pg) pageDetail(pg); };
 }
 function paintJobs() {
@@ -392,7 +435,8 @@ async function viewLibrary() {
 
 // ---------------------------------------------------------------- settings
 const SETDEF = () => [
-  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"]]],
+  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
+  [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
   [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
   [t("Text"), [["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
@@ -405,6 +449,16 @@ async function viewSettings() {
       ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
       `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
     return `<label>${esc(label)}${inp}</label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
+  // camera: the devices the computer offers (the name is what the project remembers)
+  api("cameras").then((names) => {
+    const box = v.querySelector('[data-k="mode"]'); if (!box || !names.length) return;
+    const cur = st.camera_name, all = names.includes(cur) ? names : [cur, ...names];
+    const card = box.closest(".card");
+    card.insertAdjacentHTML("beforeend", `<div class="set" style="margin-top:12px"><label>${esc(t("Camera"))}<select data-k="camera_name">${all.map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <label>${esc(t("Camera resolution (width, 0 = the largest the camera offers)"))}<input data-k="width" type="number" step="1" value="${st.width}"></label>
+      <label>${esc(t("Camera resolution (height, 0 = the largest the camera offers)"))}<input data-k="height" type="number" step="1" value="${st.height}"></label></div>
+      <div class="hint">${esc(t("A changed camera is used from the next scan start."))}</div>`);
+  }).catch(() => {});
   $("#sSave").onclick = async () => {
     const s = {}; v.querySelectorAll("[data-k]").forEach((x) => { s[x.dataset.k] = x.dataset.b ? x.value === "true" : x.type === "number" ? Number(x.value) : x.value; });
     await api(P(), "PATCH", { settings: s }); toast(t("Saved"), "ok"); refreshInfo();
@@ -423,11 +477,12 @@ function connect() {
   });
   es.addEventListener("scan", (e) => {
     const ev = JSON.parse(e.data);
-    if (ev.kind === "saved") { feedback(); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · ")); }
+    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · ")); }
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
     if (ev.kind === "light") toast(tsrv(ev.text));
   });
+  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => {
     const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = JSON.parse(e.data); paintJobs();
     S.jobs.filter((j) => j.state === "done" || j.state === "error").forEach((j) => {
@@ -436,9 +491,48 @@ function connect() {
   });
   es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
 }
+
+// ---------------------------------------------------------------- early findings: "please retake"
+const muted = () => !!((S.info || {}).settings || {}).mute;
+async function refreshAdvice() {
+  if (!S.project || S.view !== "scan") return;
+  try { S.advice = await api(P("advice")); } catch { return; }
+  paintAdvice(); speakAdvice();
+}
+function adviceGroups() {
+  const g = new Map();
+  S.advice.forEach((a) => { if (!g.has(a.scan)) g.set(a.scan, { scan: a.scan, pos: a.pos, label: a.label, items: [] }); g.get(a.scan).items.push(a); if (a.label) g.get(a.scan).label = a.label; });
+  return [...g.values()].sort((x, y) => Math.max(...y.items.map((i) => +i.heavy)) - Math.max(...x.items.map((i) => +i.heavy)) || y.scan - x.scan);
+}
+function paintAdvice() {
+  const box = $("#advice"); if (!box) return;
+  const gs = adviceGroups().slice(0, 3);
+  box.innerHTML = gs.length ? `<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
+    <img src="/api/${P("images/thumb/" + g.scan)}" alt="">
+    <div class="sp"><b>${esc(t("Page {n}", { n: g.pos }))}${g.label ? ` <span class="hint">${esc(t("(probably page {l})", { l: g.label }))}</span>` : ""}</b>
+      ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 2).map((i) => { const x = issueText(i); return `<div>${esc(x.message)} <span class="hint">${esc(x.action)}</span></div>`; }).join("")}</div>
+    <div class="acts"><button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button><button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
+    ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "";
+  box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
+  box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));
+}
+async function retake(pos) {
+  if (S.scan.running) { try { await api("scan/replace", "POST", { position: pos }); toast(t("Lay the page as before - the next capture replaces it"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } return; }
+  S.place = "replace"; paintScan(); $("#placeN").value = pos; startScan();
+}
+function speakAdvice() {              // only serious findings are announced; the rest stays in the bar
+  const st = (S.info || {}).settings || {};
+  if (muted() || !(st.sound || st.speech) || !S.scan.running) { S.advice.forEach((a) => S.spoken.add(a.id)); return; }
+  S.advice.filter((a) => a.heavy && !S.spoken.has(a.id)).slice(0, 1).forEach((a) => {
+    S.spoken.add(a.id);
+    if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}: please retake", { n: a.pos })); u.lang = speechLang(); speechSynthesis.speak(u); }
+  });
+}
+setInterval(refreshAdvice, 4000);
 // Audible feedback in the browser: a short beep and/or speech output (settings "sound" and "speech")
 function feedback() {
   const st = (S.info && S.info.settings) || {};
+  if (muted()) return;
   if (st.sound) { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.09); } catch {} }
   if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
 }

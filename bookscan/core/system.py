@@ -119,3 +119,60 @@ def install_hint(tool: str) -> str:
         return {"tesseract": "winget install UB-Mannheim.TesseractOCR (tick German and English)",
                 "ffmpeg": "winget install Gyan.FFmpeg"}.get(tool, f"winget search {tool}")
     return {"tesseract": "sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng"}.get(tool, f"sudo apt install {tool}")
+
+
+class KeepAwake:
+    """Stops the computer from sleeping while a scan or an export runs (a sleeping laptop stops the camera and the job).
+    Use as a context manager or call stop(); a failing helper never disturbs the work."""
+
+    def __init__(self, why: str = "jansbookscanner is working"):
+        self.proc = None
+        self.win = False
+        try:
+            if MAC and shutil.which("caffeinate"):
+                self.proc = subprocess.Popen(["caffeinate", "-dimsu", "-w", str(os.getpid())])
+            elif WINDOWS:
+                import ctypes
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 | 0x00000002)   # continuous | system | display
+                self.win = True
+            elif shutil.which("systemd-inhibit"):
+                self.proc = subprocess.Popen(["systemd-inhibit", "--what=idle:sleep", f"--why={why}", "--who=jansbookscanner",
+                                              "sleep", "infinity"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            self.proc = None
+
+    def stop(self):
+        try:
+            if self.proc:
+                self.proc.terminate()
+            if self.win:
+                import ctypes
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        except Exception:  # noqa: BLE001
+            pass
+        self.proc, self.win = None, False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+
+
+def free_gb(path) -> float:
+    """Free disk space at path (or the nearest existing parent), in GB."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    return shutil.disk_usage(p).free / 1e9
+
+
+def keeps_awake(fn):
+    """Decorator: the computer stays awake while fn runs."""
+    import functools
+
+    @functools.wraps(fn)
+    def inner(*a, **k):
+        with KeepAwake():
+            return fn(*a, **k)
+    return inner

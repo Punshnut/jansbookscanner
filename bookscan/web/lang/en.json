@@ -234,7 +234,43 @@
   "double": "double",
   "Book spine": "Book spine",
   "Website": "Website",
-  "Support on Ko-fi": "Support on Ko-fi"
+  "Support on Ko-fi": "Support on Ko-fi",
+  "of {n} pages": "of {n} pages",
+  "about {m} min left": "about {m} min left",
+  "Book length (pages, 0 = unknown)": "Book length (pages, 0 = unknown)",
+  "(probably page {l})": "(probably page {l})",
+  "Retake": "Retake",
+  "It is fine": "It is fine",
+  "{n} more findings in the check": "{n} more findings in the check",
+  "Lay the page as before - the next capture replaces it": "Lay the page as before - the next capture replaces it",
+  "Page {n}: please retake": "Page {n}: please retake",
+  "Sound off": "Sound off",
+  "Sound on": "Sound on",
+  "No sound and no speech at all": "No sound and no speech at all",
+  "Background work is off": "Background work is off",
+  "Background work waits while capturing": "Background work waits while capturing",
+  "Background: {d} of {n} tasks done": "Background: {d} of {n} tasks done",
+  "Background: everything computed so far is ready": "Background: everything computed so far is ready",
+  "Mute everything (no sound, no speech)": "Mute everything (no sound, no speech)",
+  "Computer": "Computer",
+  "Work while scanning (check = geometry, text and early findings)": "Work while scanning (check = geometry, text and early findings)",
+  "Power saving mode (fewer worker processes, for slow computers and batteries)": "Power saving mode (fewer worker processes, for slow computers and batteries)",
+  "Worker processes (0 = automatic)": "Worker processes (0 = automatic)",
+  "Only these pages (e.g. 1-100, empty = whole book)": "Only these pages (e.g. 1-100, empty = whole book)",
+  "{a} of {b} pages shown - scroll for more": "{a} of {b} pages shown - scroll for more",
+  "Go to page": "Go to page",
+  "Errors": "Errors",
+  "Errors and warnings": "Errors and warnings",
+  "Search findings": "Search findings",
+  "{a} of {b} findings": "{a} of {b} findings",
+  "Show more": "Show more",
+  "Camera": "Camera",
+  "Camera resolution (width, 0 = the largest the camera offers)": "Camera resolution (width, 0 = the largest the camera offers)",
+  "Camera resolution (height, 0 = the largest the camera offers)": "Camera resolution (height, 0 = the largest the camera offers)",
+  "A changed camera is used from the next scan start.": "A changed camera is used from the next scan start.",
+  "Pause background work": "Pause background work",
+  "Resume background work": "Resume background work",
+  "Background work is paused": "Background work is paused"
  },
  "server": {
   "Ready - turn the page": "Ready - turn the page",
@@ -321,7 +357,8 @@
   "no_such_position": "Position $1 does not exist (1..$2)",
   "camera_error": "Camera not available: $1",
   "no_project": "No project found: $1",
-  "two_pages": "Give at least two different pages."
+  "two_pages": "Give at least two different pages.",
+  "retake_page": "Retake page $1: lay it as before and capture"
  },
  "words": {
   "left": "left",
@@ -438,8 +475,20 @@
    "Check the order"
   ],
   "large_removal": [
-   "A large area ({pct:.0f} % of the page) was treated as an object.",
-   "Compare with the raw image; take hands away and rescan if content is missing"
+   "A large area looked like an object (hand or picture) and was left as photographed.",
+   "Check the page; rescan without hands if something covers it"
+  ],
+  "pages_swapped": [
+   "The printed pages {a} to {b} seem to be scanned in the wrong order.",
+   "Move the pages into place in the Pages view"
+  ],
+  "light_changed": [
+   "The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
+   "Set the lamp as before if you can; the pages are evened out, but check them"
+  ],
+  "number_covered": [
+   "An object covers the place of the page number ({pct:.0f} % of the strip).",
+   "Put clamps further out, retake; the number is added from the sequence"
   ]
  },
  "reasons": {

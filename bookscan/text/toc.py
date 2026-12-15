@@ -44,9 +44,10 @@ class TocResult:
     pages: list[int] = field(default_factory=list)       # indices of the TOC pages
     entries: list[Entry] = field(default_factory=list)
     heading: str = ""
+    unnumbered: list[int] = field(default_factory=list)  # TOC pages without a page-number column (titles only)
 
     def to_dict(self) -> dict:
-        return {"pages": self.pages, "heading": self.heading, "entries": [asdict(e) for e in self.entries]}
+        return {"pages": self.pages, "heading": self.heading, "unnumbered": self.unnumbered, "entries": [asdict(e) for e in self.entries]}
 
 
 # ---------------------------------------------------------------- rows from hOCR
@@ -112,21 +113,27 @@ def _page_profile(h) -> dict:
         last = r["words"][-1]
         if _is_number(last[0]) and last[1] > PW * 0.45:       # a number alone on a row: its title wrapped onto the row above
             cands.append((r, last))
+    short = sum(1 for r in rs if 1 <= len(r["words"]) <= 12 and r["bbox"][2] < PW * 0.9 and not _is_number(r["words"][-1][0]))
     if len(cands) < 2:
-        return {"count": 0, "aligned": 0, "mono": 0.0, "rows": len(rs), "heading": heading}
+        return {"count": 0, "aligned": 0, "mono": 0.0, "rows": len(rs), "heading": heading, "short": short}
     rights = sorted(c[1][3] for c in cands)
     med = rights[len(rights) // 2]
     aligned = [c for c in cands if abs(c[1][3] - med) <= PW * 0.035]
     vals = [_num_value(c[1][0]) for c in aligned]
     vals = [v for v in vals if v is not None]
     mono = (sum(1 for a, b in zip(vals, vals[1:]) if b >= a) / max(1, len(vals) - 1)) if len(vals) > 1 else 0.0
-    return {"count": len(cands), "aligned": len(aligned), "mono": mono, "rows": len(rs), "heading": heading}
+    return {"count": len(cands), "aligned": len(aligned), "mono": mono, "rows": len(rs), "heading": heading, "short": short}
 
 
 def _looks_like_toc(p: dict) -> bool:
     if p["aligned"] >= 4 and p["mono"] >= 0.8 and p["aligned"] >= 0.25 * max(1, p["rows"]):
         return True
     return bool(p["heading"]) and p["aligned"] >= 2 and p["mono"] >= 0.7
+
+
+def _looks_like_plain_toc(p: dict) -> bool:
+    """A contents list without page numbers: needs the heading, and a page of short title lines without a number column."""
+    return bool(p["heading"]) and p["aligned"] < 2 and p["rows"] >= 5 and p.get("short", 0) >= 0.8 * p["rows"]
 
 
 def detect_pages(hocrs: list, forced: set[int] | None = None, excluded: set[int] | None = None) -> TocResult:
@@ -140,7 +147,7 @@ def detect_pages(hocrs: list, forced: set[int] | None = None, excluded: set[int]
         elif i in forced:
             flags.append(True)
         else:
-            flags.append(bool(p) and _looks_like_toc(p))
+            flags.append(bool(p) and (_looks_like_toc(p) or _looks_like_plain_toc(p)))
     # bridge a single non-TOC page between two TOC pages (a blank page or an ornament between two TOC spreads)
     for i in range(1, len(flags) - 1):
         if not flags[i] and flags[i - 1] and flags[i + 1] and i not in excluded and profiles[i] is not None and profiles[i]["rows"] <= 6:
@@ -161,7 +168,14 @@ def detect_pages(hocrs: list, forced: set[int] | None = None, excluded: set[int]
         if has_heading or n_entries >= 6:
             keep += run[:MAX_TOC_PAGES]
     heading = next((profiles[i]["heading"] for i in keep if profiles[i] and profiles[i]["heading"]), "")
-    return TocResult(pages=keep, heading=heading)
+    plain: list[int] = []
+    for i in keep:
+        pr = profiles[i]
+        if not pr or _looks_like_toc(pr):
+            continue
+        if _looks_like_plain_toc(pr) or ((i - 1) in plain and pr["aligned"] < 2 and pr["rows"] >= 3 and pr.get("short", 0) >= 0.8 * pr["rows"]):
+            plain.append(i)                      # a continuation page of a list without numbers needs no heading
+    return TocResult(pages=keep, heading=heading, unnumbered=plain)
 
 
 # ---------------------------------------------------------------- stage 1b: re-read the page-number column
@@ -317,12 +331,56 @@ def _repair_numbering(title: str, level: int) -> str:
     return title
 
 
+def _plain_entries(h, pi: int, entries: list[Entry], firsts: list) -> None:
+    """Entries of a contents page without numbers: one row is one entry, a row that runs to the right margin and goes on
+    in lower case (or after a hyphen) is a wrapped title."""
+    _, _, PW, PH = h.page
+    rs = [r for r in rows(h) if PH * 0.045 < r["bbox"][1] < PH * 0.94]
+    if not rs:
+        return
+    max_x1 = max(r["bbox"][2] for r in rs)
+    lh = sorted(r["bbox"][3] - r["bbox"][1] for r in rs)[len(rs) // 2]
+    cur: list[dict] = []
+
+    def flush():
+        if not cur:
+            return
+        title = _clean_title([w[0] for ln in cur for w in ln["words"]])
+        if title:
+            entries.append(Entry(title=title, number="", page_index=pi,
+                                 bbox=(min(ln["bbox"][0] for ln in cur), min(ln["bbox"][1] for ln in cur),
+                                       max(ln["bbox"][2] for ln in cur), max(ln["bbox"][3] for ln in cur))))
+            firsts.append((len(entries) - 1, cur[0]["bbox"][0] / PW))
+        cur.clear()
+
+    for r in rs:
+        txt = " ".join(w[0] for w in r["words"]).strip().lower().strip(":. ")
+        if txt in HEADING_WORDS:
+            continue
+        if len(r["words"]) == 1 and r["bbox"][1] > PH * 0.88 and _is_number(r["words"][0][0]):
+            continue                                            # the folio of the contents page
+        if cur:
+            prev = cur[-1]
+            gap = r["bbox"][1] - prev["bbox"][3]
+            ran_on = prev["bbox"][2] >= 0.85 * max_x1 or prev["words"][-1][0].endswith("-")
+            lower = r["words"][0][0][:1].islower()
+            if gap <= 1.6 * lh and ran_on and (lower or prev["words"][-1][0].endswith("-")):
+                cur.append(r)
+                continue
+            flush()
+        cur.append(r)
+    flush()
+
+
 def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
     entries: list[Entry] = []
     firsts: list[tuple[int, float]] = []              # (entry index, x0 / page width) for the indentation clustering
     for pi in toc.pages:
         h = hocrs[pi]
         if h is None:
+            continue
+        if pi in toc.unnumbered:
+            _plain_entries(h, pi, entries, firsts)
             continue
         _, _, PW, PH = h.page
         rs = [r for r in rows(h) if PH * 0.045 < r["bbox"][1] < PH * 0.94]
@@ -470,6 +528,50 @@ def resolve_targets(entries: list[Entry], labels: list[str | None], hocrs: list,
             e.target, e.note, e.confidence = best, f"{e.note}, corrected by title match ({best_s:.0%})", 0.6
         elif base >= 0.34:
             e.confidence = min(1.0, e.confidence + 0.1)
+    _resolve_plain(entries, hocrs, toc_pages)
+
+
+def _page_words(h) -> set[str]:
+    return _words(_page_text(h)) if h is not None else set()
+
+
+def _fuzzy_score(words: set[str], page_words: set[str]) -> float:
+    """Share of the title words found on the page, allowing small OCR slips (one or two letters)."""
+    import difflib
+    if not words:
+        return 0.0
+    hit = 0
+    for w in words:
+        if w in page_words or any(abs(len(w) - len(x)) <= 2 and difflib.SequenceMatcher(None, w, x).ratio() >= 0.85 for x in page_words):
+            hit += 1
+    return hit / len(words)
+
+
+def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> None:
+    """Entries of a contents list without page numbers: in book order, each title is looked for on the pages after the
+    previous entry's page (its first appearance is the chapter opener; later pages only repeat it in the running head)."""
+    plain = [e for e in entries if not e.number]
+    if not plain:
+        return
+    cache: dict[int, set[str]] = {}
+    pos = max([i for i in toc_pages], default=-1)             # the chapters come after the contents pages
+    for e in plain:
+        words = _words(e.title)
+        e.target, e.confidence = None, 0.0
+        if not words:
+            e.note = "title too short to search for"
+            continue
+        for i in range(pos + 1, len(hocrs)):
+            if i in toc_pages or hocrs[i] is None:
+                continue
+            if i not in cache:
+                cache[i] = _page_words(hocrs[i])
+            if _fuzzy_score(words, cache[i]) >= 0.8:
+                e.target, e.confidence, e.note = i, 0.6, "found by title (the list has no page numbers)"
+                pos = i
+                break
+        else:
+            e.note = "title not found after the previous entry"
 
 
 # ---------------------------------------------------------------- everything in one call
@@ -531,5 +633,5 @@ def markdown(toc: TocResult, labels: list[str | None]) -> str:
     out = ["# " + (toc.heading or "Contents"), ""]
     for e in toc.entries:
         pos = f" -> position {e.target + 1}" if e.target is not None else " (page not in the book)"
-        out.append(f"{'  ' * e.level}- {e.title} ... {e.number}{pos}")
+        out.append(f"{'  ' * e.level}- {e.title}{' ... ' + e.number if e.number else ''}{pos}")
     return "\n".join(out) + "\n"

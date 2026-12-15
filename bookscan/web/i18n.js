@@ -23,7 +23,8 @@ const PATTERNS = [
   ["no_such_position", /^Position (\d+) does not exist \(1\.\.(\d+)\)$/],
   ["camera_error", /^Camera not available: (.+)$/],
   ["no_project", /^No project found: (.+)$/],
-  ["two_pages", /^Give at least two different pages\.$/]
+  ["two_pages", /^Give at least two different pages\.$/],
+  ["retake_page", /^Retake page (\d+): lay it as before and capture$/]
 ];
 
 /** str.format-like interpolation: {name} and {name:.Nf}. */
