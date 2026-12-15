@@ -33,6 +33,9 @@ def main() -> int:
         strip = S.flatten_spine(a, q) if q is not None else a
         check(f"{name}: spine found, tall and narrow ({strip.shape[1]}x{strip.shape[0]})", q is not None and strip.shape[0] > 4 * strip.shape[1])
     check("an open book is not a spine", S.standing_spine(cv2.imread(str(FIX / "gutter" / "text10.jpg"))) is None)
+    covers = sorted((FIX.parent.parent / "internal" / "samples" / "123").glob("s00000[12]_*[0-9].jpg")) if (FIX.parent.parent / "internal").exists() else []
+    for f in covers:                                              # local only (copyrighted book): a closed book lying flat is no spine
+        check(f"flat cover {f.name[:7]} is not taken for a spine", S.standing_spine(cv2.imread(str(f))) is None)
     one, two = S.stitch_spine([img["full"]]), S.stitch_spine([img["full"], img["bot"]])
     check(f"two shots give a longer spine ({one.shape[0] / one.shape[1]:.1f} -> {two.shape[0] / two.shape[1]:.1f})",
           two.shape[0] / two.shape[1] > 1.04 * one.shape[0] / one.shape[1])
@@ -40,9 +43,13 @@ def main() -> int:
     p = Project.create("Spine", Path(os.environ["JBS_HOME"]), layout="double")
     e = ScanEngine(CameraHub(), p, mode="manual")
     e.sid = p.start_session("manual", "double")
-    e._save(img["full"], None)                                   # recognised without being told
+    e._save(img["full"], None)                                   # recognised, but only suggested: saved as a normal page first
+    check("a standing spine is suggested, not switched to silently", (e.suggest or {}).get("kind") == "spine" and not e.shift_pending
+          and p.pages()[0].overrides.get("mode") is None)
+    e.answer_suggestion(True)                                    # the user clicks "as spine"
+    e._run_actions()
     pg = p.pages()
-    check("automatically stored as one spine page", len(pg) == 1 and pg[0].overrides.get("mode") == "spine")
+    check("accepted: stored as one spine page", len(pg) == 1 and pg[0].overrides.get("mode") == "spine" and e.pages_total == 1)
     check("asks for the missing upper end", (e.shift_pending or {}).get("step") == "upper")
     e._save(img["top"], None)
     check("then for the lower end", (e.shift_pending or {}).get("step") in ("lower", "glare"))

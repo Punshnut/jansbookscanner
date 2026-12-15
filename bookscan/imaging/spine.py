@@ -38,6 +38,13 @@ def _long_lines(edges: np.ndarray) -> list[tuple[float, float, float]]:
 
 def spine_quad(img: np.ndarray) -> np.ndarray | None:
     """Corners (top-left, top-right, bottom-right, bottom-left) of a standing spine, or None."""
+    found = spine_candidate(img)
+    return None if found is None else found["quad"]
+
+
+def spine_candidate(img: np.ndarray) -> dict | None:
+    """The best spine-like strip with its measurements: quad, score, colour (distance from both sides), length share,
+    width share, evenness. None if nothing is spine-like."""
     sc = WORK_W / img.shape[1]
     small = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
     H, W = small.shape[:2]
@@ -79,12 +86,13 @@ def spine_quad(img: np.ndarray) -> np.ndarray | None:
             # a standing spine faces the camera: it is far more distinct from the mat than the cover seen at a slant
             score *= min(2.0, (colour / 40.0) ** 2)
             if best is None or score > best[0]:
-                best = (score, a1, x1, a2, x2, top, bottom)
+                best = (score, a1, x1, a2, x2, top, bottom, colour, spread, length / H, width / W)
     if best is None or best[0] < 8:
         return None
-    _, a1, x1, a2, x2, top, bottom = best
-    return np.float32([[x1 + a1 * (top - H / 2), top], [x2 + a2 * (top - H / 2), top],
+    score, a1, x1, a2, x2, top, bottom, colour, spread, length, width = best
+    quad = np.float32([[x1 + a1 * (top - H / 2), top], [x2 + a2 * (top - H / 2), top],
                        [x2 + a2 * (bottom - H / 2), bottom], [x1 + a1 * (bottom - H / 2), bottom]]) / sc
+    return {"quad": quad, "score": float(score), "colour": colour, "spread": spread, "length": length, "width": width}
 
 
 def flatten_spine(img: np.ndarray, quad: np.ndarray | None = None) -> np.ndarray:
@@ -117,11 +125,15 @@ def ends_visible(img: np.ndarray, quad: np.ndarray) -> tuple[bool, bool]:
     return bool(quad[:2, 1].min() > H * 0.004), bool(quad[2:, 1].max() < H * 0.996)
 
 
+SPINE_AUTO_SCORE = 28.0     # a closed book lying flat scores up to 24 (its binding edge looks like a spine), real spines 30 and more
+
+
 def standing_spine(img: np.ndarray) -> np.ndarray | None:
-    """The corners if the picture shows a standing book and nothing else - strict enough to switch modes by itself."""
-    q = spine_quad(img)
-    if q is None:
+    """The corners if the picture shows a standing book and nothing else - strict enough to suggest the spine mode."""
+    found = spine_candidate(img)
+    if found is None or found["score"] < SPINE_AUTO_SCORE:
         return None
+    q = found["quad"]
     sc = 480 / img.shape[1]
     small = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(cv2.morphologyEx(small, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)), cv2.COLOR_BGR2HSV)

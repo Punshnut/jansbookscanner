@@ -270,7 +270,27 @@
   "A changed camera is used from the next scan start.": "Una cámara distinta se usa desde el próximo inicio de escaneo.",
   "Pause background work": "Pausar el trabajo en segundo plano",
   "Resume background work": "Reanudar el trabajo en segundo plano",
-  "Background work is paused": "Trabajo en segundo plano en pausa"
+  "Background work is paused": "Trabajo en segundo plano en pausa",
+  "This looks like a standing book spine": "Parece el lomo de un libro de pie",
+  "It was saved as a normal page. Capture it as the spine instead?": "Se guardó como página normal. ¿Capturarlo como lomo?",
+  "Yes, as spine": "Sí, como lomo",
+  "No, it is a page": "No, es una página",
+  "Session timeline": "Cronología de la sesión",
+  "What the scan did: captures, refusals with the reason, second shots.": "Lo que hizo el escaneo: capturas, rechazos con motivo, segundas tomas.",
+  "Time": "Tiempo",
+  "What": "Qué",
+  "Captured": "Capturado",
+  "Scan {n}": "Escaneo {n}",
+  "Look of the live overlay": "Aspecto de la superposición en vivo",
+  "Calm": "Sereno",
+  "Minimal": "Mínimo",
+  "Add the missing pages": "Añadir las páginas que faltan",
+  "Stop the scan first, then add the missing pages": "Detenga primero el escaneo y luego añada las páginas",
+  "Turn to the missing pages and start the scan": "Vaya a las páginas que faltan e inicie el escaneo",
+  "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Reconocer páginas por su contenido (sin duplicados, una toma mejor sustituye a la anterior)",
+  "Before you start: be gentle with the book": "Antes de empezar: cuide el libro",
+  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Deje que las páginas se curven, no aplaste el lomo. Sujete la página por el borde exterior o use un peso blando; sin pinzas en libros antiguos. Levante las páginas por la esquina exterior. Más consejos en el wiki.",
+  "Got it": "Entendido"
  },
  "server": {
   "Ready - turn the page": "Listo: pasa la página",
@@ -341,7 +361,9 @@
   "Hardly moved - move the book a bit further": "Apenas se ha movido: desplaza un poco más el libro",
   "Good - move the book once more, in another direction": "Bien: muévelo una vez más, en otra dirección",
   "Stopping here - turn the page": "Lo dejo aquí: pasa la página",
-  "Glossy picture - move the book a few centimetres up or down for a second shot": "Imagen brillante: mueve el libro unos centímetros arriba o abajo para una segunda foto"
+  "Glossy picture - move the book a few centimetres up or down for a second shot": "Imagen brillante: mueve el libro unos centímetros arriba o abajo para una segunda foto",
+  "This page is already saved in good quality - please turn the page": "Esta página ya está guardada con buena calidad - pase la página",
+  "Please take your hand off the text": "Por favor, quite la mano del texto"
  },
  "patterns": {
   "page_range": "Páginas $1-$2",
@@ -358,7 +380,14 @@
   "camera_error": "Cámara no disponible: $1",
   "no_project": "No se encontró el proyecto: $1",
   "two_pages": "Indica al menos dos páginas distintas.",
-  "retake_page": "Repetir la página $1: colóquela como antes y capture"
+  "retake_page": "Repetir la página $1: colóquela como antes y capture",
+  "saved_range_good": "Páginas $1-$2 guardadas con buena calidad - pase la página",
+  "saved_one_good": "Página $1 guardada con buena calidad - pase la página",
+  "saved_range_fair": "Páginas $1-$2 guardadas - calidad media, pase la página",
+  "saved_one_fair": "Página $1 guardada - calidad media, pase la página",
+  "saved_range_low": "Páginas $1-$2 guardadas - calidad baja, revise la luz y repita si puede",
+  "saved_one_low": "Página $1 guardada - calidad baja, revise la luz y repita si puede",
+  "already_saved_pos": "La página $1 ya está guardada con buena calidad - pase a una página nueva"
  },
  "words": {
   "left": "la izquierda",
@@ -489,6 +518,18 @@
   "number_covered": [
    "Un objeto cubre el lugar del número de página ({pct:.0f} % de la franja).",
    "Coloque las pinzas más afuera y repita; el número se completa por la secuencia"
+  ],
+  "duplicate_image": [
+   "Esta captura muestra la misma página que el escaneo {other} (comparada por contenido).",
+   "Conserve la más nítida y elimine la otra en la vista de páginas"
+  ],
+  "text_at_gutter": [
+   "El texto llega hasta el corte en el lomo ({pct:.0f} % de la franja): las últimas letras de las líneas pueden faltar.",
+   "Coloque el libro con el lomo en el centro y repita"
+  ],
+  "text_compressed": [
+   "Las letras junto al lomo están comprimidas al {pct:.0f} % de su anchura (el libro está muy abierto o en pendiente).",
+   "Abra menos el libro o use un atril, para que la página no caiga en pendiente hacia el lomo; repita"
   ]
  },
  "reasons": {

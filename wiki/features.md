@@ -1,0 +1,101 @@
+# Features
+
+**Turn the page. Done. Searchable.** Put a book under a webcam scanner, turn the pages, get searchable PDFs and an EPUB.
+Everything runs on your computer: no cloud, no account, no subscription.
+
+> **New here?** Read [Your first book](#your-first-book) first. Ten minutes of preparation save most rescans.
+
+## At a glance
+
+| | What you get | Read more |
+|---|---|---|
+| **Scan at your own pace** | Page turns are detected, the best of several frames is kept, the same page is never taken twice, no capture while a hand is on the book. Or capture by key, pedal or a knock on the table. | [Scanning](scanning.md) |
+| **It knows which page it is** | Every capture is recognised by its content, wherever it lies in the book: paging back and forth does not create duplicates, a better shot replaces an older one, covers and pictures without text count too. | [Scanning](scanning.md#which-page-is-this) |
+| **Corrections while you scan** | Every capture is dewarped and read in the background. A bar says "please retake page 12" with a thumbnail while the book still lies open at that spot. | [Scanning](scanning.md#work-while-scanning) |
+| **Pages that look printed** | Gutter found, curved pages flattened, shadows and lamp spots removed, a calm layout where nothing jumps when you flip through. | [Processing](processing.md) |
+| **Clamps and fingers disappear** | Clamps, weights, rulers and fingers at the edge are removed and the paper structure is rebuilt. Letters are never painted over. | [Processing](processing.md) |
+| **Real page numbers** | Numbers follow from the whole sequence: unnumbered plates count, misreads are repaired, a skipped page is reported at once. | [Export](export.md) |
+| **Special pages** | Book cover and spine, glossy pages (second shot against reflections), maps, posters and fold-outs (stitched), pictures across the fold. | [Page modes](page-modes.md) |
+| **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
+| **Clickable contents** | The table of contents is found and linked, with or without page numbers. | [Export](export.md#table-of-contents) |
+| **Full text and EPUB** | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
+| **Self-check** | Findings for crooked, covered, missing, duplicate, swapped and badly lit pages, each with a suggestion and a one-click rescan. | [Checks](checks.md) |
+| **Built for long books** | Scan in sessions over days. The computer stays awake, the disk is watched, the database is backed up, finished work is kept between exports. | [Practical tips](tips.md#long-books-and-several-sessions) |
+| **Private by design** | Nothing leaves your laptop. The raw images are never changed, every step can be repeated. | [Overview](overview.md) |
+
+## Your first book
+
+1. **Check the set-up** (5 minutes): `./jbs doctor`, a dark matte surface, two lamps, a cradle or soft weights instead of clamps.
+   See [Practical tips](tips.md).
+2. **Scan four pages as a test**: light indicator green? Gutter in the middle? Open **Check**, then scan the rest.
+   See the [Quickstart](quickstart.md).
+3. **Watch the retake bar** while you scan and fix problems right away, while the book is still open.
+4. **Check before you export**: the [self-check](checks.md) lists what is worth a second look.
+5. **Export**: PDFs, full text, EPUB and a quality report. See [Export](export.md).
+6. **Something odd?** The table "When something looks wrong" in [Practical tips](tips.md#when-something-looks-wrong) names
+   the usual causes.
+
+## What it does, in detail
+
+### Scanning
+- **Auto mode**: turn the page, hold still for a second, done. The program waits for a calm picture and says so when a
+  hand is in view. **Manual mode**: space bar, button or USB pedal.
+- **Light assistant**: traffic light and lamp advice, a warning when the light changes between captures.
+- **Voice and sound**: page numbers or short instructions aloud, only serious findings announced, one switch silences
+  everything. A full-screen **Monitor** shows a big counter you can read from a distance.
+- **Insert, replace, continue**: add pages after any position, retake one page, pick up a book days later. The start of
+  every session tells you where the book stands.
+- **Early hints**: the book creeps across the table, a clamp covers a page number, the light changed. You hear it before
+  you have turned ten more pages.
+- **Hands are welcome**: a hand that holds the book at its edge or lies on the mat does not stop the capture; only a hand that covers text does. For covers and spines a holding hand is always fine.
+- **Live overlay in three styles** (calm, HUD, minimal): book outline, gutter line and detected objects, switchable above the live view.
+- **Session timeline**: the Check view lists what the scan did, including every refusal with its reason.
+- **Camera choice**: any scanner or camera that shows up as a webcam. See [Settings](settings.md).
+
+### Pages and picture quality
+- Gutter detection from the outline of the book, dewarping of curved pages, shadow and lamp-spot correction.
+- Output at 400 dpi (colour, gray) and 600 dpi (black/white) with denoising and sharpening, at the real page size when a
+  cutting mat with a 1 cm grid is in the picture.
+- Book-wide stable layout: the text box stays where it is from page to page.
+
+### Special cases
+- **Covers and spine**, **glossy pages** with a second shot against reflections, **maps and posters** from several shots,
+  **double-page pictures**. See [Page modes](page-modes.md).
+
+### Text and structure
+- OCR with Tesseract (German and English), a second attempt for uncertain pages, corrections from the vocabulary of the book.
+- Page labels in the PDF, bookmarks for chapters, clickable table of contents, ISBN suggestion, EPUB.
+
+### Checks and control
+- Findings with suggestions, grouped by chapter in long books, with a filter and search in the web interface.
+- Page grid with drag and drop, compare raw image and result, change page types and modes, edit page numbers.
+
+### Power, speed and storage
+- Work during scanning, so the export at the end only has to put things together. A **power saving mode** uses fewer
+  worker processes on slow computers.
+- Export a page range (`jbs export <project> --pages 1-100`), finished PDF blocks are kept between exports.
+- About 10 MB per page for the whole project; a warning below 8 GB free, a clean stop below 1 GB.
+
+## Works with
+
+| | |
+|---|---|
+| **Scanners** | Tested with the CZUR ET13S; any camera that shows up as a webcam (experimental) |
+| **Systems** | macOS (tested), Linux and Windows (experimental, reports welcome) |
+| **Languages** | Interface in English, Deutsch, Español and Irish; OCR in German and English |
+| **Browsers** | Firefox or Zen recommended; others should work |
+
+## Where to go next
+
+| I want to ... | Go to |
+|---|---|
+| use it for research | [Using it for research](research.md) |
+| start right now | [Quickstart](quickstart.md) |
+| avoid rescans | [Practical tips](tips.md) |
+| understand the workflow | [Overview](overview.md) |
+| know every command | [Command line](command-line.md) |
+| learn the buttons | [Web interface](web-ui.md) |
+| tune a setting | [Settings](settings.md) |
+| understand a warning | [Checks](checks.md) |
+| script it | [API](api.md) |
+| help with code or translations | [Development](development.md) |

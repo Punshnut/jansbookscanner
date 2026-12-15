@@ -1,0 +1,31 @@
+# Web API
+
+The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are JSON objects up to 1 MB; errors are
+`{"error": "…"}` with 4xx/5xx. `{p}` is a project folder name.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/health` | tools, OCR languages, free space |
+| `GET /api/projects` · `POST /api/projects` `{name, layout, title, …}` | list · create |
+| `GET /api/projects/{p}` · `PATCH` `{settings, metadata}` | details · change (validated as a whole) |
+| `GET /api/projects/{p}/pages` | page list |
+| `POST /api/projects/{p}/pages/{pos}/label\|type\|mode` `{label\|type\|mode}` | edit a page |
+| `POST /api/projects/{p}/pages/{pos}/move` `{after}` · `/delete` `{whole_capture}` | reorder · trash |
+| `POST /api/projects/{p}/pages/{pos}/stitch` `{positions}` or `{clear:true}` | combine captures |
+| `POST /api/projects/{p}/restore` `{scan}` · `GET …/trash` | restore · trash |
+| `GET /api/projects/{p}/issues` · `GET …/toc` | findings · table of contents |
+| `POST /api/projects/{p}/jobs` `{kind: process\|check\|export, force, ocr, variants}` | background job |
+| `GET /api/jobs[/{id}]` | job progress |
+| `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
+| `GET /api/search?q=&limit=` | full-text search |
+| `POST /api/scan/start` `{project, mode, after, replace, layout}` · `GET /api/scan` | start · state |
+| `POST /api/scan/pause\|resume\|trigger\|undo\|stop\|skip_shift` · `/mode` · `/kind` `{kind: page\|glossy\|cover}` | control |
+| `GET /api/camera/stream` · `/snapshot.jpg` · `GET\|POST /api/camera/overlay` | preview |
+| `GET /api/events` | server-sent events: `state`, `scan`, `jobs` |
+
+While extra shots are wanted the scan state holds `shift_pending`; events: `shift_needed`, `shift_done`,
+`shift_skipped`.
+
+```sh
+curl -X POST localhost:8765/api/scan/start -H 'Content-Type: application/json' -d '{"project":"My_Book"}'
+```

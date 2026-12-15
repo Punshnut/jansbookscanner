@@ -1,0 +1,122 @@
+# Practical tips
+
+What helps in practice, from the surface under the book to long books in several sessions. Everything here is
+optional; the program works with less. But a good set-up saves rescans.
+
+## The surface
+- Use a **dark, matte, flat** surface. The program finds the book by contrast, and a dark background gives the cleanest
+  outline and the sharpest cut at the page edge.
+- A **cutting mat with a 1 cm grid** (self-healing mat, dark side up) is the best choice. The grid gives the true size
+  of the pages, so the PDFs come out at the real format and the resolution (dpi) is exact. Without a grid the size is
+  estimated from the setting `field_width_mm` (or fix `dpi`), which is fine but less exact.
+- Avoid shiny surfaces (glass, varnished wood, laminate): they reflect the lamps into the picture.
+- Avoid surfaces with bold printing or bright colours next to the book; the program may take them for part of the book.
+- A plain dark cloth or card works if you have no mat. Keep it flat; folds look like page edges.
+- The mat should be larger than the open book, with a margin on all sides, so that the whole outline is visible.
+
+## Light
+- Two lamps, one on each side, about the same height and distance, give even light. The scanners of this kind
+  (e.g. CZUR ET13S) have their own two lamps; that is what the program was built for.
+- Work **without daylight changes**: close the curtain or scan in the evening, so that the light stays the same from the
+  first page to the last. The check reports when the light changes between captures (`light_changed`).
+- The **light indicator** on the scan view should be green. Red or yellow: raise the lamp, lower it, or switch it on.
+- With glossy paper keep the lamp low or tilt the book slightly. Reflections that remain are removed by a second shot
+  (see below).
+- **Calibrate the lamp once** with a plain white sheet (`jbs calibrate <project>`): the two bright spots of the lamps
+  are then removed from all pages.
+- Do not change the lamp setting or the height of the scanner halfway through a book.
+
+## Holding the book open
+The gentlest ways first. The program removes what holds the book, so you do not need to clamp anything.
+- **Best: a book cradle or two foam wedges** that carry the covers, so the book opens at a comfortable angle (about 90 to 120
+  degrees) and the spine is not bent flat. A folded towel under each cover does the same.
+- **Your hand at the outer edge** of the page. Fingers at the outer edge are removed from the picture. Hold the page by its
+  edge, never on the text, and let go before the capture.
+- **Simple weights** at the outer edge: small bean bags, a narrow cloth-covered snake weight or a strip of felt. Soft and light
+  is enough; they press nothing flat, they only keep the page from rising.
+- **Clamps only for robust modern paperbacks.** For old, brittle, library or valuable books do not use clamps: they dent the
+  page edge and the spine. If you do use them, red ones are found and removed reliably (tested); put them at the outer corners.
+- Keep anything that holds the book **away from page numbers and the first and last text line**. What lies on the text is lost
+  (the program cannot know what is underneath); it reports this as "object on text" and "object on the page number".
+- Fingers on the text hide it for good. In auto mode the program waits for a calm picture and says so when a hand is still
+  in view.
+- Do not force the spine flat. For library and rare books let the page curve: the program flattens the curve in the picture
+  (dewarping). Open the book only as far as it opens easily.
+
+## Be gentle with the book
+- **Do not press, pull or break the spine.** If the pages will not stay open, let them curve; a slightly curved page costs
+  nothing, a cracked spine cannot be undone.
+- **Turn pages by lifting at the outer corner**, not by pulling at the middle of the page. Clean, dry hands; no gloves on
+  brittle paper (they slip), no cream.
+- **No tape, sticky notes, paper clips or rubber bands.** Mark your place with a loose strip of paper.
+- **Photograph the spine and the cover with your hand under the book.** Hold the book upright yourself, supporting it from
+  below, rather than forcing it to stand by itself. Keep the grip at the sides so the spine stays free.
+- **Keep the lamps' heat and daylight away from old bindings**; scan quickly and close the book between sessions.
+- **No drinks near the table.** Keep the mat clean and dry; dust and crumbs show up as specks in the picture.
+- If a page tears or a binding gives way, stop. A damaged book is not worth a faster scan.
+
+## Placing the book
+- Lay the book **inside the picture with a margin** on all sides and roughly straight (up to about 15 degrees is
+  corrected).
+- Keep the gutter (the fold) **in the middle of the picture** and visible. A hand or a clamp on the fold confuses the cut.
+- The book creeps while you turn pages. The program tells you early ("move the book slightly to the ..."); follow the hint
+  before the book touches the picture border.
+- Do not move the scanner or the camera between captures. A different height changes the focus and the size.
+
+## Turning pages
+- **Auto mode:** turn the page, let go, hold still for about a second. The capture happens by itself; the number or
+  the voice confirms it. Do not turn the next page until it has.
+- **Manual mode** (space bar, button or pedal) is better for thick books, shaky tables or when you want to straighten
+  the page each time.
+- Smooth the page from the middle outwards once, then let go. A page that still moves gives a blurred capture.
+- If the program says "same page", turn the page; it will not capture the same double page twice.
+
+## Special pages
+- **Pictures on glossy paper:** the scanner asks to move the book a few centimetres up or down for a second shot, up to twice. The
+  lamps stay where they are, so the reflections can be computed away. Move the book clearly, a few millimetres are
+  not enough.
+- **Maps, posters and fold-outs:** unfold flat, capture, shift the book by about a third and capture again; both are
+  joined. Press *Skip* if one capture is enough.
+- **Covers:** switch to *Book cover* and lay the closed book flat; the cover is straightened to its outline. The spine
+  has its own mode (stand the book up when asked).
+- **Double-page pictures** across the fold are recognised; if not, set the page mode `spread`.
+
+## While scanning (web interface)
+- Watch the bar above the status field. It shows **"Please retake"** cards a few seconds after a capture, with a
+  thumbnail. **Retake** while the book still lies open at that spot is far cheaper than finding the page later.
+- Serious findings are announced aloud; **Sound off** next to *Monitor* silences everything (for a quiet library).
+- Set the **book length** (settings, `expected_pages`) to see progress and time left.
+- The **Monitor** button shows a large page counter you can read from a distance.
+- Leave the laptop on **mains power**. The program keeps the computer awake while it scans and exports, but a
+  battery that runs out in the middle of a book costs time.
+- On a slow or small computer switch on **power saving mode** in the settings (fewer worker processes).
+
+## Long books and several sessions
+- Do a **test of four pages first**: check light, dewarping and the cut at the gutter, then scan the rest.
+- Scan in sessions of 50 to 100 pages. At the start of a session the program says where the book stands (pages, last
+  printed page number). **Turn to the next page before you start**; the page lying open is captured at once in auto mode.
+- Between sessions keep the **same set-up**: scanner height, lamp setting, mat, position. Mark the page in the book
+  with a slip of paper, not a pen.
+- Plan the disk space: about 10 MB per page for the whole project (raw images, kept work and the three PDFs; a 300-page book needs about 3 GB). The
+  scan warns below 8 GB free and stops cleanly below 1 GB.
+- A copy of the project database is kept after every session (`backup/` in the project folder). The raw images are the
+  real data; they are never changed.
+- Export when you are done, or in parts (`jbs export <project> --pages 1-100`). Finished work is kept, so a later export
+  only does what changed.
+- Look at **Check** before the final export. The report groups the findings by chapter.
+
+## When something looks wrong
+| What you see | Likely cause | What helps |
+|---|---|---|
+| Bright patches on pictures | glossy paper and lamp | page type *Glossy*, move the book when asked, lower the lamp |
+| Text cut at the fold | gutter found in the wrong place (hand, clamp, blank page) | lay the book straight and centred, keep the fold free, retake |
+| Lines run uphill or look wavy | page not flat, few text lines | let the page curve naturally, retake; blank and picture pages are estimated from neighbours |
+| Missing letters under a clamp or weight | object lay on the text | hold or weigh at the outer edge only, retake |
+| Page numbers wrong or jumping | clamp over the number, misread digit | the sequence repairs single misreads; set a label by hand in *Pages* if needed |
+| Two identical pages | the same double page was captured twice | delete one in *Pages* (the check names them as double captures) |
+| A page looks grey or yellow | the light changed | calibrate again, keep the light constant, retake the stretch |
+| Blurred capture | page still moving or camera out of focus | wait for calm, do not touch the scanner, check the focus |
+
+## Respect the book and the law
+Only scan what you are allowed to. A private copy is not a licence to share. Treat old and library books gently:
+never press a brittle spine flat for the sake of a better scan.

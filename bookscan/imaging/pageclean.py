@@ -89,6 +89,7 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
         prot[max(0, y0 - py): min(h, y1 + py), max(0, x0 - px): min(w, x1 + px)] = 1
 
     add(tb, int(0.05 * w), int(0.03 * h))
+    strong = prot.copy()                                          # what is surely content: the text box
     # running-head/folio bands at top and bottom, as wide as the text box (even if not detected individually)
     x0b, x1b = max(0, int(tb[0] / f - 0.05 * w)), min(w, int(tb[2] / f + 0.05 * w))
     prot[int(0.03 * h): int(0.12 * h), x0b:x1b] = 1
@@ -98,6 +99,10 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
             add(meas[key], int(0.06 * w), int(0.015 * h))
     for b in meas.get("image_boxes") or []:
         add(b, mx, my)
+    for key in ("header", "folio"):
+        if meas.get(key):
+            x0, y0, x1, y1 = [int(v / f) for v in meas[key]]
+            strong[max(0, y0 - int(0.015 * h)): min(h, y1 + int(0.015 * h)), max(0, x0 - int(0.06 * w)): min(w, x1 + int(0.06 * w))] = 1
     dark = (g < 150).astype(np.uint8)
     n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
     rm = np.zeros((h, w), np.uint8)
@@ -106,13 +111,15 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
     printed = set(np.unique(words[(prot > 0) & (dark > 0)])) - {0}
     for i in range(1, n):
         x, y, bw, bh, a = st[i]
-        if bh < 0.025 * h and bw < 0.08 * w and words[lab == i][0] in printed:
+        in_band_only = float(strong[y:y + bh, x:x + bw].mean()) < 0.5       # in the generic header/footer band, not in text
+        loner = in_band_only and int(np.unique(lab[words == words[lab == i][0]]).size) < 4      # fewer than 3 marks around it: no word
+        if bh < 0.025 * h and bw < 0.08 * w and words[lab == i][0] in printed and not loner:
             continue
         if a < 14:
             continue
         sub = prot[y:y + bh, x:x + bw]
         inside = float(sub.mean())
-        if inside > 0.5:
+        if inside > 0.5 and not loner:
             continue
         frac = a / (h * w)
         box = [int(x * f), int(y * f), int((x + bw) * f), int((y + bh) * f)]
@@ -299,3 +306,89 @@ def band_cover(obj: np.ndarray, band: float = 0.09, window: float = 0.2) -> floa
         if len(cols) >= w:
             best = max(best, float(np.convolve(cols, np.ones(w) / w, "valid").max()))
     return best
+
+
+def attached_to_outside(obj: np.ndarray, page_mask: np.ndarray) -> np.ndarray:
+    """The parts of the object mask that are connected to something outside the page (a clamp whose arm lies on the mat):
+    after the part outside the page is cut off, such an object looks like an island on the page and would be taken for
+    content. This mask keeps it known."""
+    if obj is None or page_mask is None or obj.shape[:2] != page_mask.shape[:2] or not obj.any():
+        return np.zeros(obj.shape[:2], np.uint8)
+    n, lab = cv2.connectedComponents((obj > 0).astype(np.uint8), connectivity=8)
+    outside = cv2.dilate((page_mask == 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    touching = np.unique(lab[outside & (obj > 0)])
+    touching = touching[touching > 0]
+    return (np.isin(lab, touching).astype(np.uint8)) * 255
+
+
+def gutter_squeeze(flat: np.ndarray, part: str) -> float | None:
+    """How much the letters are compressed towards the gutter after dewarping: median letter width in the last 12 % of the
+    page (gutter side) divided by the middle of the page. 1.0 = even; a book opened very wide leaves the letters at the
+    fold squeezed (the dewarping cannot undo a very steep page). None if there is too little text to say."""
+    if part not in ("L", "R"):
+        return None
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    f = 2
+    sm = cv2.resize(g, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    h, w = sm.shape
+    ink = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    n, lab, st, cen = cv2.connectedComponentsWithStats(ink, 8)
+    ok = (st[:, cv2.CC_STAT_HEIGHT] > 0.006 * h) & (st[:, cv2.CC_STAT_HEIGHT] < 0.03 * h) & (st[:, cv2.CC_STAT_WIDTH] < 0.05 * w) & (st[:, cv2.CC_STAT_AREA] > 6)
+    ok[0] = False
+    x = cen[:, 0] / w
+    gutter = x > 0.88 if part == "L" else x < 0.12
+    middle = (x > 0.35) & (x < 0.65)
+    a, b = ok & gutter, ok & middle
+    if a.sum() < 25 or b.sum() < 60:
+        return None
+    return float(np.median(st[a, cv2.CC_STAT_WIDTH]) / max(1.0, np.median(st[b, cv2.CC_STAT_WIDTH])))
+
+
+def text_columns(flat: np.ndarray) -> dict:
+    """Is the text set in one or two columns? Looks for a vertical gap in the middle of the page that stays free of print over
+    most text rows. Returns {"columns": 1|2, "gap": [x0, x1] (share of the width) or None}. Only the print counts, not pictures."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    f = 3
+    sm = cv2.resize(g, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    h, w = sm.shape
+    ink = cv2.adaptiveThreshold(sm, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 14) > 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
+    ok = (st[:, cv2.CC_STAT_HEIGHT] > 0.004 * h) & (st[:, cv2.CC_STAT_HEIGHT] < 0.03 * h) & (st[:, cv2.CC_STAT_WIDTH] < 0.05 * w)
+    ok[0] = False
+    ink = np.isin(lab, np.nonzero(ok)[0])
+    body = ink[int(h * 0.08): int(h * 0.92)]
+    rows = body.sum(axis=1) > 3
+    if rows.sum() < 0.25 * body.shape[0]:
+        return {"columns": 1, "gap": None}
+    prof = body[rows].mean(axis=0)                                 # ink share per column over the text rows
+    prof = np.convolve(prof, np.ones(3) / 3, "same")
+    x0, x1 = int(w * 0.30), int(w * 0.70)
+    free = prof[x0:x1] < 0.012
+    best, cur = None, None
+    for i, v in enumerate(free):
+        if v:
+            cur = [i, i] if cur is None else [cur[0], i]
+        elif cur is not None:
+            if best is None or cur[1] - cur[0] > best[1] - best[0]:
+                best = cur
+            cur = None
+    if cur is not None and (best is None or cur[1] - cur[0] > best[1] - best[0]):
+        best = cur
+    if best is None or (best[1] - best[0]) < 0.025 * w:
+        return {"columns": 1, "gap": None}
+    a, b = x0 + best[0], x0 + best[1]
+    left, right = prof[:a].sum(), prof[b:].sum()
+    if min(left, right) < 0.3 * max(left, right):                  # one side is empty: a margin, not a column gap
+        return {"columns": 1, "gap": None}
+    return {"columns": 2, "gap": [round(a / w, 3), round(b / w, 3)]}
+
+
+def gutter_ink(flat: np.ndarray, part: str) -> float:
+    """Share of dark print in the outermost 0.4 % of the page at the gutter side (middle rows): letters that touch the cut."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    sw = max(2, int(W * 0.004))
+    strip = g[int(H * 0.15): int(H * 0.85), W - sw:] if part == "L" else g[int(H * 0.15): int(H * 0.85), :sw]
+    return float((strip < 120).mean())

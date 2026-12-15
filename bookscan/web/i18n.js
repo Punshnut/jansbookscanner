@@ -24,6 +24,13 @@ const PATTERNS = [
   ["camera_error", /^Camera not available: (.+)$/],
   ["no_project", /^No project found: (.+)$/],
   ["two_pages", /^Give at least two different pages\.$/],
+  ["saved_range_good", /^Saved pages (\d+)-(\d+) in good quality - please turn the page$/],
+  ["saved_one_good", /^Saved page (\d+) in good quality - please turn the page$/],
+  ["saved_range_fair", /^Saved pages (\d+)-(\d+) - quality is fair, please turn the page$/],
+  ["saved_one_fair", /^Saved page (\d+) - quality is fair, please turn the page$/],
+  ["saved_range_low", /^Saved pages (\d+)-(\d+) - quality is low, please check the light and retake if you can$/],
+  ["saved_one_low", /^Saved page (\d+) - quality is low, please check the light and retake if you can$/],
+  ["already_saved_pos", /^Page (\d+) is already saved in good quality - please turn to a new page$/],
   ["retake_page", /^Retake page (\d+): lay it as before and capture$/]
 ];
 

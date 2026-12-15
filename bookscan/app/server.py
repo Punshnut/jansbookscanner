@@ -27,6 +27,7 @@ from ..capture import quality as Q
 from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
+from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project, slugify
@@ -181,6 +182,48 @@ def pages_json(p: Project) -> list[dict]:
                     "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides,
                     "mode": (pg.overrides or {}).get("mode", "auto")})
     return out
+
+
+TIMELINE_KINDS = {"started", "saved", "undone", "error", "stopped", "suggest_kind", "suggest_accepted", "suggest_declined",
+                  "shift_needed", "shift_done", "shift_timeout", "shift_skipped", "second_shot_rejected", "replace", "pause", "mode", "kind", "decision"}
+TIMELINE_STATUS = ("Take your hands off the page", "Same page - please turn the page", "No book detected", "Motion - waiting for calm")
+
+
+def session_timeline(p: Project, limit: int = 300) -> list[dict]:
+    """What the scan engine did, from events.jsonl: captures, second-shot procedures, refusals with their reason. Repeats of
+    the same refusal are merged, so a missing capture can be explained afterwards."""
+    f = p.root / "events.jsonl"
+    if not f.exists():
+        return []
+    rows, last = [], None
+    t0 = None
+    for line in f.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        t0 = t0 or e["t"]
+        kind = e.get("kind")
+        if kind == "status" and e.get("status") in TIMELINE_STATUS:
+            key, text = ("refused", e["status"]), e["status"]
+        elif kind == "decision":
+            vals = ", ".join(f"{k}={v}" for k, v in e.items() if k not in ("t", "session", "kind", "id", "what", "reason"))
+            key, text = ("decision", e.get("what"), e.get("reason")), f"{e.get('what')}: {e.get('reason')}" + (f"  ({vals})" if vals else "")
+        elif kind in TIMELINE_KINDS:
+            text = {k: v for k, v in e.items() if k not in ("t", "session", "kind", "id")}
+            key, text = (kind, json.dumps(text, sort_keys=True)), json.dumps(text, ensure_ascii=False) if text else ""
+        else:
+            continue
+        if last and last["key"] == key:
+            last["n"] += 1
+            last["until"] = round(e["t"] - t0, 1)
+            continue
+        last = {"key": key, "t": round(e["t"] - t0, 1), "until": round(e["t"] - t0, 1), "kind": "refused" if key[0] == "refused" else kind,
+                "text": text, "n": 1}
+        rows.append(last)
+    for r in rows:
+        r.pop("key", None)
+    return rows[-limit:]
 
 
 def load_issues(p: Project) -> list[dict]:
@@ -433,6 +476,8 @@ class Handler(BaseHTTPRequestHandler):
                     for k in ("book", "objects", "spine"):
                         if k in b:
                             HUB.overlay.cfg[k] = bool(b[k])
+                    if b.get("style") in STYLES:
+                        HUB.overlay.cfg["style"] = b["style"]
                 ov = HUB.overlay.data
                 return self._json({"config": HUB.overlay.cfg, "objects": len(ov.get("objects") or []),
                                    "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
@@ -518,6 +563,8 @@ class Handler(BaseHTTPRequestHandler):
         if what == "trash" and method == "GET":
             rows = p.db.execute("SELECT id, status, ts FROM captures WHERE status IN ('trash','replaced') ORDER BY ts DESC").fetchall()
             return self._json([dict(r) for r in rows])
+        if what == "timeline":
+            return self._json(session_timeline(p))
         if what == "issues":
             return self._json(load_issues(p))
         if what == "advice":
@@ -627,6 +674,8 @@ class Handler(BaseHTTPRequestHandler):
                 eng.skip_shift()
             elif act == "undo":
                 eng.undo()
+            elif act == "suggest":
+                eng.answer_suggestion(bool(self._body().get("accept")))
             elif act == "replace":
                 eng.set_replace(int(self._body()["position"]))
             else:
@@ -645,6 +694,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         last_seq, mask_t, contour = -1, 0.0, None
+        smooth = Smooth()
         try:
             while True:
                 f, seq, _ = cam.wait_new(last_seq, timeout=2.0)
@@ -658,19 +708,7 @@ class Handler(BaseHTTPRequestHandler):
                 ov, cfg = HUB.overlay.data, HUB.overlay.cfg
                 Hh = v.shape[0]
                 sc = np.array([W, Hh], np.float32)
-                if cfg["objects"] and ov.get("objects"):
-                    layer = v.copy()
-                    for poly in ov["objects"]:
-                        pts = (np.array(poly, np.float32) * sc).astype(np.int32)
-                        cv2.fillPoly(layer, [pts], (255, 0, 200))
-                    v = cv2.addWeighted(layer, 0.38, v, 0.62, 0)
-                    for poly in ov["objects"]:
-                        cv2.polylines(v, [(np.array(poly, np.float32) * sc).astype(np.int32)], True, (255, 60, 220), 2)
-                if cfg["book"] and ov.get("book"):
-                    cv2.polylines(v, [(np.array(ov["book"], np.float32) * sc).astype(np.int32)], True, (110, 220, 120), 2)
-                if cfg["spine"] and ov.get("spine"):
-                    x0, y0, x1, y1 = ov["spine"]
-                    cv2.line(v, (int(x0 * W), int(y0 * Hh)), (int(x1 * W), int(y1 * Hh)), (60, 170, 255), 1, cv2.LINE_AA)
+                v = draw_overlay(v, ov, cfg, smooth)
                 ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 68])
                 data = buf.tobytes()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")

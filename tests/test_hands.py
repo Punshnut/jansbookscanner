@@ -1,0 +1,38 @@
+"""A hand that holds the book at its edge or lies on the mat is no reason to wait; a hand on the text is."""
+import cv2
+
+from bookscan.capture.presence import hand_blocks, hand_share
+
+ok = True
+
+
+def check(name, cond, info=""):
+    global ok
+    ok &= bool(cond)
+    print("OK  " if cond else "FAIL", name, info)
+
+
+base = cv2.imread("tests/fixtures/erster.jpg")
+H, W = base.shape[:2]
+SKIN = (140, 172, 224)
+
+
+def with_hands(*rects):
+    im = base.copy()
+    for x0, y0, x1, y1 in rects:
+        cv2.rectangle(im, (int(W * x0), int(H * y0)), (int(W * x1), int(H * y1)), SKIN, -1)
+    return im
+
+
+from bookscan.imaging.geometry import paper_mask   # noqa: E402
+
+small = cv2.resize(base, (1200, int(H * 1200 / W)))
+ys, xs = cv2.findNonZero((paper_mask(small) > 0).astype("uint8")).reshape(-1, 2).T[::-1][0], cv2.findNonZero((paper_mask(small) > 0).astype("uint8")).reshape(-1, 2)[:, 0]
+BX0, BX1 = xs.min() / 1200, xs.max() / 1200            # where the open book lies in the picture
+MID = (ys.min() + ys.max()) / 2 / small.shape[0]
+check("no hand", not hand_blocks(base)[0])
+check("hand on the mat is seen as a hand but blocks nothing", hand_share(with_hands((0, .80, .18, .95))) > 0.01 and not hand_blocks(with_hands((0, .80, .18, .95)))[0])
+check("two hands holding the outer edges do not block", not hand_blocks(with_hands((0, MID - .08, BX0 + .02, MID + .08), (BX1 - .02, MID - .08, 1, MID + .08)))[0])
+check("a hand on the text blocks", hand_blocks(with_hands((.62, .45, .72, 1.0)))[0], hand_blocks(with_hands((.62, .45, .72, 1.0))))
+print("Result:", "all ok" if ok else "FAILED")
+raise SystemExit(0 if ok else 1)

@@ -36,6 +36,7 @@ DEFAULTS: dict = {
     "knock_ratio": 6.0,          # knock sensitivity: impulse must be this many times louder than the background
     "sound": True,
     "speech": False,            # say the page numbers
+    "page_identity": True,      # recognise a page by its content: no duplicates, a better shot replaces an older one
     "mute": False,              # quick switch: no sound and no speech at all, whatever the two settings say
     "background": "check",      # work while scanning: "check" = geometry, text and early checks per capture, "off" = only at export
     "power_save": False,        # fewer worker processes, for slow computers and batteries

@@ -26,7 +26,7 @@ from ..text import ocr as O
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
-RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered"}
+RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed"}
 HEAVY = {"no_page", "gutter_wrong", "page_missing"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
@@ -245,6 +245,7 @@ class Background:
                     self._set(p, "geo", cid, "done", h)
                     self._advice_page(p, cid, caps[cid], res)
                     self._advice_light(p)
+                    self._advice_dups(p, cid)
                 except Exception as e:  # noqa: BLE001
                     p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
             self._last_sync = 0.0
@@ -342,6 +343,29 @@ class Background:
                 msg, act = V.describe(code, params)
                 items.append({"part": part, "code": code, "severity": sev, "message": msg, "action": act, "params": params})
         self._store(p, cid, "page", items)
+
+    def _advice_dups(self, p: Project, cid: int):
+        """The same page captured twice (also covers and pictures, which carry no text): compared by content with ALL other
+        captures through their fingerprints, wherever they lie in the book."""
+        import cv2
+        from ..capture.identity import SAME, FingerprintStore, fingerprint
+        store = FingerprintStore(p.root)
+        files = {}
+        for pg in p.pages():
+            files.setdefault(pg.capture_id, pg.file)
+        if cid not in files:
+            return
+        for other in files:                                     # fingerprints that are still missing (older projects)
+            if store.get(other) is None:
+                img = cv2.imread(str(p.root / files[other]))
+                if img is not None:
+                    store.put(other, fingerprint(img))
+        other, score = store.find(store.get(cid), cids=[c for c in files if c != cid])
+        items = []
+        if other is not None:
+            msg, act = V.describe("duplicate_image", {"other": other})
+            items.append({"part": "", "code": "duplicate_image", "severity": "warn", "message": msg, "action": act, "params": {"other": other, "match": round(score, 2)}})
+        self._store(p, cid, "dup", items)
 
     def _advice_light(self, p: Project):
         """Light that differs from the captures before (a new day, another lamp)."""

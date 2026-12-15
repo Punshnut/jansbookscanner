@@ -56,6 +56,12 @@ TEXT: dict[str, tuple[str, str]] = {
     "fullbleed_auto": ("Full-bleed detected automatically ({reason}): no border cleanup.", "On a false alarm set mode 'normal'"),
     "glare": ("Glare/reflections on {pct:.1f} % of the page.", "Lower the lamp or tilt the book slightly"),
     "uneven_light": ("Illumination uneven after correction ({pct:.1f} %).", "Check the light"),
+    "text_at_gutter": ("Text runs up to the cut at the gutter ({pct:.0f} % of the margin strip): the last letters of the lines may be cut.",
+                       "Lay the book with the gutter in the middle of the picture and retake"),
+    "text_compressed": ("The letters at the gutter are squeezed to {pct:.0f} % of their width (the book is opened very wide or steeply).",
+                        "Open the book less or put it in a cradle, so that the page does not drop steeply into the gutter; retake"),
+    "duplicate_image": ("This capture shows the same page as scan {other} (compared by content).",
+                        "Keep the sharper one and delete the other in the Pages view"),
     "number_covered": ("An object covers the place of the page number ({pct:.0f} % of the strip).",
                        "Put clamps further out, retake; the number is added from the sequence"),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
@@ -136,6 +142,14 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     if (li.get("edge_covered", 0.0) > 0.3 and me.get("folio") is None and me["ptype"] in ("text", "mixed", "chapter")
             and me.get("pictures", 0.0) <= 0.05 and not (core > 0.06 or li.get("kept_back"))):
         out.append(("warn", "number_covered", {"pct": li["edge_covered"] * 100}))
+    sq = me.get("gutter_squeeze")
+    if sq is not None and sq < 0.72 and me["ptype"] in ("text", "mixed") and me.get("mode") == "normal":
+        out.append(("warn", "text_compressed", {"pct": sq * 100}))
+    touching = me.get("gutter_ink")
+    if touching is None:                                   # older results: the coarse edge measure
+        touching = 0.5 * (me.get("edge_ink") or {}).get("right", 0.0)
+    if f.get("key", "").endswith("_L") and touching > 0.04 and me["ptype"] in ("text", "mixed", "chapter") and me.get("mode") == "normal":
+        out.append(("warn", "text_at_gutter", {"pct": touching * 100}))
     # geometry
     th = abs(m["pose"].get("theta", 0.0))
     if th > 10:
@@ -146,7 +160,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif m["rms"] > 2.8:
             out.append(("warn", "wavy_lines", {"rms": m["rms"]}))
-    if size_ref and me.get("mode") not in ("fullbleed", "spread"):
+    if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank":     # an empty page has no text box to size it by
         w, h = me["W"], me["H"]
         if abs(w - size_ref[0]) / size_ref[0] > 0.18 or abs(h - size_ref[1]) / size_ref[1] > 0.12:
             out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
@@ -301,6 +315,19 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
+    try:                       # duplicates found by content while scanning (also covers and pictures without text)
+        firsts = {}
+        for pos, p in enumerate(pages, 1):
+            firsts.setdefault(p.capture_id, (pos, p))
+        for r in project.db.execute("SELECT capture_id, params FROM advice WHERE kind='dup'"):
+            if r["capture_id"] in firsts:
+                pos, p = firsts[r["capture_id"]]
+                params = json.loads(r["params"] or "{}")
+                msg, act = describe("duplicate_image", params)
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", "duplicate_image", msg, act, p.label,
+                                    {"raw": str(project.root / p.file)}, params))
+    except Exception:  # noqa: BLE001
+        pass
     reps, first = [], {}
     for pos, p in enumerate(pages, 1):
         r = (raw_cache.get(p.capture_id) or {}).get("report") or {}

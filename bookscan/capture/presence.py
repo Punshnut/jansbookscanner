@@ -10,8 +10,8 @@ HAND_SHARE = 0.006        # skin reaching in from the picture border, share of t
 SAME_PAGE = 0.2           # one double page: 0.4 and more, two different ones: below 0.05
 
 
-def hand_share(img: np.ndarray) -> float:
-    """Share of the picture covered by skin that reaches in from outside (skin tones in printed pictures do not)."""
+def _skin_from_outside(img: np.ndarray) -> np.ndarray:
+    """Mask (small picture) of skin that reaches in from the picture border; skin tones in printed pictures do not."""
     small = cv2.resize(img, (320, int(img.shape[0] * 320 / img.shape[1])), interpolation=cv2.INTER_AREA)
     cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -20,12 +20,67 @@ def hand_share(img: np.ndarray) -> float:
     skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(skin, 8)
     H, W = skin.shape
-    total = 0
+    out = np.zeros_like(skin)
     for i in range(1, n):
         x, y, w, hh, a = st[i]
         if (x <= 1 or y <= 1 or x + w >= W - 1 or y + hh >= H - 1) and a > 0.002 * H * W:
-            total += a
-    return float(total / (H * W))
+            out[lab == i] = 1
+    return out
+
+
+def hand_share(img: np.ndarray) -> float:
+    """Share of the picture covered by skin that reaches in from outside."""
+    return float(_skin_from_outside(img).mean())
+
+
+HAND_ON_PAGE = 0.02       # share of the frame: a hand lying far on the page (a thumb at the edge is 0.5 to 1 %)
+HAND_ON_TEXT = 0.009      # share of the frame: a hand that covers printed text (fingers under the book's lower edge are not)
+
+
+def _hull_and_skin(img: np.ndarray):
+    skin = _skin_from_outside(img)
+    if not skin.any():
+        return None, skin, None
+    small = cv2.resize(img, (320, skin.shape[0]), interpolation=cv2.INTER_AREA)
+    paper = paper_mask(small)
+    if paper.shape != skin.shape:
+        paper = cv2.resize(paper, (skin.shape[1], skin.shape[0]), interpolation=cv2.INTER_NEAREST)
+    paper = cv2.morphologyEx((paper > 0).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    pts = cv2.findNonZero(paper)
+    if pts is None or len(pts) < 0.02 * paper.size:
+        return None, skin, small                        # no open pages to judge (cover, spine, empty table)
+    hull = np.zeros_like(paper)
+    cv2.fillConvexPoly(hull, cv2.convexHull(pts), 1)    # the outline of the open book, also where a hand covers its edge
+    return hull, skin, small
+
+
+def hand_on_page(img: np.ndarray) -> float:
+    """Share of the frame where a hand lies on the page, away from its outer edge (6 % of the width stay free)."""
+    hull, skin, _ = _hull_and_skin(img)
+    if hull is None:
+        return 0.0
+    inner = cv2.erode(hull, np.ones((19, 19), np.uint8))
+    return float(((skin > 0) & (inner > 0)).mean())
+
+
+def hand_on_text(img: np.ndarray) -> float:
+    """Share of the frame where a hand covers (or touches) printed text. A thumb in the margin hides nothing; the text
+    blocks are found without the hand itself, so that the skin does not make its own text."""
+    hull, skin, small = _hull_and_skin(img)
+    if hull is None:
+        return 0.0
+    g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    detail = (cv2.absdiff(g, cv2.GaussianBlur(g, (0, 0), 3)) > 9).astype(np.uint8)
+    near_skin = cv2.dilate((skin > 0).astype(np.uint8), np.ones((9, 9), np.uint8))
+    detail[near_skin > 0] = 0
+    blocks = cv2.dilate(cv2.morphologyEx(detail, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)), np.ones((9, 9), np.uint8))
+    return float(((skin > 0) & (blocks > 0) & (hull > 0)).mean())
+
+
+def hand_blocks(img: np.ndarray) -> tuple[bool, float, float]:
+    """(a hand is in the way, share on the page, share on text): in the way if it covers text or lies far on the page."""
+    on_page, on_text = hand_on_page(img), hand_on_text(img)
+    return (on_page >= HAND_ON_PAGE or on_text >= HAND_ON_TEXT), on_page, on_text
 
 
 def _features(img: np.ndarray):

@@ -22,7 +22,7 @@ from .gloss import clear_cones, combine_glare, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
 from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
-                        remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover)
+                        remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
 from ..core.system import keeps_awake
@@ -188,7 +188,8 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             imask = np.zeros(flat_s.shape[:2], np.uint8)
             pages.append([m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew])
             continue
-        flat, (obj, pm) = G.trim_beyond_paper(flat, m.part, [obj, pm])
+        attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
+        flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached])
         obj, n_int = prune_interior(obj)
         junk = O.border_junk(flat)
         if junk.any():
@@ -204,12 +205,15 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         if out_page.any():
             obj = np.maximum(obj, out_page)
         obj = intruding_only(obj)
+        obj = np.maximum(obj, attached)
         obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
         illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
         lst_net = limit_removal(obj)[1]
         corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
         obj, kept_back = limit_removal(obj)
         words = print_mask(flat) > 0
+        if pm is not None and pm.shape[:2] == words.shape:
+            words &= pm > 0                      # what looks like letters outside the page (digits of the mat's ruler) is no print
         lst["kept_back"] = lst_net or kept_back
         obj = np.where(words, 0, obj).astype(np.uint8)
         clean = corr.copy()
@@ -240,6 +244,11 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
         meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
         meas["pictures"] = round(float((figure_mask(corr) > 0).mean()), 3)
+        sq = gutter_squeeze(corr, m.part)
+        meas["gutter_squeeze"] = None if sq is None else round(sq, 3)
+        meas["gutter_ink"] = round(gutter_ink(corr, m.part), 3) if m.part == "L" else 0.0
+        if meas.get("ptype") in ("text", "mixed", "chapter"):
+            meas["columns"] = text_columns(corr)
         ei = edge_ink(corr)
         auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
         mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)

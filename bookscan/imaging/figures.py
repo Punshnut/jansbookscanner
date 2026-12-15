@@ -45,6 +45,9 @@ def print_mask(flat: np.ndarray) -> np.ndarray:
     H, W = flat.shape[:2]
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
     ink = cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 18)
+    hsv = cv2.cvtColor(flat, cv2.COLOR_BGR2HSV)
+    coloured = ((hsv[..., 1] > 120) & (hsv[..., 2] > 80)).astype(np.uint8)       # a red clamp is not print, however letter-like its parts
+    ink[cv2.dilate(coloured, np.ones((9, 9), np.uint8)) > 0] = 0
     n, lab, st, _ = cv2.connectedComponentsWithStats(ink, 8)
     h, w, a = st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_AREA]
     glyph = (h > 0.004 * H) & (h < 0.03 * H) & (w < 0.06 * W) & (a > 12)

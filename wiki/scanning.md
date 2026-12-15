@@ -1,0 +1,73 @@
+# Scanning
+
+## Camera
+Any device that shows up as a webcam. Tested: CZUR ET13S (4608×3456), found by its name. For another camera run
+`jbs cameras`, set `camera_name`, and set `width`/`height` to `0` to use its maximum (experimental).
+The ET13S foot pedal sends nothing to a Mac; use auto mode, the space bar, or another USB pedal (`probe-pedal`).
+
+## Auto and manual
+- **Auto:** detect the page turn, wait for calm (`settle_s`), take `auto_shots` pictures and keep the sharpest. An
+  unchanged page is not stored twice.
+- **Manual:** capture only on space/enter or the button.
+
+## Light
+Brightness, clipping, colour cast and glare are rated live and shown as a traffic light with advice. Calibrating the
+lamp once with a white sheet (`calibrate`) removes its two hot spots from all pages.
+
+## Placement
+The book may lie freely (shifted, rotated up to ±15°). Clamps, weights, rulers and fingers at the edge are removed
+later. A cutting mat with a 1 cm grid gives the true page size.
+
+## Which page is this?
+Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
+that is already in the book is not added again: a clearly better shot replaces the old one, otherwise the new one is dropped
+and the status says "Page N is already there". A capture taken by hand (key, button, pedal) of a known page always replaces it.
+A second shot for reflections is only accepted if it shows the same page. A standing book spine is only suggested (a card
+asks "as spine?"), never switched to silently; flat covers are not taken for spines. Every decision with its reason is
+written to `events.jsonl` in the project and shown in the session timeline of the Check view.
+
+## Work while scanning
+In the web interface every new capture is dewarped and read (text, page numbers) in the background while you turn the
+page, so the export at the end finds nearly everything ready. Findings that call for a retake appear above the status
+field with a thumbnail: **Retake** (the next capture replaces that page) or **It is fine**. Only serious findings (page not
+found, gutter wrong, a skipped page) are announced aloud; everything else stays in the bar. Page numbers are estimated
+from the text read so far, gaps and repeated pages show up while the book is still open at that spot.
+The work pauses while the camera takes a burst. Settings: `background` (`check` or `off`), `power_save` (one worker, for
+slow computers and batteries), `workers`, and the **Sound on/off** button next to Monitor (`mute`) silences all sound and speech.
+
+See also the [practical tips](tips.md).
+
+## Long books
+Scan in as many sessions as you like: every start says where the book stands (pages, last printed page number, earlier
+sessions). The computer is kept awake while scanning and exporting. Scanning warns below 8 GB of free disk space and
+stops cleanly below 1 GB; nothing already scanned is lost. A copy of the project database is kept in `backup/` after every
+session (newest five). Rule of thumb for disk space: about 10 MB per double page while scanning, about 10 MB per page
+for the finished PDFs.
+
+## Insert, replace, continue
+Projects can be continued any time. `--after N` inserts, `--replace N` replaces (the old capture stays in the
+archive, `restore` brings it back). Nothing is ever renamed.
+
+## Maps and posters
+If a strongly coloured page does not fit the picture or has reflections, the UI asks for a second capture shifted by
+about a third and stitches the two (`shift_second_shot`). A complete, clear picture needs no second capture.
+
+## Glossy picture pages
+When a page carries a sizeable picture, the scanner asks to move the book a few centimetres up or down (the two lamps sit side by side) and takes a second
+shot.
+The lamps stay put while the page moves, so their reflections can be computed away. If the book was hardly moved, or a
+reflection is still there, it asks once more. Turning the page instead loses nothing. Setting: `glare_second_shot`.
+
+## Book spine
+Stand the book under the camera; it is recognised by itself (`auto_spine`) or chosen with **Book spine** / `--kind
+spine` / key `s`. The camera is given time to refocus. The program then says what is missing: move the book down until
+the upper end is visible, up until the lower end is visible, turn or tilt it if reflections remain. It checks what the
+shots it already has give together and stops asking as soon as that is enough. In the PDF the order is front cover,
+pages, spine, back cover.
+
+## Book covers and reflections
+- **Cover:** closed book, straightened to its outline, colours kept. The mode switches back after one capture.
+- **Glossy:** no light or object correction.
+- **Reflections:** only when a noticeable part is blown out, the scanner asks for another shot with the book moved or
+  turned. After each one it computes the combined picture and stops when that is good enough, when moving no longer
+  helps, or after a few shots. Extra shots create no pages. Press *Finish now* any time. Setting: `glare_second_shot`.

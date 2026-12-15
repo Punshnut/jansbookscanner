@@ -1,0 +1,81 @@
+"""Which page is this? Identity by content: a compact fingerprint (the strongest image features of the book) of every
+capture, kept in the project, so that a new capture can be compared with ALL earlier ones, not only the last. This is what
+makes paging back and forth, retakes and second shots safe: the same page is recognised wherever it lies in the book."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .presence import _features
+
+N_FEATURES = 400
+SAME = 0.12              # share of features found again, consistently placed: the same page (different pages stay below 0.03)
+
+
+def fingerprint(img: np.ndarray) -> dict | None:
+    kp, des = _features(img)
+    if des is None or len(kp) < 40:
+        return None
+    order = np.argsort([-k.response for k in kp])[:N_FEATURES]
+    return {"pts": np.float32([kp[i].pt for i in order]), "desc": np.clip(des[order], 0, 255).astype(np.uint8)}
+
+
+def match(a: dict | None, b: dict | None) -> float:
+    """Share (0..1) of the features of the smaller fingerprint that the other one shows again at consistent places."""
+    if not a or not b:
+        return 0.0
+    pairs = [m for m, n in (p for p in cv2.BFMatcher().knnMatch(a["desc"].astype(np.float32), b["desc"].astype(np.float32), k=2) if len(p) == 2)
+             if m.distance < 0.7 * n.distance]
+    if len(pairs) < 10:
+        return 0.0
+    src = np.float32([a["pts"][m.queryIdx] for m in pairs])
+    dst = np.float32([b["pts"][m.trainIdx] for m in pairs])
+    _, inliers = cv2.findHomography(src, dst, cv2.RANSAC, 12.0)
+    return float(inliers.sum() / min(len(a["pts"]), len(b["pts"]))) if inliers is not None else 0.0
+
+
+class FingerprintStore:
+    """The fingerprints of a project, one small file per capture in cache/fp/."""
+
+    def __init__(self, root: Path):
+        self.dir = Path(root) / "cache" / "fp"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.mem: dict[int, dict | None] = {}
+
+    def _path(self, cid: int) -> Path:
+        return self.dir / f"s{cid:06d}.npz"
+
+    def put(self, cid: int, fp: dict | None):
+        self.mem[cid] = fp
+        if fp:
+            np.savez_compressed(self._path(cid), pts=fp["pts"], desc=fp["desc"])
+
+    def get(self, cid: int) -> dict | None:
+        if cid in self.mem:
+            return self.mem[cid]
+        f = self._path(cid)
+        fp = None
+        if f.exists():
+            try:
+                d = np.load(f)
+                fp = {"pts": d["pts"], "desc": d["desc"]}
+            except Exception:  # noqa: BLE001
+                fp = None
+        self.mem[cid] = fp
+        return fp
+
+    def known(self) -> list[int]:
+        return sorted(int(f.stem[1:]) for f in self.dir.glob("s*.npz"))
+
+    def find(self, fp: dict | None, cids: list[int] | None = None, exclude: set[int] | None = None) -> tuple[int | None, float]:
+        """The earlier capture that shows the same page: (capture id, score) of the best match above SAME, else (None, best score)."""
+        best, score = None, 0.0
+        for cid in (cids if cids is not None else self.known()):
+            if exclude and cid in exclude:
+                continue
+            s = match(fp, self.get(cid))
+            if s > score:
+                best, score = cid, s
+        return (best, score) if score >= SAME else (None, score)

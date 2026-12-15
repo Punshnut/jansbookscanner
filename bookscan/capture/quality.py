@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .presence import _skin_from_outside
+
 
 def small_gray(img: np.ndarray, width: int = 160) -> np.ndarray:
     h, w = img.shape[:2]
@@ -104,6 +106,10 @@ LIGHT_TEXT = {
 def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
     r = FrameReport()
     mask, scale = book_mask(img)
+    skin = _skin_from_outside(img)              # a hand holding the book is not the book: no false "move the book" hints
+    if skin.any():
+        sk = cv2.dilate(cv2.resize(skin, (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_NEAREST), np.ones((7, 7), np.uint8))
+        mask = np.where(sk > 0, 0, mask).astype(mask.dtype)
     area = mask.mean() / 255.0
     r.coverage = float(area)
     h, w = mask.shape

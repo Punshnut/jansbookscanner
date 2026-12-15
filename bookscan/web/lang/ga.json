@@ -271,7 +271,27 @@
   "A changed camera is used from the next scan start.": "Úsáidtear ceamara athraithe ón chéad tús scanta eile.",
   "Pause background work": "Cuir obair sa chúlra ar sos",
   "Resume background work": "Lean ar obair sa chúlra",
-  "Background work is paused": "Obair sa chúlra ar sos"
+  "Background work is paused": "Obair sa chúlra ar sos",
+  "This looks like a standing book spine": "Is cosúil le cnámh leabhair ina seasamh é",
+  "It was saved as a normal page. Capture it as the spine instead?": "Sábháladh é mar ghnáth-leathanach. An nglacfar mar chnámh é?",
+  "Yes, as spine": "Tá, mar chnámh",
+  "No, it is a page": "Níl, is leathanach é",
+  "Session timeline": "Amlíne an tseisiúin",
+  "What the scan did: captures, refusals with the reason, second shots.": "Cad a rinne an scanadh: glacthaí, diúltuithe le cúis, dara glacthaí.",
+  "Time": "Am",
+  "What": "Cad",
+  "Captured": "Glactha",
+  "Scan {n}": "Scanadh {n}",
+  "Look of the live overlay": "Cuma an forleagain bheo",
+  "Calm": "Ciúin",
+  "Minimal": "Íosta",
+  "Add the missing pages": "Cuir na leathanaigh a bhí ar iarraidh leis",
+  "Stop the scan first, then add the missing pages": "Stop an scanadh ar dtús, ansin cuir na leathanaigh leis",
+  "Turn to the missing pages and start the scan": "Iompaigh chuig na leathanaigh atá ar iarraidh agus tosaigh an scanadh",
+  "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Aithin leathanaigh de réir a n-ábhair (gan dúbailtí, cuireann glacadh níos fearr ceann níos sine ina áit)",
+  "Before you start: be gentle with the book": "Sula dtosaíonn tú: bí cúramach leis an leabhar",
+  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Lig do na leathanaigh cuar, ná brúigh an cnámh go cothrom. Coinnigh leathanach ag an imeall nó úsáid meáchan bog, gan clipeanna ar sheanleabhair. Tóg leathanaigh ag an gcúinne seachtrach. Tuilleadh leideanna sa wiki.",
+  "Got it": "Tuigim"
  },
  "server": {
   "Ready - turn the page": "Réidh - iompaigh an leathanach",
@@ -342,7 +362,9 @@
   "Hardly moved - move the book a bit further": "Is ar éigean a bogadh é - bog an leabhar beagán níos faide",
   "Good - move the book once more, in another direction": "Go maith - bog arís é, i dtreo eile",
   "Stopping here - turn the page": "Stopaim anseo - iompaigh an leathanach",
-  "Glossy picture - move the book a few centimetres up or down for a second shot": "Pictiúr snasta - bog an leabhar cúpla ceintiméadar suas nó síos don dara grianghraf"
+  "Glossy picture - move the book a few centimetres up or down for a second shot": "Pictiúr snasta - bog an leabhar cúpla ceintiméadar suas nó síos don dara grianghraf",
+  "This page is already saved in good quality - please turn the page": "Tá an leathanach seo sábháilte cheana ar ardchaighdeán - iompaigh an leathanach",
+  "Please take your hand off the text": "Bain do lámh den téacs le do thoil"
  },
  "patterns": {
   "page_range": "Leathanaigh $1-$2",
@@ -359,7 +381,14 @@
   "camera_error": "Níl an ceamara ar fáil: $1",
   "no_project": "Níor aimsíodh tionscadal: $1",
   "two_pages": "Tabhair dhá leathanach éagsúla ar a laghad.",
-  "retake_page": "Athghlac leathanach $1: leag mar a bhí é agus glac"
+  "retake_page": "Athghlac leathanach $1: leag mar a bhí é agus glac",
+  "saved_range_good": "Leathanaigh $1-$2 sábháilte ar ardchaighdeán - iompaigh an leathanach",
+  "saved_one_good": "Leathanach $1 sábháilte ar ardchaighdeán - iompaigh an leathanach",
+  "saved_range_fair": "Leathanaigh $1-$2 sábháilte - caighdeán measartha, iompaigh an leathanach",
+  "saved_one_fair": "Leathanach $1 sábháilte - caighdeán measartha, iompaigh an leathanach",
+  "saved_range_low": "Leathanaigh $1-$2 sábháilte - caighdeán íseal, seiceáil an solas agus athghlac más féidir",
+  "saved_one_low": "Leathanach $1 sábháilte - caighdeán íseal, seiceáil an solas agus athghlac más féidir",
+  "already_saved_pos": "Tá leathanach $1 sábháilte cheana ar ardchaighdeán - iompaigh go leathanach nua"
  },
  "words": {
   "left": "ar chlé",
@@ -490,6 +519,18 @@
   "number_covered": [
    "Clúdaíonn réad áit an uimhir leathanaigh ({pct:.0f} % den stiall).",
    "Cuir na clipeanna níos faide amach agus athghlac; cuirtear an uimhir leis ón sraith"
+  ],
+  "duplicate_image": [
+   "Taispeánann an glacadh seo an leathanach céanna le scanadh {other} (comparáid de réir ábhair).",
+   "Coinnigh an ceann is géire agus scrios an ceann eile san amharc leathanach"
+  ],
+  "text_at_gutter": [
+   "Téann an téacs go dtí an gearradh ag an bhfilleadh ({pct:.0f} % den stiall): b'fhéidir go bhfuil na litreacha deireanacha ar lár.",
+   "Cuir an leabhar le lár an fhillte i lár na híomhá agus athghlac"
+  ],
+  "text_compressed": [
+   "Tá na litreacha ag an bhfilleadh brúite go {pct:.0f} % dá leithead (tá an leabhar oscailte go leathan nó go géar).",
+   "Oscail an leabhar níos lú nó úsáid cradle, ionas nach dtitfidh an leathanach go géar isteach san fhilleadh; athghlac"
   ]
  },
  "reasons": {

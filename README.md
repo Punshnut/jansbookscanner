@@ -15,8 +15,8 @@ Everything stays on your laptop - no cloud, no account, no subscription.
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Lizenz](https://img.shields.io/badge/license-AGPL--3.0-lightgrey)
 
-[Get started](#get-started-in-3-minutes) · [Examples](#how-people-use-it) · [Features](#features) ·
-[Commands](#commands) · [Tips](docs/tips.md) · [Limits](#current-limits) · [Docs](docs/README.md)
+[Get started](#get-started-in-3-minutes) · [Examples](#how-people-use-it) · [Features](wiki/features.md) ·
+[Commands](#commands) · [Tips](wiki/tips.md) · [Limits](#current-limits) · [Docs](wiki/README.md)
 
 </div>
 
@@ -25,7 +25,7 @@ Everything stays on your laptop - no cloud, no account, no subscription.
 ## Get started in 3 minutes
 
 You need **[uv](https://docs.astral.sh/uv/)** (fetches Python and all packages), **Tesseract** (text recognition) and a
-browser - we recommend **[Firefox](https://www.mozilla.org/firefox/)** or **[Zen](https://zen-browser.app/)**.
+browser - I recommend **[Firefox](https://www.mozilla.org/firefox/)** or **[Zen](https://zen-browser.app/)**.
 
 <details open>
 <summary><b>macOS</b></summary>
@@ -90,9 +90,11 @@ search, copy quotes.
 Switch to ** Book cover** while scanning. If it reflects the lamp, the program asks you to move it again - until
 everything has been seen without glare.
 
- Step by step: [Quickstart](docs/quickstart.md)
+ Step by step: [Quickstart](wiki/quickstart.md)
 
 ## Features
+
+**[All features and where to read more](wiki/features.md)** - including a checklist for your first book.
 
 | | |
 |---|---|
@@ -102,6 +104,9 @@ everything has been seen without glare.
 | **Output** | three searchable PDFs (colour, gray, b/w) · full text · EPUB · bookmarks and clickable contents |
 | **Page numbers** | from context: unnumbered pages count, misreads are corrected |
 | **Checks** | reports crooked, covered, missing and duplicate pages, with one-click rescan |
+| **Long books** | sessions over days, work while you scan, retake hints with a thumbnail, finished work kept |
+
+**Before your first book:** read the [practical tips](wiki/tips.md) (surface, light, handling the book gently) and the [feature overview](wiki/features.md).
 
 ## Scanners and computers
 
@@ -123,7 +128,7 @@ everything has been seen without glare.
 | `jbs export <p>` · `jbs check <p>` | create PDFs · check pages |
 | `jbs search "<text>"` | search all books |
 
-All commands: [docs/command-line.md](docs/command-line.md).
+All commands: [wiki/command-line.md](wiki/command-line.md).
 
 ## How it works
 
@@ -162,7 +167,7 @@ The interface speaks **English, Deutsch, Español** and **Irish**. Adding a lang
 
 ## Development
 
-See [docs/development.md](docs/development.md).
+See [wiki/development.md](wiki/development.md).
 
 ## Contributing
 

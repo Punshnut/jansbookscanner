@@ -270,7 +270,27 @@
   "A changed camera is used from the next scan start.": "A changed camera is used from the next scan start.",
   "Pause background work": "Pause background work",
   "Resume background work": "Resume background work",
-  "Background work is paused": "Background work is paused"
+  "Background work is paused": "Background work is paused",
+  "This looks like a standing book spine": "This looks like a standing book spine",
+  "It was saved as a normal page. Capture it as the spine instead?": "It was saved as a normal page. Capture it as the spine instead?",
+  "Yes, as spine": "Yes, as spine",
+  "No, it is a page": "No, it is a page",
+  "Session timeline": "Session timeline",
+  "What the scan did: captures, refusals with the reason, second shots.": "What the scan did: captures, refusals with the reason, second shots.",
+  "Time": "Time",
+  "What": "What",
+  "Captured": "Captured",
+  "Scan {n}": "Scan {n}",
+  "Look of the live overlay": "Look of the live overlay",
+  "Calm": "Calm",
+  "Minimal": "Minimal",
+  "Add the missing pages": "Add the missing pages",
+  "Stop the scan first, then add the missing pages": "Stop the scan first, then add the missing pages",
+  "Turn to the missing pages and start the scan": "Turn to the missing pages and start the scan",
+  "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Recognise pages by their content (no duplicates, a better shot replaces an older one)",
+  "Before you start: be gentle with the book": "Before you start: be gentle with the book",
+  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.",
+  "Got it": "Got it"
  },
  "server": {
   "Ready - turn the page": "Ready - turn the page",
@@ -341,7 +361,9 @@
   "Glossy picture - move the book a few centimetres up or down for a second shot": "Glossy picture - move the book a few centimetres up or down for a second shot",
   "Hardly moved - move the book a bit further": "Hardly moved - move the book a bit further",
   "Good - move the book once more, in another direction": "Good - move the book once more, in another direction",
-  "Stopping here - turn the page": "Stopping here - turn the page"
+  "Stopping here - turn the page": "Stopping here - turn the page",
+  "This page is already saved in good quality - please turn the page": "This page is already saved in good quality - please turn the page",
+  "Please take your hand off the text": "Please take your hand off the text"
  },
  "patterns": {
   "page_range": "Page $1-$2",
@@ -358,7 +380,14 @@
   "camera_error": "Camera not available: $1",
   "no_project": "No project found: $1",
   "two_pages": "Give at least two different pages.",
-  "retake_page": "Retake page $1: lay it as before and capture"
+  "retake_page": "Retake page $1: lay it as before and capture",
+  "saved_range_good": "Saved pages $1-$2 in good quality - please turn the page",
+  "saved_one_good": "Saved page $1 in good quality - please turn the page",
+  "saved_range_fair": "Saved pages $1-$2 - quality is fair, please turn the page",
+  "saved_one_fair": "Saved page $1 - quality is fair, please turn the page",
+  "saved_range_low": "Saved pages $1-$2 - quality is low, please check the light and retake if you can",
+  "saved_one_low": "Saved page $1 - quality is low, please check the light and retake if you can",
+  "already_saved_pos": "Page $1 is already saved in good quality - please turn to a new page"
  },
  "words": {
   "left": "left",
@@ -489,6 +518,18 @@
   "number_covered": [
    "An object covers the place of the page number ({pct:.0f} % of the strip).",
    "Put clamps further out, retake; the number is added from the sequence"
+  ],
+  "duplicate_image": [
+   "This capture shows the same page as scan {other} (compared by content).",
+   "Keep the sharper one and delete the other in the Pages view"
+  ],
+  "text_at_gutter": [
+   "Text runs up to the cut at the gutter ({pct:.0f} % of the margin strip): the last letters of the lines may be cut.",
+   "Lay the book with the gutter in the middle of the picture and retake"
+  ],
+  "text_compressed": [
+   "The letters at the gutter are squeezed to {pct:.0f} % of their width (the book is opened very wide or steeply).",
+   "Open the book less or put it in a cradle, so that the page does not drop steeply into the gutter; retake"
   ]
  },
  "reasons": {

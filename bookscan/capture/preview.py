@@ -142,12 +142,17 @@ class ScanSession:
             kind = ev["kind"]
             if kind == "saved":
                 hints = " · ".join(ev.get("hints") or [])
-                console.print(f"[green]Page {self.engine.pages_total}[/]  (scan s{ev['scan']:06d})" + (f"  [yellow]{hints}" if hints else ""))
+                colour = {"good": "green", "fair": "yellow", "low": "red"}.get(ev.get("quality"), "green")
+                console.print(f"[{colour}]{ev.get('say') or 'Page ' + str(self.engine.pages_total)}[/]  (scan s{ev['scan']:06d})" + (f"  [yellow]{hints}" if hints else ""))
                 self.flash_until = time.time() + 0.25
                 if self.s["sound"]:
                     play("Tink")
                 if self.s["speech"]:
                     say(f"Page {self.engine.pages_total}")
+            elif kind == "decision" and ev.get("what") in ("refused", "burst_aborted", "waiting"):
+                console.print(f"[yellow]{self.engine.status if self.engine.status and self.engine.state in ('wait_turn', 'moving') else 'skipped: ' + ev['reason']}[/]  [dim]({ev['reason']})[/]")
+            elif kind == "decision" and ev.get("what") == "identity" and "already in the book" in ev.get("reason", ""):
+                console.print(f"[cyan]{ev['reason']}[/]")
             elif kind == "shift_needed":
                 console.print("[cyan]Map/poster detected - shift the book slightly and capture again (or press N to skip).[/]")
             elif kind == "shift_done":

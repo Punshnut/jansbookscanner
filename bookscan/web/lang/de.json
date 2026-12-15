@@ -270,7 +270,27 @@
   "A changed camera is used from the next scan start.": "Eine geänderte Kamera gilt ab dem nächsten Scan-Start.",
   "Pause background work": "Hintergrundarbeit pausieren",
   "Resume background work": "Hintergrundarbeit fortsetzen",
-  "Background work is paused": "Hintergrundarbeit pausiert"
+  "Background work is paused": "Hintergrundarbeit pausiert",
+  "This looks like a standing book spine": "Das sieht nach einem stehenden Buchrücken aus",
+  "It was saved as a normal page. Capture it as the spine instead?": "Es wurde als normale Seite gespeichert. Stattdessen als Buchrücken aufnehmen?",
+  "Yes, as spine": "Ja, als Rücken",
+  "No, it is a page": "Nein, es ist eine Seite",
+  "Session timeline": "Verlauf der Sitzung",
+  "What the scan did: captures, refusals with the reason, second shots.": "Was der Scan getan hat: Aufnahmen, Ablehnungen mit Grund, Zweitaufnahmen.",
+  "Time": "Zeit",
+  "What": "Was",
+  "Captured": "Aufgenommen",
+  "Scan {n}": "Scan {n}",
+  "Look of the live overlay": "Aussehen der Live-Einblendung",
+  "Calm": "Ruhig",
+  "Minimal": "Minimal",
+  "Add the missing pages": "Fehlende Seiten nachholen",
+  "Stop the scan first, then add the missing pages": "Erst den Scan beenden, dann fehlende Seiten nachholen",
+  "Turn to the missing pages and start the scan": "Zu den fehlenden Seiten blättern und den Scan starten",
+  "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Seiten über ihren Inhalt erkennen (keine Dubletten, bessere Aufnahme ersetzt ältere)",
+  "Before you start: be gentle with the book": "Bevor es losgeht: das Buch schonen",
+  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Seiten sich wölben lassen, den Rücken nicht flach drücken. Eine Seite am äußeren Rand halten oder ein weiches Gewicht nehmen, keine Klammern bei alten Büchern. Seiten am äußeren Eck heben. Mehr Tipps im Wiki.",
+  "Got it": "Verstanden"
  },
  "server": {
   "Ready - turn the page": "Bereit - umblättern",
@@ -341,7 +361,9 @@
   "Hardly moved - move the book a bit further": "Kaum verschoben - Buch etwas weiter bewegen",
   "Good - move the book once more, in another direction": "Gut - noch einmal verschieben, in eine andere Richtung",
   "Stopping here - turn the page": "Ich höre hier auf - bitte umblättern",
-  "Glossy picture - move the book a few centimetres up or down for a second shot": "Glanzbild - Buch für ein zweites Foto ein paar Zentimeter nach oben oder unten schieben"
+  "Glossy picture - move the book a few centimetres up or down for a second shot": "Glanzbild - Buch für ein zweites Foto ein paar Zentimeter nach oben oder unten schieben",
+  "This page is already saved in good quality - please turn the page": "Diese Seite ist schon in guter Qualität gespeichert - bitte weiterblättern",
+  "Please take your hand off the text": "Bitte die Hand vom Text nehmen"
  },
  "patterns": {
   "page_range": "Seite $1-$2",
@@ -358,7 +380,14 @@
   "camera_error": "Kamera nicht verfügbar: $1",
   "no_project": "Kein Projekt gefunden: $1",
   "two_pages": "Mindestens zwei verschiedene Seiten angeben.",
-  "retake_page": "Seite $1 neu aufnehmen: wie vorher hinlegen und aufnehmen"
+  "retake_page": "Seite $1 neu aufnehmen: wie vorher hinlegen und aufnehmen",
+  "saved_range_good": "Seiten $1-$2 in guter Qualität gespeichert - bitte weiterblättern",
+  "saved_one_good": "Seite $1 in guter Qualität gespeichert - bitte weiterblättern",
+  "saved_range_fair": "Seiten $1-$2 gespeichert - Qualität mittel, bitte weiterblättern",
+  "saved_one_fair": "Seite $1 gespeichert - Qualität mittel, bitte weiterblättern",
+  "saved_range_low": "Seiten $1-$2 gespeichert - Qualität niedrig, bitte Licht prüfen und wenn möglich neu aufnehmen",
+  "saved_one_low": "Seite $1 gespeichert - Qualität niedrig, bitte Licht prüfen und wenn möglich neu aufnehmen",
+  "already_saved_pos": "Seite $1 ist schon in guter Qualität gespeichert - bitte zu einer neuen Seite blättern"
  },
  "words": {
   "left": "links",
@@ -489,6 +518,18 @@
   "number_covered": [
    "Ein Gegenstand verdeckt die Stelle der Seitenzahl ({pct:.0f} % des Streifens).",
    "Klammern weiter außen ansetzen und neu aufnehmen; die Zahl wird aus der Folge ergänzt"
+  ],
+  "duplicate_image": [
+   "Diese Aufnahme zeigt dieselbe Seite wie Scan {other} (über den Inhalt verglichen).",
+   "Die schärfere behalten und die andere in der Seitenansicht löschen"
+  ],
+  "text_at_gutter": [
+   "Der Text reicht bis an den Schnitt am Falz ({pct:.0f} % des Randstreifens): die letzten Buchstaben der Zeilen können fehlen.",
+   "Buch mit dem Falz in die Bildmitte legen und neu aufnehmen"
+  ],
+  "text_compressed": [
+   "Die Buchstaben am Falz sind auf {pct:.0f} % ihrer Breite gestaucht (das Buch ist sehr weit oder steil geöffnet).",
+   "Das Buch weniger weit öffnen oder in eine Wiege legen, damit die Seite nicht steil in den Falz abfällt; neu aufnehmen"
   ]
  },
  "reasons": {

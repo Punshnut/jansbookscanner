@@ -76,13 +76,14 @@ function stopPreview() { const i = $("#pv"); if (i) { i.removeAttribute("src"); 
 function viewScan() {
   const v = $("#v-scan");
   if (!S.project) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No project chosen yet"))}</div>${esc(t("Choose a project above or create a new one."))}<br><br><button class="b pri" onclick="go('projects')">${esc(t("To the projects"))}</button></div>`; return; }
-  v.innerHTML = `<div id="advice"></div><div id="hero" class="hero idle"></div>
+  v.innerHTML = `<div id="tips"></div><div id="suggest"></div><div id="advice"></div><div id="hero" class="hero idle"></div>
   <div class="grid cols2">
   <div>
-    <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div></div>
+    <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div><div class="caption" id="caption"></div></div>
     <div class="ovl" style="margin-top:10px">
       <span class="legend"><i style="background:#6edc78"></i>${esc(t("Book"))} <i style="background:#ff3cdc"></i>${esc(t("Object"))} <i style="background:#ffaa3c"></i>${esc(t("Gutter"))}</span>
       <label><input type="checkbox" data-ov="book" checked> ${esc(t("Book"))}</label><label><input type="checkbox" data-ov="objects" checked> ${esc(t("Objects"))}</label><label><input type="checkbox" data-ov="spine" checked> ${esc(t("Gutter"))}</label>
+      <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div>
       <span class="sp"></span><span id="ovInfo"></span><button class="b" id="pvBtn">${esc(t("Preview on/off"))}</button></div>
     <h3>${esc(t("Latest captures"))}</h3><div class="strip" id="strip"></div>
   </div>
@@ -118,6 +119,9 @@ function viewScan() {
   $("#pvBtn").onclick = () => ($("#pv").dataset.on ? stopPreview() : startPreview());
   $("#pv").onerror = () => { delete $("#pv").dataset.on; $("#pvph").textContent = t("Camera not reachable - is the scanner plugged in?"); };
   $("#pv").onload = () => ($("#pvph").textContent = "");
+  const setOvStyle = (st) => { localStorage.setItem("ovStyle", st); document.querySelectorAll("#ovStyle button").forEach((b) => b.classList.toggle("on", b.dataset.os === st)); api("camera/overlay", "POST", { style: st }).catch(() => {}); };
+  $("#ovStyle").onclick = (e) => { const b = e.target.closest("button"); if (b) setOvStyle(b.dataset.os); };
+  setOvStyle(localStorage.getItem("ovStyle") || "calm");
   v.querySelectorAll("[data-ov]").forEach((c) => (c.onchange = () => api("camera/overlay", "POST", { [c.dataset.ov]: c.checked })));
   $("#bStart").onclick = startScan;
   refreshAdvice();
@@ -178,10 +182,33 @@ function sayInstruction() {                       // spoken guidance: the user l
   if (text && text !== SAID && (st.speech || (st.sound && ["spine", "cone"].includes(s.shift_pending.kind))) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
   SAID = text;
 }
+function paintCaption() {                    // plain words over the live view: what happened and what to do next
+  const c = $("#caption"); if (!c) return;
+  const s = S.scan, txt = s.running && s.status ? tsrv(s.status) : "";
+  const ok = /^Saved|already saved/.test(s.status || ""), ask = /hand|fills the frame|No book|Motion|Hold still/i.test(s.status || "");
+  c.textContent = txt; c.className = "caption" + (txt ? " on" : "") + (ok ? " ok" : ask ? " ask" : "");
+}
+function paintTips() {                     // shown once: how to hold the book gently (dismissed for good with one click)
+  const box = $("#tips"); if (!box) return;
+  if (localStorage.getItem("tipsSeen")) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="advice"><div class="adv" style="border-left-color:var(--acc);background:var(--hturn)"><div class="sp"><b>${esc(t("Before you start: be gentle with the book"))}</b>
+    <div class="hint">${esc(t("Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki."))}</div></div>
+    <div class="acts"><button class="b pri" id="tipsOk">${esc(t("Got it"))}</button></div></div></div>`;
+  $("#tipsOk").onclick = () => { localStorage.setItem("tipsSeen", "1"); paintTips(); };
+}
+function paintSuggest() {                  // the program thinks the last capture is a standing spine: one click decides
+  const box = $("#suggest"); if (!box) return;
+  const sg = S.scan.suggest;
+  box.innerHTML = sg ? `<div class="advice"><div class="adv heavy" style="border-left-color:var(--acc);background:var(--hturn)"><div class="sp"><b>${esc(t("This looks like a standing book spine"))}</b>
+    <div class="hint">${esc(t("It was saved as a normal page. Capture it as the spine instead?"))}</div></div>
+    <div class="acts"><button class="b pri" id="sgYes">${esc(t("Yes, as spine"))}</button><button class="b" id="sgNo">${esc(t("No, it is a page"))}</button></div></div></div>` : "";
+  if (sg) { $("#sgYes").onclick = () => api("scan/suggest", "POST", { accept: true }); $("#sgNo").onclick = () => api("scan/suggest", "POST", { accept: false }); }
+}
 function paintScan() {
   sayInstruction();
   paintMonitor();
   if (S.view !== "scan" || !$("#hero")) return;
+  paintTips(); paintSuggest(); paintCaption();
   const s = S.scan, run = !!s.running;
   const [cls, , big, sub] = heroState();
   $("#hero").className = "hero " + cls; $("#hero").innerHTML = `<div><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
@@ -351,6 +378,15 @@ function compareView(p) {
 window.closeModal = closeModal; window.go = go; window.banner = banner;
 
 // ---------------------------------------------------------------- findings
+async function paintTimeline(box) {         // what the scan did: captures, refusals with the reason, second-shot procedures
+  const rows = await api(P("timeline")).catch(() => []);
+  if (!rows.length) return;
+  const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, "0")}`;
+  const label = (r) => r.kind === "saved" ? t("Captured") : r.kind === "refused" ? tsrv(r.text) : r.kind === "decision" ? r.text : r.kind.replace(/_/g, " ");
+  const detail = (r) => r.kind === "saved" ? (() => { try { const d = JSON.parse(r.text); return t("Scan {n}", { n: d.scan }) + " · " + d.pages + " " + t("pages"); } catch { return ""; } })() : r.kind === "refused" || r.kind === "decision" ? "" : r.text;
+  box.insertAdjacentHTML("beforeend", `<details class="card" style="margin-top:14px"><summary><b>${esc(t("Session timeline"))}</b> <span class="hint">${esc(t("What the scan did: captures, refusals with the reason, second shots."))}</span></summary>
+    <table style="margin-top:8px"><tr><th>${esc(t("Time"))}</th><th>${esc(t("What"))}</th><th></th></tr>${rows.map((r) => `<tr><td>${mmss(r.t)}${r.until > r.t ? " - " + mmss(r.until) : ""}</td><td>${esc(label(r))}${r.n > 1 ? ` <span class="hint">× ${r.n}</span>` : ""}</td><td class="hint">${esc(detail(r))}</td></tr>`).join("")}</table></details>`);
+}
 async function viewIssues() {
   const v = $("#v-issues"); if (!need()) { v.innerHTML = ""; return; }
   const issues = await api(P("issues")); S.issues = issues; badge();
@@ -375,6 +411,7 @@ async function viewIssues() {
   if ($("#imore")) $("#imore").onclick = () => { fl.limit += 300; paintIssues(); };
   };
   paintIssues();
+  paintTimeline(v);
   b.onclick = (e) => { const r = e.target.closest("[data-rs]"); if (r) { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = r.dataset.rs; paintScan(); toast(t("Replacing page {n}: start the scan", { n: r.dataset.rs })); }, 80); } };
 }
 
@@ -435,7 +472,7 @@ async function viewLibrary() {
 
 // ---------------------------------------------------------------- settings
 const SETDEF = () => [
-  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
+  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
   [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
   [t("Text"), [["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
@@ -511,10 +548,15 @@ function paintAdvice() {
     <img src="/api/${P("images/thumb/" + g.scan)}" alt="">
     <div class="sp"><b>${esc(t("Page {n}", { n: g.pos }))}${g.label ? ` <span class="hint">${esc(t("(probably page {l})", { l: g.label }))}</span>` : ""}</b>
       ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 2).map((i) => { const x = issueText(i); return `<div>${esc(x.message)} <span class="hint">${esc(x.action)}</span></div>`; }).join("")}</div>
-    <div class="acts"><button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button><button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
+    <div class="acts">${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
     ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "";
   box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
+  box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter(Number(b.dataset.add) - 1)));
   box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));
+}
+async function addAfter(pos) {              // pages are missing before this one: new captures go right after the page before it
+  if (S.scan.running) { toast(t("Stop the scan first, then add the missing pages"), "bad"); return; }
+  S.place = "after"; paintScan(); $("#placeN").value = Math.max(0, pos); toast(t("Turn to the missing pages and start the scan"), "ok");
 }
 async function retake(pos) {
   if (S.scan.running) { try { await api("scan/replace", "POST", { position: pos }); toast(t("Lay the page as before - the next capture replaces it"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } return; }

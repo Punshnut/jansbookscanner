@@ -183,7 +183,7 @@ def run_checks(c: Client, tmp: Path):
     check("bool as number -> 400", c.patch(base, {"settings": {"auto_shots": True}})[0] == 400)
     check("atomic: nothing saved on error", c.get(base)[1]["settings"]["out_dpi"] == 400)
     check("unknown metadata -> 400", c.patch(base, {"metadata": {"hack": "x"}})[0] == 400)
-    st, info = c.patch(base, {"settings": {"auto_shots": 1, "mode": "manual", "settle_s": 0.2, "out_dpi": 200, "bw_dpi": 300}, "metadata": {"title": "API Test Book"}})
+    st, info = c.patch(base, {"settings": {"auto_shots": 1, "mode": "manual", "settle_s": 0.2, "out_dpi": 200, "bw_dpi": 300, "page_identity": False}, "metadata": {"title": "API Test Book"}})
     check("valid settings saved", st == 200 and info["settings"]["out_dpi"] == 200 and info["metadata"]["title"] == "API Test Book", info)
     check("delete project refused", c.call("DELETE", base)[0] == 400)
 
