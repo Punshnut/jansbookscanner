@@ -28,5 +28,7 @@ same = [(i, 200.0, 0.02) for i in range(1, 9)]
 changed = same + [(9, 160.0, 0.02), (10, 158.0, 0.02), (11, 200.0, 0.02)]
 check("steady light: nothing", V.light_shifts(same) == [])
 check("new light reported once at its first capture", [c for c, _ in V.light_shifts(changed)] == [9], V.light_shifts(changed))
+msg, act = V.describe("book_small", {"pct": 22.0})
+check("small-book finding has text with the number", "22 %" in msg and "Cover or spine" in act, msg)
 print("Result:", "all ok" if ok else "FAILED")
 raise SystemExit(0 if ok else 1)

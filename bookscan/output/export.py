@@ -395,6 +395,14 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Flipbook skipped: {e}")
 
+    try:
+        from . import cite
+        m = project.metadata()
+        (pdf_dir / f"{name}.bib").write_text(cite.bibtex(m, name), encoding="utf-8")
+        (pdf_dir / f"{name}.csl.json").write_text(cite.csl_json(m, name), encoding="utf-8")
+        outputs["bibtex"], outputs["csl_json"] = pdf_dir / f"{name}.bib", pdf_dir / f"{name}.csl.json"
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Citation files skipped: {e}")
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     outputs["report"] = rep
     project.write_json_mirror()
@@ -447,12 +455,25 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         low = sorted(confs)[:5]
         md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
                   + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
+    try:
+        rows = [json.loads(r[0] or "{}").get("report") for r in project.db.execute("SELECT info FROM captures WHERE status='ok'")]
+        ev = V.evenness(rows)
+        if ev:
+            md.append(f"- Evenness: paper brightness {ev['brightness']} (spread {ev['brightness_spread']}), colour cast spread {ev['cast_spread']}, "
+                      f"sharpness spread {ev['sharpness_spread_pct']} %, {ev['outliers']} of {ev['n']} captures differ clearly in brightness")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Evenness skipped: {e}")
     md += ["", "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
     isbns = getattr(project, "isbn_candidates", [])
     if isbns and not project.get_meta("isbn"):
         md.insert(md.index("## Files") - 1, f"- ISBN found in the text (not yet in the metadata): {', '.join(isbns)}  ->  `jbs meta {project.name} --isbn {isbns[0]}`")
+    try:
+        from . import cite
+        md += cite.methods(project, res, pages, project.settings().get("ocr_langs"))
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Methods text skipped: {e}")
     md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     chapters = [(i, O.first_line(hocrs[p.key])) for i, p in enumerate(pages, 1)
                 if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and O.first_line(hocrs[p.key])]

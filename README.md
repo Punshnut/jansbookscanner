@@ -113,6 +113,7 @@ everything has been seen without glare.
 - **Tested:** CZUR ET13S on a MacBook (Apple Silicon).
 - **Any camera that shows up as a webcam** (experimental): `./jbs cameras`, then
   `./jbs set <project> camera_name "<name>"` and `width`/`height` `0` for full resolution.
+- **Other scanners, phones and scanner apps** (JPEG, PNG, TIFF, HEIC, PDF via [Import](wiki/scanning.md)): I believe it is compatible with many of them, because it only relies on what such devices commonly do - but it is **not tested** beyond the CZUR. If it works for you, or does not, please [tell me](wiki/feedback.md).
 - **Mid-range laptops:** the number of worker processes follows cores and memory; 8 GB should do (not measured yet).
 
 ## Commands
@@ -172,6 +173,10 @@ See [wiki/development.md](wiki/development.md).
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Using AI to contribute? Read [AI_POLICY.md](AI_POLICY.md) first.
+
+## Feedback
+
+I think jansbookscanner works with many more scanners and cameras than the one I own, but I only know that for sure once you tell me. Positive and negative feedback are both very welcome, and I will keep fixing and improving. Open a [GitHub issue](https://github.com/Punshnut/jansbookscanner/issues), or find the contact page (with a GPG key) on my [website](https://feuerbacher.me). Details: [Compatibility and feedback](wiki/feedback.md).
 
 ## Support
 

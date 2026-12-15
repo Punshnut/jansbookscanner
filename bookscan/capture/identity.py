@@ -79,3 +79,24 @@ class FingerprintStore:
             if s > score:
                 best, score = cid, s
         return (best, score) if score >= SAME else (None, score)
+
+
+def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, manual: bool = False) -> dict:
+    """The decision both ways of getting pages into a book share (live scan and import): is this picture a page that is
+    already there? verdict: "new" | "replace" (same page, the new shot is better or was asked for) | "drop" (same page, not better).
+    Also returns scan (capture id), position (1-based, or None), match, old_score."""
+    import json
+    cid, score = ident.find(fp)
+    out = {"verdict": "new", "scan": cid, "position": None, "match": float(score), "old_score": 0.0}
+    if cid is None:
+        return out
+    row = p.db.execute("SELECT status, info FROM captures WHERE id=?", (cid,)).fetchone()
+    if not row or row["status"] != "ok":
+        return out
+    try:
+        out["old_score"] = float((json.loads(row["info"] or "{}").get("report") or {}).get("score") or 0.0)
+    except (ValueError, TypeError):
+        pass
+    out["position"] = next((i for i, q in enumerate(p.pages(), 1) if q.capture_id == cid), None)
+    out["verdict"] = "replace" if (manual or new_score > out["old_score"] * 1.05 + 1.0) else "drop"
+    return out

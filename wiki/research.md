@@ -28,3 +28,17 @@ today and how to get the best result. (Features that are still being built are n
 
 ## Respect the law
 Only scan what you may. Quote with the printed page number, and keep your scans for your own research.
+
+## Two-column pages
+
+The full text, Markdown and EPUB read two-column pages in the right order: the left column first, then the right one. Full-width lines such as titles, running heads and footers separate the blocks. Single-column pages are unchanged.
+
+## Citing the book and documenting the copy
+
+Every export writes two citation files next to the PDFs: `<project>.bib` (BibTeX) and `<project>.csl.json` (CSL-JSON, for Zotero and similar). They are built from the book's metadata (title, author, year, publisher, ISBN, language), so fill those in first (`jbs meta` or the project settings). Several authors can be separated by `;` or `and`.
+
+The quality report ends its overview with a section "How this copy was made": the number of captures and dates, the scanner or the fact that pictures were imported, the software version, resolution, OCR languages, and a ready citation line. It is meant as the basis for a methods paragraph. The report also states how even the copy is (paper brightness, colour cast and sharpness spread over all captures).
+
+## Finding a word in the book
+
+Pages > "Find in this book" searches the recognised text of the last export (a word or a phrase). The result lists the pages with the number of hits; a click opens the page with the found words marked in the output picture, and the arrows step through the pages that were opened. Finding across all your books is still under Library.

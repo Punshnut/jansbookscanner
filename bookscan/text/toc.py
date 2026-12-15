@@ -195,6 +195,7 @@ def _read_strip(image, strip_box: tuple[int, int, int, int], variants=((1, 7, Tr
     import subprocess
     import tempfile
     import cv2
+    from ..core.system import tool
 
     x0, y0, x1, y1 = strip_box
     crop = image[max(0, y0):y1, max(0, x0):x1]
@@ -210,7 +211,7 @@ def _read_strip(image, strip_box: tuple[int, int, int, int], variants=((1, 7, Tr
         if not cv2.imwrite(tmp, b):
             continue
         try:
-            tsv = subprocess.run(["tesseract", tmp, "stdout", "--psm", str(psm), "--oem", "1", "-c", "tessedit_char_whitelist=0123456789IiVXLl",
+            tsv = subprocess.run([tool("tesseract"), tmp, "stdout", "--psm", str(psm), "--oem", "1", "-c", "tessedit_char_whitelist=0123456789IiVXLl",
                                   "tsv"], capture_output=True, text=True, errors="replace", timeout=60).stdout
         finally:
             try:

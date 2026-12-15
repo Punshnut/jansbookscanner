@@ -24,10 +24,17 @@ are rejected.
 | `sound`, `speech` | on, off | feedback |
 | `auto_check_after_scan` | on | check when a scan ends |
 | `dpi`, `field_width_mm`, `focal_factor` | auto, 460, 0.85 | scale and dewarping |
-| `keep_paper_tone`, `paper_texture` | off, on | paper appearance |
+| `keep_paper_tone`, `paper_texture` | off, on | paper appearance (with `keep_paper_tone` the natural tone is evened out over the book, within 10 %) |
+| `match_pages` | on | evens out the whole book: a stretch scanned in other light (new day, other lamp) gets its own black point instead of being dragged along by the rest |
 | `workers` | 0 | processes; 0 = by cores and memory |
 | `out_dpi`, `bw_dpi` | 400, 600 | output resolution |
 | `denoise`, `sharpen`, `jpeg_out` | 3, 0.6, 90 | output quality |
 | `ocr_langs`, `pdf_chunk` | deu+eng, 25 | OCR and PDF blocks |
 
 Environment: `JBS_HOME` (project folder instead of `~/Scans`), `JBS_FAKE_CAMERA` (image or folder).
+
+## Update check
+
+The web interface shows the version in the footer. Once a day it asks GitHub (a plain request for the public "latest release" page of the repository, nothing about you or your books) whether a newer release exists. If so, a button "Update available" appears at the top and leads to the releases page. "Check for updates" in the footer asks right away; `jbs version --check` does the same in the terminal.
+
+To switch it off completely, set the environment variable `JBS_NO_UPDATE_CHECK=1` or create an empty file `~/Scans/.no-update-check`. Nothing is ever installed automatically.

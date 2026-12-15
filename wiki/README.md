@@ -5,6 +5,7 @@
 | [features.md](features.md) | Feature overview, a checklist for your first book, links to everything |
 | [quickstart.md](quickstart.md) | From an open book to a searchable PDF |
 | [tips.md](tips.md) | Practical tips: surface, light, holding the book, long books, what to do when something looks wrong |
+| [feedback.md](feedback.md) | Which scanners are known to work, and how to tell me what works and what does not |
 | [research.md](research.md) | Using it for research: citing, page numbers, what to check by hand |
 | [overview.md](overview.md) | Workflow, project folder, terms |
 | [command-line.md](command-line.md) | All commands and options |

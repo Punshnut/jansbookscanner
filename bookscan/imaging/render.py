@@ -9,9 +9,11 @@ from . import light as Lt
 
 
 def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: dict, out_base: str,
-                black: float, keep_tone: bool, q: dict) -> dict:
+                black: float, keep_tone: bool, q: dict, tone_gain=None) -> dict:
     cv2.setNumThreads(2)
     flat = cv2.imread(flat_path, cv2.IMREAD_COLOR)
+    if tone_gain:                                  # book-wide evening out of the natural paper tone (keep_paper_tone)
+        flat = np.clip(flat.astype(np.float32) * np.array(tone_gain, np.float32)[None, None, :], 0, 255).astype(np.uint8)
     cw, ch = canvas
     sc = pl["scale"]
     if abs(sc - 1.0) > 1e-3:

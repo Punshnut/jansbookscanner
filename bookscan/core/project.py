@@ -382,6 +382,23 @@ class Project:
                          + time.strftime("%Y-%m-%d %H:%M", time.localtime(done[-1]["ended"])))
         return "Continuing: " + ", ".join(parts) + ". New pages are added at the end."
 
+    PAGE_MB = 6.0            # raw picture, caches and PDFs per page (measured on a 300 page book)
+
+    def forecast(self) -> dict:
+        """Disk space for the rest of the book: free space, what the missing pages will need, and the next printed page number
+        to expect (last printed number seen + 1). Needs the setting expected_pages for the rest; without it only free space."""
+        from .system import free_gb
+        pages = self.pages()
+        free = free_gb(self.root)
+        exp = int(self.setting("expected_pages") or 0)
+        left = max(0, exp - len(pages)) if exp else None
+        need = round(left * self.PAGE_MB / 1000, 1) if left is not None else None
+        last = next((q.label for q in reversed(pages) if q.label and q.label.isdigit()), None)
+        return {"free_gb": round(free, 1), "pages_left": left, "need_gb": need,
+                "enough": True if need is None else free > need + 1.0,
+                "room_pages": int(max(0.0, free - 1.0) * 1000 / self.PAGE_MB),
+                "next_label": str(int(last) + 1) if last else None}
+
     def capture_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM captures WHERE status='ok'").fetchone()[0]
 

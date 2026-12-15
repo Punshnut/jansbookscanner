@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import numpy as np
 import os
 import shutil
 import socket
@@ -250,6 +251,37 @@ def run_checks(c: Client, tmp: Path):
     check("bad scan id -> 4xx", c.get(f"{base}/images/raw/999")[0] in (400, 404))
     check("garbage image key -> 4xx", c.get(f"{base}/images/page/..%2F..%2Fproject")[0] in (400, 404))
     check("unknown image kind -> 404", c.get(f"{base}/images/evil/1")[0] == 404)
+
+    # ---- import of existing pictures: upload -> plan -> job
+    import cv2 as _cv
+    _rng = np.random.default_rng(7)
+    _img = np.full((900, 1300, 3), 235, np.uint8)
+    for _i in range(200):
+        _cv.putText(_img, "".join(_rng.choice(list("abcdefgnoprstu"), 6)), (int(_rng.integers(30, 1100)), int(_rng.integers(40, 860))), _cv.FONT_HERSHEY_SIMPLEX, float(_rng.uniform(.6, 1.2)), (30, 30, 30), 2)
+    _jpg = _cv.imencode(".jpg", _img)[1].tobytes()
+    st, up = c.call("POST", f"{base}/import/upload?name=a.jpg&batch=t1", raw=_jpg)
+    check("import upload", st == 200 and "path" in up, up)
+    check("import upload refuses other files", c.call("POST", f"{base}/import/upload?name=a.exe&batch=t1", raw=b"x")[0] == 400)
+    st, pl = c.post(f"{base}/import/plan", {"paths": [up["path"]]})
+    check("import plan sees the picture as a double page", st == 200 and pl["pages"] == 2, pl)
+    st, th = c.get(f"{base}/import/thumb?file=" + __import__("urllib.parse").parse.quote(pl["items"][0]["file"]))
+    check("import thumbnail of a planned file", st == 200 and isinstance(th, bytes) and th[:2] == b"\xff\xd8", st)
+    check("import thumbnail refuses other files", c.get(f"{base}/import/thumb?file=%2Fetc%2Fpasswd")[0] == 404)
+    n0 = len(c.get(f"{base}/pages")[1])
+    st, job = c.post(f"{base}/jobs", {"kind": "import", "paths": [up["path"]]})
+    done = wait_for(lambda: next((j for j in c.get("/api/jobs")[1] if j["id"] == job["id"] and j["state"] in ("done", "error")), None), 120)
+    check("import job done", done and done["state"] == "done" and done["result"]["imported"] == 1, done)
+    check("import added two pages", len(c.get(f"{base}/pages")[1]) == n0 + 2)
+
+    st, ev = c.get(f"{base}/evenness")
+    check("evenness endpoint", st == 200 and "captures" in ev and "summary" in ev, ev)
+    # ---- find in the book, chapters
+    st, rows = c.get(f"{base}/find?q=wasser")
+    check("find without OCR text gives an empty list", st == 200 and rows == [])
+    check("find needs two characters", c.get(f"{base}/find?q=a")[0] == 400)
+    check("hits of an unknown page are empty", c.get(f"{base}/hits?key=nope&q=wasser")[1] == {"boxes": []})
+    check("hits refuse path tricks", c.get(f"{base}/hits?key=..%2F..%2Fproject&q=wasser")[1] == {"boxes": []})
+    check("chapters without a table of contents", c.get(f"{base}/chapters") == (200, []))
 
     # ---- jobs: process + export (no OCR to keep the test fast)
     check("bad job kind -> 400", c.post(f"{base}/jobs", {"kind": "format-disk"})[0] == 400)

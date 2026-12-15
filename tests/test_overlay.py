@@ -29,3 +29,6 @@ check("a very different book is taken at once", sm("k", [[0.9, 0.9]])[0][0] == n
 check("unknown style falls back to calm", (draw(base.copy(), data, {"book": True, "spine": True, "objects": True, "style": "nope"}, Smooth()) != base).any())
 print("Result:", "all ok" if ok else "FAILED")
 raise SystemExit(0 if ok else 1)
+_s = Smooth(); _s.tick(0.0)
+_a = [_s.fade("x", True) or _s.tick(i * 0.1) and _s.fade("x", True) for i in range(1, 6)]
+check("a layer fades in step by step", 0 < _s.alpha["x"] <= 1)

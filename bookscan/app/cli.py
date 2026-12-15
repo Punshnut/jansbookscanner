@@ -39,6 +39,28 @@ def cmd_doctor(a):
     return 0 if run_doctor(test_camera=not a.no_camera) else 1
 
 
+def cmd_version(a):
+    from ..core import update as UP
+    st = UP.status()
+    console.print(f"jansbookscanner {st['current']}")
+    if a.check:
+        if not st["enabled"]:
+            console.print("The update check is switched off (JBS_NO_UPDATE_CHECK or ~/Scans/.no-update-check).")
+            return
+        UP.refresh(force=True)
+        for _ in range(60):
+            time.sleep(0.1)
+            if not UP.status()["checking"]:
+                break
+        st = UP.status()
+        if st["latest"] is None:
+            console.print(f"Could not reach GitHub ({st['error'] or 'no answer'}). Releases: {st['url']}")
+        elif st["newer"]:
+            console.print(f"[green]New version {st['latest']} is available:[/green] {st['url']}")
+        else:
+            console.print(f"Up to date (latest release: {st['latest']}).")
+
+
 def cmd_probe(a):
     from .doctor import probe_pedal
     probe_pedal(a.seconds)
@@ -112,6 +134,58 @@ def cmd_scan(a):
     issues = ScanSession(p, mode=a.mode, layout=a.layout, after=a.after, replace=a.replace, preview=not a.no_preview, kind=a.kind).run()
     if issues and not a.no_preview:
         _rescan_loop(str(Project.open(a.project).root), issues)
+
+
+def cmd_import(a):
+    from ..capture import importer
+    p = _open(a.project)
+    if a.watch:
+        import threading
+        console.print(f"Watching {a.paths[0]} - new pictures are imported as they appear (Ctrl+C to stop)")
+        stop = threading.Event()
+        try:
+            importer.watch(p, a.paths[0], a.layout, not a.keep_same, a.kind, stop=stop,
+                           on_event=lambda k, d: console.print(f"[green]{d['imported']} imported[/green] ({', '.join(d['files'])})" + (f", {d['same_page']} same page left out" if d["same_page"] else "")))
+        except KeyboardInterrupt:
+            stop.set()
+        return
+    pl = importer.plan(p, a.paths, a.layout, a.order)
+    if not pl["heic"] and any(str(i["file"]).lower().endswith((".heic", ".heif")) for i in pl["items"]):
+        console.print("[yellow]HEIC files need the extra package pillow-heif: .venv/bin/pip install pillow-heif[/yellow]")
+    names = {"new": "to import", "imported": "already imported", "copy": "same file twice", "unreadable": "not readable", "small": "too small"}
+    for k, n in pl["counts"].items():
+        console.print(f"{n:5d}  {names.get(k, k)}")
+    console.print(f"{pl['pages']:5d}  pages will be added")
+    if a.dry_run or not pl["pages"]:
+        return
+    if not a.yes and not Confirm.ask("Import now?", default=True):
+        return
+    res = importer.run(p, pl["items"], a.layout, not a.keep_same, after=a.after, kind=a.kind)
+    console.print(f"[green]{res['imported']} imported[/green], {len(res['same_page'])} left out (page already in the book), {len(res['failed'])} failed")
+    for s_ in res["same_page"]:
+        console.print(f"  same page: {s_['name']} (capture {s_['scan']})")
+    for f_ in res["failed"]:
+        console.print(f"  [red]failed: {f_['name']}: {f_['error']}[/red]")
+
+
+def cmd_chapters(a):
+    from ..output import chapters as CH
+    p = _open(a.project)
+    items = CH.of_project(p, a.level)
+    if not items and not a.pages:
+        console.print("No chapters found: the table of contents is needed (export first, or `jbs toc`).")
+        return
+    if a.pages:
+        x, _, y = a.pages.partition("-")
+        console.print(f"[green]{CH.extract(p, int(x), int(y or x), a.variant, a.title)}[/green]")
+        return
+    t = Table("#", "Chapter", "Pages", "Printed")
+    for i, c in enumerate(items, 1):
+        t.add_row(str(i), c["title"], f"{c['from']}-{c['to']}", f"{c['label_from'] or '?'}-{c['label_to'] or '?'}")
+    console.print(t)
+    if a.all:
+        for i, c in enumerate(items, 1):
+            console.print(f"[green]{CH.extract(p, c['from'], c['to'], a.variant, c['title'], i)}[/green]")
 
 
 def cmd_process(a):
@@ -428,6 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("start", cmd_ui, "open the web UI (http://127.0.0.1:8765) - also what plain `jbs` does",
         ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}),
         ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}), aliases=("ui",))
+    cmd("version", cmd_version, "show the version; --check asks GitHub for a newer release", ("--check", {"action": "store_true"}))
     cmd("stop", cmd_stop, "stop all running web UI servers")
     cmd("status", cmd_status, "show running web UI servers")
     cmd("cameras", cmd_cameras, "list the cameras that can be used as a scanner")
@@ -442,6 +517,18 @@ def build_parser() -> argparse.ArgumentParser:
         ("--after", {"type": int, "help": "insert new pages after position N (0 = at the front)"}),
         ("--replace", {"type": int, "help": "replace the capture of position N"}),
         ("--kind", {"choices": ["page", "glossy", "cover", "spine"], "default": "page", "help": "cover: closed book (one capture); glossy: shiny pages"}), ("--no-preview", {"action": "store_true"}))
+    cmd("import", cmd_import, "import existing pictures (files or folders) as captures", project, ("paths", {"nargs": "+"}),
+        ("--layout", {"choices": ["auto", "double", "single"], "default": "auto", "help": "auto: wide pictures are open double pages"}),
+        ("--order", {"choices": ["name", "date"], "default": "name"}),
+        ("--after", {"type": int, "help": "insert after position N (0 = at the front)"}),
+        ("--kind", {"choices": ["page", "cover", "spine"], "default": "page"}),
+        ("--keep-same", {"action": "store_true", "help": "also keep pictures that show a page already in the book"}),
+        ("--watch", {"action": "store_true", "help": "keep running and import new pictures that appear in the (one) folder"}),
+        ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
+    cmd("chapters", cmd_chapters, "list the chapters (from the table of contents) and cut them out of the book PDF", project,
+        ("--all", {"action": "store_true", "help": "write one PDF per chapter into pdf/chapters/"}),
+        ("--pages", {"help": "or cut just these pages, e.g. 40-62"}), ("--title", {}),
+        ("--variant", {"choices": list(("color", "gray", "bw")), "default": "gray"}), ("--level", {"type": int}))
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),

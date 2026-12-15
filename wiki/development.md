@@ -38,3 +38,7 @@ One JSON file per language in `bookscan/web/lang/`; see the [guide there](../boo
 ## Conventions
 Code, comments, messages, the command line and the documentation are English. other languages exist only as UI translations
 (`web/lang/`), as OCR data (contents headings, correction rules) and in test texts.
+
+## Versions and releases
+
+Versions look like `v2026.1.0` (year, counter, patch). The number lives in `bookscan/__init__.py` and `pyproject.toml` (a test checks that they agree). To release: raise both, commit, tag `v2026.x.x`, and publish a GitHub release; the update check in the program compares the release tag with the installed version.

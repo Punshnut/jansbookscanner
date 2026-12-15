@@ -1,6 +1,6 @@
 [project]
 name = "jansbookscanner"
-version = "0.2.0"
+version = "2027.1.0"
 description = "Cross-platform book scanner for any webcam: straightens pages, recognises text (OCR), creates searchable PDFs and EPUBs."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -10,7 +10,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-pedal = ["pynput"]     # foot pedal in the terminal preview
+pedal = ["pynput"]
+heic = ["pillow-heif"]    # iPhone photos (HEIC) in the import     # foot pedal in the terminal preview
 
 [project.scripts]
 jansbookscanner = "bookscan.app.cli:main"

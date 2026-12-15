@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from . import quality as Q
-from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint
+from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge
 from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, hand_blocks, same_page
 import os
 
@@ -691,16 +691,12 @@ class ScanEngine:
         if cid is None:
             self._why("identity", "a new page (no earlier capture shows it)", best_match=score, limit=SAME_IDENTITY)
             return True
-        row = self.p.db.execute("SELECT status, info FROM captures WHERE id=?", (cid,)).fetchone()
-        if not row or row["status"] != "ok":
+        j = judge(self.p, self.ident, fp, rep.score, manual)
+        if j["verdict"] == "new":
             return True
-        try:
-            old = float((json.loads(row["info"] or "{}").get("report") or {}).get("score") or 0.0)
-        except (ValueError, TypeError):
-            old = 0.0
-        pos = self._page_pos(cid)
-        better = rep.score > old * 1.05 + 1.0
-        if manual or better:
+        pos, old = j["position"], j["old_score"]
+        better = j["verdict"] == "replace"
+        if better:
             self._why("identity", "the page is already in the book: the new shot replaces it" + (" (taken by hand)" if manual else " (it is better)"),
                       same_as_scan=cid, position=pos, match=score, new_score=rep.score, old_score=old)
             self.replace = pos

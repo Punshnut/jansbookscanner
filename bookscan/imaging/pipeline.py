@@ -31,6 +31,42 @@ from ..core.utils import PARAMS_VERSION, stable_hash, workers
 console = Console()
 
 
+def black_points(pages, per_page: dict[str, float], book: float, window: int = 12, step: float = 2.5) -> dict[str, float]:
+    """Black point per page: the median of the text pages around it (+-window), so that a stretch scanned in other light does not
+    drag the rest of the book along. Where it stays within `step` of the book-wide value, the book-wide value is used (stable,
+    and the render cache stays valid). Pages without a measurement (pictures, covers) take the value of their neighbours."""
+    keys = [p.key for p in pages]
+    vals = [per_page.get(k) for k in keys]
+    out: dict[str, float] = {}
+    for i, k in enumerate(keys):
+        near = [v for v in vals[max(0, i - window): i + window + 1] if v is not None]
+        loc = float(np.clip(np.median(near), 0, 60)) if near else book
+        out[k] = book if abs(loc - book) < step else round(loc, 1)
+    return out
+
+
+def tone_gains(pages, feats: dict, window: int = 60) -> dict[str, list[float]]:
+    """keep_paper_tone keeps the natural paper tone of each page, which drifts with the daylight. Evens it out over the book:
+    each text page is pulled to the median tone of the text pages around it (+-window, wide: the paper of one book is one tone); small differences are left alone
+    (below 1 %), large ones are limited to +-10 %. Returns key -> channel gains (B, G, R); pages without a tone get nothing."""
+    keys = [p.key for p in pages]
+    tones = []
+    for k in keys:
+        f = feats.get(k) or {}
+        t = (f.get("light") or {}).get("tone")
+        tones.append(np.array(t, np.float32) if t and f.get("ok") and f["measure"]["ptype"] == "text" else None)
+    out = {}
+    for i, k in enumerate(keys):
+        if tones[i] is None:
+            continue
+        near = [t for t in tones[max(0, i - window): i + window + 1] if t is not None]
+        gain = np.median(np.stack(near), axis=0) / np.maximum(tones[i], 1e-3)
+        gain = gain / gain.max() if gain.max() > 1.0 else gain                  # never brighten beyond white
+        if np.abs(gain - 1).max() >= 0.01:
+            out[k] = [round(float(x), 3) for x in np.clip(gain, 0.9, 1.1)]
+    return out
+
+
 def brighten_print(img: np.ndarray) -> np.ndarray:
     """Maps and posters are not light-corrected (their colours are content), but the scanner photographs them dim
     and tinted: stretch so that the brightest paper becomes white, the same gain in the whole picture."""
@@ -210,6 +246,9 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
         illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
         lst_net = limit_removal(obj)[1]
         corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+        if settings.get("keep_paper_tone", False):
+            tn = np.median(illum.reshape(-1, 3), axis=0)
+            lst["tone"] = [round(float(x), 4) for x in tn / tn.max()]            # the paper tone of this page (for the book-wide evening out)
         obj, kept_back = limit_removal(obj)
         words = print_mask(flat) > 0
         if pm is not None and pm.shape[:2] == words.shape:
@@ -477,18 +516,19 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     if frozen and not lay.get("frozen"):
         frozen = None                     # something no longer fits: back to the layout of the whole book
         frozen_path.unlink(missing_ok=True)
-    # book-wide black point
-    blacks = []
-    for p in pages[:: max(1, len(pages) // 40)]:
+    # black point: one value for the whole book, but a stretch with other light (new day, other lamp) gets its own (match_pages)
+    per_page: dict[str, float] = {}
+    for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok") and f["measure"]["ptype"] == "text":
-            g = cv2.imread(f["flat"], cv2.IMREAD_GRAYSCALE)
+            g = cv2.imread(f["flat"], cv2.IMREAD_REDUCED_GRAYSCALE_4)
             if g is not None:
-                g = g[::4, ::4]
-                blacks.append(float(np.percentile(g[g < 140], 5)) if (g < 140).any() else 30.0)
-    black = float(np.clip(np.median(blacks) if blacks else 30.0, 0, 60))
+                per_page[p.key] = float(np.percentile(g[g < 140], 5)) if (g < 140).any() else 30.0
+    black = float(np.clip(np.median(list(per_page.values())) if per_page else 30.0, 0, 60))
     if frozen and abs(frozen["black"] - black) <= 3:
         black = float(frozen["black"])
+    page_black = black_points(pages, per_page, black) if s.get("match_pages", True) else {}
+    page_tone = tone_gains(pages, feats) if s.get("keep_paper_tone") and s.get("match_pages", True) else {}
     n_text = sum(1 for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"]["ptype"] == "text")
     if freeze and not frozen and n_text >= FREEZE_PAGES:
         cw0, ch0 = lay["canvas"]
@@ -507,17 +547,18 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             continue
         pl = lay["place"][p.key]
         canvas_p = pl.get("canvas") or lay["canvas"]
-        h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, black, s["keep_paper_tone"], qp)
+        bp = page_black.get(p.key, black)
+        h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
         fixed = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, s["keep_paper_tone"], qp,
                             pl.get("anchor") in ("fullbleed", "spread"))
-        ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": black}
+        ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": bp}
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
         if man.exists():
             d = json.loads(man.read_text())
             files_ok = all(Path(v).exists() for v in d["files"].values() if isinstance(v, str))
             old = d.get("ctx")
-            near = bool(old and old.get("fixed") == fixed and abs(old["black"] - black) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
+            near = bool(old and old.get("fixed") == fixed and abs(old["black"] - bp) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
                         and abs(old["pl"]["dx"] - ctx["pl"]["dx"]) < RENDER_TOL and abs(old["pl"]["dy"] - ctx["pl"]["dy"]) < RENDER_TOL)
             if files_ok and (d.get("hash") == h or near):
                 renders[p.key] = d["files"]
@@ -529,7 +570,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))
             futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
-                              str(base), black, s["keep_paper_tone"], qp): (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
+                              str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key)): (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
             for fu in as_completed(futs):
                 p, h, man, ctx = futs[fu]
                 files = fu.result()

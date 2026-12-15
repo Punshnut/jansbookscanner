@@ -18,10 +18,23 @@ INK = (250, 245, 238)
 
 
 class Smooth:
-    """Eases the outline towards the latest measurement (the measurement comes about once a second)."""
+    """Eases outlines towards the latest measurement (it arrives about once a second) and fades layers in and out.
+    The easing is time based, so it looks the same at any frame rate."""
+
+    TAU = 0.22          # seconds until about two thirds of a jump are covered
+    FADE = 0.35         # seconds for a layer to fade in or out
 
     def __init__(self, rate: float = 0.3):
-        self.rate, self.store = rate, {}
+        self.rate, self.store, self.alpha, self.t = rate, {}, {}, None
+
+    def tick(self, now: float | None = None) -> float:
+        """Call once per frame; returns the seconds since the last frame (limited)."""
+        import time
+        now = time.monotonic() if now is None else now
+        dt = 0.04 if self.t is None else min(0.5, max(0.0, now - self.t))
+        self.t = now
+        self.dt = dt
+        return dt
 
     def __call__(self, key: str, pts) -> np.ndarray:
         new = np.asarray(pts, np.float32)
@@ -29,8 +42,18 @@ class Smooth:
         if old is None or old.shape != new.shape or np.abs(old - new).max() > 0.25:     # a different book: jump
             self.store[key] = new
         else:
-            self.store[key] = old + (new - old) * self.rate
+            dt = getattr(self, "dt", None)
+            k = self.rate if dt is None else 1.0 - float(np.exp(-dt / self.TAU))
+            self.store[key] = old + (new - old) * k
         return self.store[key]
+
+    def fade(self, key: str, on: bool) -> float:
+        """0..1 visibility of a layer, moving towards on/off."""
+        dt = getattr(self, "dt", 0.04) or 0.04
+        a = self.alpha.get(key, 0.0)
+        a = min(1.0, a + dt / self.FADE) if on else max(0.0, a - dt / self.FADE)
+        self.alpha[key] = a
+        return a * a * (3 - 2 * a)          # smoothstep
 
     def forget(self, key: str):
         self.store.pop(key, None)
@@ -63,12 +86,20 @@ def draw(v: np.ndarray, data: dict, cfg: dict, smooth: Smooth) -> np.ndarray:
     style = cfg.get("style", "calm")
     if style not in STYLES:
         style = "calm"
-    book = np.asarray(smooth("book", data["book"]) if cfg.get("book") and data.get("book") else [], np.float32)
-    if not (cfg.get("book") and data.get("book")):
+    smooth.tick()
+    has_book = bool(cfg.get("book") and data.get("book"))
+    if has_book:
+        book = np.asarray(smooth("book", data["book"]), np.float32)
+    else:
+        book = smooth.store.get("book", np.zeros((0, 2), np.float32))        # ghost while it fades out
+    ba = smooth.fade("book", has_book)
+    bpx = _px(book, size) if len(book) and ba > 0.01 else None
+    if not has_book and ba <= 0.01:
         smooth.forget("book")
-    bpx = _px(book, size) if len(book) else None
+    base = v
 
     if bpx is not None:
+        v = v.copy()
         if style == "calm":
             layer = v.copy()
             cv2.fillPoly(layer, [bpx], ACCENT)
@@ -85,10 +116,21 @@ def draw(v: np.ndarray, data: dict, cfg: dict, smooth: Smooth) -> np.ndarray:
             _text(v, f"{share:.0f}%   {ang:+.1f} deg", (int(x0) + 4, max(16, int(y0) - 12)))
         else:
             cv2.polylines(v, [bpx], True, INK, 1, cv2.LINE_AA)
+        v = _blend(base, v, ba) if ba < 0.999 else v
 
-    if cfg.get("spine") and data.get("spine"):
+    has_spine = bool(cfg.get("spine") and data.get("spine"))
+    sa = smooth.fade("spine", has_spine)
+    if has_spine:
         x0, y0, x1, y1 = data["spine"]
         a = np.array(smooth("spine", [[x0, y0], [x1, y1]]))
+    else:
+        a = smooth.store.get("spine")
+        if sa <= 0.01:
+            smooth.forget("spine")
+            a = None
+    if a is not None and sa > 0.01:
+        base = v
+        v = v.copy()
         p0, p1 = (int(a[0][0] * W), int(a[0][1] * H)), (int(a[1][0] * W), int(a[1][1] * H))
         if style == "calm":
             glow = v.copy()
@@ -104,10 +146,13 @@ def draw(v: np.ndarray, data: dict, cfg: dict, smooth: Smooth) -> np.ndarray:
                 cv2.line(v, (p[0] - 8, p[1]), (p[0] + 8, p[1]), INK, 1, cv2.LINE_AA)
         else:
             cv2.line(v, p0, p1, INK, 1, cv2.LINE_AA)
-    else:
-        smooth.forget("spine")
+        v = _blend(base, v, sa) if sa < 0.999 else v
 
+    oa = smooth.fade("objects", bool(cfg.get("objects") and data.get("objects")))
     if cfg.get("objects") and data.get("objects"):
+        smooth.store["_obj"] = data["objects"]
+        base = v
+        v = v.copy()
         polys = [_px(p, size) for p in data["objects"]]
         if style == "calm":
             layer = v.copy()
@@ -121,4 +166,5 @@ def draw(v: np.ndarray, data: dict, cfg: dict, smooth: Smooth) -> np.ndarray:
                 cv2.polylines(v, [pts], True, AMBER, 1, cv2.LINE_AA)
             else:
                 cv2.polylines(v, [pts], True, AMBER, 2 if style == "calm" else 1, cv2.LINE_AA)
+        v = _blend(base, v, oa) if oa < 0.999 else v
     return v

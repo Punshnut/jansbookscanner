@@ -80,7 +80,7 @@ Everything runs on your computer: no cloud, no account, no subscription.
 
 | | |
 |---|---|
-| **Scanners** | Tested with the CZUR ET13S; any camera that shows up as a webcam (experimental) |
+| **Scanners** | Tested with the CZUR ET13S; any camera that shows up as a webcam (experimental); other scanners and scanner apps via import - see [feedback](feedback.md) |
 | **Systems** | macOS (tested), Linux and Windows (experimental, reports welcome) |
 | **Languages** | Interface in English, Deutsch, Español and Irish; OCR in German and English |
 | **Browsers** | Firefox or Zen recommended; others should work |
@@ -89,6 +89,7 @@ Everything runs on your computer: no cloud, no account, no subscription.
 
 | I want to ... | Go to |
 |---|---|
+| tell me what works or not | [Compatibility and feedback](feedback.md) |
 | use it for research | [Using it for research](research.md) |
 | start right now | [Quickstart](quickstart.md) |
 | avoid rescans | [Practical tips](tips.md) |

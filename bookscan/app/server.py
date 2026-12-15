@@ -29,6 +29,7 @@ from .instances import register, stop_when_orphaned, unregister
 from .background import Background
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
+from ..core.system import have, tool
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project, slugify
 
@@ -91,6 +92,15 @@ class Jobs:
                             rng = (int(a), int(b or a))
                         out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True), page_range=rng)
                         job["result"] = {k: str(v) for k, v in out.items()}
+                    elif kind == "import":
+                        from ..capture import importer
+                        pl = importer.plan(p, prm["paths"], prm.get("layout") or "auto", prm.get("order") or "name")
+                        res = importer.run(p, pl["items"], prm.get("layout") or "auto", prm.get("skip_same", True) is not False,
+                                           after=prm.get("after"), progress=cb, kind=prm.get("capture_kind") or "page",
+                                           first_cover=bool(prm.get("first_cover")))
+                        shutil.rmtree(p.root / "cache" / "import_tmp", ignore_errors=True)
+                        job["result"] = {"imported": res["imported"], "same_page": len(res["same_page"]), "failed": len(res["failed"]),
+                                         "left_out": res["same_page"], "errors": res["failed"]}
                     else:
                         raise ValueError("Unknown task")
                 finally:
@@ -105,6 +115,7 @@ class Jobs:
 
 
 JOBS = Jobs()
+IMPORT_FILES: dict[str, set[str]] = {}          # files of the last import plan per project (thumbnails are served for these only)
 
 
 def _engine_info():
@@ -135,7 +146,7 @@ def project_info(p: Project) -> dict:
     d = p.root / "pdf"
     if d.exists():
         for f in sorted(d.iterdir()):
-            if f.suffix in (".pdf", ".md", ".txt"):
+            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub"):
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
@@ -143,6 +154,7 @@ def project_info(p: Project) -> dict:
     s["last_scan"] = last["id"] if last else None
     pg = p.pages()
     s["last_label"] = next((x.label for x in reversed(pg) if x.label), None)
+    s["forecast"] = p.forecast()
     return s
 
 
@@ -260,11 +272,11 @@ def resized_jpeg(path: Path, width: int | None) -> bytes:
 def system_check() -> dict:
     tools = {}
     for t in ("tesseract", "gs", "qpdf", "unpaper", "pngquant", "ffmpeg"):
-        tools[t] = bool(shutil.which(t))
+        tools[t] = have(t)
     langs = []
     if tools["tesseract"]:
         try:
-            langs = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True, timeout=10).stdout.split()[1:]
+            langs = subprocess.run([tool("tesseract"), "--list-langs"], capture_output=True, text=True, timeout=10).stdout.split()[1:]
         except Exception:  # noqa: BLE001
             pass
     free = shutil.disk_usage(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()).free / 1e9
@@ -400,6 +412,10 @@ class Handler(BaseHTTPRequestHandler):
         if head == "languages" and method == "GET":
             return self._json(languages())
 
+        if head == "update" and method in ("GET", "POST"):
+            from ..core import update as UP
+            UP.refresh(force=method == "POST")
+            return self._json(UP.status())
         if head == "health" and method == "GET":
             return self._json(system_check())
 
@@ -576,12 +592,47 @@ class Handler(BaseHTTPRequestHandler):
         if what == "toc" and method == "GET":
             f = p.root / "cache" / "toc.json"
             return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
+        if what == "import" and method == "GET" and len(seg) >= 2 and seg[1] == "thumb":
+            from ..capture import importer
+            f = unquote(q.get("file", [""])[0])
+            if f not in IMPORT_FILES.get(p.name, set()):
+                raise KeyError("File not in the last plan")
+            return self._send(200, importer.thumbnail(Path(f), 120), "image/jpeg")
+        if what == "import" and method == "POST" and len(seg) >= 2:
+            from ..capture import importer
+            if seg[1] == "upload":                               # one picture per request, kept until the import ran
+                name = Path(unquote(q.get("name", ["file"])[0])).name
+                if Path(name).suffix.lower() not in importer.EXT:
+                    raise ValueError("Not a picture file")
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 200 * 1024 * 1024:
+                    raise ValueError("File too large")
+                d = p.root / "cache" / "import_tmp" / (q.get("batch", ["b"])[0].replace("/", "")[:40] or "b")
+                d.mkdir(parents=True, exist_ok=True)
+                target = d / name
+                k = 1
+                while target.exists():                           # same file name from different folders
+                    target = d / f"{Path(name).stem}-{k}{Path(name).suffix}"
+                    k += 1
+                target.write_bytes(self.rfile.read(n))
+                if q.get("mtime"):
+                    import os
+                    os.utime(target, (float(q["mtime"][0]) / 1000, float(q["mtime"][0]) / 1000))
+                return self._json({"path": str(d)})
+            if seg[1] == "plan":
+                b = self._body()
+                if not b.get("paths"):
+                    raise ValueError("Give at least one file or folder")
+                pl = importer.plan(p, b["paths"], b.get("layout") or "auto", b.get("order") or "name")
+                IMPORT_FILES.setdefault(p.name, set()).update(i["file"] for i in pl["items"])        # only these may be shown as thumbnails
+                return self._json(pl)
+
         if what == "jobs" and method == "POST":
             b = self._body()
             kind = b.get("kind")
-            if kind not in ("process", "check", "export"):
-                raise ValueError("kind: process | check | export")
-            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages")}), 202)
+            if kind not in ("process", "check", "export", "import"):
+                raise ValueError("kind: process | check | export | import")
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover")}), 202)
         if what == "images":
             kind, key = seg[1], seg[2]
             w = int(q.get("w", ["0"])[0]) or None
@@ -606,8 +657,46 @@ class Handler(BaseHTTPRequestHandler):
                 f = p.root / "debug" / f"{stem}_geo.jpg"
                 return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
             raise KeyError("Unknown image kind")
+        if what == "evenness" and method == "GET":
+            from ..output import verify as V
+            rows = []
+            for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok' ORDER BY ts"):
+                rep = (json.loads(r["info"] or "{}").get("report") or {})
+                rows.append({"id": r["id"], "brightness": rep.get("brightness"), "cast": rep.get("cast"), "sharpness": rep.get("sharpness")})
+            return self._json({"summary": V.evenness([x for x in rows]), "captures": rows})
+        if what in ("find", "hits") and method == "GET":
+            from ..text import ocr as O
+            query = (q.get("q", [""])[0]).strip()
+            if len(query) < 2:
+                raise ValueError("query too short (minimum 2 characters)")
+            odir = p.root / "cache" / "ocr"
+            if what == "hits":                                   # boxes of one page
+                h = odir / f"{unquote(q.get('key', [''])[0])}.hocr"
+                if not re.fullmatch(r"[\w\-.]+", h.stem) or not h.exists():
+                    return self._json({"boxes": []})
+                return self._json({"boxes": O.find_boxes(O.parse_hocr(h), query)})
+            rows = []
+            for pos, pg in enumerate(p.pages(), 1):
+                h = odir / f"{pg.key}.hocr"
+                if h.exists():
+                    n = len(O.find_boxes(O.parse_hocr(h), query))
+                    if n:
+                        rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n})
+            return self._json(rows)
+        if what == "chapters":
+            from ..output import chapters as CH
+            if method == "GET":
+                items = CH.of_project(p, int(q["level"][0]) if q.get("level") else None)
+                have = {f.name for f in (p.root / "pdf" / "chapters").glob("*.pdf")} if (p.root / "pdf" / "chapters").exists() else set()
+                return self._json([{**c, "n": i, "files": sorted(h for h in have if h.startswith(f"{i:02d}_"))} for i, c in enumerate(items, 1)])
+            b = self._body()
+            variant = b.get("variant") if b.get("variant") in VARIANTS else "gray"
+            todo = [(c["from"], c["to"], c["title"], i) for i, c in enumerate(CH.of_project(p), 1)] if b.get("all") else \
+                   [(int(b["from"]), int(b["to"]), b.get("title"), None)]
+            made = [CH.extract(p, a, z, variant, t, n).name for a, z, t, n in todo]
+            return self._json({"files": [f"chapters/{m}" for m in made]})
         if what == "files":
-            name = unquote(seg[1])
+            name = unquote("/".join(seg[1:]))
             f = (p.root / "pdf" / name).resolve()
             if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
                 raise KeyError("File not found")

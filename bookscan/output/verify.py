@@ -62,6 +62,8 @@ TEXT: dict[str, tuple[str, str]] = {
                         "Open the book less or put it in a cradle, so that the page does not drop steeply into the gutter; retake"),
     "duplicate_image": ("This capture shows the same page as scan {other} (compared by content).",
                         "Keep the sharper one and delete the other in the Pages view"),
+    "book_small": ("The book fills only {pct:.0f} % of the picture (a closed book or a spine taken as a normal double page?).",
+                   "Cover or spine: set the capture kind in the Pages view; otherwise retake with the open book filling the picture"),
     "number_covered": ("An object covers the place of the page number ({pct:.0f} % of the strip).",
                        "Put clamps further out, retake; the number is added from the sequence"),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
@@ -240,6 +242,21 @@ def light_shifts(reports: list[tuple[int, float, float]], window: int = 10, dist
     return out
 
 
+def evenness(rows: list[dict]) -> dict | None:
+    """How uniform the copy is: spread (5th to 95th percentile) of paper brightness, red cast and sharpness over all captures,
+    and how many captures stand out from the median (more than 2 spreads away is not needed - a fixed step is easier to read)."""
+    def vals(k):
+        return [float(r[k]) for r in rows if r and r.get(k)]
+    b, c, sh = vals("brightness"), vals("cast"), vals("sharpness")
+    if len(b) < 5:
+        return None
+    pr = lambda v: float(np.percentile(v, 95) - np.percentile(v, 5)) if v else 0.0   # noqa: E731
+    med = float(np.median(b))
+    return {"n": len(b), "brightness": round(med), "brightness_spread": round(pr(b)), "cast_spread": round(pr(c), 3),
+            "sharpness_spread_pct": round(100 * pr(sh) / (float(np.median(sh)) or 1.0)) if sh else 0,
+            "outliers": sum(1 for x in b if abs(x - med) > 18)}
+
+
 def _merge_swaps(out: list) -> list:
     """A block of pages scanned out of order (10 11 14 15 12 13 16) shows up as a gap, a step back and a second gap.
     Report it once, at the place where the gap began."""
@@ -333,6 +350,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         r = (raw_cache.get(p.capture_id) or {}).get("report") or {}
         if p.capture_id not in first:
             first[p.capture_id] = (pos, p)
+            cov = float(r.get("coverage") or 0)
+            if p.part in ("L", "R") and 0 < cov < 0.30 and not (p.overrides or {}).get("mode"):
+                msg, act = describe("book_small", {"pct": cov * 100})
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", "book_small", msg, act, p.label, {"raw": str(project.root / p.file)}, {"pct": cov * 100}))
             reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
     for cid, params in light_shifts(reps):
         pos, p = first[cid]

@@ -9,10 +9,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from pathlib import Path
 
+import numpy as np
 from rich.console import Console
 from rich.progress import Progress
 
 from ..core import progress as PG
+from ..core.system import tool
 
 console = Console()
 
@@ -42,7 +44,7 @@ def file_hash(path: Path) -> str:
 
 def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3) -> None:
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
-    cmd = ["tesseract", str(image), str(out_base), "-l", langs, "--dpi", str(int(round(dpi))), "--oem", "1",
+    cmd = [tool("tesseract"), str(image), str(out_base), "-l", langs, "--dpi", str(int(round(dpi))), "--oem", "1",
            "--psm", str(psm), "-c", "textonly_pdf=1", "-c", "preserve_interword_spaces=0",
            "-c", "tessedit_write_images=0", "hocr", "txt", "pdf"]
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -189,6 +191,33 @@ class _Hocr(HTMLParser):
             self._cur = None
 
 
+def _tok(w: str) -> str:
+    return re.sub(r"[^\w]+", "", w.lower(), flags=re.UNICODE)
+
+
+def find_boxes(hocr: "_Hocr", query: str) -> list[list[float]]:
+    """Where a word or phrase stands on the page, as boxes [x0, y0, x1, y1] in shares of the page size (0..1), so they fit the picture
+    at any resolution. One word: the words that contain it. A phrase: consecutive words; the last one may be cut short."""
+    q = [t for t in (_tok(x) for x in query.split()) if t]
+    if not q:
+        return []
+    _, _, W, H = hocr.page
+    W, H = max(1, W), max(1, H)
+    toks = [_tok(w[0]) for w in hocr.words]
+    out = []
+    n = len(q)
+    for i in range(len(toks) - n + 1):
+        if n == 1:
+            ok = q[0] in toks[i]
+        else:
+            ok = all(toks[i + k] == q[k] for k in range(n - 1)) and toks[i + n - 1].startswith(q[-1])
+        if ok:
+            for k in range(n):
+                _, _, x0, y0, x1, y1 = hocr.words[i + k]
+                out.append([round(x0 / W, 4), round(y0 / H, 4), round(x1 / W, 4), round(y1 / H, 4)])
+    return out
+
+
 def parse_hocr(path: Path) -> _Hocr:
     p = _Hocr()
     p.feed(Path(path).read_text(errors="ignore"))
@@ -242,7 +271,7 @@ def folio_ocr(image: Path, box: list[int], cache: Path) -> tuple[str | None, flo
     tmp = cache.with_suffix(".png")
     cv2.imwrite(str(tmp), crop)
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
-    r = subprocess.run(["tesseract", str(tmp), "-", "--psm", "7", "-c",
+    r = subprocess.run([tool("tesseract"), str(tmp), "-", "--psm", "7", "-c",
                         "tessedit_char_whitelist=0123456789ivxlcIVXLC", "tsv"],
                        capture_output=True, text=True, env=env)
     tmp.unlink(missing_ok=True)
@@ -367,6 +396,66 @@ def _norm(t: str) -> str:
     return t.strip()
 
 
+def column_gap(lines: list[dict], PW: int, PH: int) -> tuple[float, float] | None:
+    """x range (pixels) of a free vertical gutter between two text columns, or None for single-column pages.
+    The gap lies in the middle part of the page; a few lines (title, wide figure caption) may cross it."""
+    body = [l for l in lines if PH * 0.085 < l["bbox"][1] and l["bbox"][3] < PH * 0.915]
+    if len(body) < 8:
+        return None
+    n = 100
+    cover = np.zeros(n, int)
+    for l in body:
+        a, b = int(l["bbox"][0] / PW * n), int(l["bbox"][2] / PW * n)
+        cover[max(0, a):min(n, b + 1)] += 1
+    lo, hi = int(n * 0.3), int(n * 0.7)
+    limit = max(1, int(len(body) * 0.12))
+    best, run = None, None
+    for x in range(lo, hi + 1):
+        if x < hi and cover[x] <= limit:
+            run = x if run is None else run
+        else:
+            if run is not None and (best is None or x - run > best[1] - best[0]):
+                best = (run, x)
+            run = None
+    if not best or best[1] - best[0] < 2:
+        return None
+    g0, g1 = best[0] * PW / n, best[1] * PW / n
+    left = sum(1 for l in body if l["bbox"][2] <= g1)
+    right = sum(1 for l in body if l["bbox"][0] >= g0)
+    if left < 4 or right < 4:
+        return None
+    return g0, g1
+
+
+def reading_order(lines: list[dict], PW: int, PH: int) -> list[dict]:
+    """Lines in reading order. One column: top to bottom. Two columns: block by block - full-width lines (title, running
+    head, footer) separate blocks; inside a block the left column is read before the right one."""
+    step = max(8, int(PH * 0.006))
+    simple = sorted(lines, key=lambda l: (l["bbox"][1] // step, l["bbox"][0]))
+    gap = column_gap(lines, PW, PH)
+    if gap is None:
+        return simple
+    g0, g1 = gap
+    mid = (g0 + g1) / 2
+    out, block = [], []
+
+    def flush():
+        block.sort(key=lambda l: (0 if (l["bbox"][0] + l["bbox"][2]) / 2 < mid else 1, l["bbox"][1]))
+        out.extend(block)
+        block.clear()
+
+    for l in sorted(lines, key=lambda l: l["bbox"][1]):
+        x0, y0, x1, y1 = l["bbox"]
+        wide = (x0 < g0 and x1 > g1) or y1 < PH * 0.085 or y0 > PH * 0.915
+        if wide:
+            flush()
+            out.append(l)
+        else:
+            block.append(l)
+    flush()
+    return out
+
+
 def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     """Lines -> paragraphs of one page. Header/footer lines (folio, running head) are returned separately.
 
@@ -377,8 +466,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     lines = [l for l in hocr.lines if l["words"]]
     if not lines:
         return []
-    lines.sort(key=lambda l: (l["bbox"][1] // max(8, int(PH * 0.006)), l["bbox"][0]))
-    # lines at the same height (e.g. two columns) keep Tesseract's reading order - here simply sorted by y
+    lines = reading_order(lines, PW, PH)
     heights = sorted(l["bbox"][3] - l["bbox"][1] for l in lines)
     lh = heights[len(heights) // 2]
     x0s = sorted(l["bbox"][0] for l in lines)

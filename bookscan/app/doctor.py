@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..core.config import SCANS_ROOT
-from ..core.system import install_hint
+from ..core.system import have, install_hint, tool as tool_path
 
 console = Console()
 
@@ -36,11 +36,11 @@ def run_doctor(camera_name: str = "ET13S", test_camera: bool = True) -> bool:
         t.add_row(name, "[green]ok" if ok else ("[yellow]!" if warn else "[red]no"), detail)
 
     for tool, arg, needed in [("tesseract", "--version", True), ("ffmpeg", "-version", False)]:
-        path = shutil.which(tool)
-        row(tool, bool(path), _run([tool, arg]).splitlines()[0] if path else
+        path = have(tool)
+        row(tool, bool(path), _run([tool_path(tool), arg]).splitlines()[0] if path else
             f"{install_hint(tool)}" + ("" if needed else "  (optional: camera names, flipbook, knock trigger)"), warn=not needed)
 
-    langs = _run(["tesseract", "--list-langs"]).split() if shutil.which("tesseract") else []
+    langs = _run([tool_path("tesseract"), "--list-langs"]).split() if have("tesseract") else []
     for lang in ("deu", "eng"):
         row(f"OCR language {lang}", lang in langs, "" if lang in langs else install_hint("tesseract"))
 

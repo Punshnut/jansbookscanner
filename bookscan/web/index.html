@@ -9,21 +9,16 @@
 <body>
 <header>
   <div class="brand"><div><b>jansbookscanner</b><small id="motto" data-i18n="Turn the page. Done. Searchable.">Turn the page. Done. Searchable.</small></div></div>
-  <nav id="nav">
-    <button data-v="projects" data-i18n="Projects">Projects</button>
-    <button data-v="scan" data-i18n="Scan">Scan</button>
-    <button data-v="pages" data-i18n="Pages">Pages</button>
-    <button data-v="issues"><span data-i18n="Check">Check</span> <span id="issueBadge" class="badge hidden"></span></button>
-    <button data-v="export" data-i18n="Export">Export</button>
-    <button data-v="library" data-i18n="Library">Library</button>
-    <button data-v="settings" data-i18n="Settings">Settings</button>
-  </nav>
-  <div class="status"><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span></div>
+  <div class="navs"><nav id="nav"></nav>
+  <nav id="subnav"></nav></div>
+  <div class="status"><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span></div>
 </header>
 <div id="banner" class="errbar hidden"></div>
 <main>
+  <section id="v-home" class="view"></section>
   <section id="v-projects" class="view"></section>
   <section id="v-scan" class="view"></section>
+  <section id="v-import" class="view"></section>
   <section id="v-pages" class="view"></section>
   <section id="v-issues" class="view"></section>
   <section id="v-export" class="view"></section>
@@ -33,7 +28,8 @@
 <div id="modal" class="modal hidden"><div class="modal-body" id="modalBody"></div></div>
 <div id="toast" class="toast hidden"></div>
 <footer id="links">
-  <span>jansbookscanner - AGPL-3.0</span>
+  <span>jansbookscanner <span id="ver"></span> - AGPL-3.0</span>
+  <a href="#" id="chkUpd" data-i18n="Check for updates">Check for updates</a>
   <a data-link="website" href="https://feuerbacher.me" target="_blank" rel="noopener noreferrer" data-i18n="Website">Website</a>
   <a data-link="github" href="https://github.com/Punshnut" target="_blank" rel="noopener noreferrer">GitHub</a>
   <a data-link="kofi" href="https://ko-fi.com/janfeuerbacher" target="_blank" rel="noopener noreferrer" data-i18n="Support on Ko-fi">Support on Ko-fi</a>

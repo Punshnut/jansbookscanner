@@ -14,6 +14,47 @@ MAC = sys.platform == "darwin"
 WINDOWS = os.name == "nt"
 
 
+def bundle_dir() -> Path | None:
+    """Folder of the packaged program (Windows .exe, AppImage ...) - None when running from the source tree."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", None) or Path(sys.executable).parent)
+    return None
+
+
+_WINDOWS_PLACES = {"tesseract": [r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"],
+                   "ffmpeg": []}
+
+
+def tool(name: str) -> str:
+    """Path of an external program. Order: environment variable JBS_<NAME>, the program shipped inside the package (tools/<name>),
+    the PATH, the usual install place on Windows (winget puts Tesseract there without adding it to the PATH).
+    Falls back to the bare name, so a missing program fails with the usual message."""
+    env = os.environ.get(f"JBS_{name.upper()}")
+    if env and Path(env).exists():
+        return env
+    exe = name + (".exe" if WINDOWS else "")
+    b = bundle_dir()
+    if b:
+        for cand in (b / "tools" / exe, b / "tools" / name / exe, b / exe):
+            if cand.is_file():
+                data = cand.parent / "tessdata"
+                if name == "tesseract" and data.exists():
+                    os.environ.setdefault("TESSDATA_PREFIX", str(data))
+                return str(cand)
+    found = shutil.which(name)
+    if found:
+        return found
+    if WINDOWS:
+        for cand in _WINDOWS_PLACES.get(name, []):
+            if Path(cand).exists():
+                return cand
+    return name
+
+
+def have(name: str) -> bool:
+    return bool(shutil.which(tool(name))) or Path(tool(name)).exists()
+
+
 def camera_backend() -> int:
     return cv2.CAP_AVFOUNDATION if MAC else cv2.CAP_DSHOW if WINDOWS else cv2.CAP_V4L2
 

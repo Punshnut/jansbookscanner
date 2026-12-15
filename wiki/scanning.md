@@ -71,3 +71,34 @@ pages, spine, back cover.
 - **Reflections:** only when a noticeable part is blown out, the scanner asks for another shot with the book moved or
   turned. After each one it computes the combined picture and stops when that is good enough, when moving no longer
   helps, or after a few shots. Extra shots create no pages. Press *Finish now* any time. Setting: `glare_second_shot`.
+## Import: photos, scans and PDFs you already have
+
+Under Scan > Import (or `jbs import PROJECT files-or-folders`) existing pictures become captures, as if they had been scanned. Everything after that is the same: dewarping, cleaning, OCR, checks, export. Live scanning and import share one decision logic: a page is recognised by content, a better shot of a known page replaces the old one, a worse one is left out.
+
+1. Choose pictures or a folder (or type a folder on this computer).
+2. Pick the layout (automatic: pictures wider than tall are open double pages), the order (file name with natural numbers, or date) and where to insert them.
+3. "Look at the files" shows what will happen: ready, already imported, same file twice, not readable, too small.
+4. Import. Importing the same folder twice adds nothing.
+
+### What can be read
+
+| Source | Typical output | Notes |
+|---|---|---|
+| Webcams, CZUR and similar book scanners | JPEG, PNG, BMP | used as they are |
+| Phone photos | JPEG with rotation tag, HEIC, MPO, WebP | the rotation tag is applied; HEIC needs `pip install pillow-heif` |
+| Scanner apps (CamScanner, Adobe Scan, Office Lens, Genius Scan ...) | JPEG, PNG, or a PDF with one picture per page | pages are already cropped and flat; PDF pages are taken as pictures, the app's own text layer is not used |
+| Flatbed and document scanners | TIFF (also several pages in one file, 16 bit, gray, CMYK), PDF, PNG, JPEG | 300 dpi or more is plenty; gray and 16 bit are converted to colour 8 bit |
+
+A plain JPEG is stored byte for byte; everything else is converted to JPEG once (quality 98). Transparent areas become white paper. Pictures larger than 12000 pixels are scaled down on reading.
+
+In short: the scanner or app only has to deliver one picture per page or per double page, in files whose names sort in reading order. Anything that behaves like that should work - I believe so, but I have not tested every device. Please [tell me](feedback.md) how it goes.
+
+### Automatic import (watch a folder)
+
+Many scanners and camera apps save into a folder. `jbs import PROJECT ~/Scans/incoming --watch` keeps running and takes in each new picture as soon as it is finished writing (the file size stopped changing), in the order the files appeared. Pictures that were already in the folder at the start are left alone. The same page-identity logic applies, so a re-scanned page does not create a duplicate. Stop with Ctrl+C.
+
+On the command line: `--dry-run` shows the plan, `--after 12` inserts after page 12, `--kind cover` imports a closed book, `--keep-same` keeps pictures of pages that are already there.
+
+## Disk space and the next page
+
+If you set the expected number of pages, the Scan screen shows whether the disk has room for the rest (about 6 MB per page for pictures, caches and PDFs) and turns red when it gets tight. Between sessions it also names the next printed page number to expect.

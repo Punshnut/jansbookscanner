@@ -50,3 +50,7 @@ More in [practical tips](tips.md): which surface, light, holding the book gently
 - *Camera not reachable:* plug in, close other programs using it, run `./jbs doctor`.
 - *Project locked:* another scan is still running (stale locks are cleared automatically).
 - *Export takes long:* the first run computes everything, later runs only what changed.
+
+## Start screen
+
+The web interface opens on a start screen: a button to continue with the last project, the most recent projects with a thumbnail, and a short "What's new" list. The full project list is under "Projects".

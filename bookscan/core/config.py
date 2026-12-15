@@ -45,6 +45,7 @@ DEFAULTS: dict = {
     "field_width_mm": 460.0,    # fallback: width of the camera image at table height (for the DPI estimate)
     "focal_factor": 0.85,       # focal length in pixels = focal_factor * image width
     "keep_paper_tone": False,
+    "match_pages": True,        # book-wide evenness: a stretch scanned in other light gets its own black point (E2)
     # output quality
     "out_dpi": 400,             # color/gray are upscaled to this resolution (Lanczos) and sharpened
     "bw_dpi": 600,              # black/white at high resolution -> smooth glyph edges

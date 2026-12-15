@@ -33,3 +33,7 @@ set its type to `toc`.
 is recognised as well. Each title is searched on the pages after the previous entry (its first appearance is the chapter
 opener, small OCR slips are tolerated); the link is marked as found by title. Limits: multi-column lists are not handled
 separately; a title that never appears on a page stays without link.
+
+## Chapters as separate PDFs
+
+Once the book has a table of contents (export with OCR), Export > Chapters lists the chapters with their page numbers (position in the book and printed number). "Cut out" writes one chapter, "Cut out all chapters" writes all of them, as gray, color or b/w, into `pdf/chapters/` (`01_<title>_gray.pdf`). The pages are cut from the finished book PDF, so nothing is recomputed and the text layer stays. A chapter runs from its entry to the page before the next entry of the same level. On the command line: `jbs chapters PROJECT` lists, `--all` writes all, `--pages 40-62` cuts a page range, `--level 1` uses the sub-chapters.
