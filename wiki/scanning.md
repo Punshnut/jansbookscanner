@@ -18,6 +18,10 @@ lamp once with a white sheet (`calibrate`) removes its two hot spots from all pa
 The book may lie freely (shifted, rotated up to ±15°). Clamps, weights, rulers and fingers at the edge are removed
 later. A cutting mat with a 1 cm grid gives the true page size.
 
+No cutting mat? `./jbs mat` writes a printable calibration mat (A3 by default, `--size a4` or `letter`): a 10 mm grid with darker lines every 50 mm,
+a 100 mm scale bar, a grey step wedge and two tilted squares for measuring sharpness. Print it at 100 % (actual size, not "fit to page"),
+check the bar with a ruler, and put it under the book. The program reads the page scale from the grid next to the book.
+
 ## Which page is this?
 Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
 that is already in the book is not added again: a clearly better shot replaces the old one, otherwise the new one is dropped

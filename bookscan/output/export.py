@@ -67,6 +67,13 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
             xmp["pdf:Keywords"] = meta["keywords"]
         if meta.get("publisher"):
             xmp["dc:publisher"] = [meta["publisher"]]
+        isbn = "".join(c for c in (meta.get("isbn") or "") if c.isdigit() or c in "xX")
+        if isbn:
+            xmp["dc:identifier"] = f"urn:isbn:{isbn}"          # reference managers (Zotero) find the book by it
+        if meta.get("year"):
+            xmp["dc:date"] = [str(meta["year"])]
+        if meta.get("rights"):
+            xmp["dc:rights"] = meta["rights"]                    # public domain, private copy, licence ...
         desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}",
                                       f"{n_pages} pages", f"variant: {variant}"] if x)
         xmp["dc:description"] = desc
@@ -76,6 +83,8 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
         pdf.docinfo["/Author"] = meta["author"]
     if meta.get("keywords"):
         pdf.docinfo["/Keywords"] = meta["keywords"]
+    if meta.get("rights"):
+        pdf.docinfo["/Rights"] = meta["rights"]
     pdf.docinfo["/Subject"] = desc
     pdf.docinfo["/Creator"] = APP_NAME
     pdf.docinfo["/Producer"] = f"{APP_NAME} (img2pdf, Tesseract, pikepdf)"
@@ -103,18 +112,35 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
     cw, ch = canvas
     pdf = pikepdf.new()
     for e in entries:
-        img_path = e["renders"][variant]
-        vdpi = float(e["renders"].get(f"dpi_{variant}", dpi))
+        if variant == "compact":
+            from . import compact
+            done = False
+            if compact.usable(e.get("measure") or {}, e["renders"]):
+                try:
+                    compact.page(pdf, e["renders"], float(e["renders"].get("dpi_color", dpi)))
+                    done = True
+                except Exception:  # noqa: BLE001
+                    done = False                          # a page the split does not suit keeps its colour image
+            if done:
+                _overlay_text(pdf, e, canvas, dpi)
+                continue
+        img_path = e["renders"]["color" if variant == "compact" else variant]
+        vdpi = float(e["renders"].get("dpi_color" if variant == "compact" else f"dpi_{variant}", dpi))
         data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((vdpi, vdpi)))
         src = pikepdf.open(__import__("io").BytesIO(data))
         pdf.pages.append(src.pages[0])
-        page = pdf.pages[-1]
-        tpdf = e.get("textpdf")
-        if tpdf and Path(tpdf).exists():
-            tp = pikepdf.open(tpdf)
-            llx, lly, w, h = _page_rect(e, canvas, dpi)
-            page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
+        _overlay_text(pdf, e, canvas, dpi)
     pdf.save(out)
+
+
+def _overlay_text(pdf: pikepdf.Pdf, e: dict, canvas, dpi: float):
+    """The invisible text layer of entry `e` on the last page of `pdf`."""
+    page = pdf.pages[-1]
+    tpdf = e.get("textpdf")
+    if tpdf and Path(tpdf).exists():
+        tp = pikepdf.open(tpdf)
+        llx, lly, w, h = _page_rect(e, canvas, dpi)
+        page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
 
 
 def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> str:
@@ -122,7 +148,7 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
     import hashlib
     h = hashlib.sha1(json.dumps([variant, list(canvas), dpi, PDF_PART_VERSION]).encode())
     for e in entries:
-        img = Path(e["renders"][variant])
+        img = Path(e["renders"]["color" if variant == "compact" else variant])
         st = img.stat()
         h.update(json.dumps([e["key"], str(img), st.st_size, st.st_mtime_ns, e["renders"].get(f"dpi_{variant}"), e["place"],
                              e["flat_size"]], default=str).encode())
@@ -130,7 +156,7 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
     return h.hexdigest()[:20]
 
 
-PDF_PART_VERSION = 1
+PDF_PART_VERSION = 2
 
 
 def outside_role(p) -> str | None:
@@ -166,7 +192,7 @@ def ocr_input_png(src: Path, dst: Path, dpi: float, ocr_dpi: float) -> Path:
 
 @keeps_awake
 def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
-           page_range: tuple[int, int] | None = None) -> dict:
+           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
     """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
     full text, EPUB or report then."""
     t0 = time.time()
@@ -215,7 +241,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     # then build our own invisible text layer from the corrected text
     toc = T.TocResult()
     if hocrs:
-        vocab = O.build_vocab(hocrs.values())
+        from ..text import corrections as CO
+        manual = CO.load(project)
+        by_you = sum(O.apply_manual(hocrs[p.key], manual["pages"].get(p.key, {})) for p in pages if p.key in hocrs)
+        if by_you:
+            console.print(f"[dim]{by_you} words corrected by hand[/]")
+        vocab = O.build_vocab(hocrs.values()) | {n.lower() for n in manual["names"]}
         fixed = 0
         for p in pages:
             if p.key in hocrs:
@@ -281,7 +312,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     for p in pages:
         f = res.feats[p.key]
         entries.append({"key": p.key, "renders": res.renders[p.key], "place": lay["place"][p.key],
-                        "flat_size": (f["measure"]["W"], f["measure"]["H"]),
+                        "flat_size": (f["measure"]["W"], f["measure"]["H"]), "measure": f["measure"],
                         "textsig": stable_hash(hocrs[p.key].words, hocrs[p.key].page) if p.key in hocrs else None,
                         "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
 
@@ -313,6 +344,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         entries, labels_pdf = entries[a - 1:b], labels_pdf[a - 1:b]
         outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
         suffix = f"_p{a}-{b}"
+    want_cbz, want_proof = "cbz" in variants, "proof" in variants
+    variants = [v for v in variants if v not in ("cbz", "proof")]
     for v in variants:
         parts = []
         with Progress(console=console) as prog:
@@ -355,6 +388,19 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
     shutil.rmtree(tmp, ignore_errors=True)
+    if want_cbz and not page_range:
+        try:
+            from . import cbz
+            outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
+                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]CBZ skipped: {e}")
+    if want_proof and not page_range:
+        try:
+            from . import ocrpack
+            outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Correction package skipped: {e}")
     if page_range:
         return outputs
     for old in parts_dir.glob("*.pdf"):
@@ -388,6 +434,18 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
         (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
 
+    if (vitrine or iiif_base) and not page_range:
+        try:
+            from . import vitrine as VT
+            if not meta.get("rights"):
+                console.print("[yellow]No rights statement in the metadata (jbs meta {0} --rights \"public domain\" ...): the folder will say 'not stated'.[/]".format(name))
+            idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl")
+            outputs["vitrine"] = idx
+            if iiif_base:
+                from . import iiif
+                outputs["iiif_manifest"] = iiif.write(idx.parent, iiif_base, meta, labels)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Vitrine skipped: {e}")
     # flipbook + overlay
     if flipbook:
         try:
@@ -395,6 +453,25 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Flipbook skipped: {e}")
 
+    try:
+        from . import notes as NT
+        mine = NT.load(project)
+        if mine and not page_range:
+            (pdf_dir / f"{name}_notes.md").write_text(NT.markdown(meta, mine, pages, labels), encoding="utf-8")
+            (pdf_dir / f"{name}_cards.tsv").write_text(NT.anki_csv(meta, mine, pages, labels), encoding="utf-8")
+            outputs["notes"], outputs["cards"] = pdf_dir / f"{name}_notes.md", pdf_dir / f"{name}_cards.tsv"
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Notes skipped: {e}")
+    if hocrs:
+        try:
+            from . import ocrpack
+            hz = ocrpack.hocr_zip(pdf_dir / f"{name}_hocr.zip", pages, ocr_out, labels)
+            if hz:
+                outputs["hocr_zip"] = hz
+            (pdf_dir / f"{name}_pages.txt").write_text(ocrpack.pages_text(pages, hocrs, labels), encoding="utf-8")
+            outputs["pages_txt"] = pdf_dir / f"{name}_pages.txt"
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]hOCR package skipped: {e}")
     try:
         from . import cite
         m = project.metadata()
@@ -449,12 +526,33 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
           f"- Check: **{n_err} errors, {n_warn} warnings**"]
+    try:
+        rms = [float(res.feats[p.key]["measure"]["rms"]) for p in pages
+               if res.feats[p.key].get("ok") and res.feats[p.key]["measure"].get("rms") is not None]
+        if rms:
+            import numpy as _np
+            md.append(f"- Geometry: lines straight to a median of {_np.median(rms):.2f} px (95 % of the pages within {_np.percentile(rms, 95):.2f} px; "
+                      f"{sum(1 for r in rms if r > 2.8)} above 2.8 px)")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Geometry figures skipped: {e}")
+    try:
+        occ = [(float(res.feats[p.key]["light"].get("occluded") or 0), i) for i, p in enumerate(pages, 1) if res.feats[p.key].get("ok")]
+        touched = [(o, i) for o, i in occ if o > 0.002]
+        if touched:
+            md.append(f"- Retouching: on {len(touched)} of {len(occ)} pages areas were filled in (objects such as clamps, fingers or weights, or residue at the edge) by imitating the paper; "
+                      f"most on page {max(touched)[1]} ({max(touched)[0] * 100:.1f} % of the picture). Everything else is the camera picture, straightened and evened out; "
+                      "the raw pictures are untouched" + (" (paper texture off: plain paper)" if not project.settings().get("paper_texture", True) else ""))
+        else:
+            md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Retouching figures skipped: {e}")
     confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
              if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
     if confs:
         low = sorted(confs)[:5]
         md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
                   + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
+    ev = None
     try:
         rows = [json.loads(r[0] or "{}").get("report") for r in project.db.execute("SELECT info FROM captures WHERE status='ok'")]
         ev = V.evenness(rows)
@@ -463,6 +561,19 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
                       f"sharpness spread {ev['sharpness_spread_pct']} %, {ev['outliers']} of {ev['n']} captures differ clearly in brightness")
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Evenness skipped: {e}")
+        ev = None
+    try:
+        from . import health
+        conf = sum(c for c, _ in confs) / len(confs) if confs else None
+        cf = project.root / "cache" / "ocr_conf.json"
+        before = json.loads(cf.read_text()).get("mean") if cf.exists() else None
+        cf.write_text(json.dumps({"mean": conf, "before": before}))
+        if conf is not None and before is not None and abs(conf - before) >= 0.002:
+            md.insert(md.index("## Overview") + 5 if "## Overview" in md else len(md),
+                      f"- Text recognition run again: mean confidence {before * 100:.1f} % before, {conf * 100:.1f} % now")
+        md += health.markdown(health.rate([{"code": i.code, "params": i.params} for i in issues], ev, conf, len(pages), int(project.setting("expected_pages") or 0)))
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Health card skipped: {e}")
     md += ["", "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")

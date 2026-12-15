@@ -64,6 +64,8 @@ TEXT: dict[str, tuple[str, str]] = {
                         "Keep the sharper one and delete the other in the Pages view"),
     "book_small": ("The book fills only {pct:.0f} % of the picture (a closed book or a spine taken as a normal double page?).",
                    "Cover or spine: set the capture kind in the Pages view; otherwise retake with the open book filling the picture"),
+    "soft_shot": ("This capture is much softer than the ones around it (sharpness {pct:.0f} % of theirs).",
+                  "Retake it: the focus was off or the book moved"),
     "number_covered": ("An object covers the place of the page number ({pct:.0f} % of the strip).",
                        "Put clamps further out, retake; the number is added from the sequence"),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
@@ -242,6 +244,20 @@ def light_shifts(reports: list[tuple[int, float, float]], window: int = 10, dist
     return out
 
 
+def soft_shots(reports: list[tuple[int, float]], window: int = 10, share: float = 0.4) -> list[tuple[int, dict]]:
+    """(capture, sharpness) in book order -> captures far softer than the median of those around them (blurred, focus hunting).
+    Sparse pages are softer by nature, so only a large drop counts."""
+    out = []
+    for i, (cid, sh) in enumerate(reports):
+        near = [x[1] for k, x in enumerate(reports[max(0, i - window): i + window + 1]) if x[1] and x[0] != cid]
+        if len(near) < 5 or not sh:
+            continue
+        ref = float(np.median(near))
+        if ref > 0 and sh < share * ref:
+            out.append((cid, {"pct": 100 * sh / ref}))
+    return out
+
+
 def evenness(rows: list[dict]) -> dict | None:
     """How uniform the copy is: spread (5th to 95th percentile) of paper brightness, red cast and sharpness over all captures,
     and how many captures stand out from the median (more than 2 spreads away is not needed - a fixed step is easier to read)."""
@@ -345,7 +361,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                                     {"raw": str(project.root / p.file)}, params))
     except Exception:  # noqa: BLE001
         pass
-    reps, first = [], {}
+    reps, first, softs = [], {}, []
     for pos, p in enumerate(pages, 1):
         r = (raw_cache.get(p.capture_id) or {}).get("report") or {}
         if p.capture_id not in first:
@@ -355,6 +371,11 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 msg, act = describe("book_small", {"pct": cov * 100})
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "book_small", msg, act, p.label, {"raw": str(project.root / p.file)}, {"pct": cov * 100}))
             reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
+            softs.append((p.capture_id, float(r.get("sharpness") or 0)))
+    for cid, params in soft_shots(softs):
+        pos, p = first[cid]
+        msg, act = describe("soft_shot", params)
+        issues.append(Issue(pos, p.key, p.capture_id, "info", "soft_shot", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
     for cid, params in light_shifts(reps):
         pos, p = first[cid]
         msg, act = describe("light_changed", params)

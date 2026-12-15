@@ -1,0 +1,26 @@
+{
+ "title": {
+  "en": "Small (to send by mail)",
+  "de": "Klein (zum Mailen)",
+  "es": "Pequeño (para enviar)",
+  "ga": "Beag (le seoladh)"
+ },
+ "description": {
+  "en": "Text as sharp black and white, the paper as a small picture: the smallest PDF that still reads well (pictures stay as they are).",
+  "de": "Text scharf in Schwarzweiß, Papier als kleines Bild: das kleinste PDF, das noch gut lesbar ist (Bilder bleiben wie sie sind).",
+  "es": "Texto nítido en blanco y negro, el papel como una imagen pequeña: el PDF más pequeño que aún se lee bien (las imágenes se conservan).",
+  "ga": "Téacs géar dubh-agus-bán, an páipéar mar íomhá bheag: an PDF is lú a léitear go maith fós (fanann pictiúir mar atá)."
+ },
+ "settings": {
+  "out_dpi": 300,
+  "bw_dpi": 600,
+  "jpeg_out": 70,
+  "denoise": 3,
+  "sharpen": 0.5,
+  "keep_paper_tone": false,
+  "variants": [
+   "compact"
+  ]
+ },
+ "group": "quality"
+}

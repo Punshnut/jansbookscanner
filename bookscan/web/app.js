@@ -14,7 +14,11 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { toast(tsrv(j.error || r.statusText), "bad"); throw new Error(j.error || r.statusText); }
   return j;
 }
-function toast(msg, kind = "") { const n = $("#toast"); n.textContent = msg; n.className = "toast " + kind; clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.add("hidden"), kind === "bad" ? 7000 : 3500); }
+function toast(msg, kind = "", action = null) {
+  const n = $("#toast"); n.textContent = msg; n.className = "toast " + kind;
+  if (action) { const b = document.createElement("button"); b.className = "tact"; b.textContent = action.label; b.onclick = async () => { n.classList.add("hidden"); await action.fn(); }; n.append(b); }
+  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.add("hidden"), action ? 9000 : kind === "bad" ? 7000 : 3500);
+}
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };
@@ -24,11 +28,18 @@ async function fillProjSel() {
   sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || p.name)} (${p.pages})</option>`).join("");
   sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" || S.view === "home" ? "scan" : S.view); } };
 }
-function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); }
+function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
 async function refreshInfo() { if (!S.project) return; try { S.info = await api(P()); } catch { S.info = null; } paintScan(); }
-function badge() { const n = S.issues.filter((i) => i.severity !== "info").length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
+function badge() { const n = S.issues.filter((i) => i.severity !== "info" && !isDone(i)).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); }
+function closeModal() { $("#modal").classList.add("hidden"); setHash({ page: null }); }
+// the address always says where you are (project, view, page): copy it, bookmark it, or follow a link from a report
+function setHash(change = {}) {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const want = { project: S.project, view: S.view, ...change };
+  for (const [k, v] of Object.entries(want)) { if (v) h.set(k, v); else h.delete(k); }
+  history.replaceState(null, "", "#" + h.toString());
+}
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
@@ -46,6 +57,7 @@ function paintNav(v) {
 }
 function go(v) {
   S.view = v;
+  setHash({ page: null });
   paintNav(v);
   document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
   VIEWS()[v]();
@@ -112,9 +124,18 @@ function paintPlan(v, st, opts) {
 }
 
 // ---------------------------------------------------------------- start screen
-const NEWS = ["Import existing photos as pages (Scan > Import)", "Two-column pages are read in the right order", "Saved pages are announced with their quality and a request to turn the page",
-  "Pages are recognised by content - paging back creates no duplicates", "Live overlay in three styles, with smoother motion",
-  "Checks run in the background while you scan; long books export in parts"];
+const NEWS = ["Profiles for reading, research, archive and small files (Settings)", "Health card of the copy in the Check view and the report", "Moving or trashing a page can be undone",
+  "Print your own calibration mat: jbs mat", "Report a problem with one click, without sending the book", "Import existing photos as pages (Scan > Import)", "Two-column pages are read in the right order", "Saved pages are announced with their quality and a request to turn the page",
+  "Pages are recognised by content - paging back creates no duplicates"];
+// first steps: four things, ticked off by what the program can see; hidden for good with one click
+function startCard(list) {
+  if (localStorage.getItem("gs_hide")) return "";
+  const steps = [[HEALTH && HEALTH.tools && HEALTH.tools.tesseract, "The system is ready (text recognition found)"], [list.length > 0, "Create a project"],
+    [list.some((p) => p.pages > 0), "Scan or import the first pages"], [list.some((p) => p.exported), "Export the book as PDF"]];
+  const done = steps.filter((x) => x[0]).length;
+  if (done === steps.length) return "";
+  return `<h3>${esc(t("First steps"))} <span class="hint">${esc(t("{a} of {b} done", { a: done, b: steps.length }))}</span></h3><div class="card"><ul class="steps">${steps.map(([ok, txt]) => `<li class="${ok ? "yes" : ""}">${esc(t(txt))}</li>`).join("")}</ul><a href="#" id="gsHide">${esc(t("Hide"))}</a></div>`;
+}
 async function viewHome() {
   const v = $("#v-home");
   let list = []; try { list = await api("projects"); } catch {}
@@ -122,18 +143,19 @@ async function viewHome() {
   const cur = list.find((p) => p.name === S.project) || list[0];
   const thumb = (p) => (p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}" alt="">` : '<img alt="">');
   v.innerHTML = `<div class="home">
-    <div class="hero"><div class="big">jansbookscanner</div><p>${esc(t(HEALTH ? HEALTH.motto : "Turn the page. Done. Searchable."))}</p>
+    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Turn the page. Done. Searchable."))}</p>
       <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || cur.name }))}</button>` : ""}
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
     <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
       ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}">${thumb(p)}<div><b>${esc(p.title || p.name)}</b>
         <div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}</div></div></div>`).join("")}</div>
         ${list.length > 6 ? `<p><a href="#" id="hAll">${esc(t("All projects"))}</a></p>` : ""}` : `<div class="card empty">${esc(t("Nothing scanned yet - create your first book"))}</div>`}</div>
-      <div><h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
+      <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
   const open = async (p, view) => { setProject(p.name); await refreshInfo(); go(view); };
   if (cur) $("#hCont", v).onclick = () => open(cur, "scan");
   $("#hNew", v).onclick = () => go("projects");
   v.querySelectorAll(".rc").forEach((c) => (c.onclick = () => open(list[+c.dataset.i], "scan")));
+  const gh = $("#gsHide", v); if (gh) gh.onclick = (e) => { e.preventDefault(); localStorage.setItem("gs_hide", "1"); viewHome(); };
   const all = $("#hAll", v); if (all) all.onclick = (e) => { e.preventDefault(); go("projects"); };
 }
 
@@ -141,11 +163,12 @@ async function viewHome() {
 async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
+  const mats = (await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => [])).filter((x) => x.group === "material");
   v.innerHTML = `<h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2>
   ${list.length ? `<div class="grid cols3" id="plist"></div><h3>${esc(t("New project"))}</h3>` : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
   <div class="card"><div class="row">
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
-    <label>${esc(t("Layout"))}<select id="npLayout"><option value="double">${esc(t("Book open - double page"))}</option><option value="single">${esc(t("Single sheets"))}</option></select></label>
+    <label>${esc(t("Material"))}<select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button></div></div>`;
   const pl = $("#plist", v);
@@ -159,7 +182,7 @@ async function viewProjects() {
   });
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
-    const r = await api("projects", "POST", { name, layout: $("#npLayout", v).value, author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
+    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
     setProject(r.name); await refreshInfo(); toast(t("Project created - put the book under the scanner and start"), "ok"); go("scan");
   };
 }
@@ -374,7 +397,7 @@ async function viewPages() {
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
     <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
-    <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button></div>
+    <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
     <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Find in this book"))}<input id="findQ" size="18" placeholder="${esc(t("word or phrase"))}"></label>
     <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to page"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
     <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
@@ -394,14 +417,14 @@ async function viewPages() {
   const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
   const draw = (upto = CHUNK) => {
     const g = $("#pgrid"); g.innerHTML = ""; rendered = 0;
-    S.shown = pages.filter((p) => flt === "all" || sev[p.pos]);
+    S.shown = pages.filter((p) => flt === "all" || (flt === "retake" ? p.overrides.mark === "retake" : sev[p.pos]));
     more(upto);
   };
   const more = (upto) => {
     const g = $("#pgrid"); if (io) io.disconnect(); g.querySelectorAll(".sentinel").forEach((x) => x.remove());
     S.shown.slice(rendered, upto).forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
-      const mark = p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
+      const mark = p.overrides.mark === "retake" ? t("retake") : p.overrides.mark === "keep" ? t("keep") : p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
       const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "-"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
@@ -440,14 +463,66 @@ async function viewPages() {
   draw();
 }
 const MODE_LABELS = () => ({ spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
+// sorting through a book: P keep, X retake, U clear; after each mark the next page opens (like culling photos)
+async function markPage(p, value) {
+  const r = await api(P(`pages/${p.pos}/mark`), "POST", { value });
+  S.pages = r.pages; const now = S.pages[p.pos - 1]; if (now) S.cur = now;
+  const list = S.shown && S.shown.length ? S.shown : S.pages, k = list.findIndex((x) => x.pos === p.pos) + 1;
+  if (list[k]) pageDetail(S.pages[list[k].pos - 1], S.hl ? "render" : undefined); else { closeModal(); if (S.view === "pages") viewPages(); }
+}
+// two captures of the same page side by side: keep one, the other goes to the trash (and can be taken back)
+function duplicateCompare(p, otherScan) {
+  const q = S.pages.find((x) => x.scan === Number(otherScan) && x.part === p.part) || S.pages.find((x) => x.scan === Number(otherScan));
+  if (!q) { toast(t("The other capture is not in the book any more"), "bad"); return; }
+  const side = (pg) => `<div style="flex:1;min-width:0"><div class="row"><b>${esc(t("Page {n}", { n: pg.pos }))} · ${scanId(pg.scan)}</b><span class="sp"></span><button class="b pri" data-keep="${pg.pos}">${esc(t("Keep this one"))}</button></div><img class="big" src="/api/${P("images/page/" + pg.key)}?w=900"></div>`;
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Same page twice"))}</h2><span class="sp"></span><button class="b" id="dupBack">${esc(t("Back"))}</button></div><div class="row" style="gap:10px;align-items:flex-start;margin-top:10px">${side(p)}${side(q)}</div>`);
+  $("#dupBack").onclick = () => pageDetail(p);
+  document.querySelectorAll("#modalBody [data-keep]").forEach((b) => (b.onclick = async () => {
+    const drop = Number(b.dataset.keep) === p.pos ? q : p;
+    await api(P(`pages/${drop.pos}/delete`), "POST", { whole_capture: true });
+    closeModal(); viewPages();
+    toast(t("Page moved to the trash"), "", { label: t("Undo"), fn: async () => { await api(P("restore"), "POST", { scan: drop.scan }); viewPages(); } });
+  }));
+}
+// correct the recognised text by hand: click a word on the page, type, Enter. Doubtful words are outlined; kept in the project,
+// applied on the next export (the text layer of the PDFs, the full text and the EPUB follow)
+async function textView(p) {
+  const box = $("#dView");
+  box.innerHTML = `<div class="hint">${esc(t("Loading the text …"))}</div>`;
+  const d = await api(P(`text/${p.pos}/words`)).catch(() => null);
+  if (!d || !d.ready) { box.innerHTML = `<div class="card">${esc(t("The text of this page has not been read yet - export the book first."))}</div>`; return; }
+  box.innerHTML = `<div class="hint" style="margin-bottom:6px">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</div>
+    <div class="txt"><img class="big" src="/api/${P("images/page/" + p.key)}?w=1400"><div class="tw"></div></div>`;
+  const layer = box.querySelector(".tw");
+  const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : w[2] < 80 ? "doubt" : ""}" title="${esc(w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
+  paint();
+  layer.onclick = (e) => {
+    const el_ = e.target.closest("i"); if (!el_) return; const w = d.words[+el_.dataset.n];
+    layer.querySelectorAll("input,label.nm").forEach((x) => x.remove());
+    const inp = document.createElement("input"); inp.value = w[1]; inp.className = "wi";
+    inp.style.cssText = `left:${w[3] * 100}%;top:${Math.min(w[6] * 100, 96)}%;min-width:${Math.max((w[5] - w[3]) * 100, 8)}%`;
+    const nm = el(`<label class="nm" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 30px)"><input type="checkbox"> ${esc(t("a name: leave it alone from now on"))}</label>`);
+    layer.append(inp, nm); inp.focus(); inp.select();
+    const stop = (ev) => ev.stopPropagation();
+    inp.onclick = stop; nm.onclick = stop;
+    inp.onkeydown = async (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") { inp.remove(); nm.remove(); return; }
+      if (ev.key !== "Enter") return;
+      const text = inp.value.trim(); if (!text || /\s/.test(text)) { toast(t("One word, no spaces"), "bad"); return; }
+      await api(P(`text/${p.pos}/word`), "POST", { index: w[0], original: w[8], text, name: nm.querySelector("input").checked });
+      w[1] = text; w[7] = text !== w[8]; w[2] = 100; paint(); toast(t("Saved - takes effect on the next export"), "ok");
+    };
+  };
+}
 function pageDetail(p, view) {
-  S.cur = p;
+  S.cur = p; setHash({ page: p.pos });
   const iss = S.issues.filter((i) => i.pos === p.pos);
   const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
   openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
-  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button></div>
+  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
   <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
-  ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}` : ""}
+  ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}${iss.some((i) => i.code === "duplicate_image" && i.params && i.params.other) ? `<div style="margin-top:8px"><button class="b pri" id="dDup">${esc(t("Compare with the duplicate"))}</button></div>` : ""}` : ""}
   <h3>${esc(t("Actions"))}</h3><div class="row">
     <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="auto"></label>
     <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
@@ -455,7 +530,24 @@ function pageDetail(p, view) {
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>
     ${headPos ? `<button class="b" id="dUnstitch">${esc(t("Undo stitching"))}</button>` : ""}
-    <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>`);
+    <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>
+    <h3>${esc(t("Notes"))}</h3><div id="dNotes"></div>
+    <div class="row" style="gap:6px;align-items:flex-start"><textarea id="dNoteQ" rows="2" placeholder="${esc(t("Quote from the page (optional)"))}" style="flex:1"></textarea><textarea id="dNoteT" rows="2" placeholder="${esc(t("Your note"))}" style="flex:1"></textarea><button class="b pri" id="dNoteAdd">${esc(t("Add note"))}</button></div>
+    <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
+      <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
+  if ($("#dDup")) $("#dDup").onclick = () => duplicateCompare(p, iss.find((i) => i.code === "duplicate_image").params.other);
+  document.querySelectorAll("#modalBody [data-mk]").forEach((b) => (b.onclick = () => markPage(p, b.dataset.mk)));
+  const paintNotes = async () => {
+    const all = await api(P("notes")).catch(() => []); const mine = all.filter((n) => n.key === p.key);
+    $("#dNotes").innerHTML = mine.map((n) => `<div class="card" style="margin-bottom:6px">${n.quote ? `<i>“${esc(n.quote)}”</i><br>` : ""}${esc(n.text)} <span class="hint">${esc(n.time)}</span> <button class="b" data-nd="${n.id}">${esc(t("Delete"))}</button></div>`).join("");
+    $("#dNotes").querySelectorAll("[data-nd]").forEach((b) => (b.onclick = async () => { await api(P("notes/" + b.dataset.nd), "DELETE"); paintNotes(); }));
+  };
+  paintNotes();
+  $("#dNoteAdd").onclick = async () => {
+    const text = $("#dNoteT").value.trim(); if (!text) return toast(t("Write a note first"), "bad");
+    await api(P("notes"), "POST", { key: p.key, text, quote: $("#dNoteQ").value.trim() });
+    $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Note saved - it goes into the next export (notes and cards)"), "ok");
+  };
   const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; if (list[k]) pageDetail(list[k], S.hl ? "render" : undefined); };
   $("#dPrev").onclick = () => nav(-1); $("#dNext").onclick = () => nav(1);
   $("#dSeg").onclick = (e) => {
@@ -463,6 +555,7 @@ function pageDetail(p, view) {
     document.querySelectorAll("#dSeg button").forEach((x) => x.classList.toggle("on", x === b));
     const k = b.dataset.k;
     if (k === "compare") return compareView(p);
+    if (k === "text") return textView(p);
     const id = k === "raw" || k === "analysis" ? p.scan : p.key;
     $("#dView").innerHTML = `<img class="big" id="dImg" src="/api/${P("images/" + k + "/" + id)}?w=1400">`;
     if (k === "render") showHits(p);
@@ -474,8 +567,15 @@ function pageDetail(p, view) {
     if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
     toast(t("Saved - takes effect on the next export"), "ok"); closeModal(); viewPages();
   };
-  $("#dMoveGo").onclick = async () => { await api(P(`pages/${p.pos}/move`), "POST", { after: Number($("#dMove").value) }); closeModal(); viewPages(); };
-  $("#dDel").onclick = async () => { if (confirm(t("Move this page to the trash?"))) { await api(P(`pages/${p.pos}/delete`), "POST", {}); closeModal(); viewPages(); } };
+  $("#dMoveGo").onclick = async () => {
+    await api(P(`pages/${p.pos}/move`), "POST", { after: Number($("#dMove").value) }); closeModal(); viewPages();
+    const to = Number($("#dMove").value);                       // undo: back to where it was
+    toast(t("Page moved"), "", { label: t("Undo"), fn: async () => { await api(P(`pages/${to + 1}/move`), "POST", { after: p.pos - 1 }); viewPages(); } });
+  };
+  $("#dDel").onclick = async () => {                           // no question: it goes to the trash and can be taken back
+    await api(P(`pages/${p.pos}/delete`), "POST", {}); closeModal(); viewPages();
+    toast(t("Page moved to the trash"), "", { label: t("Undo"), fn: async () => { await api(P("restore"), "POST", { scan: p.scan, part: p.part }); viewPages(); } });
+  };
   $("#dRescan").onclick = () => { closeModal(); S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = p.pos; paintScan(); toast(t("Replacing page {n}: start the scan", { n: p.pos })); }, 80); };
   if (headPos) $("#dUnstitch").onclick = async () => { await api(P(`pages/${headPos}/stitch`), "POST", { clear: true }); toast(t("Stitching undone"), "ok"); closeModal(); viewPages(); };
 }
@@ -519,32 +619,59 @@ async function paintEven() {
     <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:64px;margin-top:8px"><path d="${line}" fill="none" stroke="var(--acc)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${dots}</svg></div>`);
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
 }
+async function paintHealth() {
+  const d = await api(P("health")).catch(() => null);
+  if (!d || d.overall === "none") return;
+  const name = { complete: "Complete", order: "In order", sharp: "Sharp", even: "Even", readable: "Readable", clean: "Clean" };
+  const mark = { ok: "ok", warn: "check", bad: "problem", none: "not measured" };
+  const chips = d.rows.map((r) => `<span class="chip hl ${r.level}" title="${esc(r.value === null ? "" : String(r.value) + (r.key === "readable" ? " %" : ""))}">${esc(t(name[r.key]))}: ${esc(t(mark[r.level]))}</span>`).join(" ");
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Health of this copy"))}</b> <span class="chip hl ${d.overall}">${esc(t(mark[d.overall]))}</span><div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${chips}</div></div>`);
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
+// the findings as an inbox: tick them off, jump to the next open one (N), nothing is lost when you leave the view
+const issueId = (i) => i.code + "|" + i.key;
+const doneSet = () => new Set(JSON.parse(localStorage.getItem("issues_done:" + S.project) || "[]"));
+const isDone = (i) => doneSet().has(issueId(i));
+function markDone(list, on = true) { const d = doneSet(); list.forEach((i) => (on ? d.add(issueId(i)) : d.delete(issueId(i)))); localStorage.setItem("issues_done:" + S.project, JSON.stringify([...d])); }
+const openIssues = () => S.issues.filter((i) => i.severity !== "info" && !isDone(i)).sort((a, b) => a.pos - b.pos);
+async function nextProblem(dir = 1) {
+  const list = openIssues(); if (!list.length) { toast(t("Nothing open - all findings are done"), "ok"); return; }
+  const here = S.cur && !$("#modal").classList.contains("hidden") ? S.cur.pos : S.lastProblem || 0;
+  const k = dir > 0 ? list.find((i) => i.pos > here) || list[0] : [...list].reverse().find((i) => i.pos < here) || list[list.length - 1];
+  S.pages = await api(P("pages")); const pg = S.pages[k.pos - 1]; S.lastProblem = k.pos;
+  if (pg) pageDetail(pg);
+}
 async function viewIssues() {
   const v = $("#v-issues"); if (!need()) { v.innerHTML = ""; return; }
   const issues = await api(P("issues")); S.issues = issues; badge();
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
-  paintEven();
+  paintHealth(); paintEven();
   const b = $("#ibody");
   if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
-  const fl = { sev: "warn", q: "", limit: 150 };
+  const fl = { sev: "warn", q: "", limit: 150, done: false };
   const paintIssues = () => {
   const text = fl.q.toLowerCase();
-  const rows = issues.filter((i) => (fl.sev === "all" || (fl.sev === "warn" ? i.severity !== "info" : i.severity === "error")) && (!text || (issueText(i).message + " " + i.pos + " " + (i.label || "")).toLowerCase().includes(text)));
+  const rows = issues.filter((i) => (fl.sev === "all" || (fl.sev === "warn" ? i.severity !== "info" : i.severity === "error")) && (!text || (issueText(i).message + " " + i.pos + " " + (i.label || "")).toLowerCase().includes(text)) && (fl.done || !isDone(i)));
   b.innerHTML = `<div class="row" style="margin-bottom:10px"><div class="seg" id="isev"><button data-s="error" class="${fl.sev === "error" ? "on" : ""}">${esc(t("Errors"))}</button><button data-s="warn" class="${fl.sev === "warn" ? "on" : ""}">${esc(t("Errors and warnings"))}</button><button data-s="all" class="${fl.sev === "all" ? "on" : ""}">${esc(t("All"))}</button></div>
-    <input id="iq" placeholder="${esc(t("Search findings"))}" value="${esc(fl.q)}"><span class="hint">${esc(t("{a} of {b} findings", { a: Math.min(rows.length, fl.limit), b: rows.length }))}</span></div>
+    <input id="iq" placeholder="${esc(t("Search findings"))}" value="${esc(fl.q)}"><span class="hint">${esc(t("{a} of {b} findings", { a: Math.min(rows.length, fl.limit), b: rows.length }))}</span>
+    <span class="sp"></span><span class="hint">${esc(t("{n} open", { n: openIssues().length }))}</span><button class="b" id="inext">${esc(t("Next problem"))} (N)</button>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="idone" ${fl.done ? "checked" : ""}> ${esc(t("show done"))}</label></div>
   <div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${rows.slice(0, fl.limit).map((i) => {
     const x = issueText(i);
-    return `<tr><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
+    return `<tr class="${isDone(i) ? "done" : ""}"><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
      <td style="white-space:nowrap">${i.files.analysis ? `<a class="b" target="_blank" href="/api/${P("images/analysis/" + i.capture)}">${esc(t("Analysis"))}</a> ` : ""}<a class="b" target="_blank" href="/api/${P("images/raw/" + i.capture)}">${esc(t("Raw"))}</a>
-     ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""}</td></tr>`; }).join("")}</table>
+     ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""} <button class="b" data-dn="${esc(issueId(i))}">${esc(isDone(i) ? t("Reopen") : t("Done"))}</button></td></tr>`; }).join("")}</table>
   ${rows.length > fl.limit ? `<div class="row" style="margin-top:10px"><button class="b" id="imore">${esc(t("Show more"))}</button></div>` : ""}</div>`;
   $("#isev").onclick = (e) => { const x = e.target.closest("button"); if (x) { fl.sev = x.dataset.s; fl.limit = 150; paintIssues(); } };
   $("#iq").oninput = (e) => { fl.q = e.target.value; fl.limit = 150; const pos = e.target.selectionStart; paintIssues(); const q = $("#iq"); q.focus(); q.setSelectionRange(pos, pos); };
   if ($("#imore")) $("#imore").onclick = () => { fl.limit += 300; paintIssues(); };
+  $("#inext").onclick = () => nextProblem(1);
+  $("#idone").onchange = (e) => { fl.done = e.target.checked; paintIssues(); };
   };
   paintIssues();
   paintTimeline(v);
+  b.addEventListener("click", (e) => { const d = e.target.closest("[data-dn]"); if (!d) return; const it = issues.find((i) => issueId(i) === d.dataset.dn); if (it) { markDone([it], !isDone(it)); paintIssues(); badge(); } });
   b.onclick = (e) => { const r = e.target.closest("[data-rs]"); if (r) { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = r.dataset.rs; paintScan(); toast(t("Replacing page {n}: start the scan", { n: r.dataset.rs })); }, 80); } };
 }
 
@@ -556,16 +683,17 @@ async function viewExport() {
    <div class="card"><div class="row">
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
-     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" checked> OCR (${esc(i.settings.ocr_langs)})</label>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xVit"> ${esc(t("also a folder to hand on (opens in any browser)"))}</label>
      <label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label></div>
      <div id="jobs" style="margin-top:12px"></div></div>
    <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
    <h3>${esc(t("Chapters"))}</h3><div class="card" id="chBox">…</div>
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
-   <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
+   <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
-  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
+  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
   $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a><span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
@@ -621,18 +749,25 @@ async function viewLibrary() {
 const SETDEF = () => [
   [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
-  [t("Text"), [["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
+  [t("Text"), [["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
 async function viewSettings() {
   const v = $("#v-settings"); if (!need()) { v.innerHTML = ""; return; }
   await refreshInfo(); const st = S.info.settings;
-  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
+  const profs = await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
+  const profCard = profs.length ? `<h3>${esc(t("Profile"))}</h3><div class="card"><div class="row"><select id="profSel">${["material", "quality"].map((g) => `<optgroup label="${esc(t(g === "material" ? "Material" : "Quality"))}">${profs.filter((x) => x.group === g).map((x) => `<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select><button class="b" id="profGo">${esc(t("Apply"))}</button></div><div class="hint" id="profHint"></div></div>` : "";
+  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + profCard + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
     const val = st[k];
     const inp = Array.isArray(ty) ? `<select data-k="${k}">${ty.map((o) => `<option ${o === val ? "selected" : ""}>${o}</option>`).join("")}</select>` :
       ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
       `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
     return `<label>${esc(label)}${inp}</label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
+  if (profs.length) {
+    const hint = () => { const x = profs.find((q) => q.name === $("#profSel").value); $("#profHint").textContent = x ? x.description : ""; };
+    $("#profSel").onchange = hint; hint();
+    $("#profGo").onclick = async () => { const r = await api(P("profile"), "POST", { name: $("#profSel").value }); toast(r.changed._skipped ? t("Profile applied; the page layout stays, the book is already scanned") : t("Profile applied"), "ok"); viewSettings(); };
+  }
   // camera: the devices the computer offers (the name is what the project remembers)
   api("cameras").then((names) => {
     const box = v.querySelector('[data-k="mode"]'); if (!box || !names.length) return;
@@ -731,8 +866,12 @@ function paintChip() {
 }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }
-  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); return; }
-  if (S.view !== "scan" || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) || !S.scan.running) return;
+  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U"].includes(e.key)) return; }
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if (!typing && (S.view === "issues" || !$("#modal").classList.contains("hidden")) && !e.ctrlKey && !e.metaKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); nextProblem(e.shiftKey ? -1 : 1); return; }
+  if (!typing && S.cur && !$("#modal").classList.contains("hidden") && !e.ctrlKey && !e.metaKey && ["p", "P", "x", "X", "u", "U"].includes(e.key) && S.view === "pages") { e.preventDefault(); markPage(S.cur, { p: "keep", x: "retake", u: "none" }[e.key.toLowerCase()]); return; }
+  if (!typing && S.cur && !$("#modal").classList.contains("hidden") && (e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey) { const here = S.issues.filter((i) => i.pos === S.cur.pos); if (here.length) { markDone(here); toast(t("Marked as done"), "ok"); badge(); nextProblem(1); } return; }
+  if (S.view !== "scan" || typing || !S.scan.running) return;
   if (e.code === "Space") { e.preventDefault(); api("scan/trigger", "POST"); }
   else if (e.key === "p" || e.key === "P") api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   else if (e.key === "m" || e.key === "M") setMode(S.scan.mode === "auto" ? "manual" : "auto");
@@ -764,6 +903,14 @@ async function paintUpdate(ask) {
   if (u.checking) setTimeout(() => paintUpdate(false), 1500);
   else if (ask) toast(!u.enabled ? t("The update check is switched off") : u.error ? t("Could not reach GitHub") : u.newer ? t("Update available: {v} - download", { v: u.latest }) : t("You have the latest version"), u.newer ? "ok" : "");
 }
+$("#repProb").onclick = async (e) => {
+  e.preventDefault();
+  let path = "";
+  try { path = (await api("report" + (S.project ? "?project=" + encodeURIComponent(S.project) : ""), "POST")).path; } catch {}
+  const body = `**What happened?**\n\n\n**Version:** ${$("#ver").textContent}\n**System:** ${navigator.platform}\n\n(Attach the diagnostic package${path ? ": " + path : ""})`;
+  toast(path ? t("Diagnostic package written: {p}", { p: path }) : t("Could not write the diagnostic package"));
+  window.open("https://github.com/Punshnut/jansbookscanner/issues/new?body=" + encodeURIComponent(body), "_blank", "noopener");
+};
 $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
 (async function init() {
   await initLanguages(); languagePicker(applyLanguage); applyStaticI18n();
@@ -772,4 +919,7 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
   const hp = new URLSearchParams(location.hash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
   paintChip(); connect(); await fillProjSel().catch(() => {}); if (S.project) { setProject(S.project); await refreshInfo(); }
   go(hp.get("view") || "home");
+  if (hp.get("page") && S.project) {               // a link to one page: open it
+    try { S.pages = await api(P("pages")); S.issues = S.issues || []; const pg = S.pages[Number(hp.get("page")) - 1]; if (pg) pageDetail(pg); } catch {}
+  }
 })();

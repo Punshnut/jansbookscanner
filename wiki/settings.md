@@ -28,6 +28,7 @@ are rejected.
 | `match_pages` | on | evens out the whole book: a stretch scanned in other light (new day, other lamp) gets its own black point instead of being dragged along by the rest |
 | `workers` | 0 | processes; 0 = by cores and memory |
 | `out_dpi`, `bw_dpi` | 400, 600 | output resolution |
+| `bw_method` | adaptive | how the black-and-white PDF (and the compact PDF's text mask) decides what is ink: `adaptive` (local mean, the default), `sauvola` and `wolf` (local mean and spread: faint ink, uneven paper), `otsu` (one threshold, flat even pages) |
 | `denoise`, `sharpen`, `jpeg_out` | 3, 0.6, 90 | output quality |
 | `ocr_langs`, `pdf_chunk` | deu+eng, 25 | OCR and PDF blocks |
 
@@ -38,3 +39,34 @@ Environment: `JBS_HOME` (project folder instead of `~/Scans`), `JBS_FAKE_CAMERA`
 The web interface shows the version in the footer. Once a day it asks GitHub (a plain request for the public "latest release" page of the repository, nothing about you or your books) whether a newer release exists. If so, a button "Update available" appears at the top and leads to the releases page. "Check for updates" in the footer asks right away; `jbs version --check` does the same in the terminal.
 
 To switch it off completely, set the environment variable `JBS_NO_UPDATE_CHECK=1` or create an empty file `~/Scans/.no-update-check`. Nothing is ever installed automatically.
+
+## Profiles
+
+A profile is a named set of settings for a purpose. Pick one in **Settings > Profile** or run `./jbs profile <project> <name>` (`./jbs profile --list` shows them). Two groups, and you can combine one of each:
+
+**Material** - what is on the table
+
+| Profile | For | What it sets |
+|---|---|---|
+| `book` | an ordinary book | double pages, automatic gutter, reflections handled, text recognised |
+| `magazine` | glossy colour pages | reflections handled, colour kept, no spine search, colour and compact PDF |
+| `notebook` | handwriting | no text recognition, natural paper tone, gentle processing |
+| `sheet` | letters, forms, folders | one sheet per capture, no gutter |
+| `album` | photo albums | no text recognition, colours kept, 600 dpi |
+| `comic` | comics and picture books | colour pages, no text recognition, a reader-friendly size |
+
+**Quality** - what the files are for
+
+| Profile | For | What it sets |
+|---|---|---|
+| `reading` | reading on a screen | grey PDF, 300 dpi, small |
+| `research` | research and citing | colour, grey and black and white at 400/600 dpi |
+| `archive` | keeping the book as it is | colour, 600 dpi, natural paper tone, little processing |
+| `small` | sending by mail | compact PDF: text as sharp black and white over a small paper picture |
+
+A book that is already scanned keeps its page layout: a profile leaves `layout` alone then and says so. The setting `ocr` switches the text recognition of the export on or off.
+
+Profiles are plain JSON files. The built-in ones live in `bookscan/profiles/`; your own go into `~/Scans/profiles/` (same format, a file with the same name replaces the built-in one). Each file has `group`, `title` and `description` (per language, English is the fallback) and `settings`. The setting `variants` chooses which PDFs an export writes (`color`, `gray`, `bw`, `compact`).
+
+A finished book can become the start of the next volume of a series: `./jbs profile <project> --save series-x` writes its settings (resolution, tone, languages, lamp scale ...) as your own profile, and `./jbs profile <next> series-x` applies them.
+

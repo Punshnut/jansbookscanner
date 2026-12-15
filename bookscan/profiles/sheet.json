@@ -1,0 +1,27 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Loose sheets",
+  "de": "Einzelblätter",
+  "es": "Hojas sueltas",
+  "ga": "Leatháin scaoilte"
+ },
+ "description": {
+  "en": "One sheet per capture, no gutter: letters, forms, folders.",
+  "de": "Ein Blatt je Aufnahme, kein Falz: Briefe, Formulare, Ordner.",
+  "es": "Una hoja por captura, sin lomo: cartas, formularios, carpetas.",
+  "ga": "Leathán amháin in aghaidh an ghrianghraif, gan fillteán: litreacha, foirmeacha, fillteáin."
+ },
+ "settings": {
+  "layout": "single",
+  "auto_spine": false,
+  "glare_second_shot": false,
+  "shift_second_shot": false,
+  "page_identity": true,
+  "ocr": true,
+  "variants": [
+   "gray",
+   "compact"
+  ]
+ }
+}

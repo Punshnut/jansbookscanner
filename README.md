@@ -161,6 +161,10 @@ comfortable to read on modern devices. Nothing is uploaded anywhere.
 - Edges of maps and fold-outs are not perfect
 - Gutter and cover detection have been tried with one book so far
 
+## Planned: plugins
+
+A small plugin system is planned for later: extra OCR engines, export formats and places to send finished books to (a folder, a document archive, a reference manager). The idea is to keep the plugin interface small, freeze it early and version it separately from the program, so that a plugin written today keeps working. Until then the program stays one package; nothing to install and nothing that runs foreign code.
+
 ## Translations
 
 The interface speaks **English, Deutsch, Español** and **Irish**. Adding a language is one JSON file - see

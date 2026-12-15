@@ -25,3 +25,8 @@ What to do: look at the analysis image, fix the mode or number, or rescan (`--re
 finding has a stable `code` and `params`; the UI translates by code.
 
 In long books the report groups the findings by chapter, and the Check view can filter by severity and search.
+
+## Health card
+
+The Check view and the report (`<name>_report.md`) start with a short health card of the copy: six ratings - **complete** (no pages missing), **in order** (page numbers follow), **sharp** (no capture much softer than its neighbours, text recognised well), **even** (light and paper brightness steady), **readable** (mean text recognition confidence, after an export) and **clean** (no objects on the text, little glare). Each is ok, check or problem; the card is as bad as its worst rating. A rating that cannot be measured yet (for example readable before the first export) is shown as not measured and does not count.
+

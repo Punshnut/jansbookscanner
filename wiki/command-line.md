@@ -9,13 +9,22 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `stop` · `status` | stop or list running servers |
 | `menu` | interactive terminal menu |
 | `doctor [--no-camera]` · `cameras` | system check · list cameras |
+| `profile <p> <name>` · `profile --list` · `profile <p> --save <name>` | apply a profile (material: book, magazine, notebook, sheet, album, comic; quality: reading, research, archive, small) |
+| `targets [list\|add\|remove] ...` · `send <p> <target>` | where finished books go (folder, Paperless-ngx, Calibre); `export --send <target>` delivers right after the export |
+| `provenance <p> [--sign KEY]` · `verify-copy <p>` | seal that ties the exported files to the raw pictures; check it later |
+| `export <p> --then "<command>"` | after the export run your own command (environment: `JBS_PROJECT`, `JBS_PDF`, `JBS_OUTPUTS`); executable files `~/Scans/hooks/after_export*` run too |
+| `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
+| `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
+| `report [project] [--out dir]` | diagnostic package for a bug report (no book content) |
+| `fsck <p> [--deep] [--seal]` | check a project; `--seal` records checksums of the raw pictures |
+| `mat [--size a3\|a4\|letter]` | printable calibration mat (10 mm grid, scale bar, step wedge) |
 | `probe-pedal [--seconds N]` | show which key a foot pedal sends (needs `pynput`) |
 | `new <name> [--layout double\|single] [--base DIR] [--title --author --year --publisher --isbn --language --keywords]` | create a project |
 | `list` · `info <p>` · `pages <p>` | projects · summary · page list |
 | `scan <p> [--mode auto\|manual] [--after N] [--replace N] [--kind page\|glossy\|cover] [--no-preview]` | scan |
 | `process <p> [--force]` | process pages without creating PDFs |
 | `check <p> [--force] [--no-ask]` | self-check, offers to rescan |
-| `export <p> [--variants color,gray] [--no-ocr] [--force] [--no-ask]` | PDFs, text, report |
+| `export <p> [--variants color,gray] [--no-ocr] [--redo-ocr] [--vitrine] [--iiif-base URL] [--force] [--no-ask]` | PDFs, text, report; `--redo-ocr` reads the text of every page again (pictures stay), e.g. after changing the OCR languages; `--vitrine` also writes the folder to hand on |
 | `export-all [p ...]` | export several projects one after another |
 | `search "<text>" [--limit N]` | full-text search across all exported books |
 | `meta <p> --title …` · `set <p> <key> <value>` | metadata · [settings](settings.md) |

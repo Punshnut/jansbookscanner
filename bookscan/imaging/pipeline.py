@@ -360,7 +360,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-    ov = {p.key: p.overrides for p in plist}
+    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k != "mark"} for p in plist}      # a mark only sorts, it changes no picture
     h = stable_hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
                     s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
     return (str(raw), str(project.root / "cache" / "processed"), keys_all, layout_c, s, priors, lamp, ov), h

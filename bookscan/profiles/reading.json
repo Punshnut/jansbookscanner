@@ -1,0 +1,26 @@
+{
+ "title": {
+  "en": "Reading on a screen",
+  "de": "Zum Lesen am Bildschirm",
+  "es": "Para leer en pantalla",
+  "ga": "Le léamh ar scáileán"
+ },
+ "description": {
+  "en": "Grey PDF at 300 dpi, small and quick to open.",
+  "de": "Graues PDF mit 300 dpi, klein und schnell geöffnet.",
+  "es": "PDF en grises a 300 ppp, pequeño y rápido de abrir.",
+  "ga": "PDF liath ag 300 dpi, beag agus tapa le hoscailt."
+ },
+ "settings": {
+  "out_dpi": 300,
+  "bw_dpi": 400,
+  "jpeg_out": 80,
+  "denoise": 3,
+  "sharpen": 0.6,
+  "keep_paper_tone": false,
+  "variants": [
+   "gray"
+  ]
+ },
+ "group": "quality"
+}

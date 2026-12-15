@@ -7,7 +7,9 @@ build/
 dist/
 .DS_Store
 
-# never published: notes, planning, sample scans
+# notes and planning are tracked on the working branch (and left out of the public branch by scripts/make_public.py);
+# the big sample scans are never tracked
+/internal/samples/
 
 # local scans
 /scans/

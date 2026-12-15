@@ -25,7 +25,7 @@ def main() -> int:
     if not shutil.which("node"):
         print("SKIP  node not installed")
         return 0
-    for js in ("app.js", "i18n.js"):
+    for js in ("app.js", "i18n.js", "palette.js"):
         r = subprocess.run(["node", "--check", str(WEB / js)], capture_output=True, text=True)
         print(("OK  " if r.returncode == 0 else "FAIL"), "syntax", js, r.stderr.strip()[:200])
         bad += r.returncode != 0

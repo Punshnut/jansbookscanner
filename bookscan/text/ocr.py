@@ -639,6 +639,23 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
     return lead + t + trail
 
 
+def apply_manual(h: _Hocr, fixes: dict) -> int:
+    """Your own corrections ({"<index>": [read as, correct text]}) into h.words and h.lines; a fix only applies if the word at that
+    index still is what was corrected (after a new recognition run it may not be). Corrected words count as sure (confidence 100)."""
+    done = 0
+    idx = 0
+    for line in h.lines:
+        for wi, w in enumerate(line["words"]):
+            f = fixes.get(str(idx))
+            if f and w == f[0]:
+                line["words"][wi] = f[1]
+                if idx < len(h.words):
+                    h.words[idx] = (f[1], 100, *h.words[idx][2:])
+                done += 1
+            idx += 1
+    return done
+
+
 def apply_corrections(h: _Hocr, vocab: set[str]) -> int:
     """Correct words in h.words and h.lines in place. Returns the number of changes."""
     changed = 0

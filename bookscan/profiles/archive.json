@@ -1,0 +1,27 @@
+{
+ "title": {
+  "en": "Archive",
+  "de": "Archiv",
+  "es": "Archivo",
+  "ga": "Cartlann"
+ },
+ "description": {
+  "en": "Colour at 600 dpi with the natural paper tone, little processing, high JPEG quality.",
+  "de": "Farbe mit 600 dpi im natürlichen Papierton, wenig Bearbeitung, hohe JPEG-Qualität.",
+  "es": "Color a 600 ppp con el tono natural del papel, poco procesado, calidad JPEG alta.",
+  "ga": "Dath ag 600 dpi le tone nádúrtha an pháipéir, beagán próiseála, cáilíocht JPEG ard."
+ },
+ "settings": {
+  "out_dpi": 600,
+  "bw_dpi": 600,
+  "jpeg_out": 95,
+  "denoise": 1,
+  "sharpen": 0.3,
+  "keep_paper_tone": true,
+  "paper_texture": true,
+  "variants": [
+   "color"
+  ]
+ },
+ "group": "quality"
+}

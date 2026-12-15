@@ -42,3 +42,8 @@ The quality report ends its overview with a section "How this copy was made": th
 ## Finding a word in the book
 
 Pages > "Find in this book" searches the recognised text of the last export (a word or a phrase). The result lists the pages with the number of hits; a click opens the page with the found words marked in the output picture, and the arrows step through the pages that were opened. Finding across all your books is still under Library.
+
+## Notes on pages
+
+Open a page and write a note (with a quote from the page if you like) under **Notes**. They are kept in the project (`notes.json`) and belong to the page, so moving pages does not lose them. Every export writes them out: `<p>_notes.md` (Markdown with the printed page number and a citation for each note, for Obsidian and similar programs) and `<p>_cards.tsv` (one card per note, tab separated, for the Anki import: quote on the front, note and source on the back).
+

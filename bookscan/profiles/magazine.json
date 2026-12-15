@@ -1,0 +1,28 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Magazine",
+  "de": "Zeitschrift",
+  "es": "Revista",
+  "ga": "Irisleabhar"
+ },
+ "description": {
+  "en": "Glossy colour pages with pictures and columns: reflections handled, colour kept, no spine search.",
+  "de": "Glänzende Farbseiten mit Bildern und Spalten: Spiegelungen werden behandelt, Farbe bleibt, keine Rückensuche.",
+  "es": "Páginas satinadas a color con imágenes y columnas: reflejos tratados, color conservado, sin buscar el lomo.",
+  "ga": "Leathanaigh ghlébhreacha daite le pictiúir agus colúin: frithchaitheamh láimhseáilte, dath caomhnaithe, gan cuardach dromchla."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": false,
+  "glare_second_shot": true,
+  "page_identity": true,
+  "ocr": true,
+  "denoise": 1,
+  "sharpen": 0.4,
+  "variants": [
+   "color",
+   "compact"
+  ]
+ }
+}

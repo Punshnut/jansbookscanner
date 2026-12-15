@@ -57,10 +57,15 @@ DEFAULTS: dict = {
     "pdf_chunk": 25,
     "expected_pages": 0,          # printed length of the book (0 = unknown): progress and time left while scanning
     "workers": 0,               # 0 = automatic (cores - 2)
+    "reading_direction": "ltr", # ltr or rtl (manga, Arabic, Hebrew): goes into the CBZ and the folder to hand on
+    "bw_method": "adaptive",    # black and white: adaptive, sauvola, wolf or otsu
+    "ocr": True,                # read the text on export (off for handwriting, photo albums, comics)
+    "variants": ["color", "gray", "bw"],      # which PDFs an export writes (profiles set this)
 }
 
 VARIANTS = ("color", "gray", "bw")
-META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords")     # project metadata fields
+ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof")       # compact: text as 1-bit mask over a small background (much smaller PDF); not in the default set
+META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights")     # project metadata fields
 
 
 # Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default
@@ -70,7 +75,7 @@ RANGES: dict[str, tuple[float, float]] = {
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
-CHOICES = {"layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
+CHOICES = {"bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
 
 
 def validate_setting(key: str, value):
@@ -94,6 +99,9 @@ def validate_setting(key: str, value):
     elif isinstance(default, str):
         if not isinstance(value, str) or not value.strip() or len(value) > 100:
             raise ValueError(f"{key}: must be a non-empty text")
+    elif key == "variants":
+        if not isinstance(value, list) or not value or not all(v in ALL_VARIANTS for v in value):
+            raise ValueError(f"{key}: a list of {', '.join(ALL_VARIANTS)}")
     elif isinstance(default, list):
         if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
             raise ValueError(f"{key}: must be a list of texts")

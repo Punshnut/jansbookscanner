@@ -25,4 +25,4 @@ build-backend = "setuptools.build_meta"
 include = ["bookscan*"]
 
 [tool.setuptools.package-data]
-bookscan = ["web/*", "web/lang/*", "scripts/*"]
+bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*"]

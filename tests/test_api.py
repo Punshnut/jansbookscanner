@@ -79,7 +79,7 @@ def main() -> int:
     cam_dir.mkdir()
     for name in ("real4.jpg", "real5.jpg", "erster.jpg"):
         shutil.copy(FIX / name, cam_dir / name)
-    env = {**os.environ, "JBS_HOME": str(tmp / "Scans"), "JBS_FAKE_CAMERA": str(cam_dir)}
+    env = {**os.environ, "JBS_HOME": str(tmp / "Scans"), "JBS_FAKE_CAMERA": str(cam_dir), "JBS_REPORT_DIR": str(tmp)}
 
     def start_server():
         port = free_port()
@@ -164,6 +164,9 @@ def run_checks(c: Client, tmp: Path):
     check("oversized body refused", big)
 
     # ---- projects: create, validate, traversal
+    st, sh = c.post("/api/projects", {"name": "Sheets", "profile": "sheet"})
+    check("create with a material profile", st == 201 and sh["settings"]["layout"] == "single" and sh["settings"]["ocr"] is True, sh)
+    check("create with an unknown profile -> 400", c.post("/api/projects", {"name": "Nope", "profile": "zzz"})[0] == 400)
     check("create without name -> 400", c.post("/api/projects", {"name": ""})[0] == 400)
     st, p = c.post("/api/projects", {"name": "API Test", "layout": "double", "author": "Tester", "year": "2026"})
     check("create project", st == 201 and p["name"] == "API_Test", (st, p))
@@ -241,6 +244,17 @@ def run_checks(c: Client, tmp: Path):
     check("trash listed", len(c.get(f"{base}/trash")[1]) >= 1)
     trash = c.get(f"{base}/trash")[1]
     check("restore", c.post(f"{base}/restore", {"scan": trash[0]["id"]})[0] == 200 and len(c.get(f"{base}/pages")[1]) >= 3)
+    st, mk = c.post(f"{base}/pages/1/mark", {"value": "retake"})
+    check("mark a page for retake", st == 200 and mk["pages"][0]["overrides"].get("mark") == "retake", mk)
+    check("bad mark -> 400", c.post(f"{base}/pages/1/mark", {"value": "maybe"})[0] == 400)
+    st, mk = c.post(f"{base}/pages/1/mark", {"value": "none"})
+    check("clear the mark", st == 200 and "mark" not in mk["pages"][0]["overrides"])
+    before = c.get(f"{base}/pages")[1]
+    pg0 = before[0]
+    c.post(f"{base}/pages/1/delete", {})
+    check("one page deleted", len(c.get(f"{base}/pages")[1]) == len(before) - 1)
+    check("undo: restore just that page", c.post(f"{base}/restore", {"scan": pg0["scan"], "part": pg0["part"]})[0] == 200
+          and [x["key"] for x in c.get(f"{base}/pages")[1]] == [x["key"] for x in before])
     check("restore bad scan -> 400/404", c.post(f"{base}/restore", {"scan": "x"})[0] in (400, 404))
 
     # ---- images
@@ -273,6 +287,24 @@ def run_checks(c: Client, tmp: Path):
     check("import job done", done and done["state"] == "done" and done["result"]["imported"] == 1, done)
     check("import added two pages", len(c.get(f"{base}/pages")[1]) == n0 + 2)
 
+    st, pr = c.get("/api/profiles?lang=de")
+    check("profiles listed in German", st == 200 and any(x["name"] == "research" and x["title"] == "Forschung" for x in pr), pr)
+    st, ch = c.post(f"{base}/profile", {"name": "small"})
+    check("profile applies", st == 200 and "out_dpi" in ch["changed"], ch)
+    check("unknown profile -> 400", c.post(f"{base}/profile", {"name": "nope"})[0] == 400)
+    c.post(f"{base}/profile", {"name": "research"})                  # back to all three PDFs for the exports below
+    st, hl = c.get(f"{base}/health")
+    check("health card endpoint", st == 200 and hl["overall"] in ("ok", "warn", "bad", "none") and len(hl["rows"]) == 6, hl)
+    pk = c.get(f"{base}/pages")[1][0]["key"]
+    st, nt = c.post(f"{base}/notes", {"key": pk, "text": "Merken", "quote": "ein Satz"})
+    check("add a note", st == 201 and nt["id"], nt)
+    check("note on an unknown page -> 400", c.post(f"{base}/notes", {"key": "s999_F", "text": "x"})[0] == 400)
+    check("notes listed", len(c.get(f"{base}/notes")[1]) == 1)
+    check("delete a note", c.call("DELETE", f"{base}/notes/{nt['id']}")[0] == 200 and c.get(f"{base}/notes")[1] == [])
+    st, fk = c.get(f"{base}/fsck")
+    check("fsck endpoint", st == 200 and fk["errors"] == [] and "sealed" in fk, fk)
+    st, rp = c.post(f"/api/report?project={name}")
+    check("report endpoint", st == 200 and rp["path"].endswith(".zip"), rp)
     st, ev = c.get(f"{base}/evenness")
     check("evenness endpoint", st == 200 and "captures" in ev and "summary" in ev, ev)
     # ---- find in the book, chapters
@@ -295,6 +327,9 @@ def run_checks(c: Client, tmp: Path):
     files = c.get(base)[1]["files"]
     for ext in ("color.pdf", "gray.pdf", "bw.pdf", "report.md"):
         check(f"export file {ext}", any(f.endswith(ext) for f in files), list(files))
+    rep = next(f for f in files if f.endswith("report.md"))
+    st, data = c.get(f"{base}/files/{rep}")
+    check("report has the health card", st == 200 and b"## Health of this copy" in data, st)
     pdf = next(f for f in files if f.endswith("color.pdf"))
     st, data = c.get(f"{base}/files/{pdf}")
     check("download PDF", st == 200 and data[:5] == b"%PDF-", st)

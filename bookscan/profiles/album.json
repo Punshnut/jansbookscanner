@@ -1,0 +1,29 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Photo album",
+  "de": "Fotoalbum",
+  "es": "Álbum de fotos",
+  "ga": "Albam grianghraf"
+ },
+ "description": {
+  "en": "Pictures instead of text: no OCR, colours and paper tone kept, fine resolution.",
+  "de": "Bilder statt Text: keine OCR, Farben und Papierton bleiben, feine Auflösung.",
+  "es": "Imágenes en lugar de texto: sin OCR, colores y tono del papel conservados, resolución fina.",
+  "ga": "Pictiúir in ionad téacs: gan OCR, dathanna agus tone páipéir caomhnaithe, taifeach mín."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": false,
+  "glare_second_shot": true,
+  "page_identity": false,
+  "ocr": false,
+  "keep_paper_tone": true,
+  "out_dpi": 600,
+  "denoise": 0,
+  "sharpen": 0.3,
+  "variants": [
+   "color"
+  ]
+ }
+}

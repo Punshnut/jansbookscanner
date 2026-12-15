@@ -27,6 +27,10 @@ check("findings grouped by chapter in a long book", sum(1 for l in md if l.start
 same = [(i, 200.0, 0.02) for i in range(1, 9)]
 changed = same + [(9, 160.0, 0.02), (10, 158.0, 0.02), (11, 200.0, 0.02)]
 check("steady light: nothing", V.light_shifts(same) == [])
+soft = [(i, 100.0 + i % 3) for i in range(20)]
+soft[9] = (9, 30.0)
+check("one soft shot is found", [c for c, _ in V.soft_shots(soft)] == [9], V.soft_shots(soft))
+check("even sharpness: nothing", V.soft_shots([(i, 100.0) for i in range(20)]) == [])
 check("new light reported once at its first capture", [c for c, _ in V.light_shifts(changed)] == [9], V.light_shifts(changed))
 msg, act = V.describe("book_small", {"pct": 22.0})
 check("small-book finding has text with the number", "22 %" in msg and "Cover or spine" in act, msg)

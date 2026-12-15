@@ -120,7 +120,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     gb = cv2.resize(g8, (W3, H3), interpolation=cv2.INTER_LANCZOS4)
     gb = cv2.GaussianBlur(gb, (0, 0), 0.6 * up_b)          # smooth stair-steps/noise before thresholding
     block = int(0.12 * q["dpi_bw"]) | 1                   # ~3 mm neighbourhood
-    bw = cv2.adaptiveThreshold(gb, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, 14)
+    bw = binarize(gb, q.get("bw_method", "adaptive"), block)
     bw = np.where(gb < 100, 0, bw).astype(np.uint8)
     # despeckle: remove tiny black dots
     n, lab, st, _ = cv2.connectedComponentsWithStats(255 - bw, connectivity=8)
@@ -145,9 +145,30 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     return out
 
 
+def binarize(g: np.ndarray, method: str, block: int) -> np.ndarray:
+    """Grey picture -> black (0) and white (255). adaptive: local Gaussian mean (the default); sauvola and wolf: thresholds from the local
+    mean and spread (good against uneven paper and faint ink); otsu: one threshold for the whole page (flat, even pages)."""
+    if method == "otsu":
+        return cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    if method in ("sauvola", "wolf"):
+        f = g.astype(np.float32)
+        k = (block, block)
+        mean = cv2.boxFilter(f, -1, k, borderType=cv2.BORDER_REFLECT)
+        sq = cv2.boxFilter(f * f, -1, k, borderType=cv2.BORDER_REFLECT)
+        std = np.sqrt(np.maximum(sq - mean * mean, 0))
+        if method == "sauvola":
+            t = mean * (1 + 0.3 * (std / 128.0 - 1))
+        else:
+            mn, a = float(f.min()), 0.5
+            t = (1 - a) * mean + a * mn + a * (std / max(float(std.max()), 1.0)) * (mean - mn)         # Wolf and Jolion
+        return np.where(f > t, 255, 0).astype(np.uint8)
+    return cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, 14)
+
+
 def quality_params(s: dict, dpi: float) -> dict:
     out_dpi = float(s.get("out_dpi") or 400)
     bw_dpi = float(s.get("bw_dpi") or 600)
     return {"dpi": dpi, "up_color": max(1.0, out_dpi / dpi), "up_bw": max(1.0, bw_dpi / dpi),
             "dpi_bw": max(dpi, bw_dpi), "denoise": int(s.get("denoise", 3)), "sharpen": float(s.get("sharpen", 0.6)),
-            "jpeg": int(s.get("jpeg_out", 90))}
+            "jpeg": int(s.get("jpeg_out", 90)),
+            **({"bw_method": s["bw_method"]} if s.get("bw_method", "adaptive") != "adaptive" else {})}

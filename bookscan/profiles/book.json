@@ -1,0 +1,23 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Book",
+  "de": "Buch",
+  "es": "Libro",
+  "ga": "Leabhar"
+ },
+ "description": {
+  "en": "An ordinary book: open double pages, automatic gutter, reflections handled, text recognised.",
+  "de": "Ein gewöhnliches Buch: aufgeschlagene Doppelseiten, automatischer Falz, Spiegelungen werden behandelt, Text wird erkannt.",
+  "es": "Un libro normal: dobles páginas abiertas, lomo automático, reflejos tratados, texto reconocido.",
+  "ga": "Leabhar coitianta: leathanaigh dúbailte oscailte, fillteán uathoibríoch, frithchaitheamh láimhseáilte, téacs aitheanta."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": true,
+  "glare_second_shot": true,
+  "shift_second_shot": true,
+  "page_identity": true,
+  "ocr": true
+ }
+}

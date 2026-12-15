@@ -418,6 +418,11 @@ class Project:
         self.db.execute("UPDATE captures SET status='ok' WHERE id=?", (cid,))
         self.db.execute("UPDATE pages SET status='ok' WHERE capture_id=?", (cid,))
 
+    def restore_page(self, cid: int, part: str):
+        """Takes one trashed page of a capture back (the capture itself becomes active again; its other pages stay as they are)."""
+        self.db.execute("UPDATE captures SET status='ok' WHERE id=?", (cid,))
+        self.db.execute("UPDATE pages SET status='ok' WHERE capture_id=? AND part=?", (cid, part))
+
     def move_position(self, src: int, after: int):
         pages = self.pages()
         p = pages[src - 1]
@@ -570,4 +575,5 @@ class Project:
             "last_file": str(self.root / last["file"]) if last else None,
             "last_scan": last["id"] if last else None,
             "layout": self.setting("layout"), "title": self.get_meta("title"),
+            "exported": any((self.root / "pdf").glob("*.pdf")) if (self.root / "pdf").is_dir() else False,
         }

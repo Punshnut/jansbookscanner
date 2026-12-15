@@ -14,7 +14,7 @@ bookscan/        the program
   web/           browser interface; web/lang/ holds the translations
 tests/           test programs and fixtures
 wiki/            documentation (published as the GitHub wiki)
-internal/        local notes and samples, ignored by git
+internal/        private notes (working branch only, left out of the public branch) and sample scans (never tracked)
 ```
 
 ## Tests
@@ -42,3 +42,8 @@ Code, comments, messages, the command line and the documentation are English. ot
 ## Versions and releases
 
 Versions look like `v2026.1.0` (year, counter, patch). The number lives in `bookscan/__init__.py` and `pyproject.toml` (a test checks that they agree). To release: raise both, commit, tag `v2026.x.x`, and publish a GitHub release; the update check in the program compares the release tag with the installed version.
+
+## Measuring a change
+
+To find out whether a change to the geometry or the image processing helped, export a project, run `./jbs benchmark <project> --label before`, make the change, export again (`--force` recomputes the pictures) and run `./jbs benchmark <project> --label after`. The figures are the mean confidence of the recognised words, the share of words that also occur confidently elsewhere in the book (vocabulary hits) and the number of weak pages; the second run prints the difference to the first. No ground truth is needed. The report also names how straight the text lines are after dewarping (median and 95 % of the pages, in pixels).
+

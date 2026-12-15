@@ -1,0 +1,28 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Notebook (handwriting)",
+  "de": "Notizbuch (Handschrift)",
+  "es": "Cuaderno (manuscrito)",
+  "ga": "Leabhar nótaí (lámhscríbhneoireacht)"
+ },
+ "description": {
+  "en": "Handwriting is not read by the text recognition: no OCR, natural paper tone, gentle processing.",
+  "de": "Handschrift liest die Texterkennung nicht: keine OCR, natürlicher Papierton, schonende Bearbeitung.",
+  "es": "La escritura a mano no la lee el reconocimiento de texto: sin OCR, tono natural del papel, procesado suave.",
+  "ga": "Ní léann aithint téacs lámhscríbhneoireacht: gan OCR, tone nádúrtha páipéir, próiseáil mhín."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": false,
+  "glare_second_shot": true,
+  "page_identity": false,
+  "ocr": false,
+  "keep_paper_tone": true,
+  "denoise": 1,
+  "sharpen": 0.2,
+  "variants": [
+   "color"
+  ]
+ }
+}

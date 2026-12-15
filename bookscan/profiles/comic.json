@@ -1,0 +1,30 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Comic or picture book",
+  "de": "Comic oder Bilderbuch",
+  "es": "Cómic o libro ilustrado",
+  "ga": "Greannán nó leabhar pictiúr"
+ },
+ "description": {
+  "en": "Colour pages, no OCR, a size that suits a reader app.",
+  "de": "Farbseiten, keine OCR, eine Größe, die zu einer Lese-App passt.",
+  "es": "Páginas a color, sin OCR, un tamaño adecuado para una app de lectura.",
+  "ga": "Leathanaigh daite, gan OCR, méid a oireann d'aip léitheoireachta."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": false,
+  "glare_second_shot": true,
+  "page_identity": true,
+  "ocr": false,
+  "out_dpi": 300,
+  "jpeg_out": 80,
+  "denoise": 1,
+  "sharpen": 0.4,
+  "variants": [
+   "color",
+   "cbz"
+  ]
+ }
+}

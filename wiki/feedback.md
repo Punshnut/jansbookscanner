@@ -22,7 +22,11 @@ I will keep improving it and publish fixes as they come in.
 - **GitHub issues** (preferred, public, searchable): <https://github.com/Punshnut/jansbookscanner/issues>
 - **Website** with a contact form and a GPG key for encrypted messages: <https://feuerbacher.me> (look for the contact page).
 
-For a bug report it helps to include: the output of `./jbs doctor`, the operating system, the camera or scanner name, and the line from `~/Scans/<project>/events.jsonl` around the problem if you are comfortable sharing it. Do not post private or copyrighted pages publicly; send them by the encrypted route instead, or describe the problem.
+The quickest way: click **Report a problem** in the footer of the web UI, or run `./jbs report [project]`. It writes a small zip (version, system, tools, camera names, settings, the last engine events) with **no pictures, no text and no title, author or ISBN**; attach it to your issue. `./jbs fsck <project>` checks a project (database, raw pictures, PDFs); `--seal` records checksums of the raw pictures so later runs notice any change.
+
+`./jbs camera-card [project]` prints a short **camera card** (camera names, picture size, measured resolution, your system) to paste into an issue or to add your scanner to the list of what is known to work - no book content in it.
+
+For a bug report it also helps to include: the output of `./jbs doctor`, the operating system, the camera or scanner name, and the line from `~/Scans/<project>/events.jsonl` around the problem if you are comfortable sharing it. Do not post private or copyrighted pages publicly; send them by the encrypted route instead, or describe the problem.
 
 ## Known to work, known not to
 

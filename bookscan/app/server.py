@@ -86,11 +86,13 @@ class Jobs:
                             for sub in ("cache/geometry", "cache/render"):
                                 shutil.rmtree(p.root / sub, ignore_errors=True)
                                 (p.root / sub).mkdir(parents=True, exist_ok=True)
+                        if prm.get("redo_ocr"):
+                            shutil.rmtree(p.root / "cache" / "ocr", ignore_errors=True)
                         rng = prm.get("pages")
                         if rng is not None:
                             a, _, b = str(rng).partition("-")
                             rng = (int(a), int(b or a))
-                        out = export(p, variants=prm.get("variants") or VARIANTS, ocr=prm.get("ocr", True), page_range=rng)
+                        out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")))
                         job["result"] = {k: str(v) for k, v in out.items()}
                     elif kind == "import":
                         from ..capture import importer
@@ -146,7 +148,7 @@ def project_info(p: Project) -> dict:
     d = p.root / "pdf"
     if d.exists():
         for f in sorted(d.iterdir()):
-            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub"):
+            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv"):
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
@@ -185,6 +187,14 @@ def languages() -> list[dict]:
         except (ValueError, KeyError, OSError):
             continue                        # a broken contribution must not take the UI down
     return out
+
+
+def evenness_rows(p: Project) -> list[dict]:
+    rows = []
+    for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok' ORDER BY ts"):
+        rep = (json.loads(r["info"] or "{}").get("report") or {})
+        rows.append({"id": r["id"], "brightness": rep.get("brightness"), "cast": rep.get("cast"), "sharpness": rep.get("sharpness")})
+    return rows
 
 
 def pages_json(p: Project) -> list[dict]:
@@ -416,6 +426,13 @@ class Handler(BaseHTTPRequestHandler):
             from ..core import update as UP
             UP.refresh(force=method == "POST")
             return self._json(UP.status())
+        if head == "report" and method == "POST":
+            from ..core import report as RP
+            name = (q.get("project") or [""])[0]
+            return self._json({"path": str(RP.build(Project.open(name) if name else None))})
+        if head == "profiles" and method == "GET":
+            from ..core import profiles as PR
+            return self._json(PR.describe((q.get("lang") or ["en"])[0]))
         if head == "health" and method == "GET":
             return self._json(system_check())
 
@@ -438,6 +455,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Name missing")
                     layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
                     p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
+                    if b.get("profile"):
+                        from ..core import profiles as PR
+                        try:
+                            PR.apply(p, str(b["profile"]))
+                        except KeyError as e:
+                            p.db.close()
+                            raise ValueError(str(e).strip("'\""))
                     for k in META_KEYS:
                         if b.get(k):
                             p.set_meta(k, b[k])
@@ -556,6 +580,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid type")
                 ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
                 p.update_page(pg.id, overrides=ov)
+            elif act == "mark":                          # sorting through the pages: keep / retake / none (does not touch the processing)
+                v = str(b.get("value", "none"))
+                if v not in ("keep", "retake", "none"):
+                    raise ValueError("Invalid mark")
+                ov = dict(pg.overrides)
+                ov.pop("mark", None) if v == "none" else ov.__setitem__("mark", v)
+                p.update_page(pg.id, overrides=ov)
             elif act == "mode":
                 p.set_page_mode(pos, str(b.get("mode", "auto")))
             elif act == "stitch":
@@ -573,7 +604,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise KeyError("Unknown page action")
             return self._json({"ok": True, "pages": pages_json(p)})
         if what == "restore" and method == "POST":
-            p.restore_capture(int(self._body()["scan"]))
+            b = self._body()
+            p.restore_page(int(b["scan"]), str(b["part"])) if b.get("part") else p.restore_capture(int(b["scan"]))
             p.rebuild_pages_dir()
             return self._json({"ok": True})
         if what == "trash" and method == "GET":
@@ -632,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
             kind = b.get("kind")
             if kind not in ("process", "check", "export", "import"):
                 raise ValueError("kind: process | check | export | import")
-            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover")}), 202)
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine")}), 202)
         if what == "images":
             kind, key = seg[1], seg[2]
             w = int(q.get("w", ["0"])[0]) or None
@@ -657,13 +689,65 @@ class Handler(BaseHTTPRequestHandler):
                 f = p.root / "debug" / f"{stem}_geo.jpg"
                 return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
             raise KeyError("Unknown image kind")
+        if what == "profile" and method == "POST":
+            from ..core import profiles as PR
+            try:
+                return self._json({"changed": PR.apply(p, str(self._body().get("name", "")))})
+            except KeyError as e:
+                raise ValueError(str(e).strip("'\""))
+        if what == "text" and method == "GET" and len(seg) >= 3 and seg[2] == "words":       # words of one page with their boxes, to correct by hand
+            from ..text import corrections as CO
+            from ..text import ocr as O
+            pos = int(seg[1])
+            pg = p.pages()[pos - 1]
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            if not f.is_file():
+                return self._json({"page": [1, 1], "words": [], "ready": False})
+            h = O.parse_hocr(f)
+            raw = [w[0] for w in h.words]
+            fixes = CO.load(p)["pages"].get(pg.key, {})
+            _, _, pw, ph = h.page
+            words = []
+            for i, w in enumerate(h.words):
+                fx = fixes.get(str(i))
+                ok = fx and fx[0] == w[0]
+                words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
+            return self._json({"page": [pw, ph], "words": words, "ready": True})
+        if what == "text" and method == "POST" and len(seg) >= 3 and seg[2] == "word":
+            from ..text import corrections as CO
+            b = self._body()
+            pos = int(seg[1])
+            pg = p.pages()[pos - 1]
+            text = str(b.get("text", "")).strip()
+            if not text or len(text) > 80 or any(c.isspace() for c in text):
+                raise ValueError("A word: no spaces, at most 80 characters")
+            CO.set_word(p, pg.key, int(b["index"]), str(b.get("original", "")), text, bool(b.get("name")))
+            return self._json({"ok": True, "corrections": CO.count(p)})
+        if what == "notes":
+            from ..output import notes as NT
+            if method == "GET":
+                return self._json(NT.load(p))
+            if method == "POST":
+                b = self._body()
+                keys = {x.key for x in p.pages()}
+                if str(b.get("key")) not in keys:
+                    raise ValueError("Unknown page")
+                return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", ""))), 201)
+            if method == "DELETE" and len(seg) >= 2:
+                return self._json({"ok": NT.delete(p, seg[1])})
+        if what == "fsck" and method == "GET":
+            from ..core import fsck as FS
+            return self._json(FS.summary(p, deep=(q.get("deep") or ["0"])[0] == "1"))
         if what == "evenness" and method == "GET":
             from ..output import verify as V
-            rows = []
-            for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok' ORDER BY ts"):
-                rep = (json.loads(r["info"] or "{}").get("report") or {})
-                rows.append({"id": r["id"], "brightness": rep.get("brightness"), "cast": rep.get("cast"), "sharpness": rep.get("sharpness")})
+            rows = evenness_rows(p)
             return self._json({"summary": V.evenness([x for x in rows]), "captures": rows})
+        if what == "health" and method == "GET":
+            from ..output import health as HL
+            from ..output import verify as V
+            f = p.root / "cache" / "ocr_conf.json"
+            conf = json.loads(f.read_text()).get("mean") if f.exists() else None
+            return self._json(HL.rate(load_issues(p), V.evenness(evenness_rows(p)), conf, len(p.pages()), int(p.setting("expected_pages") or 0)))
         if what in ("find", "hits") and method == "GET":
             from ..text import ocr as O
             query = (q.get("q", [""])[0]).strip()

@@ -68,6 +68,13 @@ def cmd_probe(a):
 
 def cmd_new(a):
     p = Project.create(a.name, Path(a.base) if a.base else None, layout=a.layout)
+    if a.profile:
+        from ..core import profiles
+        try:
+            profiles.apply(p, a.profile)
+        except KeyError as e:
+            console.print(f"[red]{str(e).strip(chr(39))}[/red]")
+            return 1
     for k in META_KEYS:
         if getattr(a, k, None):
             p.set_meta(k, getattr(a, k))
@@ -90,6 +97,171 @@ def cmd_list(_a):
 def cmd_info(a):
     p = _open(a.project)
     console.print_json(json.dumps({**p.summary(), "metadata": p.metadata(), "settings": p.settings()}, default=str))
+
+
+def cmd_fsck(a):
+    from ..core import fsck
+    p = _open(a.project)
+    if a.seal:
+        n = fsck.seal(p)
+        console.print(f"Sealed {n} raw pictures ({fsck.SEAL}). `jbs fsck` now notices every change.")
+        return 0
+    res = fsck.check(p, deep=a.deep)
+    for lvl, msg in res:
+        console.print(("[red]error[/red] " if lvl == "error" else "[yellow]note[/yellow]  ") + msg)
+    errors = sum(1 for lvl, _ in res if lvl == "error")
+    if not res:
+        console.print("[green]The project is sound.[/green]" + ("" if (p.root / fsck.SEAL).is_file() else " (Not sealed yet: `jbs fsck --seal` records checksums of the raw pictures.)"))
+    return 1 if errors else 0
+
+
+def cmd_report(a):
+    from ..core import report
+    p = _open(a.project) if a.project else None
+    path = report.build(p, Path(a.out).expanduser() if a.out else None)
+    console.print(f"Written: {path}")
+    console.print("It holds no pictures, no text and no title or author. Attach it to a GitHub issue: "
+                  "https://github.com/Punshnut/jansbookscanner/issues")
+    return 0
+
+
+def cmd_mat(a):
+    from ..output import mat
+    out = mat.build(Path(a.out).expanduser() if a.out else Path.home() / "jbs-calibration-mat.pdf", a.size)
+    console.print(f"Written: {out}")
+    console.print("Print it at 100 % (actual size, no 'fit to page'), measure the 100 mm bar with a ruler, and put it under the book: "
+                  "the program reads the scale from its grid. A3 is best; on A4 the grid shows only next to a small book.")
+    return 0
+
+
+def cmd_profile(a):
+    from ..core import profiles
+    if a.save:
+        from ..core import profiles as PR
+        if not a.project:
+            console.print("Give the project: jbs profile <project> --save <name>")
+            return 1
+        try:
+            path = PR.save_from_project(_open(a.project), a.save, "material" if a.material else "quality")
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            return 1
+        console.print(f"Saved as profile '{a.save}': {path}  (apply it with: jbs profile <project> {a.save})")
+        return 0
+    if not a.project or a.list:
+        for d in profiles.describe():
+            console.print(f"[bold]{d['name']}[/bold] ({d['group']})  {d['title']} - {d['description']}")
+        return 0
+    p = _open(a.project)
+    if not a.name:
+        console.print("Give the profile name, e.g. `jbs profile <project> research` (list: `jbs profile --list`)")
+        return 1
+    try:
+        ch = profiles.apply(p, a.name)
+    except (KeyError, ValueError) as e:
+        console.print(f"[red]{e}[/red]")
+        return 1
+    skipped = ch.pop("_skipped", [])
+    for k, v in ch.items():
+        console.print(f"{k}: {v['from']} -> {v['to']}")
+    if skipped:
+        console.print(f"[yellow]left alone (the book is already scanned): {', '.join(skipped)}[/yellow]")
+    console.print(f"Profile '{a.name}' applied." if ch else f"Profile '{a.name}': nothing to change.")
+    return 0
+
+
+def cmd_benchmark(a):
+    from ..output import benchmark
+    p = _open(a.project)
+    r = benchmark.run(p, a.label or "")
+    for line in benchmark.delta(r["now"], r["before"]):
+        console.print(line)
+    return 0 if r["now"] else 1
+
+
+def cmd_targets(a):
+    from ..output import targets
+    act = a.action or "list"
+    if act == "list":
+        for t in targets.load():
+            shown = {k: ("***" if k == "token" else v) for k, v in t.items() if k not in ("name", "kind")}
+            console.print(f"[bold]{t['name']}[/bold]  {t['kind']}  {shown}")
+        if not targets.load():
+            console.print("No targets yet. Example: jbs targets add papers --kind folder --path ~/Paperless/consume")
+        return 0
+    if act == "add":
+        if not a.name:
+            console.print("Give a name: jbs targets add NAME --kind folder|paperless|calibre ...")
+            return 1
+        what = [w for w in (a.what or "pdf").split(",") if w]
+        try:
+            targets.add(a.name, a.kind or "folder", path=a.path, url=a.url, token=a.token, library=a.library, what=what, subfolder=a.subfolder or None, tags=a.tags)
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            return 1
+        console.print(f"Target '{a.name}' saved in {targets.file_path()}")
+        return 0
+    if act == "remove":
+        console.print("removed" if targets.remove(a.name or "") else "no such target")
+        return 0
+    console.print("Actions: list, add, remove")
+    return 1
+
+
+def cmd_send(a):
+    from ..output import targets
+    p = _open(a.project)
+    out = targets.outputs_from_disk(p)
+    if not out:
+        console.print("Nothing to send yet: export the project first (jbs export).")
+        return 1
+    try:
+        for m in targets.deliver(a.target, out, p.metadata(), p.name):
+            console.print(m)
+    except KeyError as e:
+        console.print(f"[red]{str(e).strip(chr(39))}[/red]")
+        return 1
+    return 0
+
+
+def cmd_provenance(a):
+    from ..output import provenance
+    p = _open(a.project)
+    try:
+        path = provenance.build(p, a.sign)
+    except RuntimeError as e:
+        console.print(f"[red]{e}[/red]")
+        return 1
+    console.print(f"Seal written: {path}" + (" (signed)" if a.sign else ""))
+    return 0
+
+
+def cmd_verify_copy(a):
+    from ..output import provenance
+    p = _open(a.project)
+    res = provenance.verify(p)
+    for lvl, msg in res:
+        console.print({"error": "[red]error[/red] ", "ok": "[green]ok[/green]    ", "note": "[yellow]note[/yellow]  "}[lvl] + msg)
+    return 1 if any(l == "error" for l, _ in res) else 0
+
+
+def cmd_lang(a):
+    from .langcheck import check
+    res = check()
+    bad = 0
+    for code, r in res.items():
+        n = len(r["missing"])
+        bad += n + len(r["extra"])
+        console.print(f"[bold]{code}[/bold]: {r['total'] - n} of {r['total']} texts, {n} missing, {len(r['extra'])} not in English, {r['same_as_english']} identical to English")
+        for k in r["missing"][:10]:
+            console.print(f"   missing: {k[:100]}")
+    return 1 if bad else 0
+
+
+def cmd_camera_card(a):
+    from ..core import cameracard
+    print(cameracard.markdown(cameracard.info(_open(a.project) if a.project else None)))
+    return 0
 
 
 def cmd_pages(a):
@@ -233,22 +405,48 @@ def _parse_range(text: str | None):
         raise SystemExit(f"--pages: use FIRST-LAST, e.g. 1-100 (got {text!r})")
 
 
-def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None) -> dict:
+def _redo_ocr(p: Project):
+    """Forget the text recognition (not the pictures): the next export reads every page again, e.g. with other languages."""
+    import shutil
+    shutil.rmtree(p.root / "cache" / "ocr", ignore_errors=True)
+
+
+def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
     from ..output.export import export
     if force:
         for sub in ("cache/geometry", "cache/render"):
             shutil.rmtree(p.root / sub, ignore_errors=True)
             (p.root / sub).mkdir(parents=True, exist_ok=True)
-    return export(p, variants=variants, ocr=ocr, page_range=page_range)
+    return export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base)
 
 
 def cmd_export(a):
     from ..output import verify as V
     p = _open(a.project)
-    out = _export_one(p, a.variants.split(",") if a.variants else VARIANTS, not a.no_ocr, a.force, _parse_range(a.pages))
+    if a.redo_ocr:
+        _redo_ocr(p)
+    out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, _parse_range(a.pages), a.vitrine, a.iiif_base)
     console.rule("[green]Done")
     for k, v in out.items():
         console.print(f"  {k:14} {v}")
+    if a.seal:
+        from ..output import provenance
+        try:
+            console.print(f"  seal           {provenance.build(p, a.sign)}")
+        except RuntimeError as e:
+            console.print(f"  [red]{e}[/red]")
+    if True:
+        from ..core import hooks
+        for line in hooks.run_after_export(p, out, a.then):
+            console.print(f"  [cyan]hook[/cyan] {line}")
+    if a.send:
+        from ..output import targets
+        for tn in a.send.split(","):
+            try:
+                for m in targets.deliver(tn.strip(), out, p.metadata(), p.name):
+                    console.print(f"  [green]{tn.strip()}[/green] {m}")
+            except KeyError as e:
+                console.print(f"  [red]{str(e).strip(chr(39))}[/red]")
     issues = getattr(p, "last_issues", [])
     V.print_issues(p, issues)
     if not a.no_ask:
@@ -266,7 +464,7 @@ def cmd_export_all(a):
             if not p.pages():
                 console.print("[dim]no pages - skipped")
                 continue
-            _export_one(p, VARIANTS, not a.no_ocr, a.force)
+            _export_one(p, p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force)
             console.print(f"[green]{name}: done")
         except Exception as e:  # noqa: BLE001
             failed.append(name)
@@ -509,7 +707,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
     cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
     cmd("new", cmd_new, "create a project", ("name", {}), ("--layout", {"choices": ["double", "single"], "default": None}),
-        ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k}", {}) for k in META_KEYS])
+        ("--profile", {"help": "start with a profile, e.g. magazine, notebook, sheet, album, comic (`jbs profile --list`)"}), ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k}", {}) for k in META_KEYS])
     cmd("list", cmd_list, "list projects")
     cmd("info", cmd_info, "project information", project)
     cmd("scan", cmd_scan, "scan (preview window, auto/manual, pedal)", project,
@@ -532,6 +730,13 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
+        ("--then", {"help": "after the export run this command (it gets JBS_PROJECT, JBS_PDF, JBS_OUTPUTS ...); files ~/Scans/hooks/after_export* run too"}),
+        ("--seal", {"action": "store_true", "help": "also write the provenance seal (checksums of the raw pictures and the files)"}),
+        ("--sign", {"help": "with --seal: sign the seal with this gpg key"}),
+        ("--send", {"help": "after the export send the book to these targets (names from `jbs targets`, comma separated)"}),
+        ("--iiif-base", {"help": "also write manifest.json (IIIF) into the folder to hand on; give the web address the folder will be published at"}),
+        ("--vitrine", {"action": "store_true", "help": "also write <p>_vitrine/: a folder to hand on - open index.html in any browser, no server needed"}),
+        ("--redo-ocr", {"action": "store_true", "help": "read the text of every page again (pictures stay as they are), e.g. after changing ocr_langs"}),
         ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
         ("--pages", {"help": "only these pages as PDFs, e.g. 1-100 (no full text, EPUB or report)"}),
         ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
@@ -541,6 +746,32 @@ def build_parser() -> argparse.ArgumentParser:
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
     cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
         ("--limit", {"type": int, "default": 50}))
+    cmd("fsck", cmd_fsck, "check a project: database, raw pictures, PDFs (--seal records checksums of the raw pictures)", project,
+        ("--deep", {"action": "store_true", "help": "also decode every raw picture and open every PDF"}),
+        ("--seal", {"action": "store_true", "help": "record the checksums of the raw pictures; later runs notice changes"}))
+    cmd("report", cmd_report, "write a diagnostic package for a bug report (no book content)", ("project", {"nargs": "?"}),
+        ("--out", {"help": "folder for the zip (default: Desktop)"}))
+    cmd("mat", cmd_mat, "write a printable calibration mat (10 mm grid, scale bar, step wedge) as PDF",
+        ("--size", {"choices": ["a3", "a4", "letter"], "default": "a3"}), ("--out", {"help": "file name (default ~/jbs-calibration-mat.pdf)"}))
+    cmd("profile", cmd_profile, "apply a profile (material: book, magazine, notebook, sheet, album, comic; quality: reading, research, archive, small) to a project; --list shows them",
+        ("project", {"nargs": "?"}), ("name", {"nargs": "?"}), ("--list", {"action": "store_true"}),
+        ("--save", {"help": "save the settings of this project as your own profile with this name (for the next volume of a series)"}),
+        ("--material", {"action": "store_true", "help": "with --save: list it in the group Material"}))
+    cmd("benchmark", cmd_benchmark, "how well the text is recognised (after an export); compares with the run before", project,
+        ("--label", {"help": "a note for this run, e.g. the change you just made"}))
+    cmd("targets", cmd_targets, "where finished books can be sent: list | add NAME --kind folder|paperless|calibre | remove NAME",
+        ("action", {"nargs": "?", "choices": ["list", "add", "remove"]}), ("name", {"nargs": "?"}),
+        ("--kind", {"choices": ["folder", "paperless", "calibre"]}), ("--path", {"help": "folder (also an intake folder of Paperless-ngx, Kavita, Komga)"}),
+        ("--url", {"help": "Paperless-ngx address, e.g. http://localhost:8000"}), ("--token", {"help": "Paperless-ngx API token"}),
+        ("--library", {"help": "folder of the Calibre library"}), ("--what", {"help": "what to send: pdf,epub,text,bib,hocr_zip,pages_txt (default pdf)"}),
+        ("--subfolder", {"action": "store_true", "help": "folder: put the files into a subfolder named like the project"}), ("--tags", {"help": "Paperless: tag ids, comma separated"}))
+    cmd("send", cmd_send, "send the exported book to a target (see `jbs targets`)", project, ("target", {}))
+    cmd("provenance", cmd_provenance, "write a seal that ties the exported files to the raw pictures (checksums); --sign KEY signs it with gpg", project,
+        ("--sign", {"help": "gpg key id or e-mail to sign with"}))
+    cmd("verify-copy", cmd_verify_copy, "check the exported files and the raw pictures against the seal", project)
+    cmd("lang", cmd_lang, "check the interface translations against English (for contributors)", ("action", {"nargs": "?", "choices": ["check"]}))
+    cmd("camera-card", cmd_camera_card, "a few lines about your camera and what the program measured, to paste into an issue or the compatibility list",
+        ("project", {"nargs": "?"}))
     cmd("pages", cmd_pages, "list pages", project)
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
     cmd("set", cmd_set, "change a setting (JSON value)", project, ("key", {}), ("value", {}))
