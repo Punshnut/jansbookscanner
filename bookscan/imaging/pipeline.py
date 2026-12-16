@@ -25,7 +25,7 @@ from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, det
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
-from ..core.system import available_gb, keeps_awake
+from ..core.system import available_gb, keeps_awake, worker_init
 from ..core.utils import PARAMS_VERSION, stable_hash, workers
 from ..core.log import swallowed
 
@@ -120,6 +120,242 @@ def cover_page(img: np.ndarray, out: Path, key: str, flat_already: bool = False,
             "light": {"special": True, "occluded": 0.0, "occluded_core": 0.0, "glare": 0.0}, "flat": str(fp)}
 
 
+EXT = 0.06                # overlap beyond the gutter (share of the page width), then cut in the gutter margin
+
+
+def _try_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, priors: dict | None, cand):
+    """Try one gutter candidate end to end: fit, unwrap, deskew, crop.
+
+    The score (lower is better) combines text cut at the gutter with the width imbalance of the two halves.
+    """
+    models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
+                                                       debug=True, spine=cand)
+    # both halves of a book bulge about alike: a page that comes out far more magnified than its partner is a
+    # fit gone wrong (it would be printed too small) - fit it again, starting from the partner
+    if len(models) == 2 and all(m.ok for m in models):
+        mag = [float(np.median(m.k(np.linspace(m.x_spine, m.x_outer, 9), 0.5 * (m.y_top + m.y_bottom)))) for m in models]
+        for i in (0, 1):
+            if mag[i] > 1.12 * mag[1 - i]:
+                start = {models[i].part: list(models[1 - i].coef)}
+                again = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=start, spine=cand)[0][i]
+                if again.ok and float(np.median(again.k(np.linspace(again.x_spine, again.x_outer, 9),
+                                                        0.5 * (again.y_top + again.y_bottom)))) < mag[i] - 0.05:
+                    models[i] = again
+    stage, cut, widths, gaps = [], 0.0, [], []
+    for key, m in zip(keys, models):
+        if not m.ok:
+            stage.append(None)
+            continue
+        ext = EXT if layout == "double" else 0.0
+        flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
+        ext_px = m.pose.get("fold_px", 0) if ext else 0
+        flat, skew = G.residual_deskew(flat)
+        if skew:
+            Hh, Ww = obj.shape[:2]
+            rm = cv2.getRotationMatrix2D((Ww / 2, Hh / 2), skew, 1.0)
+            obj = cv2.warpAffine(obj, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
+            pm = cv2.warpAffine(pm, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
+        flat, (obj, pm), cinfo = G.crop_to_gutter(flat, m.part, ext_px, [obj, pm])
+        gaps.append(cinfo.get("gap"))
+        c = G.spine_cut_metric(flat, m.part, obj) if layout == "double" else 0.0
+        cut = max(cut, c)
+        widths.append(flat.shape[1])
+        stage.append([m, flat, obj, skew, pm])
+    imb = abs(widths[0] - widths[1]) / max(1, np.mean(widths)) if len(widths) == 2 else 0.0
+    score = cut + max(0.0, imb - 0.25)
+    att = {"spine": cand[3] if cand else "none", "cut": round(cut, 3), "imbalance": round(imb, 3),
+           "score": round(score, 3), "gutter_gap_px": [g for g in gaps]}
+    return score, models, dbg, (objmask, pagemask), stage, att
+
+
+def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, priors: dict | None) -> tuple:
+    """Try the gutter candidates in turn until the cut does not split any text.
+
+    The first candidate is the fold found in the picture. Another one only replaces it if it splits clearly less text:
+    unequal halves alone are no reason, a fold-out map makes them unequal and a line through the map would "even" them.
+
+    Returns (best run = (score, models, debug picture, masks, stage per page), what was tried).
+    """
+    cands = [None]
+    if layout == "double":
+        try:
+            cands = [(a, b, st, nm) for a, b, st, nm in G.capture_spine_candidates(img)]
+        except Exception:  # noqa: BLE001
+            cands = [None]
+    attempts, runs = [], []
+    for ci, cand in enumerate(cands[:4]):
+        score, models, dbg, objmask, stage, att = _try_gutter(img, keys, layout, settings, priors, cand)
+        attempts.append(att)
+        runs.append((score, models, dbg, objmask, stage, att["cut"]))
+        if att["cut"] < 0.25 and stage and all(stage):
+            break          # good enough: the first candidate wins as long as it splits no text and both pages came out
+    # still suspicious -> shift the gutter line systematically (fine search around the best candidate)
+    if layout == "double" and min(r[5] for r in runs) >= 0.25 and cands and cands[0] is not None and cands[0][3] != "fold":
+        base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]
+        for off in (-12, 12, -24, 24, -40, 40):
+            cand = (base[0], base[1] + off, base[2], f"{base[3]}{off:+d}")
+            score, models, dbg, objmask, stage, att = _try_gutter(img, keys, layout, settings, priors, cand)
+            attempts.append(att)
+            runs.append((score, models, dbg, objmask, stage, att["cut"]))
+            if att["cut"] < 0.15:
+                break
+    # choose an alternative only if it is clearly better than the first candidate
+    best = runs[0]
+    for r in runs[1:]:
+        pages_lost = not all(best[4]) and all(r[4])                 # the first one could not even flatten a page
+        if pages_lost or r[5] < best[5] - 0.15:
+            best = r
+    return best[:5], attempts
+
+
+def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout: str, ovm: str | None) -> list:
+    """A page whose content is not paper (map, photo, full-bleed): no illumination or object correction.
+
+    Returns [model, flat, object mask, picture mask, light figures, corrected, skew].
+    """
+    # full-bleed/poster/double picture: content is not paper - no illumination/object correction;
+    # small remnants outside the page area are left untouched
+    lst = {"paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True}
+    if layout == "double" and m.part in ("L", "R") and ovm != "spread":
+        # Re-unwrap without the gutter overlap but with a little extra at the outer edge (nothing of the map is lost)
+        flat2, (obj2, pm2) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=EXT, outer_pad=MAP_OUTER_PAD)
+        flat, _sk = G.residual_deskew(flat2)
+        pm = pm2
+        if _sk:
+            hh2, ww2 = pm.shape[:2]
+            pm = cv2.warpAffine(pm, cv2.getRotationMatrix2D((ww2 / 2, hh2 / 2), _sk, 1.0), (ww2, hh2), flags=cv2.INTER_NEAREST)
+    flat_s, pm_s = flat, pm
+    flat_s, pm_s = crop_to_pagemask(flat_s, pm_s)
+    if layout == "double" and m.part in ("L", "R") and ovm != "spread":
+        flat_s = trim_paper_strip(flat_s, "right" if m.part == "L" else "left")
+    flat_s, nrem = remove_edge_clamps(flat_s)
+    flat_s = brighten_print(flat_s)
+    lst["edge_objects_removed"] = nrem
+    imask = np.zeros(flat_s.shape[:2], np.uint8)
+    return [m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew]
+
+
+def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
+    """An ordinary page on paper: take out objects and remnants, even the light.
+
+    Returns [model, flat, object mask, picture mask, light figures, corrected, skew].
+    """
+    attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
+    flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached])
+    obj, n_int = prune_interior(obj)
+    junk = O.border_junk(flat)
+    if junk.any():
+        obj = np.maximum(obj, junk)
+    # outside the page (table, clamps, book-block edge): border zones only, so that nothing real vanishes
+    out_page = (pm == 0).astype(np.uint8) * 255
+    Hq, Wq = out_page.shape
+    edge_zone = np.zeros_like(out_page)
+    bx, by = int(Wq * 0.15), int(Hq * 0.15)
+    edge_zone[:, :bx] = edge_zone[:, Wq - bx:] = 255
+    edge_zone[:by] = edge_zone[Hq - by:] = 255
+    out_page = cv2.erode(out_page, np.ones((5, 5), np.uint8)) & edge_zone
+    if out_page.any():
+        obj = np.maximum(obj, out_page)
+    obj = intruding_only(obj)
+    obj = np.maximum(obj, attached)
+    obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
+    illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
+    lst_net = limit_removal(obj)[1]
+    corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+    if settings.get("keep_paper_tone", False):
+        tn = np.median(illum.reshape(-1, 3), axis=0)
+        lst["tone"] = [round(float(x), 4) for x in tn / tn.max()]            # the paper tone of this page (for the book-wide evening out)
+    obj, kept_back = limit_removal(obj)
+    words = print_mask(flat) > 0
+    if pm is not None and pm.shape[:2] == words.shape:
+        words &= pm > 0                      # what looks like letters outside the page (digits of the mat's ruler) is no print
+    lst["kept_back"] = lst_net or kept_back
+    obj = np.where(words, 0, obj).astype(np.uint8)
+    clean = corr.copy()
+    corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
+    corr[words] = clean[words]                                  # the fill may grow; letters stay
+    return [m, flat, obj, imask, lst, corr, skew]
+
+
+def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, settings: dict, ovm: str | None) -> list:
+    """Route one unwrapped page to the treatment its content needs."""
+    m, flat, obj, skew, pm = stage
+    fcol = G.flat_colorfulness(flat)
+    m.pose["flat_colorful"] = round(fcol, 3)
+    if fcol > 0.30:
+        m.pose["colorful"] = True
+    special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
+    if special:
+        return _special_page(img, m, flat, pm, skew, objmask, pagemask, layout, ovm)
+    return _paper_page(m, flat, obj, pm, skew, settings)
+
+
+def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: dict, od: Path, attempts: list, score: float) -> dict:
+    """Straighten the margins, measure, clean up and write the flat page; returns the result entry of the page."""
+    m, flat, obj, imask, lst, corr, skew = pg
+    corr, shear, (imask, obj) = G.apply_margin_rect(corr, lines, g_shared, [imask, obj])
+    lst["occluded"] = float((obj > 0).mean())
+    lst.setdefault("kept_back", False)
+    hh_, ww_ = obj.shape[:2]
+    core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
+    lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
+    lst["edge_covered"] = round(band_cover(obj), 3)
+    meas = measure_page(corr)
+    ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
+    meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
+    meas["pictures"] = round(float((figure_mask(corr) > 0).mean()), 3)
+    sq = gutter_squeeze(corr, m.part)
+    meas["gutter_squeeze"] = None if sq is None else round(sq, 3)
+    meas["gutter_ink"] = round(gutter_ink(corr, m.part), 3) if m.part == "L" else 0.0
+    if meas.get("ptype") in ("text", "mixed", "chapter"):
+        meas["columns"] = text_columns(corr)
+    ei = edge_ink(corr)
+    auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
+    mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)
+    mode = "fullbleed" if mode in ("glossy", "cover", "spine") else mode      # laid out like a full page
+    if not ov.get("mode") and lst.get("special") and mode == "normal":
+        mode = "fullbleed"      # coloured page (map, photo): never treat as a text page
+    meas.update({"mode": mode, "mode_auto": auto_mode, "mode_reason": why, "edge_ink": ei,
+                 "mode_manual": bool(ov.get("mode"))})
+    frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
+    if mode == "normal":
+        pictures, before = figure_mask(corr) > 0, corr.copy()
+        corr = clean_outer_edge(corr, meas, m.part)
+        corr, frag = clean_fragments(corr, meas)
+        corr[pictures] = before[pictures]                  # cleanup is for paper only
+    if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
+        meas["ptype"] = ov["ptype"]
+    lst["fragments"] = frag
+    after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)
+    paper = after[(imask == 0) & (after > 150)]
+    lst["unevenness_after"] = float(np.std(paper) / max(1.0, np.mean(paper))) if paper.size else 0.0
+    lst["glare"] = Lt.glare_fraction(flat)
+    fp = od / f"{key}_flat.jpg"
+    cv2.imwrite(str(fp), corr, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    mp = od / f"{key}_imask.png"
+    cv2.imwrite(str(mp), cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
+    return {"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
+                "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp),
+                "attempts": attempts, "spine_score": round(score, 3)}
+
+
+def _add_spread(img: np.ndarray, out: list, models: list, keys: list[str], layout: str, overrides: dict, od: Path) -> None:
+    """Dewarp a double page as ONE picture (shared gutter and height) if its mode is spread (by hand, or detected on both halves)."""
+    if layout == "double" and len(out) == 2 and all(o.get("ok") for o in out) and all(models[i].ok for i in (0, 1)):
+        ms = [o["measure"] for o in out]
+        ovs = [(overrides.get(k) or {}).get("mode") for k in keys]
+        manual = next((v for v in ovs if v), None)
+        want = manual == "spread" or (manual is None and all(x.get("mode_auto") == "spread?" for x in ms))
+        if want:
+            try:
+                wide = G.unwrap_spread(img, models[0], models[1])
+                sp = od / f"{keys[0]}_spreadraw.jpg"
+                cv2.imwrite(str(sp), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
+                out[0]["spread_flat"] = str(sp)
+            except Exception:  # noqa: BLE001
+                swallowed("pipeline.process_capture")
+
+
 def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, settings: dict,
                     priors: dict | None, lamp_profile_path: str | None, overrides: dict) -> list[dict]:
     """Runs in a worker process. Produces a flat, corrected image plus measurements for every page."""
@@ -143,227 +379,21 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     if lamp_profile_path:
         d = np.load(lamp_profile_path)
         img = Lt.apply_profile(img, d["profile"])
-    out = []
     od = Path(out_dir)
-    # --- stage 1 with self-check: try gutter candidates in turn until the cut does not split any text ---
-    cands = [None]
-    if layout == "double":
-        try:
-            cands = [(a, b, st, nm) for a, b, st, nm in G.capture_spine_candidates(img)]
-        except Exception:  # noqa: BLE001
-            cands = [None]
-    attempts, runs = [], []
-    EXT = 0.06        # overlap beyond the gutter (share of the page width), then cut in the gutter margin
-
-    def evaluate(cand):
-        """Try one gutter candidate end to end: fit, unwrap, deskew, crop.
-
-        The score (lower is better) combines text cut at the gutter with the width imbalance of the two halves.
-        """
-        models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
-                                                           debug=True, spine=cand)
-        # both halves of a book bulge about alike: a page that comes out far more magnified than its partner is a
-        # fit gone wrong (it would be printed too small) - fit it again, starting from the partner
-        if len(models) == 2 and all(m.ok for m in models):
-            mag = [float(np.median(m.k(np.linspace(m.x_spine, m.x_outer, 9), 0.5 * (m.y_top + m.y_bottom)))) for m in models]
-            for i in (0, 1):
-                if mag[i] > 1.12 * mag[1 - i]:
-                    start = {models[i].part: list(models[1 - i].coef)}
-                    again = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=start, spine=cand)[0][i]
-                    if again.ok and float(np.median(again.k(np.linspace(again.x_spine, again.x_outer, 9),
-                                                            0.5 * (again.y_top + again.y_bottom)))) < mag[i] - 0.05:
-                        models[i] = again
-        stage, cut, widths, gaps = [], 0.0, [], []
-        for key, m in zip(keys, models):
-            if not m.ok:
-                stage.append(None)
-                continue
-            ext = EXT if layout == "double" else 0.0
-            flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
-            ext_px = m.pose.get("fold_px", 0) if ext else 0
-            flat, skew = G.residual_deskew(flat)
-            if skew:
-                Hh, Ww = obj.shape[:2]
-                rm = cv2.getRotationMatrix2D((Ww / 2, Hh / 2), skew, 1.0)
-                obj = cv2.warpAffine(obj, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
-                pm = cv2.warpAffine(pm, rm, (Ww, Hh), flags=cv2.INTER_NEAREST)
-            flat, (obj, pm), cinfo = G.crop_to_gutter(flat, m.part, ext_px, [obj, pm])
-            gaps.append(cinfo.get("gap"))
-            c = G.spine_cut_metric(flat, m.part, obj) if layout == "double" else 0.0
-            cut = max(cut, c)
-            widths.append(flat.shape[1])
-            stage.append([m, flat, obj, skew, pm])
-        imb = abs(widths[0] - widths[1]) / max(1, np.mean(widths)) if len(widths) == 2 else 0.0
-        score = cut + max(0.0, imb - 0.25)
-        att = {"spine": cand[3] if cand else "none", "cut": round(cut, 3), "imbalance": round(imb, 3),
-               "score": round(score, 3), "gutter_gap_px": [g for g in gaps]}
-        return score, models, dbg, (objmask, pagemask), stage, att
-
-    for ci, cand in enumerate(cands[:4]):
-        score, models, dbg, objmask, stage, att = evaluate(cand)
-        attempts.append(att)
-        runs.append((score, models, dbg, objmask, stage))
-        if score < 0.25 and att["imbalance"] < 0.3:
-            break          # good enough: the first candidate wins as long as it is not suspicious
-    # still suspicious -> shift the gutter line systematically (fine search around the best candidate)
-    if layout == "double" and min(r[0] for r in runs) >= 0.25 and cands and cands[0] is not None and cands[0][3] != "notch":
-        base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]
-        for off in (-12, 12, -24, 24, -40, 40):
-            cand = (base[0], base[1] + off, base[2], f"{base[3]}{off:+d}")
-            score, models, dbg, objmask, stage, att = evaluate(cand)
-            attempts.append(att)
-            runs.append((score, models, dbg, objmask, stage))
-            if score < 0.15:
-                break
-    # choose an alternative only if it is clearly better than the first candidate
-    best = runs[0]
-    for r in runs[1:]:
-        if r[0] < best[0] - 0.15:
-            best = r
-    score, models, dbg, (objmask, pagemask), stage = best
+    (score, models, dbg, (objmask, pagemask), stage), attempts = _fit_gutter(img, keys, layout, settings, priors)
     if dbg is not None:
         cv2.imwrite(str(od.parent.parent / "debug" / f"{Path(raw_path).stem}_geo.jpg"), dbg, [cv2.IMWRITE_JPEG_QUALITY, 70])
-    pages = []
-    for key, m, sg in zip(keys, models, stage):
-        if sg is None:
-            pages.append(None)
-            continue
-        m, flat, obj, skew, pm = sg
-        ovm = (overrides.get(key) or {}).get("mode")
-        fcol = G.flat_colorfulness(flat)
-        m.pose["flat_colorful"] = round(fcol, 3)
-        if fcol > 0.30:
-            m.pose["colorful"] = True
-        special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
-        if special:
-            # full-bleed/poster/double picture: content is not paper - no illumination/object correction;
-            # small remnants outside the page area are left untouched
-            illum, imask, lst = np.full(flat.shape, 245, np.float32), np.zeros(flat.shape[:2], np.uint8), {
-                "paper_mean": 0.0, "unevenness": 0.0, "shadow_depth": 0.0, "image_frac": 1.0, "special": True}
-            if layout == "double" and m.part in ("L", "R") and ovm != "spread":
-                # Re-unwrap without the gutter overlap but with a little extra at the outer edge (nothing of the map is lost)
-                flat2, (obj2, pm2) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=EXT, outer_pad=MAP_OUTER_PAD)
-                flat, _sk = G.residual_deskew(flat2)
-                pm = pm2
-                if _sk:
-                    hh2, ww2 = pm.shape[:2]
-                    pm = cv2.warpAffine(pm, cv2.getRotationMatrix2D((ww2 / 2, hh2 / 2), _sk, 1.0), (ww2, hh2), flags=cv2.INTER_NEAREST)
-            flat_s, pm_s = flat, pm
-            flat_s, pm_s = crop_to_pagemask(flat_s, pm_s)
-            if layout == "double" and m.part in ("L", "R") and ovm != "spread":
-                flat_s = trim_paper_strip(flat_s, "right" if m.part == "L" else "left")
-            flat_s, nrem = remove_edge_clamps(flat_s)
-            flat_s = brighten_print(flat_s)
-            lst["edge_objects_removed"] = nrem
-            imask = np.zeros(flat_s.shape[:2], np.uint8)
-            pages.append([m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew])
-            continue
-        attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
-        flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached])
-        obj, n_int = prune_interior(obj)
-        junk = O.border_junk(flat)
-        if junk.any():
-            obj = np.maximum(obj, junk)
-        # outside the page (table, clamps, book-block edge): border zones only, so that nothing real vanishes
-        out_page = (pm == 0).astype(np.uint8) * 255
-        Hq, Wq = out_page.shape
-        edge_zone = np.zeros_like(out_page)
-        bx, by = int(Wq * 0.15), int(Hq * 0.15)
-        edge_zone[:, :bx] = edge_zone[:, Wq - bx:] = 255
-        edge_zone[:by] = edge_zone[Hq - by:] = 255
-        out_page = cv2.erode(out_page, np.ones((5, 5), np.uint8)) & edge_zone
-        if out_page.any():
-            obj = np.maximum(obj, out_page)
-        obj = intruding_only(obj)
-        obj = np.maximum(obj, attached)
-        obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
-        illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
-        lst_net = limit_removal(obj)[1]
-        corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
-        if settings.get("keep_paper_tone", False):
-            tn = np.median(illum.reshape(-1, 3), axis=0)
-            lst["tone"] = [round(float(x), 4) for x in tn / tn.max()]            # the paper tone of this page (for the book-wide evening out)
-        obj, kept_back = limit_removal(obj)
-        words = print_mask(flat) > 0
-        if pm is not None and pm.shape[:2] == words.shape:
-            words &= pm > 0                      # what looks like letters outside the page (digits of the mat's ruler) is no print
-        lst["kept_back"] = lst_net or kept_back
-        obj = np.where(words, 0, obj).astype(np.uint8)
-        clean = corr.copy()
-        corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
-        corr[words] = clean[words]                                  # the fill may grow; letters stay
-        pages.append([m, flat, obj, imask, lst, corr, skew])
+    pages = [None if sg is None else _prepare_page(img, sg, objmask, pagemask, layout, settings, (overrides.get(key) or {}).get("mode"))
+             for key, sg in zip(keys, stage)]
 
     # keystone/shear: applies to the whole capture (camera tilt) - estimate both pages together
     ks = [G.margin_lines(p[5]) for p in pages if p is not None]
     keystone = [g for g in (k.get("g") for k in ks) if g is not None]
     g_shared = float(np.median(keystone)) if keystone else None
-    ki = 0
-    for key, m, pg in zip(keys, models, pages):
-        ov = overrides.get(key, {})
-        if pg is None:
-            out.append({"key": key, "ok": False})
-            continue
-        m, flat, obj, imask, lst, corr, skew = pg
-        corr, shear, (imask, obj) = G.apply_margin_rect(corr, ks[ki], g_shared, [imask, obj])
-        ki += 1
-        lst["occluded"] = float((obj > 0).mean())
-        lst.setdefault("kept_back", False)
-        hh_, ww_ = obj.shape[:2]
-        core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
-        lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
-        lst["edge_covered"] = round(band_cover(obj), 3)
-        meas = measure_page(corr)
-        ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
-        meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
-        meas["pictures"] = round(float((figure_mask(corr) > 0).mean()), 3)
-        sq = gutter_squeeze(corr, m.part)
-        meas["gutter_squeeze"] = None if sq is None else round(sq, 3)
-        meas["gutter_ink"] = round(gutter_ink(corr, m.part), 3) if m.part == "L" else 0.0
-        if meas.get("ptype") in ("text", "mixed", "chapter"):
-            meas["columns"] = text_columns(corr)
-        ei = edge_ink(corr)
-        auto_mode, why = detect_mode(meas, ei, m.part, bool(m.pose.get("colorful")))
-        mode = ov.get("mode") or ("normal" if auto_mode == "spread?" else auto_mode)
-        mode = "fullbleed" if mode in ("glossy", "cover", "spine") else mode      # laid out like a full page
-        if not ov.get("mode") and lst.get("special") and mode == "normal":
-            mode = "fullbleed"      # coloured page (map, photo): never treat as a text page
-        meas.update({"mode": mode, "mode_auto": auto_mode, "mode_reason": why, "edge_ink": ei,
-                     "mode_manual": bool(ov.get("mode"))})
-        frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
-        if mode == "normal":
-            pictures, before = figure_mask(corr) > 0, corr.copy()
-            corr = clean_outer_edge(corr, meas, m.part)
-            corr, frag = clean_fragments(corr, meas)
-            corr[pictures] = before[pictures]                  # cleanup is for paper only
-        if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
-            meas["ptype"] = ov["ptype"]
-        lst["fragments"] = frag
-        after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)
-        paper = after[(imask == 0) & (after > 150)]
-        lst["unevenness_after"] = float(np.std(paper) / max(1.0, np.mean(paper))) if paper.size else 0.0
-        lst["glare"] = Lt.glare_fraction(flat)
-        fp = od / f"{key}_flat.jpg"
-        cv2.imwrite(str(fp), corr, [cv2.IMWRITE_JPEG_QUALITY, 93])
-        mp = od / f"{key}_imask.png"
-        cv2.imwrite(str(mp), cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
-        out.append({"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
-                    "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp),
-                    "attempts": attempts, "spine_score": round(score, 3)})
-    # dewarp a double page as ONE image (shared gutter/height) if mode is spread (manual, or auto on both halves)
-    if layout == "double" and len(out) == 2 and all(o.get("ok") for o in out) and all(models[i].ok for i in (0, 1)):
-        ms = [o["measure"] for o in out]
-        ovs = [(overrides.get(k) or {}).get("mode") for k in keys]
-        manual = next((v for v in ovs if v), None)
-        want = manual == "spread" or (manual is None and all(x.get("mode_auto") == "spread?" for x in ms))
-        if want:
-            try:
-                wide = G.unwrap_spread(img, models[0], models[1])
-                sp = od / f"{keys[0]}_spreadraw.jpg"
-                cv2.imwrite(str(sp), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
-                out[0]["spread_flat"] = str(sp)
-            except Exception:  # noqa: BLE001
-                swallowed("pipeline.process_capture")
+    lines = iter(ks)
+    out = [{"key": key, "ok": False} if pg is None else _finish_page(key, pg, next(lines), g_shared, overrides.get(key, {}), od, attempts, score)
+           for key, pg in zip(keys, pages)]
+    _add_spread(img, out, models, keys, layout, overrides, od)
     return out
 
 
@@ -420,10 +450,7 @@ def write_geometry(project: Project, cid: int, h: str, res: list, suffix: str = 
 
 
 def _low_priority():
-    try:
-        os.nice(10)
-    except (OSError, AttributeError):
-        pass
+    worker_init(10)
 
 
 MAP_OUTER_PAD = 0.03       # extra width beyond the detected outer edge of a full page (maps lose nothing)
@@ -432,19 +459,48 @@ RENDER_TOL = 0.75        # a finished render stays valid if its placement moved 
 
 
 @keeps_awake
-def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
-        freeze: bool = False) -> ProcessResult:
-    """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
-    pages fit in and the finished renders stay valid."""
-    s = project.settings()
-    root = project.root
-    proc_dir = root / "cache" / "processed"
-    geo_dir = root / "cache" / "geometry"
-    rnd_dir = root / "cache" / "render"
-    rnd_dir.mkdir(parents=True, exist_ok=True)
-    pages = project.pages()
-    if not pages:
-        raise RuntimeError("The project has no pages yet.")
+def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, suffix: str = "", only_new: bool = True,
+              progress: bool = True, nworkers: int | None = None) -> None:
+    """Run the pending captures in a process pool, reusing cached geometry whose input hash still matches; fills `feats`."""
+    geo_dir = project.root / "cache" / "geometry"
+    todo = {}
+    for cid, (args, h) in jobs.items():
+        gp = geo_dir / f"s{cid:06d}{suffix}.json"
+        if only_new and gp.exists():
+            d = json.loads(gp.read_text())
+            if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
+                for x in d["pages"]:
+                    feats[x["key"]] = x
+                continue
+        todo[cid] = (args, h)
+    if not todo:
+        return
+    with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, Progress(console=console, disable=not progress) as prog:
+        t = prog.add_task(label, total=len(todo))
+        done_n = 0
+        PG.report(label, 0, len(todo))
+        hs = {cid: h for cid, (args, h) in todo.items()}
+        for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nworkers or workers(s)):
+            h = hs[cid]
+            try:
+                res = fu.result()
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[red]Scan s{cid:06d}: {e}")
+                res = []
+            for x in res:
+                feats[x["key"]] = x
+            write_geometry(project, cid, h, res, suffix)
+            prog.advance(t)
+            done_n += 1
+            PG.report(label, done_n, len(todo))
+
+
+def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bool, nworkers: int | None) -> dict:
+    """Geometry of every capture in two passes; returns the measurements by page key.
+
+    The second pass refits weak pages with the curvature of strong neighbours on the same side.
+    """
+    geo_dir = project.root / "cache" / "geometry"
     # group by capture
     caps: dict[int, list[Page]] = {}
     for p in pages:
@@ -452,44 +508,11 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     lamp = lamp_profile(project)
     feats: dict[str, dict] = {}
 
-    def cap_job(cid, plist, priors):
-        return capture_job(project, s, plist, priors, lamp)
-
     def run_jobs(jobs: dict, label: str, suffix: str = ""):
-        """Run the pending captures in a process pool, reusing cached geometry whose input hash still matches."""
-        todo = {}
-        for cid, (args, h) in jobs.items():
-            gp = geo_dir / f"s{cid:06d}{suffix}.json"
-            if only_new and gp.exists():
-                d = json.loads(gp.read_text())
-                if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
-                    for x in d["pages"]:
-                        feats[x["key"]] = x
-                    continue
-            todo[cid] = (args, h)
-        if not todo:
-            return
-        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else None) as ex, Progress(console=console, disable=not progress) as prog:
-            t = prog.add_task(label, total=len(todo))
-            done_n = 0
-            PG.report(label, 0, len(todo))
-            hs = {cid: h for cid, (args, h) in todo.items()}
-            for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nworkers or workers(s)):
-                h = hs[cid]
-                try:
-                    res = fu.result()
-                except Exception as e:  # noqa: BLE001
-                    console.print(f"[red]Scan s{cid:06d}: {e}")
-                    res = []
-                for x in res:
-                    feats[x["key"]] = x
-                write_geometry(project, cid, h, res, suffix)
-                prog.advance(t)
-                done_n += 1
-                PG.report(label, done_n, len(todo))
+        _run_jobs(project, s, jobs, feats, label, suffix, only_new, progress, nworkers)
 
     # pass 1: every capture on its own
-    jobs = {cid: cap_job(cid, pl, None) for cid, pl in caps.items()}
+    jobs = {cid: capture_job(project, s, pl, None, lamp) for cid, pl in caps.items()}
     run_jobs(jobs, "Dewarping pages")
 
     # pass 2: weak pages get the curvature model of their neighbours (same side L/R)
@@ -511,7 +534,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             if neigh:
                 weak_caps.setdefault(p.capture_id, {})[part] = [float(v) for v in np.median(np.array(neigh), axis=0)]
     if weak_caps:
-        jobs2 = {cid: cap_job(cid, caps[cid], pri) for cid, pri in weak_caps.items()}
+        jobs2 = {cid: capture_job(project, s, caps[cid], pri, lamp) for cid, pri in weak_caps.items()}
         run_jobs(jobs2, "Weak pages with neighbour model", "_prior")      # own cache: must not evict pass 1
 
     stale = {cid: jobs[cid] for cid in caps if cid not in weak_caps and (geo_dir / f"s{cid:06d}_prior.json").exists()}
@@ -520,11 +543,11 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             (geo_dir / f"s{cid:06d}_prior.json").unlink()
             (geo_dir / f"s{cid:06d}.json").unlink(missing_ok=True)
         run_jobs(stale, "Dewarping pages")
+    return feats
 
-    if upto == "geometry":
-        return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
 
-    # pass 3: book-wide layout
+def _book_dpi(s: dict, feats: dict) -> float:
+    """Resolution of the book: the setting, else the grid of the cutting mat, else the field width of the camera."""
     # scale: cutting mat (1 cm grid) next to the book -> real DPI; otherwise setting/estimate
     mats = [f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok") and f["model"]["pose"].get("mat_dpi")
             and 120 <= f["model"]["pose"]["mat_dpi"] <= 500]
@@ -536,8 +559,15 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         dpi = float(np.median(mats))
     else:
         dpi = s["width"] / s["field_width_mm"] * 25.4
-    pages = merge_spreads(project, pages, feats, proc_dir)
-    pages = stitch_groups(project, pages, feats, proc_dir, lamp)
+    return dpi
+
+
+def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: float, freeze: bool) -> tuple:
+    """Book-wide layout, black point and paper tone.
+
+    Returns (layout, dpi, black, black per page, tone gain per page); a frozen canvas keeps finished renders valid.
+    """
+    root = project.root
     frozen_path = root / "cache" / "layout_frozen.json"
     frozen = None
     if frozen_path.exists():
@@ -571,8 +601,22 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         lay = book_layout(pages, feats, dpi, frozen["canvas"], s.get("crop_to", "text"))
         if lay.get("frozen"):
             frozen_path.write_text(json.dumps(frozen))
+    return lay, dpi, black, page_black, page_tone
 
-    # pass 4: render (target resolution, post-processing)
+
+def _read_manifest(path: Path) -> dict | None:
+    """The record of a finished rendering; None if there is none or an interrupted run left half of it."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi: float, black: float, page_black: dict, page_tone: dict,
+            progress: bool, nworkers: int | None) -> dict:
+    """Render the pages whose inputs changed (in a process pool); returns the files by page key."""
+    proc_dir = project.root / "cache" / "processed"
+    rnd_dir = project.root / "cache" / "render"
     qp = quality_params(s, dpi)
     renders = {}
     todo = []
@@ -589,8 +633,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": bp}
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
-        if man.exists():
-            d = json.loads(man.read_text())
+        d = _read_manifest(man)
+        if d:
             files_ok = all(Path(v).exists() for v in d["files"].values() if isinstance(v, str))
             old = d.get("ctx")
             near = bool(old and old.get("fixed") == fixed and abs(old["black"] - bp) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
@@ -600,7 +644,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                 continue
         todo.append((p, f, pl, h, base, man, ctx))
     if todo:
-        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else None) as ex, Progress(console=console, disable=not progress) as prog:
+        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, Progress(console=console, disable=not progress) as prog:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))
@@ -615,6 +659,32 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
                 prog.advance(t)
                 rdone += 1
                 PG.report("Rendering pages (3 variants)", rdone, len(todo))
+    return renders
+
+
+def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
+        freeze: bool = False) -> ProcessResult:
+    """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
+    pages fit in and the finished renders stay valid."""
+    s = project.settings()
+    root = project.root
+    proc_dir = root / "cache" / "processed"
+    (root / "cache" / "render").mkdir(parents=True, exist_ok=True)
+    pages = project.pages()
+    if not pages:
+        raise RuntimeError("The project has no pages yet.")
+    feats = _dewarp(project, s, pages, only_new, progress, nworkers)
+    if upto == "geometry":
+        return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
+
+    # pass 3: book-wide layout
+    dpi = _book_dpi(s, feats)
+    pages = merge_spreads(project, pages, feats, proc_dir)
+    pages = stitch_groups(project, pages, feats, proc_dir, lamp_profile(project))
+    lay, dpi, black, page_black, page_tone = _layout_and_tones(project, s, pages, feats, dpi, freeze)
+
+    # pass 4: render (target resolution, post-processing)
+    renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers)
     for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok"):

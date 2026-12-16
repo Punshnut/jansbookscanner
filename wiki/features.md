@@ -23,6 +23,26 @@ Everything runs on your computer: no cloud, no account, no subscription.
 | **Built for long books** | Scan in sessions over days. The computer stays awake, the disk is watched, the database is backed up, finished work is kept between exports. | [Practical tips](tips.md#long-books-and-several-sessions) |
 | **Private by design** | Nothing leaves your laptop. The raw images are never changed, every step can be repeated. | [Overview](overview.md) |
 
+## Loose sheets and documents
+
+A book is the demanding case: long, scanned over several sittings, with every page present. A case file, a thesis with
+appendices or a bundle of minutes needs the same: continuing later, recognising pages by their content, watching for
+gaps, keeping the originals and checksums.
+
+Choose the profile `sheet` (`./jbs new <name> --profile sheet`, or **Loose sheets** in the web UI): every capture is one
+page, there is no gutter. Each sheet is straightened, cleaned and read (OCR); the export gives the same searchable PDFs
+and full text as for a book. For a sheet larger than the camera's view, take several overlapping captures and stitch them
+(see [Page modes](page-modes.md)).
+
+| For exact work today | |
+|---|---|
+| **Nothing is overwritten** | Raw pictures stay as taken; every result can be made again. |
+| **Traceable** | `jbs provenance` writes checksums of the raw pictures and the exported files. |
+| **True size** | With a 1 cm cutting mat in the picture the real resolution is measured. |
+
+Not yet there: paper format detection, a measured straightness and scale error, grouping several documents in one
+session, front/back ordering and very long originals. The accuracy on A4 sheets has not been measured yet.
+
 ## Your first book
 
 1. **Check the set-up** (5 minutes): `./jbs doctor`, a dark matte surface, two lamps, a cradle or soft weights instead of clamps.

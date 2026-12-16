@@ -1,5 +1,6 @@
 """Indexes, bibliography and timelines made interactive: sections, single page numbers as links, short references, years."""
 from pathlib import Path
+import re
 import tempfile
 
 from bookscan.text import ocr as O
@@ -107,6 +108,16 @@ check("EPUB: a short reference in the text links to the entry", '<a href="text.x
 check("EPUB: the register page uses the linked entries", '<a href="#p12">12</a>' in tx)
 nv = z.read("OEBPS/nav.xhtml").decode()
 check("EPUB: the navigation points to the chapters and lists", 'href="text.xhtml#p5">Kapitel' in nv and "Register" in nv and "Literaturverzeichnis" in nv)
+(tmpd / "c.jpg").write_bytes(b"jpeg")
+out = LB.export_epub(md, tmpd / "c.epub", {"title": "T", "language": "de"}, blocks, cites, nav, chapters=[("Kapitel", 5), ("Zweites", 21)], cover=tmpd / "c.jpg", rtl=True)
+z = zipfile.ZipFile(out)
+opf, nv = z.read("OEBPS/content.opf").decode(), z.read("OEBPS/nav.xhtml").decode()
+one, two = z.read("OEBPS/chap001.xhtml").decode(), z.read("OEBPS/chap002.xhtml").decode()
+check("EPUB: a file per chapter", 'id="p5"' in one and 'id="p21"' in two and 'href="chap001.xhtml#p5">Kapitel' in nv and 'href="chap002.xhtml#p21">Zweites' in nv)
+check("EPUB: cover image and reading direction", 'properties="cover-image"' in opf and "OEBPS/cover.jpg" in z.namelist() and 'page-progression-direction="rtl"' in opf)
+ids = {f"{n[6:]}#{a}" for n in z.namelist() if n.endswith(".xhtml") for a in re.findall(r' id="([\w-]+)"', z.read(n).decode())}
+links = [f"{h[0] or n[6:]}#{h[1]}" for n in z.namelist() if n.endswith(".xhtml") for h in re.findall(r'href="([\w.]*)#([\w-]+)"', z.read(n).decode())]
+check("EPUB: every link leads to an existing anchor across the files", links and not set(links) - ids, sorted(set(links) - ids)[:5])
 # headings in many languages: the file is sound, and one heading of every kind in every language is found
 import json
 HD = json.loads((Path(RG.__file__).with_name("headings.json")).read_text(encoding="utf-8"))

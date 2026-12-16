@@ -3,6 +3,9 @@
 What helps in practice, from the surface under the book to long books in several sessions. Everything here is
 optional; the program works with less. But a good set-up saves rescans.
 
+## Keep both pages level
+The most common way to lose text: at the start or end of a book one side is much thinner and dives into the fold. The camera then sees the last letters of each line almost edge-on, and nothing can bring them back afterwards. Put a flat support under the thinner side until both pages lie at about the same height. The program warns after reading a page if the line ends at the fold cannot be read.
+
 ## The surface
 - Use a **dark, matte, flat** surface. The program finds the book by contrast, and a dark background gives the cleanest
   outline and the sharpest cut at the page edge.

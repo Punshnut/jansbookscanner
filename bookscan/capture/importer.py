@@ -173,6 +173,7 @@ def run(p: Project, items: list[dict], layout: str = "auto", skip_same: bool = T
     memory flat with large multi-page inputs.
     """
     todo = [i for i in items if i.get("status") == "new"]
+    skip_same = skip_same and bool(p.setting("page_identity"))          # forms and letters look alike: documents keep them all
     ident = FingerprintStore(p.root)
     sid = p.start_session("import", layout if layout != "auto" else "double", "imported from files")
     out = {"imported": 0, "replaced": 0, "same_page": [], "failed": [], "captures": []}

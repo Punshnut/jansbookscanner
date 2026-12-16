@@ -1,0 +1,229 @@
+"use strict";
+// Views: findings, export, library and settings.
+// ---------------------------------------------------------------- findings
+async function paintTimeline(box) {         // what the scan did: captures, refusals with the reason, second-shot procedures
+  const rows = await api(P("timeline")).catch(() => []);
+  if (!rows.length) return;
+  const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, "0")}`;
+  const label = (r) => r.kind === "saved" ? t("Captured") : r.kind === "refused" ? tsrv(r.text) : r.kind === "decision" ? r.text : r.kind.replace(/_/g, " ");
+  const detail = (r) => r.kind === "saved" ? (() => { try { const d = JSON.parse(r.text); return t("Scan {n}", { n: d.scan }) + " · " + d.pages + " " + t("pages"); } catch { return ""; } })() : r.kind === "refused" || r.kind === "decision" ? "" : r.text;
+  box.insertAdjacentHTML("beforeend", `<details class="card" style="margin-top:14px"><summary><b>${esc(t("Session timeline"))}</b> <span class="hint">${esc(t("What the scan did: captures, refusals with the reason, second shots."))}</span></summary>
+    <table style="margin-top:8px"><tr><th>${esc(t("Time"))}</th><th>${esc(t("What"))}</th><th></th></tr>${rows.map((r) => `<tr><td>${mmss(r.t)}${r.until > r.t ? " - " + mmss(r.until) : ""}</td><td>${esc(label(r))}${r.n > 1 ? ` <span class="hint">× ${r.n}</span>` : ""}</td><td class="hint">${esc(detail(r))}</td></tr>`).join("")}</table></details>`);
+}
+// How even the copy is: paper brightness of every capture as a line, the ones that stand out marked
+async function paintEven() {
+  const d = await api(P("evenness")).catch(() => null);
+  const pts = d ? d.captures.filter((c) => c.brightness) : [];
+  if (!d || !d.summary || pts.length < 5) return;
+  const W = 600, H = 56, lo = Math.min(...pts.map((c) => c.brightness), d.summary.brightness - 20), hi = Math.max(...pts.map((c) => c.brightness), d.summary.brightness + 20);
+  const x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - ((v - lo) / (hi - lo)) * H;
+  const line = pts.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(c.brightness).toFixed(1)}`).join("");
+  const dots = pts.map((c, i) => (Math.abs(c.brightness - d.summary.brightness) > 18 ? `<circle cx="${x(i).toFixed(1)}" cy="${y(c.brightness).toFixed(1)}" r="3" fill="var(--warn)"/>` : "")).join("");
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Evenness of the copy"))}</b> <span class="hint">${esc(t("Paper brightness of every capture; marked: clearly different, {n} of {m}", { n: d.summary.outliers, m: d.summary.n }))}</span>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:64px;margin-top:8px"><path d="${line}" fill="none" stroke="var(--acc)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${dots}</svg></div>`);
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
+async function paintHealth() {
+  const d = await api(P("health")).catch(() => null);
+  if (!d || d.overall === "none") return;
+  const name = { complete: "Complete", order: "In order", sharp: "Sharp", even: "Even", readable: "Readable", clean: "Clean" };
+  const mark = { ok: "ok", warn: "check", bad: "problem", none: "not measured" };
+  const chips = d.rows.map((r) => `<span class="chip hl ${r.level}" title="${esc(r.value === null ? "" : String(r.value) + (r.key === "readable" ? " %" : ""))}">${esc(t(name[r.key]))}: ${esc(t(mark[r.level]))}</span>`).join(" ");
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Health of this copy"))}</b> <span class="chip hl ${d.overall}">${esc(t(mark[d.overall]))}</span><div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${chips}</div></div>`);
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
+// the findings as an inbox: tick them off, jump to the next open one (N), nothing is lost when you leave the view
+const issueId = (i) => i.code + "|" + i.key;
+const doneSet = () => new Set(JSON.parse(localStorage.getItem("issues_done:" + S.project) || "[]"));
+const isDone = (i) => doneSet().has(issueId(i));
+function markDone(list, on = true) { const d = doneSet(); list.forEach((i) => (on ? d.add(issueId(i)) : d.delete(issueId(i)))); localStorage.setItem("issues_done:" + S.project, JSON.stringify([...d])); }
+const openIssues = () => S.issues.filter((i) => i.severity !== "info" && !isDone(i)).sort((a, b) => a.pos - b.pos);
+async function nextProblem(dir = 1) {
+  const list = openIssues(); if (!list.length) { toast(t("Nothing open - all findings are done"), "ok"); return; }
+  const here = S.cur && !$("#modal").classList.contains("hidden") ? S.cur.pos : S.lastProblem || 0;
+  const k = dir > 0 ? list.find((i) => i.pos > here) || list[0] : [...list].reverse().find((i) => i.pos < here) || list[list.length - 1];
+  S.pages = await api(P("pages")); const pg = S.pages[k.pos - 1]; S.lastProblem = k.pos;
+  if (pg) pageDetail(pg);
+}
+// what keeps coming back: the findings that occur on several pages, with the suggestion - fix the cause once instead of page by page
+function paintCommon(issues) {
+  const by = {};
+  issues.filter((i) => i.severity !== "info" && !isDone(i)).forEach((i) => ((by[i.code] = by[i.code] || []).push(i)));
+  const top = Object.values(by).filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 3);
+  if (!top.length) return;
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("What keeps coming back"))}</b><ul class="steps" style="margin-top:8px">${top.map((l) => { const x = issueText(l[0]); return `<li><b>${esc(t("{n} pages", { n: l.length }))}</b>: ${esc(x.message.replace(/\d+([.,]\d+)?/g, "…"))}${x.action ? ` <span class="hint">- ${esc(x.action)}</span>` : ""}</li>`; }).join("")}</ul></div>`);
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
+/**
+ * Check view: health card, evenness, recurring problems and the filterable list of findings.
+ */
+async function viewIssues() {
+  const v = $("#v-issues"); if (!need()) { v.innerHTML = ""; return; }
+  const issues = await api(P("issues")); S.issues = issues; badge();
+  if (!(S.info && S.info.pages)) { await refreshInfo(); if (!(S.info && S.info.pages)) return emptyBook(v, t("The check looks at scanned pages - there are none yet.")); }
+  v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
+  $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
+  paintHealth(); paintEven(); paintCommon(issues);
+  const b = $("#ibody");
+  if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
+  const fl = { sev: "warn", q: "", limit: 150, done: false };
+  const paintIssues = () => {
+  const text = fl.q.toLowerCase();
+  const rows = issues.filter((i) => (fl.sev === "all" || (fl.sev === "warn" ? i.severity !== "info" : i.severity === "error")) && (!text || (issueText(i).message + " " + i.pos + " " + (i.label || "")).toLowerCase().includes(text)) && (fl.done || !isDone(i)));
+  b.innerHTML = `<div class="row" style="margin-bottom:10px"><div class="seg" id="isev"><button data-s="error" class="${fl.sev === "error" ? "on" : ""}">${esc(t("Errors"))}</button><button data-s="warn" class="${fl.sev === "warn" ? "on" : ""}">${esc(t("Errors and warnings"))}</button><button data-s="all" class="${fl.sev === "all" ? "on" : ""}">${esc(t("All"))}</button></div>
+    <input id="iq" placeholder="${esc(t("Search findings"))}" value="${esc(fl.q)}"><span class="hint">${esc(t("{a} of {b} findings", { a: Math.min(rows.length, fl.limit), b: rows.length }))}</span>
+    <span class="sp"></span><span class="hint">${esc(t("{n} open", { n: openIssues().length }))}</span><button class="b" id="inext">${esc(t("Next problem"))} (N)</button>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="idone" ${fl.done ? "checked" : ""}> ${esc(t("show done"))}</label></div>
+  <div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>Scan</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${rows.slice(0, fl.limit).map((i) => {
+    const x = issueText(i);
+    return `<tr class="${isDone(i) ? "done" : ""}"><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
+     <td style="white-space:nowrap">${i.files.analysis ? `<a class="b" target="_blank" href="/api/${P("images/analysis/" + i.capture)}">${esc(t("Analysis"))}</a> ` : ""}<a class="b" target="_blank" href="/api/${P("images/raw/" + i.capture)}">${esc(t("Raw"))}</a>
+     ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""} <button class="b" data-dn="${esc(issueId(i))}">${esc(isDone(i) ? t("Reopen") : t("Done"))}</button></td></tr>`; }).join("")}</table>
+  ${rows.length > fl.limit ? `<div class="row" style="margin-top:10px"><button class="b" id="imore">${esc(t("Show more"))}</button></div>` : ""}</div>`;
+  $("#isev").onclick = (e) => { const x = e.target.closest("button"); if (x) { fl.sev = x.dataset.s; fl.limit = 150; paintIssues(); } };
+  $("#iq").oninput = (e) => { fl.q = e.target.value; fl.limit = 150; const pos = e.target.selectionStart; paintIssues(); const q = $("#iq"); q.focus(); q.setSelectionRange(pos, pos); };
+  if ($("#imore")) $("#imore").onclick = () => { fl.limit += 300; paintIssues(); };
+  $("#inext").onclick = () => nextProblem(1);
+  $("#idone").onchange = (e) => { fl.done = e.target.checked; paintIssues(); };
+  };
+  paintIssues();
+  paintTimeline(v);
+  b.addEventListener("click", (e) => { const d = e.target.closest("[data-dn]"); if (!d) return; const it = issues.find((i) => issueId(i) === d.dataset.dn); if (it) { markDone([it], !isDone(it)); paintIssues(); badge(); } });
+  b.onclick = (e) => { const r = e.target.closest("[data-rs]"); if (r) { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = r.dataset.rs; paintScan(); toast(t("Replacing page {n}: start the scan", { n: r.dataset.rs })); }, 80); } };
+}
+
+// ---------------------------------------------------------------- export
+// a view that needs pages, with none yet: say what is missing, why, and the one thing to do
+function emptyBook(v, why) {
+  v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(why)}<br><br><button class="b pri" onclick="go('scan')">${esc(t("Scan"))}</button> <button class="b" onclick="go('import')">${esc(t("Import"))}</button></div>`;
+}
+async function viewExport() {
+  const v = $("#v-export"); if (!need()) { v.innerHTML = ""; return; }
+  await refreshInfo(); const i = S.info, md = i.metadata || {};
+  if (!i.pages) return emptyBook(v, t("There is nothing to export before the first pages are scanned or imported."));
+  const issues = await api(P("issues")).catch(() => []); S.issues = issues;
+  const MB = { color: 1.5, gray: 1.2, bw: 0.3, compact: 0.15, cbz: 1.5, proof: 1.3 };
+  const vars_ = (i.settings.variants || ["color", "gray", "bw"]); const est = i.pages * vars_.reduce((s_, k) => s_ + (MB[k] || 1), 0);
+  const open_ = issues.filter((x) => x.severity !== "info" && !isDone(x)).length, fc = i.forecast || {};
+  const preview = `<div class="card" style="margin-bottom:14px"><b>${esc(t("Before you start"))}</b><ul class="steps" style="margin-top:8px">
+    <li class="yes">${esc(t("{n} pages become {v}", { n: i.pages, v: vars_.join(" + ") }))}${i.settings.ocr === false ? ` - ${esc(t("without text recognition"))}` : ""}</li>
+    <li class="yes">${esc(t("About {s} of files, {g} GB free", { s: est >= 1024 ? (est / 1024).toFixed(1) + " GB" : Math.round(est) + " MB", g: fc.free_gb != null ? fc.free_gb : "?" }))}</li>
+    <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li></ul></div>`;
+  const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
+  v.innerHTML = cut + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
+   <div class="card"><div class="row">
+     <button class="b" data-job="process">${esc(t("Process only"))}</button>
+     <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
+     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xVit"> ${esc(t("also a folder to hand on (opens in any browser)"))}</label>
+     <label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label></div>
+     <div id="jobs" style="margin-top:12px"></div></div>
+   <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
+   <h3>${esc(t("Chapters"))}</h3><div class="card" id="chBox">…</div>
+   <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
+   <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
+   <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
+  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
+  $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
+  const f = $("#files"); const names = Object.keys(i.files || {});
+  f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a><span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
+  paintJobs();
+  paintToc(); paintChapters();
+}
+// Chapters of the book as their own PDFs (cut from the finished PDF, named after the table of contents)
+async function paintChapters() {
+  const box = $("#chBox"); if (!box) return;
+  const list = await api(P("chapters")).catch(() => []);
+  if (!list.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No chapters yet - they come from the table of contents (export with OCR first)."))}</span>`; return; }
+  box.innerHTML = `<div class="row" style="margin-bottom:8px"><select id="chVar"><option value="gray">${esc(t("gray"))}</option><option value="color">${esc(t("color"))}</option><option value="bw">${esc(t("b/w"))}</option></select>
+    <button class="b pri" id="chAll">${esc(t("Cut out all chapters"))}</button></div>
+    <table>${list.map((c) => `<tr><td>${esc(c.title)}</td><td class="hint">${esc(t("pages {a}-{b}", { a: c.from, b: c.to }))}${c.label_from ? " · " + esc(t("printed {a}-{b}", { a: c.label_from, b: c.label_to || "?" })) : ""}</td>
+      <td><button class="b" data-ch="${c.n}">${esc(t("Cut out"))}</button> ${c.files.map((f) => `<a href="/api/${P("files/chapters/" + encodeURIComponent(f))}" target="_blank">${esc(f.split("_").pop().replace(".pdf", ""))}</a>`).join(" ")}</td></tr>`).join("")}</table>`;
+  const cut = async (body) => { const r = await api(P("chapters"), "POST", { variant: $("#chVar", box).value, ...body }); toast(t("{n} PDF(s) written to pdf/chapters", { n: r.files.length }), "ok"); paintChapters(); };
+  $("#chAll", box).onclick = () => cut({ all: true });
+  box.querySelectorAll("[data-ch]").forEach((b) => (b.onclick = () => { const c = list[Number(b.dataset.ch) - 1]; cut({ from: c.from, to: c.to, title: c.title }); }));
+}
+// Detected table of contents (from the last export): nested list, entries with a target page are clickable
+async function paintToc() {
+  const box = $("#tocBox"); if (!box) return;
+  const d = await api(P("toc")).catch(() => null);
+  if (!d || !d.entries.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No table of contents found yet (needs an export with OCR)."))}</span>`; return; }
+  const ok = d.entries.filter((e) => e.target !== null).length;
+  box.innerHTML = `<div class="hint">${esc(t("{n} entries on {p} page(s), {k} linked", { n: d.entries.length, p: d.pages.length, k: ok }))}</div>` + d.entries.map((e) =>
+    `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} ${e.number ? `<span style="color:var(--dim)">… ${esc(e.number)}</span>` : ""}</div>`).join("");
+  box.onclick = async (ev) => { const a = ev.target.closest("[data-tp]"); if (!a) return; ev.preventDefault(); const pages = await api(P("pages")); S.pages = pages; S.issues = S.issues || []; const pg = pages[Number(a.dataset.tp) - 1]; if (pg) pageDetail(pg); };
+}
+const STAGES = {};                        // job id -> where its current step stood when first seen: { stage, at, done }
+/** " - about N min left" for the current step of a job, from its own speed; empty until there is enough to judge. */
+function timeLeft(x) {
+  if (x.state !== "running" || !x.total) return "";
+  let s = STAGES[x.id];
+  if (!s || s.stage !== x.stage || x.done < s.done) s = STAGES[x.id] = { stage: x.stage, at: Date.now(), done: x.done };
+  const made = x.done - s.done, secs = (Date.now() - s.at) / 1000;
+  if (made < 2 || secs < 10) return "";
+  return " - " + t("about {m} min left", { m: Math.max(1, Math.round((secs / made) * (x.total - x.done) / 60)) });
+}
+function paintJobs() {
+  const j = $("#jobs"); if (!j) return;
+  j.innerHTML = S.jobs.filter((x) => !S.project || x.project === S.project).map((x) => {
+    const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
+    const state = x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") : tsrv(x.stage) + timeLeft(x);
+    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
+}
+
+// ---------------------------------------------------------------- library (search over all projects)
+async function viewLibrary() {
+  const v = $("#v-library");
+  v.innerHTML = `<h2>${esc(t("Library"))}</h2><div class="card"><div class="row"><input id="qBox" placeholder="${esc(t("Search the full text of all exported books …"))}" size="46"><button class="b pri" id="qGo">${esc(t("Search"))}</button></div></div><div id="qRes" style="margin-top:14px"></div>`;
+  const run = async () => {
+    const q = $("#qBox").value.trim(); if (q.length < 2) return toast(t("Please enter at least 2 characters"), "bad");
+    const hits = await api("search?q=" + encodeURIComponent(q));
+    const hl = (s) => esc(s).replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`);
+    $("#qRes").innerHTML = hits.length ? `<div class="card"><table><tr><th>${esc(t("Project"))}</th><th>${esc(t("Page"))}</th><th>${esc(t("Context"))}</th></tr>${hits.map((h) => `<tr><td>${esc(h.project)}</td><td>${esc(h.page === "note" ? t("Notes") : h.page)}</td><td>${hl(h.snippet)}</td></tr>`).join("")}</table></div>` : `<div class="card">${esc(t("No hits. (Only exported projects are searchable.)"))}</div>`;
+  };
+  $("#qGo").onclick = run; $("#qBox").onkeydown = (e) => { if (e.key === "Enter") run(); };
+}
+
+// ---------------------------------------------------------------- settings
+const SETDEF = () => [
+  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
+  [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
+  [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
+];
+/**
+ * Settings view, generated from the SETDEF() table, plus profile selection.
+ */
+async function viewSettings() {
+  const v = $("#v-settings"); if (!need()) { v.innerHTML = ""; return; }
+  await refreshInfo(); const st = S.info.settings;
+  const profs = await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
+  const profCard = profs.length ? `<h3>${esc(t("Profile"))}</h3><div class="card"><div class="row"><select id="profSel">${["material", "quality"].map((g) => `<optgroup label="${esc(t(g === "material" ? "Material" : "Quality"))}">${profs.filter((x) => x.group === g).map((x) => `<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select><button class="b" id="profGo">${esc(t("Apply"))}</button></div><div class="hint" id="profHint"></div></div>` : "";
+  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + profCard + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
+    const val = st[k];
+    const inp = Array.isArray(ty) ? `<select data-k="${k}">${ty.map((o) => `<option ${o === val ? "selected" : ""}>${o}</option>`).join("")}</select>` :
+      ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
+      `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
+    return `<label>${esc(label)}${inp}</label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
+  if (profs.length) {
+    const hint = () => { const x = profs.find((q) => q.name === $("#profSel").value); $("#profHint").textContent = x ? x.description : ""; };
+    $("#profSel").onchange = hint; hint();
+    $("#profGo").onclick = async () => { const r = await api(P("profile"), "POST", { name: $("#profSel").value }); toast(r.changed._skipped ? t("Profile applied; the page layout stays, the book is already scanned") : t("Profile applied"), "ok"); viewSettings(); };
+  }
+  // camera: the devices the computer offers (the name is what the project remembers)
+  api("cameras").then((names) => {
+    const box = v.querySelector('[data-k="mode"]'); if (!box || !names.length) return;
+    const cur = st.camera_name, all = names.includes(cur) ? names : [cur, ...names];
+    const card = box.closest(".card");
+    card.insertAdjacentHTML("beforeend", `<div class="set" style="margin-top:12px"><label>${esc(t("Camera"))}<select data-k="camera_name">${all.map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <label>${esc(t("Camera resolution (width, 0 = the largest the camera offers)"))}<input data-k="width" type="number" step="1" value="${st.width}"></label>
+      <label>${esc(t("Camera resolution (height, 0 = the largest the camera offers)"))}<input data-k="height" type="number" step="1" value="${st.height}"></label></div>
+      <div class="hint">${esc(t("A changed camera is used from the next scan start."))}</div>`);
+  }).catch(() => {});
+  $("#sSave").onclick = async () => {
+    const s = {}; v.querySelectorAll("[data-k]").forEach((x) => { s[x.dataset.k] = x.dataset.b ? x.value === "true" : x.type === "number" ? Number(x.value) : x.value; });
+    await api(P(), "PATCH", { settings: s }); toast(t("Saved"), "ok"); refreshInfo();
+  };
+}

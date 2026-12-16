@@ -17,6 +17,7 @@ import os
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
+from ..core import flight as FR
 from ..core import hooks as HK
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
@@ -24,6 +25,7 @@ from ..core.log import swallowed
 
 
 PENDING_SECONDS = 45.0     # how long a second-capture procedure may wait for the next shot before the program goes on
+SPINE_MAX_COVER = 0.45      # a picture this full of paper is an open book, not another shot of the standing spine
 DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thresholds; typical size of a capture with its cache
 
 
@@ -192,6 +194,8 @@ class ScanEngine:
         self.sid: int | None = None
         self.last_capture_small: np.ndarray | None = None
         self.last_scan_id: int | None = None
+        self.last_keys: list[str] = []              # pages of the latest capture and the position of the first one
+        self.last_pos: int | None = None
         self.error: str | None = None
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
         self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
@@ -215,6 +219,13 @@ class ScanEngine:
 
     def undo(self):
         self._undo.set()
+
+    def retake(self):
+        """Take the latest capture again, now: the new shot replaces it (the old one stays in the archive)."""
+        if self.last_pos is None:
+            raise ValueError("There is no capture to take again")
+        self.set_replace(self.last_pos)
+        self.trigger()
 
     def pause(self, on: bool | None = None):
         self.paused = (not self.paused) if on is None else on
@@ -257,6 +268,8 @@ class ScanEngine:
 
     def _why(self, what: str, reason: str, **values):
         """A decision of the engine with its reason and the numbers behind it (events.jsonl, session timeline)."""
+        if what in ("refused", "burst_aborted") and self.hub.cam is not None:           # FLIGHT
+            FR.frame(self.hub.cam.latest()[0], reason)
         self.event("decision", {"what": what, "reason": reason, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in values.items()}})
         self._last_why = (what, reason)
 
@@ -292,7 +305,7 @@ class ScanEngine:
             "light": ({"level": r.light_level, "code": r.light, "text": Q.LIGHT_TEXT[r.light], "hints": r.hints,
                        "brightness": round(r.brightness), "coverage": round(r.coverage, 2), "angle": round(r.angle, 1)}
                       if r else None),
-            "rate_per_min": round(rate, 1) if rate else None, "elapsed_s": round(dur), "last_scan": self.last_scan_id,
+            "rate_per_min": round(rate, 1) if rate else None, "last_keys": self.last_keys, "settle_s": self.s["settle_s"], "elapsed_s": round(dur), "last_scan": self.last_scan_id,
             "error": self.error, "last_event": self.ev_id, "shift_pending": self.shift_pending, "suggest": self.suggest,
         }
 
@@ -311,6 +324,8 @@ class ScanEngine:
         ---------- main loop ----------
         """
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
+        if info.get("trigger") == "manual" and self.kind == "page":         # auto mode refuses such pictures, a key press does not
+            info["hand_on_text"] = round(hand_blocks(img)[2], 4)
         if free_gb(self.p.root) < DISK_STOP_GB:                  # stop cleanly while everything so far is safe
             raise RuntimeError(f"Disk almost full ({free_gb(self.p.root):.1f} GB free) - scanning stopped, nothing is lost")
         special = self.kind != "page" or self.shift_pending is not None
@@ -331,8 +346,12 @@ class ScanEngine:
             self._cone_shot(data, img)
             return
         if self.shift_pending and self.shift_pending.get("kind") == "spine":
-            self._spine_shot(data, img)
-            return
+            if rep is not None and rep.coverage > SPINE_MAX_COVER:      # an open book again: the spine is finished
+                self.shift_pending = None
+                self.event("shift_done", {"kind": "spine"})
+            else:
+                self._spine_shot(data, img)
+                return
         kind = self.kind
         # a standing spine fills little of the picture; a book that is lifted or held close touches the borders and is no spine
         small_in_frame = rep is None or (rep.coverage < 0.45 and len(rep.touches) < 2)
@@ -351,6 +370,9 @@ class ScanEngine:
             self.pages_total += len(pids)
         self.captured.append((cid, len(pids)))
         self.last_scan_id = cid
+        book = self.p.pages()
+        mine = [(i, pg.key) for i, pg in enumerate(book, 1) if pg.capture_id == cid]
+        self.last_keys, self.last_pos = [k for _, k in mine], mine[0][0] if mine else None
         self.times.append(time.time())
         self.last_capture_small = Q.small_gray(img)
         self.last_capture_img = img
@@ -678,7 +700,7 @@ class ScanEngine:
             return
         _, best, rep = clear[0]
         scores = [round(t[0], 1) for t in frames]
-        if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None):
+        if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None and self.s.get("page_identity", True)):
             same = same_page(self.last_capture_img, best)
             if same > SAME_PAGE:
                 self._why("refused", "same page as the last capture (nothing was turned)", same_page=same, limit=SAME_PAGE)
@@ -879,6 +901,7 @@ class ScanEngine:
                         if self.after is not None:
                             self.after -= n
                         self.last_capture_small = None
+                        self.last_keys, self.last_pos = [], None
                         self.status = "Last capture discarded"
                         self.event("undone", {"scan": cid, "total": self.pages_total})
                 time.sleep(0.04)

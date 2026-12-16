@@ -1,0 +1,281 @@
+"use strict";
+// View: page overview and the page dialog.
+// ---------------------------------------------------------------- pages
+const SEV_RANK = { error: 3, warn: 2, info: 1 };
+/**
+ * Page overview: thumbnails with findings, filters and selection mode for stitching fold-outs.
+ */
+async function viewPages() {
+  const v = $("#v-pages"); if (!need()) { v.innerHTML = ""; return; }
+  const [pages, issues] = await Promise.all([api(P("pages")), api(P("issues"))]);
+  S.pages = pages; S.issues = issues; badge();
+  const sev = {}; issues.forEach((i) => { if (!sev[i.pos] || SEV_RANK[i.severity] > SEV_RANK[sev[i.pos]]) sev[i.pos] = i.severity; });
+  if (!pages.length) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(t("Scan the first pages - they appear here."))}<br><br><button class="b pri" onclick="go('scan')">${esc(t("To scanning"))}</button></div>`; return; }
+  v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
+    <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
+    <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
+    <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
+    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Find in this book"))}<input id="findQ" size="18" placeholder="${esc(t("word or phrase"))}"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to page"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
+    <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
+    <div id="findRes"></div>
+    <div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))}</div>
+    <div class="grid pages" id="pgrid" style="margin-top:10px"></div>`;
+  $("#findQ").onkeydown = async (e) => {
+    if (e.key !== "Enter") return;
+    const q = e.target.value.trim(); S.hl = q.length >= 2 ? q : null;
+    if (!S.hl) { $("#findRes").innerHTML = ""; return; }
+    const rows = await api(P("find") + "?q=" + encodeURIComponent(q)).catch(() => []);
+    $("#findRes").innerHTML = `<div class="card" style="margin-top:10px">${rows.length ? `<div class="hint">${esc(t("{n} pages contain it", { n: rows.length }))}</div><div class="row" style="gap:6px;margin-top:6px">${rows.slice(0, 80).map((r) => `<button class="b" data-fp="${r.pos}">${esc(t("Page {n}", { n: r.pos }))}${r.label ? " (" + esc(r.label) + ")" : ""} ×${r.count}</button>`).join("")}</div>` : esc(t("Nothing found (the text comes from the last export with OCR)."))}</div>`;
+    $("#findRes").querySelectorAll("[data-fp]").forEach((b) => (b.onclick = () => { const pg = S.pages[Number(b.dataset.fp) - 1]; if (pg) pageDetail(pg, "render"); }));
+  };
+  let kind = "thumb", flt = "all";
+  const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
+  const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
+  const draw = (upto = CHUNK) => {
+    const g = $("#pgrid"); g.innerHTML = ""; rendered = 0;
+    S.shown = pages.filter((p) => flt === "all" || (flt === "retake" ? p.overrides.mark === "retake" : sev[p.pos]));
+    more(upto);
+  };
+  const more = (upto) => {
+    const g = $("#pgrid"); if (io) io.disconnect(); g.querySelectorAll(".sentinel").forEach((x) => x.remove());
+    S.shown.slice(rendered, upto).forEach((p) => {
+      const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
+      const mark = p.overrides.mark === "retake" ? t("retake") : p.overrides.mark === "keep" ? t("keep") : p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
+      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "-"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
+      c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
+      c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
+      c.ondragover = (e) => { e.preventDefault(); c.classList.add("drop"); };
+      c.ondragleave = () => c.classList.remove("drop");
+      c.ondrop = async (e) => {
+        e.preventDefault(); c.classList.remove("drop");
+        const from = Number(e.dataTransfer.getData("text/plain")); if (!from || from === p.pos) return;
+        // "after" counts positions without the moved page: place it right before the drop target
+        await api(P(`pages/${from}/move`), "POST", { after: p.pos - 1 - (from < p.pos ? 1 : 0) });
+        toast(t("Page {a} moved before page {b}", { a: from, b: p.pos }), "ok"); viewPages();
+      };
+      g.append(c);
+    });
+    rendered = Math.min(upto, S.shown.length);
+    if (rendered < S.shown.length) {
+      const sn = el(`<div class="sentinel hint" style="grid-column:1/-1;text-align:center">${esc(t("{a} of {b} pages shown - scroll for more", { a: rendered, b: S.shown.length }))}</div>`); g.append(sn);
+      io = new IntersectionObserver((en) => { if (en.some((x) => x.isIntersecting)) more(rendered + CHUNK); }, { rootMargin: "600px" }); io.observe(sn);
+    }
+    updSel();
+  };
+  $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = b.dataset.k; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#fltSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; flt = b.dataset.f; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#goPg").onchange = () => {
+    const n = Number($("#goPg").value); if (!n || n < 1) return;
+    flt = "all"; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); draw(n + CHUNK);
+    const at = [...$("#pgrid").children].find((c) => c.querySelector && c.querySelector("b") && Number(c.querySelector("b").textContent) === n);
+    if (at) { at.scrollIntoView({ block: "center" }); at.classList.add("flash"); }
+  };
+  $("#selBtn").onclick = () => { S.selecting = !S.selecting; S.sel.clear(); viewPages(); };
+  $("#stitchBtn").onclick = async () => {
+    const pos = [...S.sel].sort((a, b) => a - b); if (pos.length < 2) return;
+    await api(P(`pages/${pos[0]}/stitch`), "POST", { positions: pos.slice(1) });
+    S.selecting = false; S.sel.clear(); toast(t("Stitched - takes effect on the next export"), "ok"); viewPages();
+  };
+  draw();
+}
+const MODE_LABELS = () => ({ spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
+// sorting through a book: P keep, X retake, U clear; after each mark the next page opens (like culling photos)
+async function markPage(p, value) {
+  const r = await api(P(`pages/${p.pos}/mark`), "POST", { value });
+  S.pages = r.pages; const now = S.pages[p.pos - 1]; if (now) S.cur = now;
+  const list = S.shown && S.shown.length ? S.shown : S.pages, k = list.findIndex((x) => x.pos === p.pos) + 1;
+  if (list[k]) pageDetail(S.pages[list[k].pos - 1], S.hl ? "render" : undefined); else { closeModal(); if (S.view === "pages") viewPages(); }
+}
+// two captures of the same page side by side: keep one, the other goes to the trash (and can be taken back)
+function duplicateCompare(p, otherScan) {
+  const q = S.pages.find((x) => x.scan === Number(otherScan) && x.part === p.part) || S.pages.find((x) => x.scan === Number(otherScan));
+  if (!q) { toast(t("The other capture is not in the book any more"), "bad"); return; }
+  const side = (pg) => `<div style="flex:1;min-width:0"><div class="row"><b>${esc(t("Page {n}", { n: pg.pos }))} · ${scanId(pg.scan)}</b><span class="sp"></span><button class="b pri" data-keep="${pg.pos}">${esc(t("Keep this one"))}</button></div><img class="big" src="/api/${P("images/page/" + pg.key)}?w=900"></div>`;
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Same page twice"))}</h2><span class="sp"></span><button class="b" id="dupBack">${esc(t("Back"))}</button></div><div class="row" style="gap:10px;align-items:flex-start;margin-top:10px">${side(p)}${side(q)}</div>`);
+  $("#dupBack").onclick = () => pageDetail(p);
+  document.querySelectorAll("#modalBody [data-keep]").forEach((b) => (b.onclick = async () => {
+    const drop = Number(b.dataset.keep) === p.pos ? q : p;
+    await api(P(`pages/${drop.pos}/delete`), "POST", { whole_capture: true });
+    closeModal(); viewPages();
+    toast(t("Page moved to the trash"), "", { label: t("Undo"), fn: async () => { await api(P("restore"), "POST", { scan: drop.scan }); viewPages(); } });
+  }));
+}
+// correct the recognised text by hand: click a word on the page, type, Enter. Doubtful words are outlined; kept in the project,
+// applied on the next export (the text layer of the PDFs, the full text and the EPUB follow)
+async function textView(p) {
+  const box = $("#dView");
+  box.innerHTML = `<div class="hint">${esc(t("Loading the text …"))}</div>`;
+  const d = await api(P(`text/${p.pos}/words`)).catch(() => null);
+  if (!d || !d.ready) { box.innerHTML = `<div class="card">${esc(t("The text of this page has not been read yet - export the book first."))}</div>`; return; }
+  box.innerHTML = `<div class="row" style="margin-bottom:6px"><span class="hint">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</span><span class="sp"></span><button class="b" id="tSecond">${esc(t("Second opinion"))}</button></div>
+    <div class="txt"><img class="big" src="/api/${P("images/page/" + p.key)}?w=1400"><div class="tw"></div></div>`;
+  const layer = box.querySelector(".tw");
+  const alt = {};                          // second opinion: word index -> the other reading
+  const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : alt[w[0]] ? "alt" : w[2] < 80 ? "doubt" : ""}" title="${esc(alt[w[0]] ? w[1] + " / " + alt[w[0]] : w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
+  paint();
+  $("#tSecond").onclick = async () => {
+    const b = $("#tSecond"); b.disabled = true; b.textContent = t("Reading again …");
+    const r = await api(P(`text/${p.pos}/second`)).catch(() => null);
+    b.disabled = false; b.textContent = t("Second opinion");
+    if (!r || !r.ready) return toast(t("No second reading possible - export the book first"), "bad");
+    r.diff.forEach((x) => (alt[x[0]] = x[2])); paint();
+    toast(r.diff.length ? t("{n} words read differently the second time (purple)", { n: r.diff.length }) : t("Both readings agree"), "ok");
+  };
+  layer.onclick = (e) => {
+    const el_ = e.target.closest("i"); if (!el_) return; const w = d.words[+el_.dataset.n];
+    layer.querySelectorAll("input,label.nm,button.sg").forEach((x) => x.remove());
+    const inp = document.createElement("input"); inp.value = w[1]; inp.className = "wi";
+    inp.style.cssText = `left:${w[3] * 100}%;top:${Math.min(w[6] * 100, 96)}%;min-width:${Math.max((w[5] - w[3]) * 100, 8)}%`;
+    const nm = el(`<label class="nm" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 30px)"><input type="checkbox"> ${esc(t("a name: leave it alone from now on"))}</label>`);
+    layer.append(inp, nm); inp.focus(); inp.select();
+    if (alt[w[0]]) { const sg = el(`<button class="b sg" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 54px)">${esc(t("Other reading"))}: ${esc(alt[w[0]])}</button>`); sg.onclick = (ev) => { ev.stopPropagation(); inp.value = alt[w[0]]; inp.focus(); }; layer.append(sg); }
+    const stop = (ev) => ev.stopPropagation();
+    inp.onclick = stop; nm.onclick = stop;
+    inp.onkeydown = async (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") { inp.remove(); nm.remove(); return; }
+      if (ev.key !== "Enter") return;
+      const text = inp.value.trim(); if (!text || /\s/.test(text)) { toast(t("One word, no spaces"), "bad"); return; }
+      await api(P(`text/${p.pos}/word`), "POST", { index: w[0], original: w[8], text, name: nm.querySelector("input").checked });
+      w[1] = text; w[7] = text !== w[8]; w[2] = 100; paint(); toast(t("Saved - takes effect on the next export"), "ok");
+    };
+  };
+}
+/**
+ * Modal for one page: image variants, findings and all per-page actions, with previous/next navigation.
+ */
+function pageDetail(p, view) {
+  S.cur = p; setHash({ page: p.pos });
+  const iss = S.issues.filter((i) => i.pos === p.pos);
+  const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
+  openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  <div class="dstrip" id="dStrip"></div>
+  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
+  <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
+  ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}${iss.some((i) => i.code === "duplicate_image" && i.params && i.params.other) ? `<div style="margin-top:8px"><button class="b pri" id="dDup">${esc(t("Compare with the duplicate"))}</button></div>` : ""}` : ""}
+  <h3>${esc(t("Actions"))}</h3><div class="row">
+    <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="auto"></label>
+    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
+    <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+    <button class="b" id="dSave">${esc(t("Apply"))}</button>
+    <label>${esc(t("Take mode and type over to"))}<select id="dScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="all">${esc(t("all pages"))}</option></select></label>
+    <button class="b" id="dApplyTo">${esc(t("Apply to these"))}</button>
+    <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>
+    ${headPos ? `<button class="b" id="dUnstitch">${esc(t("Undo stitching"))}</button>` : ""}
+    <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>
+    <h3>${esc(t("Notes"))}</h3><div id="dNotes"></div>
+    <div class="row" style="margin-bottom:6px;gap:6px"><button class="b" id="dMark">${esc(t("Mark an area"))}</button><span class="hint">${esc(t("Drag over the output picture; the text below goes with the marking."))}</span></div>
+    <div class="row" style="gap:6px;align-items:flex-start"><textarea id="dNoteQ" rows="2" placeholder="${esc(t("Quote from the page (optional)"))}" style="flex:1"></textarea><textarea id="dNoteT" rows="2" placeholder="${esc(t("Your note"))}" style="flex:1"></textarea><button class="b pri" id="dNoteAdd">${esc(t("Add note"))}</button></div>
+    <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
+      <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
+  if ($("#dDup")) $("#dDup").onclick = () => duplicateCompare(p, iss.find((i) => i.code === "duplicate_image").params.other);
+  document.querySelectorAll("#modalBody [data-mk]").forEach((b) => (b.onclick = () => markPage(p, b.dataset.mk)));
+  const paintNotes = async () => {
+    const all = await api(P("notes")).catch(() => []); const mine = all.filter((n) => n.key === p.key);
+    $("#dNotes").innerHTML = mine.map((n) => `<div class="card" style="margin-bottom:6px">${n.quote ? `<i>“${esc(n.quote)}”</i><br>` : ""}${esc(n.text || t("marked area"))} <span class="hint">${esc(n.time)}</span> <button class="b" data-nd="${n.id}">${esc(t("Delete"))}</button></div>`).join("");
+    $("#dNotes").querySelectorAll("[data-nd]").forEach((b) => (b.onclick = async () => { await api(P("notes/" + b.dataset.nd), "DELETE"); paintNotes(); }));
+    S.marks = mine; paintMarks();
+  };
+  paintNotes();
+  $("#dMark").onclick = () => {
+    const out = document.querySelector('#dSeg [data-k="render"]'); if (!out.classList.contains("on")) out.click();
+    markArea(async (rect) => {
+      await api(P("notes"), "POST", { key: p.key, text: $("#dNoteT").value.trim(), quote: $("#dNoteQ").value.trim(), rect });
+      $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Marking saved - it goes into the next export"), "ok");
+    });
+  };
+  $("#dNoteAdd").onclick = async () => {
+    const text = $("#dNoteT").value.trim(); if (!text) return toast(t("Write a note first"), "bad");
+    await api(P("notes"), "POST", { key: p.key, text, quote: $("#dNoteQ").value.trim() });
+    $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Note saved - it goes into the next export (notes and cards)"), "ok");
+  };
+  const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; if (list[k]) pageDetail(list[k], S.hl ? "render" : undefined); };
+  $("#dPrev").onclick = () => nav(-1); $("#dNext").onclick = () => nav(1);
+  paintStrip(p);
+  $("#dSeg").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    document.querySelectorAll("#dSeg button").forEach((x) => x.classList.toggle("on", x === b));
+    const k = b.dataset.k;
+    if (k === "compare") return compareView(p);
+    if (k === "text") return textView(p);
+    const id = k === "raw" || k === "analysis" ? p.scan : p.key;
+    $("#dView").innerHTML = `<img class="big" id="dImg" src="/api/${P("images/" + k + "/" + id)}?w=1400">`;
+    if (k === "render") { showHits(p); paintMarks(); }
+  };
+  if (view === "render") { const b = document.querySelector('#dSeg [data-k="render"]'); if (b) b.click(); }
+  $("#dApplyTo").onclick = async () => {              // the first double page right, then the rest of the book the same way - any page can still differ
+    if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
+    await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
+    const r = await api(P(`pages/${p.pos}/apply`), "POST", { scope: $("#dScope").value, fields: ["mode", "type"] });
+    S.pages = r.pages; toast(t("{n} pages changed - takes effect on the next export", { n: r.changed.length }), "ok"); closeModal(); viewPages();
+  };
+  $("#dSave").onclick = async () => {
+    await api(P(`pages/${p.pos}/label`), "POST", { label: $("#dLab").value });
+    await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
+    if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
+    toast(t("Saved - takes effect on the next export"), "ok"); closeModal(); viewPages();
+  };
+  $("#dMoveGo").onclick = async () => {
+    await api(P(`pages/${p.pos}/move`), "POST", { after: Number($("#dMove").value) }); closeModal(); viewPages();
+    const to = Number($("#dMove").value);                       // undo: back to where it was
+    toast(t("Page moved"), "", { label: t("Undo"), fn: async () => { await api(P(`pages/${to + 1}/move`), "POST", { after: p.pos - 1 }); viewPages(); } });
+  };
+  $("#dDel").onclick = async () => {                           // no question: it goes to the trash and can be taken back
+    await api(P(`pages/${p.pos}/delete`), "POST", {}); closeModal(); viewPages();
+    toast(t("Page moved to the trash"), "", { label: t("Undo"), fn: async () => { await api(P("restore"), "POST", { scan: p.scan, part: p.part }); viewPages(); } });
+  };
+  $("#dRescan").onclick = () => { closeModal(); S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = p.pos; paintScan(); toast(t("Replacing page {n}: start the scan", { n: p.pos })); }, 80); };
+  if (headPos) $("#dUnstitch").onclick = async () => { await api(P(`pages/${headPos}/stitch`), "POST", { clear: true }); toast(t("Stitching undone"), "ok"); closeModal(); viewPages(); };
+}
+/** The neighbours of the open page as small pictures; the open one is marked, a click goes there. */
+function paintStrip(p) {
+  const at = S.pages.findIndex((x) => x.pos === p.pos), from = Math.max(0, Math.min(at - 4, S.pages.length - 9));
+  const box = $("#dStrip");
+  box.replaceChildren(...S.pages.slice(from, from + 9).map((x) => {
+    const b = el(`<button type="button" class="${x.pos === p.pos ? "on" : ""}" title="${esc(t("Page {n}", { n: x.pos }))}"${x.pos === p.pos ? ' aria-current="true"' : ""}><img loading="lazy" alt="" src="/api/${P("images/thumb/" + x.key)}"><small>${x.pos}</small></button>`);
+    b.onclick = () => pageDetail(x, S.hl ? "render" : undefined);
+    return b;
+  }));
+}
+// The found word on the page picture: boxes in shares of the page, laid over the output picture
+async function showHits(p) {
+  if (!S.hl) return;
+  const r = await api(P("hits") + "?key=" + encodeURIComponent(p.key) + "&q=" + encodeURIComponent(S.hl)).catch(() => ({ boxes: [] }));
+  const v = $("#dView"); if (!v || !r.boxes.length) return;
+  v.style.position = "relative";
+  v.insertAdjacentHTML("beforeend", r.boxes.map((b) => `<i class="hit" style="left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%"></i>`).join(""));
+}
+/** Lay the marked areas of the open page over the output picture (not over the other picture variants). */
+function paintMarks() {
+  const v = $("#dView"); if (!v) return;
+  v.querySelectorAll("i.mark").forEach((x) => x.remove());
+  if (!document.querySelector('#dSeg [data-k="render"].on')) return;
+  v.style.position = "relative";
+  v.insertAdjacentHTML("beforeend", (S.marks || []).filter((n) => n.rect).map((n) => `<i class="mark" title="${esc(n.text)}" style="left:${n.rect[0] * 100}%;top:${n.rect[1] * 100}%;width:${(n.rect[2] - n.rect[0]) * 100}%;height:${(n.rect[3] - n.rect[1]) * 100}%"></i>`).join(""));
+}
+/** Let the user drag one rectangle over the picture; `done` gets it as shares of the picture [x0, y0, x1, y1]. */
+function markArea(done) {
+  const v = $("#dView"); if (!v) return;
+  v.style.position = "relative";
+  const layer = el('<div class="marking"></div>'); v.append(layer);
+  const at = (e) => { const r = layer.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  layer.onpointerdown = (e) => {
+    e.preventDefault(); layer.setPointerCapture(e.pointerId);
+    const from = at(e), box = el('<i class="mark"></i>'); layer.append(box);
+    const span = (to) => [Math.min(from[0], to[0]), Math.min(from[1], to[1]), Math.max(from[0], to[0]), Math.max(from[1], to[1])];
+    layer.onpointermove = (m) => { const [a, b, c, d] = span(at(m)); box.style.cssText = `left:${a * 100}%;top:${b * 100}%;width:${(c - a) * 100}%;height:${(d - b) * 100}%`; };
+    layer.onpointerup = async (u) => {
+      const rect = span(at(u)); layer.remove();
+      if (rect[2] - rect[0] > 0.01 && rect[3] - rect[1] > 0.01) await done(rect);
+    };
+  };
+}
+// Before/after comparison: raw image below, processed page above, a slider reveals one or the other
+function compareView(p) {
+  $("#dView").innerHTML = `<div class="cmp"><img class="big" src="/api/${P("images/raw/" + p.scan)}?w=1400"><img class="big top" id="cmpTop" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
+    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Raw image"))}</span><span class="sp"></span><span>${esc(t("Page"))}</span></div>`;
+  const upd = () => { $("#cmpTop").style.clipPath = `inset(0 0 0 ${$("#cmpR").value}%)`; };
+  $("#cmpR").oninput = upd; upd();
+}
+window.closeModal = closeModal; window.go = go; window.banner = banner;

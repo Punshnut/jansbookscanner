@@ -66,45 +66,90 @@ def _note_hits(root: Path, rx: re.Pattern, limit: int) -> list[dict]:
     return hits
 
 
-def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None) -> Path:
-    """Write a simple reflowable EPUB 3 (one XHTML file, page anchors as page-list) from the full-text markdown.
+def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> list[str]:
+    """XHTML of page `n` of the full text: the page break anchor and its paragraphs."""
+    out = [f'<span epub:type="pagebreak" id="p{n}" title="{html.escape(label)}"></span>']
+    if n in blocks:                                            # a register or bibliography page: page numbers and entries as links
+        return out + list(blocks[n])
+    for para in (t.strip() for t in text.split("\n\n")):
+        if para:
+            esc = html.escape(para)
+            for rx, anchor in cite_rx:                         # a short reference such as "Meier 2011" leads to its entry
+                esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)
+            out.append(f"<p>{esc}</p>")
+    return out
+
+
+def _relink(body: str, here: str, where: dict[str, str]) -> str:
+    """Point internal links at the file that holds their anchor once the text is split into several files."""
+    def fix(m: re.Match) -> str:
+        target = where.get(m.group(2), here)
+        written = m.group(1) or here                           # a bare "#id" means the file it stands in
+        return m.group(0) if target == written else f'href="{target}#{m.group(2)}"'
+    return re.sub(r'href="([\w.]*)#([\w-]+)"', fix, body)
+
+
+def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None,
+                chapters: list | None = None, cover: Path | None = None, rtl: bool = False) -> Path:
+    """Write a simple reflowable EPUB 3 from the full-text markdown, with the printed page numbers as page-list.
+
+    Each chapter (title, page number in the text) starts a file of its own, what precedes the first one is text.xhtml.
+    `cover` is a JPEG for the cover page, `rtl` sets the reading direction to right-to-left. `nav_items` are further
+    entries of the table of contents, such as the index or the bibliography.
 
     Dependency-free EPUB 3 writer: the XHTML, navigation and package files are built by hand and zipped.
     """
     title = meta.get("title") or fulltext_md.stem
     lang = (meta.get("language") or "de")[:2]
     pages = _pages_of_markdown(fulltext_md.read_text(errors="replace"))
-    body, nav_pages = [], []
     cite_rx = [(re.compile(r"(" + re.escape(sn) + r")([^<>]{0,22}?)(" + re.escape(yr) + r"[a-z]?\)?)"), anchor) for sn, yr, anchor in (cites or [])]
-    for i, (label, text) in enumerate(pages):
-        pid = f"p{i + 1}"
-        body.append(f'<span epub:type="pagebreak" id="{pid}" title="{html.escape(label)}"></span>')
-        nav_pages.append(f'<li><a href="text.xhtml#{pid}">{html.escape(label)}</a></li>')
-        if blocks and (i + 1) in blocks:                       # a register or bibliography page: page numbers and entries as links
-            body.extend(blocks[i + 1])
-            continue
-        for para in (t.strip() for t in text.split("\n\n")):
-            if para:
-                esc = html.escape(para)
-                for rx, anchor in cite_rx:                       # a short reference such as "Meier 2011" leads to its entry
-                    esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)
-                body.append(f"<p>{esc}</p>")
+
+    heads = {n: t for t, n in (chapters or []) if 1 < n <= len(pages)}      # page 1 is in the first file anyway
+    files: list[tuple[str, str, list[str]]] = [("text.xhtml", title, [])]
+    where: dict[str, str] = {}                                   # anchor id -> file
+    for n, (label, text) in enumerate(pages, 1):
+        if n in heads:
+            files.append((f"chap{len(files):03d}.xhtml", heads[n], []))
+        name, _, body = files[-1]
+        part = _page_html(n, label, text, blocks or {}, cite_rx)
+        body.extend(part)
+        for anchor in re.findall(r' id="([\w-]+)"', "".join(part)):
+            where[anchor] = name
+
     ns = 'xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
-    text_xhtml = (f'<?xml version="1.0" encoding="utf-8"?>\n<html {ns} lang="{lang}"><head><title>{html.escape(title)}</title></head>'
-                  f'<body><h1>{html.escape(title)}</h1>\n' + "\n".join(body) + "</body></html>")
-    nav = (f'<?xml version="1.0" encoding="utf-8"?>\n<html {ns} lang="{lang}"><head><title>Navigation</title></head><body>'
-           f'<nav epub:type="toc"><ol><li><a href="text.xhtml">{html.escape(title)}</a></li>'
-           + "".join(f'<li><a href="text.xhtml#p{n}">{html.escape(tt)}</a></li>' for tt, n in (nav_items or [])) + '</ol></nav>'
-           f'<nav epub:type="page-list" hidden="hidden"><ol>{"".join(nav_pages)}</ol></nav></body></html>')
+    direction = ' dir="rtl"' if rtl else ""
+
+    def document(head: str, body: str) -> str:
+        return (f'<?xml version="1.0" encoding="utf-8"?>\n<html {ns} lang="{lang}"{direction}>'
+                f'<head><title>{html.escape(head)}</title></head><body>{body}</body></html>')
+
+    def link(n: int, caption: str) -> str:
+        return f'<li><a href="{where.get(f"p{n}", "text.xhtml")}#p{n}">{html.escape(caption)}</a></li>'
+
+    contents = [(t, n) for t, n in (chapters or []) if 1 <= n <= len(pages)] + list(nav_items or [])
+    nav = document("Navigation", f'<nav epub:type="toc"><ol><li><a href="text.xhtml">{html.escape(title)}</a></li>'
+                   + "".join(link(n, t) for t, n in contents) + '</ol></nav>'
+                   + f'<nav epub:type="page-list" hidden="hidden"><ol>{"".join(link(n, label) for n, (label, _) in enumerate(pages, 1))}</ol></nav>')
+
+    items = ['<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>']
+    spine = []
+    has_cover = cover is not None and Path(cover).is_file()
+    if has_cover:
+        items += ['<item id="cover-image" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>',
+                  '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>']
+        spine.append('<itemref idref="cover"/>')
+    for k, (name, _, _) in enumerate(files):
+        items.append(f'<item id="text{k}" href="{name}" media-type="application/xhtml+xml"/>')
+        spine.append(f'<itemref idref="text{k}"/>')
     uid = f"urn:uuid:{uuid.uuid4()}"
     opf = (f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
            f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">{uid}</dc:identifier>'
            f'<dc:title>{html.escape(title)}</dc:title><dc:language>{lang}</dc:language>'
            + (f'<dc:creator>{html.escape(meta["author"])}</dc:creator>' if meta.get("author") else "")
+           + ('<meta name="cover" content="cover-image"/>' if has_cover else "")         # for readers that predate EPUB 3
            + '<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>'
-           '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
-           '<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
-           '<spine><itemref idref="text"/></spine></package>')
+           + f'<manifest>{"".join(items)}</manifest>'
+           + ('<spine page-progression-direction="rtl">' if rtl else "<spine>") + "".join(spine) + "</spine></package>")
     container = ('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
                  '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +158,13 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
         z.writestr("META-INF/container.xml", container, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("OEBPS/content.opf", opf, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr("OEBPS/text.xhtml", text_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+        if has_cover:
+            z.write(cover, "OEBPS/cover.jpg", compress_type=zipfile.ZIP_STORED)
+            z.writestr("OEBPS/cover.xhtml", document(title, f'<img src="cover.jpg" alt="{html.escape(title)}" style="max-width:100%;max-height:100%"/>'),
+                       compress_type=zipfile.ZIP_DEFLATED)
+        for k, (name, head, body) in enumerate(files):
+            heading = f"<h1>{html.escape(title)}</h1>\n" if k == 0 else ""
+            z.writestr(f"OEBPS/{name}", document(head, heading + _relink("\n".join(body), name, where)), compress_type=zipfile.ZIP_DEFLATED)
     return out
 
 

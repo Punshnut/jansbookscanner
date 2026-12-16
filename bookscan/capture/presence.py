@@ -16,15 +16,19 @@ def _skin_from_outside(img: np.ndarray) -> np.ndarray:
     cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    skin = ((cr >= 137) & (cr <= 178) & (s >= 45) & (s <= 180) & (v >= 70) & ((h <= 22) | (h >= 172))).astype(np.uint8)
-    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    strict = (cr >= 137) & (cr <= 178) & (s >= 45) & (s <= 180) & (v >= 70) & ((h <= 22) | (h >= 172))
+    # fingers under the lamp are partly washed out (pale, yellowish): they count if they hang together with real skin tones
+    washed = (cr >= 131) & (cr <= 178) & (s >= 28) & (s <= 180) & (v >= 200) & ((h <= 32) | (h >= 170))
+    skin = cv2.morphologyEx((strict | washed).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(skin, 8)
     H, W = skin.shape
     out = np.zeros_like(skin)
     for i in range(1, n):
         x, y, w, hh, a = st[i]
         if (x <= 1 or y <= 1 or x + w >= W - 1 or y + hh >= H - 1) and a > 0.002 * H * W:
-            out[lab == i] = 1
+            blob = lab == i
+            if strict[blob].mean() > 0.12:          # warm paper alone has no real skin tones
+                out[blob] = 1
     return out
 
 

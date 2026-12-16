@@ -191,6 +191,16 @@ header{row-gap:4px}
 /* marked areas on the page picture, and the layer that catches the drag while marking */
 i.mark{position:absolute;background:rgba(232,182,79,.3);border:1px solid rgba(184,121,26,.9);mix-blend-mode:multiply}
 .marking{position:absolute;inset:0;cursor:crosshair;touch-action:none}
+/* status field: a ring that fills while the picture settles; straightened pages of the latest capture */
+.hero .ring{width:34px;height:34px;flex:none;border-radius:50%;--p:0%;background:conic-gradient(var(--acc) var(--p),var(--line) 0);mask:radial-gradient(circle,transparent 55%,#000 57%);animation:fill linear forwards}
+.hero .ring.full{--p:100%;animation:none}
+@property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
+@keyframes fill{to{--p:100%}}
+.flat{display:flex;gap:10px}.flat img{flex:1;min-width:0;max-width:50%;height:auto;border-radius:var(--r);box-shadow:var(--shadow)}
+.flat img.waiting{min-height:160px;background:var(--panel2);color:transparent}
+/* neighbours of the open page in the page window */
+.dstrip{display:flex;gap:6px;justify-content:center;margin-top:8px;flex-wrap:wrap}.dstrip button{background:none;border:2px solid transparent;border-radius:var(--r);padding:2px;cursor:pointer;color:var(--dim)}
+.dstrip button.on{border-color:var(--acc);color:var(--fg)}.dstrip img{display:block;height:54px;width:auto;min-width:36px}.dstrip small{display:block;font-size:11px}
 /* found words on the page picture */
 #dView{position:relative}#dView img.big{display:block;width:100%}
 i.hit{position:absolute;background:rgba(232,182,79,.38);box-shadow:0 0 0 1px rgba(184,121,26,.7);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}

@@ -356,6 +356,9 @@ def run_checks(c: Client, tmp: Path):
     check("issues endpoint", c.get(f"{base}/issues")[0] == 200)
     check("page image after processing", c.get(f"{base}/images/page/{p1['key']}?w=300")[0] == 200)
 
+    st, shot = c.post("/api/camera/test", {})
+    check("set-up test reports light, size and a detail picture", st == 200 and shot["width"] > 0 and shot["detail"].startswith("data:image/jpeg") and "light" in shot, st)
+    check("a finished export leaves no 'interrupted' note", c.get(base)[1].get("export_interrupted") is False)
     # ---- search + EPUB + library
     check("search too short -> 400", c.get("/api/search?q=a")[0] == 400)
     check("search works", c.get("/api/search?q=zzzzqq")[0] == 200)

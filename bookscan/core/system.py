@@ -1,6 +1,9 @@
 """Everything that differs between macOS, Linux and Windows lives here."""
 from __future__ import annotations
 
+import multiprocessing
+import signal
+import threading
 import os
 import re
 import shutil
@@ -205,7 +208,7 @@ class KeepAwake:
                 self.win = True
             elif shutil.which("systemd-inhibit"):
                 self.proc = subprocess.Popen(["systemd-inhibit", "--what=idle:sleep", f"--why={why}", "--who=jansbookscanner",
-                                              "sleep", "infinity"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                              "sh", "-c", f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 30; done"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:  # noqa: BLE001
             self.proc = None
 
@@ -225,6 +228,68 @@ class KeepAwake:
 
     def __exit__(self, *exc):
         self.stop()
+
+
+def worker_init(nice: int = 0) -> None:
+    """Initializer of every worker process: the worker ends as soon as its parent is gone, however that happened.
+
+    Without this a killed or crashed program leaves its idle workers behind for good. `nice` lowers the priority.
+    """
+    for name in ("SIGTERM", "SIGHUP"):                  # a forked worker inherits the parent's handlers: back to default
+        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) not in (signal.SIG_IGN, signal.SIG_DFL):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def watch():
+            parent.join()                               # returns when the parent process has ended
+            os._exit(0)
+
+        threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+    if nice and hasattr(os, "nice"):
+        os.nice(nice)
+
+
+def exit_cleanly_on_signals() -> None:
+    """Treat "terminate" and a closed terminal like Ctrl+C, so that the clean-up code runs (main thread only)."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def stop(signum, frame):
+        signal.signal(signum, signal.SIG_DFL)           # a second signal ends the program at once
+        raise KeyboardInterrupt
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:       # respect nohup
+            signal.signal(number, stop)
+
+
+def orphaned_workers() -> list[int]:
+    """Worker processes of this installation whose parent no longer exists (left over by older versions or a crash)."""
+    if WINDOWS:
+        return []
+    try:
+        listing = subprocess.run(["ps", "-Ao", "pid=,ppid=,command="], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in listing.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[1] == "1" and parts[2].startswith(sys.executable + " -c from multiprocessing."):
+            found.append(int(parts[0]))
+    return found
+
+
+def end_orphaned_workers() -> int:
+    """Ends the workers found by orphaned_workers(); returns how many."""
+    ended = 0
+    for pid in orphaned_workers():
+        try:
+            os.kill(pid, signal.SIGKILL)
+            ended += 1
+        except OSError:
+            swallowed("system.end_orphaned_workers")
+    return ended
 
 
 def free_gb(path) -> float:

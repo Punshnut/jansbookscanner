@@ -21,6 +21,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..text import ocr as O
+from ..capture.presence import HAND_ON_TEXT
 from ..core.log import swallowed
 
 console = Console()
@@ -72,6 +73,9 @@ TEXT: dict[str, tuple[str, str]] = {
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
                       "Set the lamp as before if you can; the pages are evened out, but check them"),
     "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Move the pages into place in the Pages view"),
+    "hand_in_picture": ("A hand covers text in this picture.", "Scan the page again with the hand beside the text"),
+    "text_lost_at_fold": ("At the fold {pct:.0f} % of the lines can hardly be read: the page dives too steeply.",
+                          "Support the side with fewer pages so that both pages lie level, then scan this page again"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
     "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
@@ -201,6 +205,8 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
         rep = raw.get("report") or {}
         if rep.get("touches") and _page_cut(m):
             out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
+        if (raw.get("hand_on_text") or 0) >= HAND_ON_TEXT:
+            out.append(("warn", "hand_in_picture", {}))
     return out
 
 
@@ -314,6 +320,40 @@ def repeated_pages(hocrs: list, near: int = 6, share: float = 0.7) -> list[tuple
     return out
 
 
+FOLD_LOSS = 0.15        # share of full lines whose word at the fold can hardly be read, from which a page is reported
+
+
+def fold_loss(h, part: str) -> tuple[float, float] | None:
+    """How often the word at the fold can hardly be read: (share of unsure words at that end of the full lines, share
+    among the other words of the same lines). None for a single page or if there are too few full lines.
+
+    A page that dives steeply into the fold is seen almost edge-on there. Its lines stay complete in the picture, so no
+    geometric measure notices, but the recognition does: the words at the fold fail and the rest of the line does not.
+    """
+    if h is None or part not in ("L", "R"):
+        return None
+    width = h.page[2]
+    lines = [x for x in h.lines if len(x["words"]) >= 5]
+    if len(lines) < 8:
+        return None
+    side, end = (2, -1) if part == "L" else (0, 0)
+    edge = np.percentile([x["bbox"][side] for x in lines], 90 if part == "L" else 10)
+    full = [x for x in lines if abs(x["bbox"][side] - edge) < 0.04 * width]
+    if len(full) < 8:
+        return None
+    ends = [x["confs"][end] for x in full]
+    others = [c for x in full for c in x["confs"][1:-1]]
+    return float(np.mean(np.array(ends) < 70)), float(np.mean(np.array(others) < 70))
+
+
+def fold_findings(h, part: str) -> list[tuple[str, str, dict]]:
+    """The finding for `fold_loss`, in the form of page_issues."""
+    got = fold_loss(h, part)
+    if got is None or got[0] < FOLD_LOSS or got[0] - got[1] < 0.12:
+        return []
+    return [("warn", "text_lost_at_fold", {"pct": got[0] * 100})]
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
@@ -349,6 +389,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 cropped_seen.add(p.capture_id)
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
+        if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"].get("mode") == "normal":
+            for sev, code, params in fold_findings(hocrs[p.key], p.part):
+                msg, act = describe(code, params)
+                issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter"):
             conf = O.mean_conf(hocrs[p.key])
             if conf < 0.7:

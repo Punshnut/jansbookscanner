@@ -1,0 +1,31 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Document",
+  "de": "Dokument",
+  "es": "Documento",
+  "ga": "Cáipéis"
+ },
+ "description": {
+  "en": "Letters, files and forms: one sheet per capture, paper colour and edges kept, look-alike sheets are never dropped as duplicates.",
+  "de": "Briefe, Akten und Formulare: ein Blatt je Aufnahme, Papierfarbe und Blattkanten bleiben, ähnliche Blätter werden nie als Dublette verworfen.",
+  "es": "Cartas, expedientes y formularios: una hoja por captura, se conservan el color y los bordes del papel, las hojas parecidas nunca se descartan como duplicadas.",
+  "ga": "Litreacha, comhaid agus foirmeacha: leathán amháin in aghaidh an ghrianghraif, coinnítear dath agus imill an pháipéir, ní chaitear leatháin chosúla amach mar dhúblaigh."
+ },
+ "settings": {
+  "layout": "single",
+  "auto_spine": false,
+  "glare_second_shot": false,
+  "shift_second_shot": false,
+  "page_identity": false,
+  "keep_paper_tone": true,
+  "crop_to": "paper",
+  "interactive_lists": false,
+  "ocr": true,
+  "variants": [
+   "color",
+   "gray",
+   "compact"
+  ]
+ }
+}

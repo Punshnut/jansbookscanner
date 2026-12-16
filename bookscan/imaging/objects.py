@@ -84,28 +84,14 @@ def _grow(out: np.ndarray, grow_mask: np.ndarray) -> np.ndarray:
     return res
 
 
-def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = None) -> np.ndarray:
-    """Detect objects on the book (clamps, weights, rulers, fingers). Mask 255 = object.
+def _paper_reference(small: np.ndarray, hsv: np.ndarray, paper: np.ndarray, pp: np.ndarray) -> tuple:
+    """Brightness relative to the local paper (lamp cones), chroma distance to the paper colour and local contrast.
 
-    Several independent detectors deliver candidates; every candidate is scored by its properties:
-      * colored (chroma distance to the paper colour, e.g. red clamp, wood)
-      * dark    (relative to the local paper brightness; battery, black clamp)
-      * skin    (fingers)
-      * bright-smooth with sharp edges (ruler)
-    Printed photos/graphics (dense tone area, rectangular, aligned with the book) and the page edge of the book block
-    (narrow strip along the outline) are not objects.
-
-    Multi-detector object segmentation: candidates are generated independently (colour, darkness, skin, edges) and
-    then judged by shape and context, which keeps printed pictures from being erased.
+    Returns (lmap, gn, chroma, sd).
     """
     H, W = paper.shape
-    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     v = hsv[..., 2].astype(np.float32)
-    h_, sat = hsv[..., 0], hsv[..., 1]
-    pp = paper > 0
     level = float(np.percentile(v[pp], 90)) if pp.any() else 200.0
-    k = max(3, W // 400)
-
     # --- local paper brightness (lamp cones!) and chroma distance to the paper colour
     f = 8
     vs = cv2.resize(v, (W // f, H // f), interpolation=cv2.INTER_AREA)
@@ -124,11 +110,16 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     chroma = np.sqrt((lab[..., 1] - a0) ** 2 + (lab[..., 2] - b0) ** 2)
     mu = cv2.blur(gn, (9, 9))
     sd = np.sqrt(np.maximum(cv2.blur(gn * gn, (9, 9)) - mu * mu, 0))
+    return lmap, gn, chroma, sd
 
+
+def _book_outline(paper: np.ndarray, k: int) -> tuple | None:
+    """Outline of the book: (hull, filled page area, border strip, distance to the outline, angle, width); None without paper."""
+    H, W = paper.shape
     # --- book outline, page area, distance to the outline
     cnts, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not cnts:
-        return np.zeros_like(paper)
+        return None
     big = [c for c in cnts if cv2.contourArea(c) > 0.012 * H * W] or [max(cnts, key=cv2.contourArea)]
     hull = np.zeros_like(paper)
     cv2.fillPoly(hull, [cv2.convexHull(np.vstack(big))], 255)
@@ -141,8 +132,13 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     hc, _ = cv2.findContours(hull, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     book_angle = cv2.minAreaRect(max(hc, key=cv2.contourArea))[2] if hc else 0.0
     hull_w = float(np.ptp(np.nonzero(hull)[1])) if hull.any() else W
-    prints = print_regions(gn, hull, border, k, book_angle)
+    return hull, paper_filled, border, depth, book_angle, hull_w
 
+
+def _object_candidates(hsv, v, pp, lmap, gn, chroma, sd, hull, pf_outside, depth, hull_w: float, k: int) -> tuple:
+    """Independent detectors: skin, strong colour, dark areas and ruler-like strips. Returns (cand, col_u8, skin, colored, dark)."""
+    H, W = v.shape
+    h_, sat = hsv[..., 0], hsv[..., 1]
     # --- detectors
     dark = gn < 0.45
     psat = float(np.percentile(sat[pp], 75)) + 8 if pp.any() else 40.0
@@ -169,7 +165,7 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
     cand[near_hull == 0] = 0
     col_u8[near_hull == 0] = 0
     # dark areas outside the page area are table - only colour/skin counts there (a clamp reaching over the edge)
-    cand[(pf == 0) & ~skin] = 0
+    cand[pf_outside & ~skin] = 0
     # bright, smooth areas with sharp, straight edges (ruler) - not along the book edge (page edge of the book block)
     lo = light_obj.astype(np.uint8) * 255
     lo[hull == 0] = 0
@@ -190,10 +186,16 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
         deep = float(np.percentile(depth[c3], 90)) > 0.05 * W          # reaches into the book interior
         if sharp > 0.08 and straight and el3 > 4 and max(w3, h3) > 0.25 * hull_w and deep:
             cand[c3] = 255
+    return cand, col_u8, skin, colored, dark
 
+
+def _score_candidates(small, paper, cand, col_u8, skin, colored, dark, gn, sd, hull, paper_filled, border, depth, prints, hull_w: float, k: int,
+                      debug: dict | None) -> np.ndarray:
+    """Judge every connected candidate by shape, colour and surroundings; printed pictures and page edges are rejected."""
     # --- score candidates
     out = np.zeros_like(paper)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    H, W = paper.shape
     sets = []
     for cm in (cand, col_u8):
         nn, ll, ss, _ = cv2.connectedComponentsWithStats(cm, connectivity=8)
@@ -256,36 +258,74 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
             out[comp & ((hull > 0) | outside)] = 255
             if debug is not None:
                 debug.setdefault("objects", []).append({"reason": reason, "bbox": [int(x) for x in st[i, :4]], "area": int(area)})
-    if out.any():
-        # take along adjacent smooth, non-white parts (caps, housing edges, clamp body) - no print
-        smooth_nonpaper = ((gn < 0.8) & (sd < 0.04)) | dark
-        zone = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
-        out = _grow(out, ((smooth_nonpaper) & (zone > 0)).astype(np.uint8) * 255)
-        out = cv2.morphologyEx(out, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
-        inv = (out == 0).astype(np.uint8)
-        nh, labh, sth, _ = cv2.connectedComponentsWithStats(inv)
-        for hidx in range(1, nh):                      # fill small holes (imprints, gloss)
-            x_, y_, w_, h2, a_ = sth[hidx]
-            if not (x_ == 0 or y_ == 0 or x_ + w_ >= W or y_ + h2 >= H) and a_ < 0.004 * H * W:
-                out[labh == hidx] = 255
-        # take along parts just outside the book outline (clamp body over the edge)
-        full = (dark | colored).astype(np.uint8) * 255
-        band = cv2.dilate(out, np.ones((k * 5 + 1, k * 5 + 1), np.uint8))          # only directly at the object, not the whole table
-        _, lab4, _, _ = cv2.connectedComponentsWithStats((((full > 0) & (band > 0) & (hull == 0)).astype(np.uint8)) | (out > 0).astype(np.uint8))
-        hit = np.unique(lab4[out > 0])
-        hit = hit[hit > 0]
-        if len(hit):
-            out[np.isin(lab4, hit) & (band > 0)] = 255
-        # long thin remnants (edge, ring) are not objects
-        opened = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
-        thin_r = (out > 0) & (opened == 0)
-        nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin_r.astype(np.uint8))
-        for t in range(1, nth):
-            cm = labth == t
-            if max(stth[t, cv2.CC_STAT_WIDTH], stth[t, cv2.CC_STAT_HEIGHT]) > 0.3 * W and skin[cm].mean() < 0.3:
-                out[cm] = 0
-        out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1 | 1, k + 1 | 1)))
     return out
+
+
+def _grow_objects(out, skin, colored, dark, gn, sd, hull, k: int) -> np.ndarray:
+    """Extend the found objects over their smooth parts and clamp bodies, fill holes and drop thin leftovers."""
+    H, W = hull.shape
+    if not out.any():
+        return out
+    # take along adjacent smooth, non-white parts (caps, housing edges, clamp body) - no print
+    smooth_nonpaper = ((gn < 0.8) & (sd < 0.04)) | dark
+    zone = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
+    out = _grow(out, ((smooth_nonpaper) & (zone > 0)).astype(np.uint8) * 255)
+    out = cv2.morphologyEx(out, cv2.MORPH_CLOSE, np.ones((k * 2, k * 2), np.uint8))
+    inv = (out == 0).astype(np.uint8)
+    nh, labh, sth, _ = cv2.connectedComponentsWithStats(inv)
+    for hidx in range(1, nh):                      # fill small holes (imprints, gloss)
+        x_, y_, w_, h2, a_ = sth[hidx]
+        if not (x_ == 0 or y_ == 0 or x_ + w_ >= W or y_ + h2 >= H) and a_ < 0.004 * H * W:
+            out[labh == hidx] = 255
+    # take along parts just outside the book outline (clamp body over the edge)
+    full = (dark | colored).astype(np.uint8) * 255
+    band = cv2.dilate(out, np.ones((k * 5 + 1, k * 5 + 1), np.uint8))          # only directly at the object, not the whole table
+    _, lab4, _, _ = cv2.connectedComponentsWithStats((((full > 0) & (band > 0) & (hull == 0)).astype(np.uint8)) | (out > 0).astype(np.uint8))
+    hit = np.unique(lab4[out > 0])
+    hit = hit[hit > 0]
+    if len(hit):
+        out[np.isin(lab4, hit) & (band > 0)] = 255
+    # long thin remnants (edge, ring) are not objects
+    opened = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k * 6 + 1, k * 6 + 1)))
+    thin_r = (out > 0) & (opened == 0)
+    nth, labth, stth, _ = cv2.connectedComponentsWithStats(thin_r.astype(np.uint8))
+    for t in range(1, nth):
+        cm = labth == t
+        if max(stth[t, cv2.CC_STAT_WIDTH], stth[t, cv2.CC_STAT_HEIGHT]) > 0.3 * W and skin[cm].mean() < 0.3:
+            out[cm] = 0
+    out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1 | 1, k + 1 | 1)))
+    return out
+
+
+def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = None) -> np.ndarray:
+    """Detect objects on the book (clamps, weights, rulers, fingers). Mask 255 = object.
+
+    Several independent detectors deliver candidates; every candidate is scored by its properties:
+      * colored (chroma distance to the paper colour, e.g. red clamp, wood)
+      * dark    (relative to the local paper brightness; battery, black clamp)
+      * skin    (fingers)
+      * bright-smooth with sharp edges (ruler)
+    Printed photos/graphics (dense tone area, rectangular, aligned with the book) and the page edge of the book block
+    (narrow strip along the outline) are not objects.
+
+    Candidates are generated independently of each other and then judged by shape and context, which keeps printed
+    pictures from being erased.
+    """
+    H, W = paper.shape
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    v = hsv[..., 2].astype(np.float32)
+    pp = paper > 0
+    k = max(3, W // 400)
+    lmap, gn, chroma, sd = _paper_reference(small, hsv, paper, pp)
+    outline = _book_outline(paper, k)
+    if outline is None:
+        return np.zeros_like(paper)
+    hull, paper_filled, border, depth, book_angle, hull_w = outline
+    prints = print_regions(gn, hull, border, k, book_angle)
+    closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+    cand, col_u8, skin, colored, dark = _object_candidates(hsv, v, pp, lmap, gn, chroma, sd, hull, closed == 0, depth, hull_w, k)
+    out = _score_candidates(small, paper, cand, col_u8, skin, colored, dark, gn, sd, hull, paper_filled, border, depth, prints, hull_w, k, debug)
+    return _grow_objects(out, skin, colored, dark, gn, sd, hull, k)
 
 
 def border_junk(flat: np.ndarray) -> np.ndarray:

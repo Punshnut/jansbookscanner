@@ -390,6 +390,7 @@ class Project:
         return "Continuing: " + ", ".join(parts) + ". New pages are added at the end."
 
     PAGE_MB = 9.0            # per page: raw picture and caches about 6 MB (measured: 250 MB for 42 pages), the three PDFs about 3 MB
+    PEAK_MB = 4.0            # per page of the whole book, on top, while the export joins the PDF parts (a second copy of the largest)
 
     def forecast(self) -> dict:
         """Disk space for the rest of the book: free space, what the missing pages will need, and the next printed page number
@@ -400,10 +401,11 @@ class Project:
         exp = int(self.setting("expected_pages") or 0)
         left = max(0, exp - len(pages)) if exp else None
         need = round(left * self.PAGE_MB / 1000, 1) if left is not None else None
+        peak = round(max(exp, len(pages)) * self.PEAK_MB / 1000, 1)
         last = next((q.label for q in reversed(pages) if q.label and q.label.isdigit()), None)
-        return {"free_gb": round(free, 1), "pages_left": left, "need_gb": need,
-                "enough": True if need is None else free > need + 1.0,
-                "room_pages": int(max(0.0, free - 1.0) * 1000 / self.PAGE_MB),
+        return {"free_gb": round(free, 1), "pages_left": left, "need_gb": need, "peak_gb": peak,
+                "enough": True if need is None else free > need + peak + 1.0,
+                "room_pages": int(max(0.0, free - 1.0 - len(pages) * self.PEAK_MB / 1000) * 1000 / (self.PAGE_MB + self.PEAK_MB)),
                 "next_label": str(int(last) + 1) if last else None}
 
     def capture_count(self) -> int:

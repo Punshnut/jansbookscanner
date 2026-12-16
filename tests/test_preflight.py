@@ -40,5 +40,17 @@ check("Fraktur pages with German + English only: warns and names the data and th
 check("Fraktur pages with frk in use: fine", ev(scripts=Counter({"Fraktur": 4}), settings={**S, "ocr_langs": "frk+deu"})["script"]["level"] == "ok")
 check("no pages looked at yet: no script line", "script" not in ev())
 check("OCR switched off: no script line", "script" not in ev(scripts=Counter({"Fraktur": 4}), settings={**S, "ocr": False}))
+check("resolution is named, and low resolution warns", ev(dpi=430)["resolution"]["level"] == "ok" and ev(dpi=180)["resolution"]["level"] == "warn" and "resolution" not in ev())
+from bookscan.core.project import Project            # noqa: E402
+import shutil                                        # noqa: E402
+import tempfile                                      # noqa: E402
+from pathlib import Path                             # noqa: E402
+tmp = tempfile.mkdtemp()
+p = Project.create("fc", base=Path(tmp))
+p.set_setting("expected_pages", 800)
+fc = p.forecast()
+check("the forecast counts the peak of the export", fc["peak_gb"] == 3.2 and fc["need_gb"] == 7.2, fc)
+p.close()
+shutil.rmtree(tmp, ignore_errors=True)
 print("Result:", "all ok" if not bad else f"{bad} failed")
 raise SystemExit(bool(bad))

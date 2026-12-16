@@ -22,6 +22,7 @@ internal/        private notes (working branch only, left out of the public bran
 .venv/bin/python -m tests.test_api     # also: engine, figures, gloss, gutter, objects, fragments, toc, text, i18n, audio
 .venv/bin/python -m tests.synth <name> <captures> [--weights] [--fingers]     # synthetic book
 JBS_FAKE_CAMERA=path/to/jpgs ./jbs start --no-browser                    # UI without a scanner
+ruff check .                                                                   # style and errors (pip extra: dev)
 node tests/ui_smoke.mjs <port> <project>                                      # browser check (needs Chrome)
 ```
 

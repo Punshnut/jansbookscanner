@@ -6,6 +6,7 @@ import numpy as np
 
 from .figures import figure_mask
 from .geometry import paper_mask
+from ..capture.presence import _skin_from_outside
 from ..capture.quality import book_mask
 
 GLARE_SHARE = 0.002      # share of a page that is blown out: matte paper under the lamp stays far below
@@ -236,7 +237,12 @@ def _book_pictures(img: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     if len(xs) < 1000:
         return None
     book = small[ys.min():ys.max(), xs.min():xs.max()]
-    return book, figure_mask(book) > 0
+    pictures = figure_mask(book) > 0
+    hands = _skin_from_outside(img)                 # a hand holding the pages is no printed picture, and skin is no glare
+    if hands.any():
+        hands = cv2.dilate(cv2.resize(hands, (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST), np.ones((31, 31), np.uint8))
+        pictures &= hands[ys.min():ys.max(), xs.min():xs.max()] == 0
+    return book, pictures
 
 
 def picture_share(img: np.ndarray) -> float:

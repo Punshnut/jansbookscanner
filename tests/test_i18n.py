@@ -26,7 +26,7 @@ def main() -> int:
     if not shutil.which("node"):
         print("SKIP  node not installed")
         return 0
-    for js in ("app.js", "i18n.js", "palette.js"):
+    for js in sorted(f.name for f in WEB.glob("*.js")):
         r = subprocess.run(["node", "--check", str(WEB / js)], capture_output=True, text=True)
         print(("OK  " if r.returncode == 0 else "FAIL"), "syntax", js, r.stderr.strip()[:200])
         bad += r.returncode != 0
@@ -35,7 +35,7 @@ def main() -> int:
     en = tables["en"]
 
     # 1. en.json is the reference: it lists every text the program uses
-    app = (WEB / "app.js").read_text()
+    app = "".join(f.read_text() for f in sorted(WEB.glob("*.js")) if f.name not in ("i18n.js", "palette.js"))
     keys = {m.replace('\\"', '"') for m in re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', app)}
     keys |= set(re.findall(r'data-i18n(?:-title)?="([^"]+)"', (WEB / "index.html").read_text()))
     missing = sorted(k for k in keys if k not in en["ui"])

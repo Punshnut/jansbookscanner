@@ -35,10 +35,12 @@ async function main() {
   await send("Emulation.setLocaleOverride", { locale: "en-US" }).catch(() => {});
 
   await send("Page.navigate", { url: `http://127.0.0.1:${port}/#project=${encodeURIComponent(project)}&view=scan` });
+  // the label of the "Pages" tab; the second navigation row only shows the views of the active group, so go there if needed
+  const pagesLabel = "(() => { const b = document.querySelector('#subnav button[data-v=pages]'); return b ? b.textContent : t('Pages'); })()";
   await sleep(2500);
   // start from English whatever the language of this machine is
   await ev("localStorage.setItem('lang','en')"); await send("Page.reload"); await sleep(2500);
-  check("page loads, nav translated (EN)", (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
+  check("page loads, nav translated (EN)", (await ev(pagesLabel)) === "Pages");
 
   const views = ["projects", "scan", "pages", "issues", "export", "library", "settings"];
   for (const v of views) {
@@ -56,17 +58,17 @@ async function main() {
   await ev("document.querySelector('#langBtn').click()");
   for (const [c, word] of [["es", "Páginas"], ["ga", "Leathanaigh"], ["en", "Pages"]]) {
     await ev(`window.pickLanguage('${c}')`); await sleep(500);
-    check(`switches to ${c}`, (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === word);
+    check(`switches to ${c}`, (await ev(pagesLabel)) === word);
   }
   // live language switch: re-render without reload
   for (const v of views) {
     await ev(`go('${v}')`); await sleep(500);
     await ev("window.pickLanguage('de')"); await sleep(1200);
-    const nav = await ev("document.querySelector('nav button[data-v=pages]').textContent");
+    const nav = await ev(pagesLabel);
     const body = await ev(`document.querySelector('#v-${v}').innerText`);
     check(`${v}: switched to German live`, nav === "Seiten" && !/\b(Continue scanning|Create and start|Start scan|Select|Raw image|Save|Search the full text)\b/.test(body), body.slice(0, 120));
     await ev("window.pickLanguage('en')"); await sleep(600);
-    check(`${v}: back to English`, (await ev("document.querySelector('nav button[data-v=pages]').textContent")) === "Pages");
+    check(`${v}: back to English`, (await ev(pagesLabel)) === "Pages");
   }
   // page detail modal + compare + language inside the modal
   await ev("go('pages')"); await sleep(1200);
@@ -76,6 +78,10 @@ async function main() {
     check("page detail opens", !(await ev("document.querySelector('#modal').classList.contains('hidden')")));
     await ev("document.querySelector('#dSeg button[data-k=compare]').click()"); await sleep(500);
     check("compare slider present", (await ev("!!document.querySelector('#cmpR')")) === true);
+    // mark an area: drag over the output picture, the marking is stored and drawn
+    await ev("document.querySelector('#dMark').click()"); await sleep(1200);
+    await ev("(()=>{const l=document.querySelector('.marking'),r=l.getBoundingClientRect();l.setPointerCapture=()=>{};const f=(n,x,y)=>l['on'+n]({preventDefault(){},pointerId:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y});f('pointerdown',0.2,0.2);f('pointermove',0.5,0.3);f('pointerup',0.5,0.3)})()"); await sleep(1000);
+    check("a marked area is stored and drawn", (await ev("document.querySelectorAll('#dView i.mark').length")) === 1);
     await ev("window.pickLanguage('de')"); await sleep(800);
     const mtxt = await ev("document.querySelector('#modalBody').innerText");
     check("modal re-rendered in German", mtxt.toLowerCase().includes("aktionen"), `${mtxt.slice(0, 100)} hidden=${await ev("document.querySelector('#modal').classList.contains('hidden')")}`);
@@ -101,6 +107,33 @@ async function main() {
   hero = await ev("document.querySelector('#hero').innerText");
   check("shift request shown (DE) with skip button", hero.includes("Karte / Poster erkannt") && hero.includes("Überspringen"), hero);
   await ev("S.scan={running:false}"); await ev("window.pickLanguage('en')"); await sleep(400);
+  // status ring while settling, "once more" after a capture, straightened pages of that capture
+  await ev("go('scan')"); await sleep(600);
+  await ev("S.scan={running:true,state:'settling',status:'Hold still …',pages:2,settle_s:1,last_keys:[],motion:0,mode:'auto'};paintScan()");
+  check("a ring fills while the picture settles", !!(await ev("document.querySelector('#hero .ring')")));
+  // the event stream overwrites S.scan with the real state twice a second, so the state is set again before each look
+  const saved = "S.scan={running:true,state:'wait_turn',status:'Saved page 1',pages:2,last_keys:['s000001_L','s000001_R'],motion:0,mode:'auto'};paintScan();";
+  check("'once more' is offered after a capture", await ev(`(()=>{${saved}return !!document.querySelector('#hero [data-do=retake]')})()`));
+  const flats = await ev(`(()=>{${saved}return [...document.querySelectorAll('#flat img')].map((i)=>i.getAttribute('src'))})()`);
+  const codes = [];
+  for (const src of flats) codes.push(await ev(`(()=>{const x=new XMLHttpRequest();x.open('GET',${JSON.stringify(src)},false);x.send();return x.status})()`));
+  check("the straightened pages of the capture are shown", codes.join() === "200,200");
+  await ev("S.scan={running:false};paintScan()");
+  // new project: the plain choice between book and document drives the profile
+  await ev("go('projects')"); await sleep(900);
+  await ev("document.querySelector('#npKind [data-k=document]').click()");
+  check("choosing Document selects the document profile", (await ev("document.querySelector('#npProf').value")) === "document");
+  await ev("document.querySelector('#npKind [data-k=book]').click()");
+  check("choosing Book selects the book profile", (await ev("document.querySelector('#npProf').value")) === "book");
+  // page window: strip of neighbours; test picture of the set-up
+  await ev("go('pages')"); await sleep(1200);
+  await ev("document.querySelector('#pgrid .pg').click()"); await sleep(900);
+  check("the page window shows its neighbours", (await ev("document.querySelectorAll('#dStrip button').length")) > 1);
+  await ev("closeModal()");
+  await ev("go('scan')"); await sleep(700);
+  await ev("document.querySelector('#bTest').click()"); await sleep(6000);
+  check("the set-up test opens with a detail picture", !!(await ev("document.querySelector('#modalBody img.big')")));
+  await ev("closeModal()");
   // monitor
   await ev("S.monitor=true;paintMonitor()"); await sleep(300);
   check("monitor opens", !!(await ev("document.querySelector('#monitor')")));

@@ -31,6 +31,7 @@ bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.jso
 [tool.ruff]
 line-length = 230            # long lines are part of the house style
 target-version = "py313"
+extend-exclude = ["internal"]   # private notes and helper scripts of the working branch
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B"]

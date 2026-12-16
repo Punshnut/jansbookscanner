@@ -229,17 +229,152 @@ def refine_fold(gray: np.ndarray, mask: np.ndarray, a0: float, b0: float) -> tup
     return best[1], best[2]
 
 
-def spine_candidates(gray: np.ndarray, mask: np.ndarray) -> list[tuple[float, float, float, str]]:
-    """Several independent estimates of the gutter line (a, b, strength, name), best first, without duplicates."""
+# ---------------------------------------------------------------- choosing the gutter among candidates
+# weights of the rating, fitted on gutter positions read by hand from real captures (see tests/test_gutter.py)
+FOLD_W = {"rise": 3.0, "run": 2.0, "one_sided": 1.0, "thirds": 1.0, "strength": 0.5, "covered": 2.0,
+          "print": 2.0, "slope": 0.5, "outline": 0.5, "through_picture": 2.0}
+
+
+def _fold_maps(gray: np.ndarray, mask: np.ndarray) -> dict[str, np.ndarray]:
+    """What the rating reads along a line: `sharp` (a sharp step or thin dark line that is not print), its `strength`,
+    `up`/`down` (the step goes dark to light / light to dark), `crease` and `ink` (see fold_evidence).
+
+    The fold is where one page ends and the other begins: a sharp change from shadow to paper over the whole height of
+    the book, always in the same direction. A cast shadow is a soft ramp and stays below the thresholds, and the edges
+    of letters and pictures change their direction from row to row.
+    """
+    H, W = gray.shape
+    g = cv2.GaussianBlur(gray, (3, 3), 0).astype(np.float32)
+    step = np.zeros_like(g)
+    step[:, 3:-3] = g[:, 6:] - g[:, :-6]
+    ridge = np.clip(cv2.blur(g, (13, 1)) - g, 0, None)
+    bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    bw[mask == 0] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    letter = (st[:, cv2.CC_STAT_HEIGHT] < H * 0.022) & (st[:, cv2.CC_STAT_HEIGHT] >= 8) & (st[:, cv2.CC_STAT_WIDTH] < W * 0.05) & (st[:, cv2.CC_STAT_AREA] >= 10)
+    letter[0] = False
+    near = cv2.dilate(letter[lab].astype(np.uint8), np.ones((5, 15), np.uint8)) > 0
+    off_print = ~near & (mask > 0)
+    wide = np.ones((1, 5), np.uint8)
+    crease, ink = fold_evidence(gray, mask)
+    strength = (np.clip(np.maximum(np.abs(step), 2 * ridge), 0, 40) / 40 * ~near).astype(np.float32)
+    return {"sharp": cv2.dilate((((np.abs(step) > 7) | (ridge > 5)) & off_print).astype(np.float32), wide),
+            "strength": cv2.dilate(strength, wide),
+            "up": cv2.dilate(((step > 5) & off_print).astype(np.float32), wide),
+            "down": cv2.dilate(((step < -5) & off_print).astype(np.float32), wide),
+            "crease": crease, "ink": ink}
+
+
+def _polish(maps: dict, ys: np.ndarray, a0: float, b0: float) -> tuple[float, float]:
+    """Move a candidate by a few pixels onto the edge it was aiming at, keeping clear of print."""
+    W = maps["sharp"].shape[1]
+    ym = float(ys.mean())
+    x0 = a0 * ym + b0
+    mids = x0 + np.arange(-12, 12.5, 1.0)
+    best = (-1e9, a0, b0)
+    for a in a0 + np.array((-0.008, -0.004, 0.0, 0.004, 0.008)):
+        X = np.clip(np.rint(mids[:, None] + a * (ys - ym)[None, :]).astype(int), 0, W - 1)
+        Y = np.broadcast_to(ys, X.shape)
+        v = (maps["sharp"][Y, X].mean(1) + 2 * maps["strength"][Y, X].mean(1) + 2 * maps["crease"][Y, X].mean(1)
+             - 16 * maps["ink"][Y, X].mean(1) - 0.02 * ((mids - x0) / 6) ** 2)
+        i = int(np.argmax(v))
+        if v[i] > best[0]:
+            best = (float(v[i]), float(a), float(mids[i] - a * ym))
+    return best[1], best[2]
+
+
+def rank_folds(gray: np.ndarray, mask: np.ndarray, color: np.ndarray | None = None) -> list[tuple[float, float, float, str, float]]:
+    """All plausible gutter lines x = a*y + b, best first, as (a, b, rating, source, covered share of the height).
+
+    Candidates come from independent sources: the longest sharp lines near the middle, the notch in the outline of the
+    book (also refined), the middle of the text-free gap and the shadow valley; each one as found and polished. All are
+    rated the same way: how much of the height they run along an edge of one direction, in one stretch and in every
+    third of the page, without crossing print, nearly upright and in line with the outline.
+    """
+    H, W = gray.shape
+    rows = np.nonzero(mask.any(axis=1))[0]
+    cols = np.nonzero(mask.sum(axis=0) > 0.25 * H)[0]
+    if len(rows) < 100 or len(cols) < 2:
+        return []
+    maps = _fold_maps(gray, mask)
+    ys = np.arange(int(rows[0] + 0.04 * len(rows)), int(rows[-1] - 0.04 * len(rows)), 4)
+    ym = float(ys.mean())
+    centre, width = (cols[0] + cols[-1]) / 2, cols[-1] - cols[0]
+
+    mids = np.arange(int(centre - 0.2 * width), int(centre + 0.2 * width))
+    peaks = []
+    for a in np.arange(-0.07, 0.0701, 0.004):
+        X = np.clip(np.rint(mids[:, None] + a * (ys - ym)[None, :]).astype(int), 0, W - 1)
+        Y = np.broadcast_to(ys, X.shape)
+        found = maps["sharp"][Y, X].mean(1) + maps["strength"][Y, X].mean(1) - 4 * maps["ink"][Y, X].mean(1)
+        peaks += [(float(v), float(a), float(m)) for v, m in zip(found, mids)]
+    lines: list[tuple[float, float, str]] = []
+    taken: list[tuple[float, float]] = []
+    for _, a, m in sorted(peaks, reverse=True):
+        if all(abs(m - tm) > 0.0045 * W or abs(a - ta) > 0.025 for ta, tm in taken):
+            taken.append((a, m))
+            lines.append((a, m - a * ym, "edge"))
+        if len(taken) == 14:
+            break
     notch = notch_spine(mask)
     if notch:
-        return [(*refine_fold(gray, mask, notch[0], notch[1]), notch[2], "notch")]   # reliable: keep it
-    cands = []
-    for mode in ("auto", "gap", "valley", "mid"):
-        a, b, st = find_spine(gray, mask, mode)
-        if all(abs(b - c[1]) > 0.012 * gray.shape[1] or abs(a - c[0]) > 0.03 for c in cands):
-            cands.append((a, b, st, mode))
-    return cands
+        lines.append((notch[0], notch[1], "outline"))
+        lines.append((*refine_fold(gray, mask, notch[0], notch[1]), "refined"))
+    for mode in ("gap", "valley"):
+        a, b, _ = find_spine(gray, mask, mode)
+        lines.append((a, b, mode))
+    lines += [(*_polish(maps, ys, a, b), source) for a, b, source in lines]
+
+    # a gutter is nearly upright and near the middle of the book, whatever a source suggests
+    lines = [(a, b, source) for a, b, source in lines if abs(a) <= 0.1 and abs(a * ym + b - centre) <= 0.22 * width]
+    out = []
+    for a, b, source in lines:
+        X = np.clip(np.rint(a * ys + b).astype(int), 0, W - 1)
+        hit = maps["sharp"][ys, X] > 0
+        edges = np.flatnonzero(np.diff(np.r_[0, hit.astype(np.int8), 0]))
+        run = float((edges[1::2] - edges[::2]).max()) / len(ys) if len(edges) else 0.0
+        up, down = float(maps["up"][ys, X].mean()), float(maps["down"][ys, X].mean())
+        away = 0.5
+        if notch:
+            away = sum(min(abs((a - notch[0]) * y + b - notch[1]), 60) for y in (ys[0], ys[-1])) / 120
+        value = {"rise": up, "run": run, "one_sided": abs(up - down), "covered": float(hit.mean()),
+                 "thirds": min(float(part.mean()) for part in np.array_split(hit, 3)),
+                 "strength": float(maps["strength"][ys, X].mean()),
+                 "print": -min(float(maps["ink"][ys, X].mean()), 0.08) * 25, "slope": -abs(a) * 20, "outline": -away}
+        value["through_picture"] = 0.0
+        if color is not None:          # coloured content close on BOTH sides: the line runs through a picture or a map
+            sides = [color[ys, np.clip(X + d, 0, W - 1)] for d in (-30, -16, 16, 30)]
+            value["through_picture"] = -float(((sides[0] | sides[1]) & (sides[2] | sides[3])).mean())
+        out.append((float(a), float(b), float(sum(FOLD_W[k] * v for k, v in value.items())), source, value["covered"]))
+    out.sort(key=lambda c: -c[2])
+    if out and out[0][4] < FOLD_SEEN:
+        # no visible edge to go by (a blank or title page): the outline of the book, else the soft shadow, is the better guide
+        fallback = next((c for name in ("refined", "valley") for c in out if c[3] == name), None)
+        if fallback:
+            out.insert(0, out.pop(out.index(fallback)))
+    return out
+
+
+FOLD_SEEN = 0.2         # share of the height an edge must cover before it counts as a visible fold
+
+
+def coloured(small: np.ndarray) -> np.ndarray:
+    """Pixels of printed colour (not the warm tone of paper or skin-pale shadow): saturated and not dark."""
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    return (hsv[..., 1] > 55) & (hsv[..., 2] > 60)
+
+
+def spine_candidates(gray: np.ndarray, mask: np.ndarray, color: np.ndarray | None = None) -> list[tuple[float, float, float, str]]:
+    """Gutter lines (a, b, strength, name), best first, without near duplicates. The name is "fold" if the line is
+    backed by a visible edge over most of the height; the caller then does not shift it around any further."""
+    out: list[tuple[float, float, float, str]] = []
+    for a, b, _, source, covered in rank_folds(gray, mask, color):
+        if all(abs(b - c[1]) > 0.012 * gray.shape[1] or abs(a - c[0]) > 0.03 for c in out):
+            name = "fold" if not out and covered >= 0.6 else source
+            out.append((a, b, 10.0 * covered, name))
+        if len(out) == 4:
+            break
+    return out or [(*find_spine(gray, mask, "mid")[:2], 0.0, "mid")]
 
 
 def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[float, float, float]:
@@ -249,9 +384,10 @@ def find_spine(gray: np.ndarray, mask: np.ndarray, mode: str = "auto") -> tuple[
     """
     H, W = gray.shape
     if mode == "auto":
-        notch = notch_spine(mask)
-        if notch:
-            return (*refine_fold(gray, mask, notch[0], notch[1]), notch[2])
+        ranked = rank_folds(gray, mask)
+        if ranked:
+            a, b, _, _, covered = ranked[0]
+            return a, b, 10.0 * covered
     ys, xs = np.nonzero(mask)
     if len(xs) < 100:
         return 0.0, W / 2, 0.0
@@ -615,7 +751,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
 
     parts = ["L", "R"] if layout == "double" else ["F"]
     if layout == "double":
-        a, b, strength = find_spine(gray, mask) if spine is None else (spine[0], spine[1], spine[2])
+        a, b, strength = (spine_candidates(gray, mask, coloured(small))[0] if spine is None else spine)[:3]
     models, dbg = [], None
     if debug:
         dbg = small.copy()
@@ -970,7 +1106,7 @@ def capture_spine_candidates(img: np.ndarray) -> list[tuple[float, float, float,
     mask = paper_mask(small)
     if mask.mean() < 255 * 0.05:
         mask[:] = 255
-    return spine_candidates(gray, mask)
+    return spine_candidates(gray, mask, coloured(small))
 
 
 def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None) -> float:

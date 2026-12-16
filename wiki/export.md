@@ -8,7 +8,7 @@ pages) → page numbers → PDFs → full text → report.
 | `<p>_color.pdf`, `_gray.pdf`, `_bw.pdf` | searchable PDFs with identical metadata, bookmarks and page labels |
 | `<p>_compact.pdf` | (on request: `--variants compact` or the profile `small`) the text of every plain text page as a sharp 1-bit mask (CCITT) over a small paper picture, about a tenth of the size of the grey PDF; pages with pictures keep their colour image |
 | `<p>_fulltext.md` / `.txt` | text in paragraphs, hyphenation resolved, joined across pages |
-| `<p>.epub` | EPUB from the OCR text |
+| `<p>.epub` | EPUB from the OCR text: a file per chapter, the scanned cover as cover image, the printed page numbers as page list, right-to-left if the setting `reading_direction` is `rtl` |
 | `<p>_vitrine/` | (on request: `--vitrine`, or the tick box in the Export view) a folder to hand on: open `index.html` in any browser, no server and no internet needed. Turn the pages (or two at a time), search the whole text with the hits marked on the page, copy a citation of the page. Pictures are reduced to screen size |
 | `<p>.cbz` | (on request: `--variants cbz`, or the profile `comic`) the page pictures in book order and `ComicInfo.xml` (title, author, year, language, reading direction) for Kavita, Komga and reader apps |
 | `<p>_proof.zip` | (on request: `--variants proof`) the correction package: `images/0001.jpg` next to `text/0001.txt` per page, and `book.txt` with the page separators; for Distributed Proofreaders, Wikisource, Transkribus |

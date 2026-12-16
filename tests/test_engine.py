@@ -61,9 +61,24 @@ def main() -> int:
         eng = ScanEngine(CameraHub(), p, mode="manual")
         eng.start()
         time.sleep(7)
+        check("manual mode captures nothing on its own", len({q.capture_id for q in p.pages()}) == 0)
+
+        def wait(cond, secs=15.0):
+            end = time.time() + secs
+            while time.time() < end and not cond():
+                time.sleep(0.1)
+            return cond()
+
+        eng.trigger()
+        wait(lambda: eng.last_keys)
+        first, keys = eng.last_scan_id, list(eng.last_keys)
+        eng.retake()
+        wait(lambda: eng.last_scan_id != first)
         eng.stop()
         time.sleep(2)
-        check("manual mode captures nothing on its own", len({q.capture_id for q in p.pages()}) == 0)
+        ids = {q.capture_id for q in p.pages()}
+        check("'once more' replaces the latest capture instead of adding one", len(ids) == 1 and first not in ids and len(keys) == 2 and len(p.pages()) == 2,
+              (first, ids, keys))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")

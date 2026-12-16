@@ -65,6 +65,34 @@ Your browser opens at **http://127.0.0.1:8765**. Run `./jbs doctor` to check you
 
 **Run it from anywhere:** `uv tool install .` adds the commands `jansbookscanner` and, for short, `jbs`.
 
+## Documents too
+
+The same program takes loose sheets: letters, files, forms, archive material. Any camera that shows up as a webcam
+works, and existing photos, TIFF files and scanned PDFs can be imported.
+
+**Works today:** one sheet per capture (profile `sheet`), straightened and cleaned, searchable PDF with OCR, full text,
+several shifted captures stitched into one large page (maps, posters), checksums and a provenance seal, delivery to a
+folder or Paperless-ngx. The raw pictures are never changed. It is built and tried on books; how exact it is on A4
+sheets has not been measured yet.
+
+**Planned:** paper format detection (A4, A5, Letter) with pages in exactly that size, rectification from the four corners with a measured error, several documents in one session, front and back sides, very long originals (receipts, scrolls), a written record of every processing step for scholarly use.
+
+## Made for long documents
+
+The name says book scanner because a book is the demanding case: hundreds of pages, several sittings, and every page has
+to be there. The same is true of a court file, a dissertation with its appendices, a parish register or years of minutes.
+Page 517 matters as much as page 1, often more, since it may be the one somebody cites.
+
+| Over a long job | What the program does |
+|---|---|
+| Stop and continue another day | It tells you where you were. |
+| A page taken twice or skipped | Pages are recognised by their content, the printed numbers are watched for gaps. |
+| Something goes wrong while scanning | It says so while the page is still in front of you. |
+| Disk, database, originals | Space is forecast, the database is copied along the way, raw pictures are never changed. |
+| Showing what a copy was made from | Checksums tie the finished files to the raw pictures. |
+
+So far it has been tried on real books of a few dozen pages and in synthetic runs, not yet on a thousand-page volume.
+
 ## How people use it
 
 ### "The paper is due tomorrow and the book goes back today"
@@ -152,8 +180,7 @@ flowchart LR
 
 ## Why this exists
 
-Books are being cut up and thrown away to feed AI training. I watch this with real concern. A book is more than its
-text: the paper, the binding, the typography, a stranger's notes in the margin. Someone made it, and others kept it.
+Books are being cut up and thrown away to feed AI training. I watch this with real concern. A book is more than its text: the paper, the binding, the typography, a stranger's notes in the margin. Someone made it, and others kept it.
 
 jansbookscanner gives students and everyone else a modern, open-source tool for digitising their own or borrowed
 books for personal use. **The book stays whole**, and its content becomes searchable, quotable and pleasant to read on

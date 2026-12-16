@@ -9,6 +9,11 @@ Every stage can be repeated: the raw images stay, everything else can be recompu
 
 The terminal and the web UI work on the same project data and can be mixed. A project is locked while scanning.
 
+## Long documents
+A long file needs what a thick book needs: nothing may get lost over several sittings, a mistake has to show up while the
+page is still there, and afterwards it should be clear what each result was made from. Hence the order above: the raw
+pictures are never touched, everything else is made from them and can be made again.
+
 ## Project folder `~/Scans/<project>`
 | Path | Contents |
 |---|---|

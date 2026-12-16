@@ -289,7 +289,6 @@
   "Turn to the missing pages and start the scan": "Zu den fehlenden Seiten blättern und den Scan starten",
   "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Seiten über ihren Inhalt erkennen (keine Dubletten, bessere Aufnahme ersetzt ältere)",
   "Before you start: be gentle with the book": "Bevor es losgeht: das Buch schonen",
-  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Seiten sich wölben lassen, den Rücken nicht flach drücken. Eine Seite am äußeren Rand halten oder ein weiches Gewicht nehmen, keine Klammern bei alten Büchern. Seiten am äußeren Eck heben. Mehr Tipps im Wiki.",
   "Got it": "Verstanden",
   "Start": "Start",
   "Recent projects": "Zuletzt geöffnet",
@@ -504,7 +503,24 @@
   "Drag over the output picture; the text below goes with the marking.": "Über das Ausgabebild ziehen; der Text unten gehört zur Markierung.",
   "Marking saved - it goes into the next export": "Markierung gespeichert - sie geht in den nächsten Export",
   "marked area": "markierter Bereich",
-  "Notes and markings in the PDFs": "Notizen und Markierungen in den PDFs"
+  "Notes and markings in the PDFs": "Notizen und Markierungen in den PDFs",
+  "Straightened": "Entzerrt",
+  "Straightened page": "Entzerrte Seite",
+  "Once more": "Nochmal",
+  "Take this page again - the new picture replaces it": "Diese Seite neu aufnehmen - das neue Bild ersetzt sie",
+  "This happens on {n} captures: {tip}": "Das passiert bei {n} Aufnahmen: {tip}",
+  "The last export did not finish. Start it again: the finished parts are used, only the rest is computed.": "Der letzte Export ist nicht fertig geworden. Starte ihn neu: Fertiges wird wiederverwendet, nur der Rest wird berechnet.",
+  "What are you scanning?": "Was scannst du?",
+  "Document": "Dokument",
+  "Put something flat under the side with fewer pages, so that both pages lie level: otherwise the letters at the fold get lost. Do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books.": "Lege etwas Flaches unter die Seite mit weniger Blättern, damit beide Seiten gleich hoch liegen: sonst gehen die Buchstaben am Falz verloren. Den Rücken nicht flach drücken. Seiten am äußeren Rand halten oder ein weiches Gewicht nehmen, keine Klammern an alten Büchern.",
+  "Test the set-up": "Aufbau testen",
+  "One test picture: light, resolution and focus before the first page": "Ein Testbild: Licht, Auflösung und Schärfe vor der ersten Seite",
+  "Taking a test picture …": "Testbild wird aufgenommen …",
+  "A book or sheet is in view": "Ein Buch oder Blatt ist im Bild",
+  "No book or sheet found: put it under the camera": "Kein Buch oder Blatt gefunden: unter die Kamera legen",
+  "Resolution on the table: about {n} dpi ({w} x {h} pixels)": "Auflösung auf dem Tisch: etwa {n} dpi ({w} x {h} Pixel)",
+  "{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi": "{w} x {h} Pixel; Schneidematte oder gedruckte Eichtafel unterlegen, um die dpi zu messen",
+  "The middle of the picture at full size. If letters look soft here, adjust the focus or the height.": "Die Bildmitte in voller Größe. Wirken die Buchstaben hier weich, Fokus oder Höhe anpassen."
  },
  "server": {
   "Ready - turn the page": "Bereit - umblättern",
@@ -752,6 +768,14 @@
   "soft_shot": [
    "Diese Aufnahme ist viel weicher als die Nachbarn (Schärfe {pct:.0f} % von deren Wert).",
    "Neu aufnehmen: der Fokus war daneben oder das Buch hat sich bewegt"
+  ],
+  "hand_in_picture": [
+   "Eine Hand verdeckt Text in dieser Aufnahme.",
+   "Die Seite noch einmal scannen, mit der Hand neben dem Text"
+  ],
+  "text_lost_at_fold": [
+   "Am Falz sind {pct:.0f} % der Zeilen kaum lesbar: die Seite taucht zu steil ab.",
+   "Die Seite mit weniger Blättern unterlegen, bis beide Seiten gleich hoch liegen, dann diese Seite neu scannen"
   ]
  },
  "reasons": {

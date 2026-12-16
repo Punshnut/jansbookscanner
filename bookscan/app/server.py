@@ -5,6 +5,7 @@ Everything the UI does goes through the API (see api.md); it can also be used wi
 """
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
@@ -23,8 +24,10 @@ import cv2
 
 from .. import __version__
 from ..capture import importer
+from ..capture import quality as Q
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
+from ..core import flight as FR
 from ..core import coach as COACH
 from ..core import fsck as FS
 from ..core import preflight as PF
@@ -32,19 +35,20 @@ from ..core import profiles as PR
 from ..core import report as RP
 from ..core import sample as SM
 from ..core import update as UP
-from ..core.system import free_gb
+from ..core.system import end_orphaned_workers, exit_cleanly_on_signals, free_gb
 from ..imaging import pipeline
 from ..output import chapters as CH
 from ..output import health as HL
 from ..output import notes as NT
 from ..output import verify as V
-from ..output.export import export
+from ..output.export import RUNNING, export
 from ..output.library import search
 from ..text import corrections as CO
 from ..text import ocr as O
 from ..text import second as SC
 from ..core import progress as PG
-from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates
+from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates, paper_mask
+from ..imaging.objects import mat_grid_period
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
@@ -172,6 +176,28 @@ def open_project(name: str) -> Project:
     return Project(root)
 
 
+def camera_test() -> dict:
+    """One test picture before the first page: is a book there, is the light right, what resolution does the camera give,
+    and a piece of the picture at full size to judge the focus by eye."""
+    cam = HUB.acquire()
+    try:
+        _, seq, _ = cam.latest()
+        frame, _, _ = cam.wait_new(seq)
+        if frame is None:
+            raise RuntimeError("The camera delivered no picture")
+        rep = Q.analyze(frame)
+        h, w = frame.shape[:2]
+        small = cv2.resize(frame, (ANALYSIS_W, int(h * ANALYSIS_W / w)), interpolation=cv2.INTER_AREA)
+        grid = mat_grid_period(small, paper_mask(small))
+        crop = frame[h // 2 - 150: h // 2 + 150, w // 2 - 450: w // 2 + 450]
+        ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        return {"book": rep.coverage >= 0.08, "light": Q.LIGHT_TEXT[rep.light], "light_ok": rep.light == "ok", "hints": rep.hints,
+                "width": w, "height": h, "dpi": round(grid * w / ANALYSIS_W * 2.54) if grid else None,
+                "detail": "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()}
+    finally:
+        HUB.release()
+
+
 def project_info(p: Project) -> dict:
     """Project summary for the web UI: metadata, settings, exported files, lock state, last scan and forecast."""
     s = p.summary()
@@ -185,6 +211,8 @@ def project_info(p: Project) -> dict:
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
+    busy = any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+    s["export_interrupted"] = not busy and (p.root / "cache" / RUNNING).is_file()
     last = p.last_capture()
     s["last_scan"] = last["id"] if last else None
     pg = p.pages()
@@ -344,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- responses
     def _send(self, code: int, body: bytes, ctype: str = "application/json", extra: dict | None = None):
+        self.status = code
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -424,6 +453,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(403, "local access only")
         u = urlparse(self.path)
         path, q = u.path, parse_qs(u.query)
+        started = time.time()
+        try:
+            self._route(path, q)
+        finally:                                                                        # FLIGHT
+            if path.startswith("/api/") and path not in ("/api/events", "/api/camera/stream", "/api/flight"):
+                FR.note("request", method=self.command, path=path, query=u.query[:200], status=getattr(self, "status", None),
+                        ms=round((time.time() - started) * 1000, 1))
+
+    def _route(self, path: str, q: dict):
+        """Answer the request and turn exceptions into status codes."""
         try:
             if path.startswith("/api/"):
                 return self._api(self.command, path[5:].strip("/").split("/"), q)
@@ -439,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             tb = traceback.format_exc()
             traceback.print_exc()
+            FR.note("server_error", path=self.path, trace=tb)                              # FLIGHT
             try:
                 SCANS_ROOT.mkdir(parents=True, exist_ok=True)
                 with open(SCANS_ROOT / "ui-error.log", "a") as fh:
@@ -458,126 +498,167 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
 
     # ---- API
+    G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report", "profiles": "_g_profiles", "health": "_g_health",
+        "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":
+        "_g_events"}
+
     def _api(self, method: str, seg: list[str], q: dict):
         """Top level of the /api routing: global endpoints and project list/create; per-project and scan routes are delegated."""
         global ENGINE
         head = seg[0]
+        handler = self.G_ROUTES.get(head)
+        if handler is None:
+            raise KeyError("Unknown endpoint")
+        return getattr(self, handler)(method, seg, q)
 
-        if head == "languages" and method == "GET":
+    def _g_flight(self, method: str, seg: list[str], q: dict):       # FLIGHT
+        if method == "POST":
+            b = self._body()
+            FR.note("ui", **{str(k)[:20]: str(v)[:2000] for k, v in b.items() if k not in ("t", "kind")})
+        return self._json({"ok": True})
+
+    def _g_languages(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
             return self._json(languages())
+        raise KeyError("Unknown endpoint")
 
-        if head == "update" and method in ("GET", "POST"):
+    def _g_update(self, method: str, seg: list[str], q: dict):
+        if method in ("GET", "POST"):
             UP.refresh(force=method == "POST")
             return self._json(UP.status())
-        if head == "cleanup" and method == "GET":                      # what can be cleaned away, per project (the menu "Free up space")
+        raise KeyError("Unknown endpoint")
+
+    def _g_cleanup(self, method: str, seg: list[str], q: dict):
+        # what can be cleaned away, per project (the menu "Free up space")
+        if method == "GET":
             return self._json({"free_gb": round(free_gb(SCANS_ROOT.expanduser()), 1), "projects": CL.all_projects()})
-        if head == "sample" and method == "POST":
+        raise KeyError("Unknown endpoint")
+
+    def _g_sample(self, method: str, seg: list[str], q: dict):
+        if method == "POST":
             p = SM.create()
             info = project_info(p)
             p.db.close()
             return self._json(info, 201)
-        if head == "report" and method == "POST":
+        raise KeyError("Unknown endpoint")
+
+    def _g_report(self, method: str, seg: list[str], q: dict):
+        if method == "POST":
             name = (q.get("project") or [""])[0]
             return self._json({"path": str(RP.build(Project.open(name) if name else None))})
-        if head == "profiles" and method == "GET":
-            return self._json(PR.describe((q.get("lang") or ["en"])[0]))
-        if head == "health" and method == "GET":
-            return self._json(system_check())
-
-        # ---------- projects
-        if head == "projects":
-            if len(seg) == 1:
-                if method == "GET":
-                    out = []
-                    for path in Project.list_all():
-                        p = Project(path)
-                        try:
-                            out.append(p.summary())
-                        finally:
-                            p.db.close()
-                    return self._json(out)
-                if method == "POST":
-                    b = self._body()
-                    name = (b.get("name") or "").strip()
-                    if not name:
-                        raise ValueError("Name missing")
-                    layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
-                    p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
-                    if b.get("profile"):
-                        try:
-                            PR.apply(p, str(b["profile"]))
-                        except KeyError as e:
-                            p.db.close()
-                            raise ValueError(str(e).strip("'\"")) from None
-                    for k in META_KEYS:
-                        if b.get(k):
-                            p.set_meta(k, b[k])
-                    p.write_json_mirror()
-                    info = project_info(p)
-                    p.db.close()
-                    return self._json(info, 201)
-            else:
-                p = open_project(unquote(seg[1]))
-                try:
-                    return self._project_api(p, method, seg[2:], q)
-                finally:
-                    try:
-                        p.db.close()
-                    except Exception:  # noqa: BLE001
-                        swallowed("server._api")
-
-        # ---------- Scan
-        if head == "search" and method == "GET":
-            return self._json(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))
-
-        if head == "scan":
-            return self._scan_api(method, seg[1:])
-
-        if head == "cameras" and method == "GET":
-            return self._json([n for n in list_video_devices() if not n.startswith("Capture screen")])
-
-        if head == "background":
-            if method == "POST":
-                BG.pause(bool(self._body().get("paused")))
-            return self._json(BG.status())
-
-        # ---------- camera
-        if head == "camera":
-            if seg[1] == "snapshot.jpg":
-                cam = HUB.acquire()
-                try:
-                    f, _, _ = cam.latest()
-                    ok, buf = cv2.imencode(".jpg", cv2.resize(f, (1280, int(f.shape[0] * 1280 / f.shape[1]))), [cv2.IMWRITE_JPEG_QUALITY, 80])
-                    return self._send(200, buf.tobytes(), "image/jpeg")
-                finally:
-                    HUB.release()
-            if seg[1] == "stream":
-                return self._mjpeg()
-            if seg[1] == "status":
-                return self._json({"active": HUB.active, "error": HUB.error})
-            if seg[1] == "overlay":
-                if method == "POST":
-                    b = self._body()
-                    for k in ("book", "objects", "spine"):
-                        if k in b:
-                            HUB.overlay.cfg[k] = bool(b[k])
-                    if b.get("style") in STYLES:
-                        HUB.overlay.cfg["style"] = b["style"]
-                ov = HUB.overlay.data
-                return self._json({"config": HUB.overlay.cfg, "objects": len(ov.get("objects") or []),
-                                   "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
-
-        # ---------- Jobs
-        if head == "jobs":
-            if len(seg) == 1:
-                return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
-            return self._json(JOBS.items[seg[1]])
-
-        # ---------- events (SSE)
-        if head == "events" and method == "GET":
-            return self._sse()
-
         raise KeyError("Unknown endpoint")
+
+    def _g_profiles(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._json(PR.describe((q.get("lang") or ["en"])[0]))
+        raise KeyError("Unknown endpoint")
+
+    def _g_health(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._json(system_check())
+        raise KeyError("Unknown endpoint")
+
+    def _g_projects(self, method: str, seg: list[str], q: dict):
+        if len(seg) == 1:
+            if method == "GET":
+                out = []
+                for path in Project.list_all():
+                    p = Project(path)
+                    try:
+                        out.append(p.summary())
+                    finally:
+                        p.db.close()
+                return self._json(out)
+            if method == "POST":
+                b = self._body()
+                name = (b.get("name") or "").strip()
+                if not name:
+                    raise ValueError("Name missing")
+                layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
+                p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
+                if b.get("profile"):
+                    try:
+                        PR.apply(p, str(b["profile"]))
+                    except KeyError as e:
+                        p.db.close()
+                        raise ValueError(str(e).strip("'\"")) from None
+                for k in META_KEYS:
+                    if b.get(k):
+                        p.set_meta(k, b[k])
+                p.write_json_mirror()
+                info = project_info(p)
+                p.db.close()
+                return self._json(info, 201)
+        else:
+            p = open_project(unquote(seg[1]))
+            try:
+                return self._project_api(p, method, seg[2:], q)
+            finally:
+                try:
+                    p.db.close()
+                except Exception:  # noqa: BLE001
+                    swallowed("server._api")
+        raise KeyError("Unknown endpoint")
+
+    def _g_search(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._json(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))
+        raise KeyError("Unknown endpoint")
+
+    def _g_scan(self, method: str, seg: list[str], q: dict):
+        return self._scan_api(method, seg[1:])
+
+    def _g_cameras(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._json([n for n in list_video_devices() if not n.startswith("Capture screen")])
+        raise KeyError("Unknown endpoint")
+
+    def _g_background(self, method: str, seg: list[str], q: dict):
+        if method == "POST":
+            BG.pause(bool(self._body().get("paused")))
+        return self._json(BG.status())
+
+    def _g_camera(self, method: str, seg: list[str], q: dict):
+        if seg[1] == "snapshot.jpg":
+            cam = HUB.acquire()
+            try:
+                f, _, _ = cam.latest()
+                ok, buf = cv2.imencode(".jpg", cv2.resize(f, (1280, int(f.shape[0] * 1280 / f.shape[1]))), [cv2.IMWRITE_JPEG_QUALITY, 80])
+                return self._send(200, buf.tobytes(), "image/jpeg")
+            finally:
+                HUB.release()
+        if seg[1] == "test" and method == "POST":
+            return self._json(camera_test())
+        if seg[1] == "stream":
+            return self._mjpeg()
+        if seg[1] == "status":
+            return self._json({"active": HUB.active, "error": HUB.error})
+        if seg[1] == "overlay":
+            if method == "POST":
+                b = self._body()
+                for k in ("book", "objects", "spine"):
+                    if k in b:
+                        HUB.overlay.cfg[k] = bool(b[k])
+                if b.get("style") in STYLES:
+                    HUB.overlay.cfg["style"] = b["style"]
+            ov = HUB.overlay.data
+            return self._json({"config": HUB.overlay.cfg, "objects": len(ov.get("objects") or []),
+                               "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
+        raise KeyError("Unknown endpoint")
+
+    def _g_jobs(self, method: str, seg: list[str], q: dict):
+        if len(seg) == 1:
+            return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
+        return self._json(JOBS.items[seg[1]])
+
+    def _g_events(self, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._sse()
+        raise KeyError("Unknown endpoint")
+
+    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "toc": "_p_toc", "import":
+        "_p_import", "jobs": "_p_jobs", "images": "_p_images", "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":
+        "_p_preflight", "fsck": "_p_fsck", "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files"}
 
     def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
         """Routes below /api/projects/<name>: project settings, page actions, trash/restore, findings, advice and more.
@@ -604,85 +685,104 @@ class Handler(BaseHTTPRequestHandler):
             if method == "DELETE":
                 raise ValueError("Projects are not deleted via the API (remove the folder manually)")
         what = seg[0]
-        if what == "pages":
-            if len(seg) == 1 and method == "GET":
-                return self._json(pages_json(p))
-            pos = int(seg[1])
-            act = seg[2] if len(seg) > 2 else ""
-            pages = p.pages()
-            if not 1 <= pos <= len(pages):
-                raise IndexError(f"Position {pos} does not exist (1..{len(pages)})")
-            pg = pages[pos - 1]
-            b = self._body() if method == "POST" else {}
-            if act == "label":
-                ov = dict(pg.overrides)
-                v = str(b.get("label", "")).strip()
-                if v in ("", "auto", "-"):
-                    ov.pop("label", None)
-                else:
-                    ov["label"] = v
-                p.update_page(pg.id, overrides=ov)
-            elif act == "type":
-                ov = dict(pg.overrides)
-                t = b.get("type", "auto")
-                if t not in ("text", "image", "blank", "chapter", "mixed", "toc", "auto"):
-                    raise ValueError("Invalid type")
-                ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
-                p.update_page(pg.id, overrides=ov)
-            elif act == "mark":                          # sorting through the pages: keep / retake / none (does not touch the processing)
-                v = str(b.get("value", "none"))
-                if v not in ("keep", "retake", "none"):
-                    raise ValueError("Invalid mark")
-                ov = dict(pg.overrides)
-                ov.pop("mark", None) if v == "none" else ov.__setitem__("mark", v)
-                p.update_page(pg.id, overrides=ov)
-            elif act == "mode":
-                p.set_page_mode(pos, str(b.get("mode", "auto")))
-            elif act == "apply":                         # "apply to ...": take this page's mode and/or type over to others
-                changed = p.apply_overrides(pos, str(b.get("scope", "following")), list(b.get("fields") or ["mode", "type"]), [int(x) for x in b.get("positions", [])])
-                p.rebuild_pages_dir()
-                return self._json({"ok": True, "changed": changed, "pages": pages_json(p)})
-            elif act == "stitch":
-                if b.get("clear"):
-                    p.set_stitch(None, clear_at=pos)
-                else:
-                    p.set_stitch([pos] + [int(x) for x in b.get("positions", [])])
-            elif act == "move":
-                p.move_position(pos, int(b["after"]))
-                p.rebuild_pages_dir()
-            elif act == "delete":
-                p.trash_capture(pg.capture_id) if b.get("whole_capture") else p.trash_position(pos)
-                p.rebuild_pages_dir()
+        handler = self.P_ROUTES.get(what)
+        if handler is None:
+            raise KeyError("Unknown endpoint")
+        return getattr(self, handler)(p, method, seg, q)
+
+    def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
+        if len(seg) == 1 and method == "GET":
+            return self._json(pages_json(p))
+        pos = int(seg[1])
+        act = seg[2] if len(seg) > 2 else ""
+        pages = p.pages()
+        if not 1 <= pos <= len(pages):
+            raise IndexError(f"Position {pos} does not exist (1..{len(pages)})")
+        pg = pages[pos - 1]
+        b = self._body() if method == "POST" else {}
+        if act == "label":
+            ov = dict(pg.overrides)
+            v = str(b.get("label", "")).strip()
+            if v in ("", "auto", "-"):
+                ov.pop("label", None)
             else:
-                raise KeyError("Unknown page action")
-            return self._json({"ok": True, "pages": pages_json(p)})
-        if what == "restore" and method == "POST":
+                ov["label"] = v
+            p.update_page(pg.id, overrides=ov)
+        elif act == "type":
+            ov = dict(pg.overrides)
+            t = b.get("type", "auto")
+            if t not in ("text", "image", "blank", "chapter", "mixed", "toc", "auto"):
+                raise ValueError("Invalid type")
+            ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "mark":                          # sorting through the pages: keep / retake / none (does not touch the processing)
+            v = str(b.get("value", "none"))
+            if v not in ("keep", "retake", "none"):
+                raise ValueError("Invalid mark")
+            ov = dict(pg.overrides)
+            ov.pop("mark", None) if v == "none" else ov.__setitem__("mark", v)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "mode":
+            p.set_page_mode(pos, str(b.get("mode", "auto")))
+        elif act == "apply":                         # "apply to ...": take this page's mode and/or type over to others
+            changed = p.apply_overrides(pos, str(b.get("scope", "following")), list(b.get("fields") or ["mode", "type"]), [int(x) for x in b.get("positions", [])])
+            p.rebuild_pages_dir()
+            return self._json({"ok": True, "changed": changed, "pages": pages_json(p)})
+        elif act == "stitch":
+            if b.get("clear"):
+                p.set_stitch(None, clear_at=pos)
+            else:
+                p.set_stitch([pos] + [int(x) for x in b.get("positions", [])])
+        elif act == "move":
+            p.move_position(pos, int(b["after"]))
+            p.rebuild_pages_dir()
+        elif act == "delete":
+            p.trash_capture(pg.capture_id) if b.get("whole_capture") else p.trash_position(pos)
+            p.rebuild_pages_dir()
+        else:
+            raise KeyError("Unknown page action")
+        return self._json({"ok": True, "pages": pages_json(p)})
+
+    def _p_restore(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "POST":
             b = self._body()
             p.restore_page(int(b["scan"]), str(b["part"])) if b.get("part") else p.restore_capture(int(b["scan"]))
             p.rebuild_pages_dir()
             return self._json({"ok": True})
-        if what == "trash" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_trash(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             rows = p.db.execute("SELECT id, status, ts FROM captures WHERE status IN ('trash','replaced') ORDER BY ts DESC").fetchall()
             return self._json([dict(r) for r in rows])
-        if what == "timeline":
-            return self._json(session_timeline(p))
-        if what == "issues":
-            return self._json(load_issues(p))
-        if what == "advice":
-            if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss":
-                BG.dismiss(p, advice_id=int(seg[1]))
-            elif method == "POST" and len(seg) >= 3 and seg[1] == "scan" and seg[2] == "dismiss":
-                BG.dismiss(p, scan=int(self._body()["scan"]))
-            return self._json(BG.advice(p))
-        if what == "toc" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_timeline(self, p: Project, method: str, seg: list[str], q: dict):
+        return self._json(session_timeline(p))
+
+    def _p_issues(self, p: Project, method: str, seg: list[str], q: dict):
+        return self._json(load_issues(p))
+
+    def _p_advice(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss":
+            BG.dismiss(p, advice_id=int(seg[1]))
+        elif method == "POST" and len(seg) >= 3 and seg[1] == "scan" and seg[2] == "dismiss":
+            BG.dismiss(p, scan=int(self._body()["scan"]))
+        return self._json(BG.advice(p))
+
+    def _p_toc(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             f = p.root / "cache" / "toc.json"
             return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
-        if what == "import" and method == "GET" and len(seg) >= 2 and seg[1] == "thumb":
+        raise KeyError("Unknown endpoint")
+
+    def _p_import(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET" and len(seg) >= 2 and seg[1] == "thumb":
             f = unquote(q.get("file", [""])[0])
             if f not in IMPORT_FILES.get(p.name, set()):
                 raise KeyError("File not in the last plan")
             return self._send(200, importer.thumbnail(Path(f), 120), "image/jpeg")
-        if what == "import" and method == "POST" and len(seg) >= 2:
+        if method == "POST" and len(seg) >= 2:
             if seg[1] == "upload":                               # one picture per request, kept until the import ran
                 name = Path(unquote(q.get("name", ["file"])[0])).name
                 if Path(name).suffix.lower() not in importer.EXT:
@@ -708,43 +808,53 @@ class Handler(BaseHTTPRequestHandler):
                 pl = importer.plan(p, b["paths"], b.get("layout") or "auto", b.get("order") or "name")
                 IMPORT_FILES.setdefault(p.name, set()).update(i["file"] for i in pl["items"])        # only these may be shown as thumbnails
                 return self._json(pl)
+        raise KeyError("Unknown endpoint")
 
-        if what == "jobs" and method == "POST":
+    def _p_jobs(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "POST":
             b = self._body()
             kind = b.get("kind")
             if kind not in ("process", "check", "export", "import"):
                 raise ValueError("kind: process | check | export | import")
             return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine")}), 202)
-        if what == "images":
-            kind, key = seg[1], seg[2]
-            w = int(q.get("w", ["0"])[0]) or None
-            if kind == "thumb":
-                scan, _, part = key.lstrip("s").partition("_")
-                data = side_thumb(p, int(scan), part) if part in ("L", "R") else thumb_for(p, int(scan))
-                return self._send(200, data, "image/jpeg")
-            if kind == "raw":
-                row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
-                if not row:
-                    raise KeyError("Scan not found")
-                return self._send(200, resized_jpeg(p.root / row["file"], w or 1600), "image/jpeg")
-            if kind == "page":
-                f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
-                return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
-            if kind == "render":
-                f = p.root / "cache" / "render" / f"{key}_color.jpg"
-                return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
-            if kind == "analysis":
-                row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
-                stem = Path(row["file"]).stem if row else ""
-                f = p.root / "debug" / f"{stem}_geo.jpg"
-                return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
-            raise KeyError("Unknown image kind")
-        if what == "profile" and method == "POST":
+        raise KeyError("Unknown endpoint")
+
+    def _p_images(self, p: Project, method: str, seg: list[str], q: dict):
+        kind, key = seg[1], seg[2]
+        w = int(q.get("w", ["0"])[0]) or None
+        if kind == "thumb":
+            scan, _, part = key.lstrip("s").partition("_")
+            data = side_thumb(p, int(scan), part) if part in ("L", "R") else thumb_for(p, int(scan))
+            return self._send(200, data, "image/jpeg")
+        if kind == "raw":
+            row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
+            if not row:
+                raise KeyError("Scan not found")
+            return self._send(200, resized_jpeg(p.root / row["file"], w or 1600), "image/jpeg")
+        if kind == "page":
+            f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
+            return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+        if kind == "render":
+            f = p.root / "cache" / "render" / f"{key}_color.jpg"
+            return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+        if kind == "analysis":
+            row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
+            stem = Path(row["file"]).stem if row else ""
+            f = p.root / "debug" / f"{stem}_geo.jpg"
+            return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
+        raise KeyError("Unknown image kind")
+
+    def _p_profile(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "POST":
             try:
                 return self._json({"changed": PR.apply(p, str(self._body().get("name", "")))})
             except KeyError as e:
                 raise ValueError(str(e).strip("'\"")) from None
-        if what == "text" and method == "GET" and len(seg) >= 3 and seg[2] == "words":       # words of one page with their boxes, to correct by hand
+        raise KeyError("Unknown endpoint")
+
+    def _p_text(self, p: Project, method: str, seg: list[str], q: dict):
+        # words of one page with their boxes, to correct by hand
+        if method == "GET" and len(seg) >= 3 and seg[2] == "words":
             pos = int(seg[1])
             pg = p.pages()[pos - 1]
             f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
@@ -760,10 +870,10 @@ class Handler(BaseHTTPRequestHandler):
                 ok = fx and fx[0] == w[0]
                 words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
             return self._json({"page": [pw, ph], "words": words, "ready": True})
-        if what == "text" and method == "GET" and len(seg) >= 3 and seg[2] == "second":      # second opinion: read the black-and-white picture again
+        if method == "GET" and len(seg) >= 3 and seg[2] == "second":
             d = SC.diff_for_page(p, p.pages()[int(seg[1]) - 1])
             return self._json({"ready": d is not None, "diff": d or []})
-        if what == "text" and method == "POST" and len(seg) >= 3 and seg[2] == "word":
+        if method == "POST" and len(seg) >= 3 and seg[2] == "word":
             b = self._body()
             pos = int(seg[1])
             pg = p.pages()[pos - 1]
@@ -772,44 +882,67 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("A word: no spaces, at most 80 characters")
             CO.set_word(p, pg.key, int(b["index"]), str(b.get("original", "")), text, bool(b.get("name")))
             return self._json({"ok": True, "corrections": CO.count(p)})
-        if what == "notes":
-            if method == "GET":
-                return self._json(NT.load(p))
-            if method == "POST":
-                b = self._body()
-                keys = {x.key for x in p.pages()}
-                if str(b.get("key")) not in keys:
-                    raise ValueError("Unknown page")
-                return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", "")), b.get("rect")), 201)
-            if method == "DELETE" and len(seg) >= 2:
-                return self._json({"ok": NT.delete(p, seg[1])})
-        if what == "cleanup" and method == "POST":
+        raise KeyError("Unknown endpoint")
+
+    def _p_notes(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            return self._json(NT.load(p))
+        if method == "POST":
+            b = self._body()
+            keys = {x.key for x in p.pages()}
+            if str(b.get("key")) not in keys:
+                raise ValueError("Unknown page")
+            return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", "")), b.get("rect")), 201)
+        if method == "DELETE" and len(seg) >= 2:
+            return self._json({"ok": NT.delete(p, seg[1])})
+        raise KeyError("Unknown endpoint")
+
+    def _p_cleanup(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "POST":
             busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
                 or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
             if busy:
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
             lv = str(self._body().get("level", "light"))
             return self._json({"freed_mb": CL.run(p.root, lv), "after": CL.summary(p.root)})
-        if what == "coach" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_coach(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             return self._json(COACH.for_project(p, time.time()) or {})
-        if what == "preflight" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_preflight(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             items = PF.run(p)
             return self._json({"overall": PF.worst(items), "items": items})
-        if what == "fsck" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_fsck(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             return self._json(FS.summary(p, deep=(q.get("deep") or ["0"])[0] == "1"))
-        if what == "evenness" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_evenness(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             rows = evenness_rows(p)
             return self._json({"summary": V.evenness([x for x in rows]), "captures": rows})
-        if what == "health" and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_health(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             f = p.root / "cache" / "ocr_conf.json"
             conf = json.loads(f.read_text()).get("mean") if f.exists() else None
             return self._json(HL.rate(load_issues(p), V.evenness(evenness_rows(p)), conf, len(p.pages()), int(p.setting("expected_pages") or 0)))
-        if what in ("find", "hits") and method == "GET":
+        raise KeyError("Unknown endpoint")
+
+    def _p_find(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
             query = (q.get("q", [""])[0]).strip()
             if len(query) < 2:
                 raise ValueError("query too short (minimum 2 characters)")
             odir = p.root / "cache" / "ocr"
-            if what == "hits":                                   # boxes of one page
+            if seg[0] == "hits":                                   # boxes of one page
                 h = odir / f"{unquote(q.get('key', [''])[0])}.hocr"
                 if not re.fullmatch(r"[\w\-.]+", h.stem) or not h.exists():
                     return self._json({"boxes": []})
@@ -822,25 +955,27 @@ class Handler(BaseHTTPRequestHandler):
                     if n:
                         rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n})
             return self._json(rows)
-        if what == "chapters":
-            if method == "GET":
-                items = CH.of_project(p, int(q["level"][0]) if q.get("level") else None)
-                have = {f.name for f in (p.root / "pdf" / "chapters").glob("*.pdf")} if (p.root / "pdf" / "chapters").exists() else set()
-                return self._json([{**c, "n": i, "files": sorted(h for h in have if h.startswith(f"{i:02d}_"))} for i, c in enumerate(items, 1)])
-            b = self._body()
-            variant = b.get("variant") if b.get("variant") in VARIANTS else "gray"
-            todo = [(c["from"], c["to"], c["title"], i) for i, c in enumerate(CH.of_project(p), 1)] if b.get("all") else \
-                   [(int(b["from"]), int(b["to"]), b.get("title"), None)]
-            made = [CH.extract(p, a, z, variant, t, n).name for a, z, t, n in todo]
-            return self._json({"files": [f"chapters/{m}" for m in made]})
-        if what == "files":
-            name = unquote("/".join(seg[1:]))
-            f = (p.root / "pdf" / name).resolve()
-            if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
-                raise KeyError("File not found")
-            ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
-            return self._send_file(f, ctype)
         raise KeyError("Unknown endpoint")
+
+    def _p_chapters(self, p: Project, method: str, seg: list[str], q: dict):
+        if method == "GET":
+            items = CH.of_project(p, int(q["level"][0]) if q.get("level") else None)
+            have = {f.name for f in (p.root / "pdf" / "chapters").glob("*.pdf")} if (p.root / "pdf" / "chapters").exists() else set()
+            return self._json([{**c, "n": i, "files": sorted(h for h in have if h.startswith(f"{i:02d}_"))} for i, c in enumerate(items, 1)])
+        b = self._body()
+        variant = b.get("variant") if b.get("variant") in VARIANTS else "gray"
+        todo = [(c["from"], c["to"], c["title"], i) for i, c in enumerate(CH.of_project(p), 1)] if b.get("all") else \
+               [(int(b["from"]), int(b["to"]), b.get("title"), None)]
+        made = [CH.extract(p, a, z, variant, t, n).name for a, z, t, n in todo]
+        return self._json({"files": [f"chapters/{m}" for m in made]})
+
+    def _p_files(self, p: Project, method: str, seg: list[str], q: dict):
+        name = unquote("/".join(seg[1:]))
+        f = (p.root / "pdf" / name).resolve()
+        if (p.root / "pdf").resolve() not in f.parents or not f.is_file():
+            raise KeyError("File not found")
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        return self._send_file(f, ctype)
 
     def _scan_api(self, method: str, seg: list[str]):
         """Control of the live scan engine (start, stop, pause, mode, trigger, undo ...).
@@ -889,28 +1024,22 @@ class Handler(BaseHTTPRequestHandler):
                 if act == "stop":
                     return self._json({"running": False})
                 raise ValueError("No scan active")
-            if act == "stop":
-                eng.stop()
-            elif act == "pause":
-                eng.pause(True)
-            elif act == "resume":
-                eng.pause(False)
-            elif act == "mode":
-                eng.set_mode(self._body().get("mode", "auto"))
-            elif act == "trigger":
-                eng.trigger()
-            elif act == "kind":
-                eng.set_kind(str(self._body().get("kind", "page")))
-            elif act == "skip_shift":
-                eng.skip_shift()
-            elif act == "undo":
-                eng.undo()
-            elif act == "suggest":
-                eng.answer_suggestion(bool(self._body().get("accept")))
-            elif act == "replace":
-                eng.set_replace(int(self._body()["position"]))
-            else:
+            actions = {
+                "stop": eng.stop,
+                "pause": lambda: eng.pause(True),
+                "resume": lambda: eng.pause(False),
+                "mode": lambda: eng.set_mode(self._body().get("mode", "auto")),
+                "trigger": eng.trigger,
+                "kind": lambda: eng.set_kind(str(self._body().get("kind", "page"))),
+                "skip_shift": eng.skip_shift,
+                "undo": eng.undo,
+                "retake": eng.retake,
+                "suggest": lambda: eng.answer_suggestion(bool(self._body().get("accept"))),
+                "replace": lambda: eng.set_replace(int(self._body()["position"])),
+            }
+            if act not in actions:
                 raise KeyError("Unknown scan action")
+            actions[act]()
             return self._json(eng.snapshot())
 
     # ---- streams
@@ -991,8 +1120,14 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     srv.daemon_threads = True
     if not keep:
         stop_when_orphaned(srv.shutdown)
+    exit_cleanly_on_signals()
+    left = end_orphaned_workers()
+    if left:
+        print(f"ended {left} worker processes that an earlier run had left behind")
     register(port)
+    FR.start()                                                                      # FLIGHT
     BG.start()
+    FR.watch(lambda: ENGINE, BG.status)                                              # FLIGHT
 
     def sweep():                                       # once a month: idle projects lose diagnostics and PDF blocks (never raw pictures)
         try:

@@ -2,17 +2,20 @@
 and what to do. The rules are pure functions of plain facts, so they can be tested; run() collects the facts from the computer."""
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
 
 from . import system
 
 # metadata language -> Tesseract language (the common ones; anything else is passed through as written)
+MIN_DPI = 250          # below this the letters of small print lose their shape
 LANG_MAP = {"de": "deu", "en": "eng", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld", "pt": "por", "la": "lat", "pl": "pol", "cs": "ces",
             "sv": "swe", "da": "dan", "no": "nor", "fi": "fin", "ru": "rus", "el": "ell", "tr": "tur", "hu": "hun", "ga": "gle"}
 
 
 def evaluate(settings: dict, meta: dict, tess_langs: list[str], cameras: list[str], forecast: dict, lamp: bool, pages: int, have_tesseract: bool = True,
-             scripts=None) -> list[dict]:
+             scripts=None, dpi: float | None = None) -> list[dict]:
     """[{key, level (ok|warn|bad), text, fix}] in the order a person would work through them.
 
     Pure function from facts (tools, settings, disk, scripts) to a checklist, which keeps it easy to test.
@@ -56,9 +59,15 @@ def evaluate(settings: dict, meta: dict, tess_langs: list[str], cameras: list[st
     else:
         need, free = forecast.get("need_gb"), forecast.get("free_gb", 0)
         if need is not None and not forecast.get("enough", True):
-            add("disk", "bad", f"Not enough disk space: {free} GB free, about {need} GB needed", "Free some space or move the Scans folder")
+            add("disk", "bad", f"Not enough disk space: {free} GB free, about {need} GB needed and {forecast.get('peak_gb', 0)} GB more during the export",
+                "Free some space or move the Scans folder")
         else:
             add("disk", "ok", f"Disk space fine: {free} GB free" + (f", about {need} GB needed for the rest" if need is not None else ""))
+    if dpi:
+        if dpi >= MIN_DPI:
+            add("resolution", "ok", f"Resolution on the page: about {dpi:.0f} dpi")
+        else:
+            add("resolution", "warn", f"Resolution on the page is only about {dpi:.0f} dpi: small print gets hard to read", "Lower the camera or use one with more pixels")
     if not (meta.get("title") and meta.get("language")):
         add("meta", "warn", "Title or language of the book is missing", "Fill them in under Projects/Export: PDFs, citation and OCR use them")
     else:
@@ -113,6 +122,18 @@ def script_sample(project, max_pages: int = 5):
     return scripts or None
 
 
+def page_dpi(project, settings: dict) -> float | None:
+    """Resolution the camera really gives on the page: as measured for this project (mat grid), else from the field width."""
+    try:
+        measured = float(json.loads((Path(project.root) / "cache" / "layout.json").read_text())["dpi"])
+        if measured > 0:
+            return measured
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    width, field = settings.get("width"), settings.get("field_width_mm")
+    return width / field * 25.4 if width and field else None
+
+
 def run(project, deep: bool = True) -> list[dict]:
     s, meta = project.settings(), project.metadata()
     tess = []
@@ -125,7 +146,7 @@ def run(project, deep: bool = True) -> list[dict]:
             have = False
     lamp = any((project.root / "calibration").glob("lamp_*.npz")) if (project.root / "calibration").is_dir() else False
     scripts = script_sample(project) if (deep and have and s.get("ocr", True)) else None
-    return evaluate(s, meta, tess, system.list_cameras(), project.forecast(), lamp, len(project.pages()), have, scripts)
+    return evaluate(s, meta, tess, system.list_cameras(), project.forecast(), lamp, len(project.pages()), have, scripts, page_dpi(project, s))
 
 
 def worst(items: list[dict]) -> str:

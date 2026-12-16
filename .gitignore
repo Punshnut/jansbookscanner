@@ -6,6 +6,7 @@ __pycache__/
 build/
 dist/
 .DS_Store
+.ruff_cache/
 
 # notes and planning are tracked on the working branch (and left out of the public branch by scripts/make_public.py);
 # the big sample scans are never tracked

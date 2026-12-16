@@ -9,7 +9,6 @@ export, which then finds nearly everything computed already.
 from __future__ import annotations
 
 import json
-import os
 import statistics
 import threading
 import time
@@ -18,25 +17,24 @@ from pathlib import Path
 
 from ..core import progress as PG
 from ..core.project import Project
+from ..core.system import worker_init
 from ..core.utils import background_workers, stable_hash
 from ..imaging import pipeline as P
 from ..output import verify as V
 from ..text import ocr as O
+from ..core.log import swallowed
 
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
-RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed"}
-HEAVY = {"no_page", "gutter_wrong", "page_missing"}           # worth an announcement, not only a line in the bar
+RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
+HEAVY = {"no_page", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
 
 
 def _nice():
-    try:
-        os.nice(10)
-    except (OSError, AttributeError):
-        pass
+    worker_init(10)
 
 
 class Background:
@@ -182,6 +180,7 @@ class Background:
                     continue
                 if self._ocr_cached(p, cid, plist, oh):
                     self._set(p, "ocr", cid, "done", oh)
+                    self._advice_fold(p, cid, caps[cid])
                 else:
                     self._set(p, "ocr", cid, "wait", oh, keep_error=ocr)
             # rendering (layout, 3 variants): only when everything before it is done, and again every few captures
@@ -410,6 +409,21 @@ class Background:
                 msg, act = V.describe("light_changed", hits[cid])
                 items = [{"part": "", "code": "light_changed", "severity": "warn", "message": msg, "action": act, "params": hits[cid]}]
             self._store(p, cid, "light", items)
+
+    def _advice_fold(self, p: Project, cid: int, plist: list):
+        """After the text of a capture is read: are the line ends at the fold lost? Then say so while the book lies there."""
+        items = []
+        for pg in plist:
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            try:
+                found = V.fold_findings(O.parse_hocr(f), pg.part) if f.exists() else []
+            except Exception:  # noqa: BLE001
+                swallowed("background._advice_fold")
+                continue
+            for sev, code, params in found:
+                msg, act = V.describe(code, params)
+                items.append({"part": pg.part, "code": code, "severity": sev, "message": msg, "action": act, "params": params})
+        self._store(p, cid, "text", items)
 
     def _advice_book(self, p: Project, s: dict):
         """Sequence checks from the text read so far: gaps, repeats and page-number jumps."""

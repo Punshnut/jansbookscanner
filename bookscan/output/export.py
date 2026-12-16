@@ -22,6 +22,7 @@ from rich.progress import Progress
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
+from . import chapters as CH
 from . import notes as NT
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
@@ -33,6 +34,7 @@ from ..core.log import swallowed
 
 console = Console()
 PT = 72.0
+RUNNING = "export.running"      # file in cache/ while an export is under way
 
 
 def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
@@ -59,6 +61,13 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
         pdf.Root.PageLabels = pikepdf.Dictionary(Nums=pikepdf.Array(nums))
 
 
+def _retouched(res, pages: list) -> str:
+    """Positions of the pages on which objects were taken out and the paper filled in, e.g. "3, 7"; empty if none.
+    Written into the PDFs, so that a reader knows where the picture is not what the camera saw."""
+    hit = [str(i) for i, p in enumerate(pages, 1) if (res.feats.get(p.key, {}).get("light") or {}).get("occluded", 0) > 0.002]
+    return ", ".join(hit)
+
+
 def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     """Write the bibliographic metadata twice, as XMP and as the classic PDF info dictionary."""
     title = meta.get("title", "")
@@ -79,7 +88,7 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
             xmp["dc:date"] = [str(meta["year"])]
         if meta.get("rights"):
             xmp["dc:rights"] = meta["rights"]                    # public domain, private copy, licence ...
-        desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}",
+        desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}", meta.get("retouched") and f"areas filled in on pages {meta['retouched']}",
                                       f"{n_pages} pages", f"variant: {variant}"] if x)
         xmp["dc:description"] = desc
         xmp["xmp:CreatorTool"] = APP_NAME
@@ -91,6 +100,8 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     if meta.get("rights"):
         pdf.docinfo["/Rights"] = meta["rights"]
     pdf.docinfo["/Subject"] = desc
+    if meta.get("retouched"):
+        pdf.docinfo["/Retouched"] = f"areas filled in on pages {meta['retouched']}"
     pdf.docinfo["/Creator"] = APP_NAME
     pdf.docinfo["/Producer"] = f"{APP_NAME} (img2pdf, Tesseract, pikepdf)"
 
@@ -199,25 +210,8 @@ def ocr_input_png(src: Path, dst: Path, dpi: float, ocr_dpi: float) -> Path:
 
 
 @keeps_awake
-def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
-           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
-    """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
-    full text, EPUB or report then."""
-    t0 = time.time()
-    s = project.settings()
-    n_pages = len(project.pages())
-    need_gb = n_pages * 6e6 / 1e9 + 1.0            # the PDFs (about 3 MB a page for three variants) and their kept blocks (as much again), plus room to work
-    if free_gb(project.root) < need_gb:
-        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
-    res = P.run(project)
-    root = project.root
-    lay = res.layout
-    canvas = lay["canvas"]
-    dpi = res.dpi
-    pages, outer = book_order([p for p in res.pages if p.key in res.renders])
-    if not pages:
-        raise RuntimeError("No processable pages.")
-
+def _log_cleanup(pages: list, res) -> None:
+    """Summary of the automatic clean-up and the special pages, printed before the PDFs are written."""
     # double check before PDF creation: summary of the automatic cleanup and special pages
     n_frag = sum((res.feats[p.key]["light"].get("fragments") or {}).get("removed", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
     n_left = sum((res.feats[p.key]["light"].get("fragments") or {}).get("left", 0) for p in pages if res.feats.get(p.key, {}).get("ok") and not res.feats[p.key].get("spread"))
@@ -225,18 +219,19 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     console.print(f"[dim]Pre-PDF check: {n_frag} stray fragments removed, {n_left} unresolved · special pages: "
                   + (", ".join(f"{i} ({m})" for i, m in n_spec) or "none") + "[/]")
 
-    # OCR (on the flat page, independent of the layout -> stays cached)
+
+def _ocr_input(res, root: Path, key: str, ocr_dpi: float) -> Path:
+    """The picture Tesseract reads for page `key`: the flat page, upscaled and sharpened."""
+    return ocr_input_png(Path(res.feats[key]["flat"]), root / "cache" / "ocr" / f"{key}_in.png", res.dpi, ocr_dpi)
+
+
+def _recognise(root: Path, s: dict, res, pages: list, ocr: bool, ocr_dpi: float) -> tuple[dict, dict]:
+    """Run OCR on every page (cached, on the flat page, independent of the layout); returns (result files, parsed hOCR) by page key."""
     ocr_out = {}
-    ocr_text_pdf = {}
     hocrs = {}
     if ocr:
-        # OCR on an upscaled, sharpened grayscale version of the flat page (better for Tesseract)
-        ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
-        def ocr_input(p) -> Path:
-            return ocr_input_png(Path(res.feats[p.key]["flat"]), root / "cache" / "ocr" / f"{p.key}_in.png", dpi, ocr_dpi)
-
         items = [(p.key, root / "cache" / "ocr" / f"{p.key}_in.png", Path(res.feats[p.key]["flat"]),
-                  (lambda p=p: ocr_input(p))) for p in pages]
+                  (lambda p=p: _ocr_input(res, root, p.key, ocr_dpi))) for p in pages]
         ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, workers(s) + 1)
         for p in pages:
             if p.key in ocr_out:
@@ -244,10 +239,20 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                     hocrs[p.key] = O.parse_hocr(ocr_out[p.key].with_suffix(".hocr"))
                 except Exception:  # noqa: BLE001
                     swallowed("export.export")
+    return ocr_out, hocrs
 
+
+def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: float):
+    """Post-correct the recognised words, find the table of contents and write the invisible text layers.
+
+    Changes `hocrs` in place and returns (table of contents, the book's vocabulary, text layer PDFs by page key).
+    """
+    root = project.root
     # post-correct typical OCR errors (ü/ii, ı, 1000/rooo, truncated final letters) using the book's own vocabulary,
     # then build our own invisible text layer from the corrected text
     toc = T.TocResult()
+    vocab: set[str] = set()
+    ocr_text_pdf = {}
     if hocrs:
         from ..text import corrections as CO
         manual = CO.load(project)
@@ -269,7 +274,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         toc = T.detect_pages(order, forced, excluded)
         for i in toc.pages:
             if order[i] is not None and i not in toc.unnumbered:
-                png = ocr_input(pages[i])
+                png = _ocr_input(res, root, pages[i].key, ocr_dpi)
                 T.rescan_number_column(order[i], png)
                 png.unlink(missing_ok=True)
         for p in pages:
@@ -277,7 +282,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 tl = root / "cache" / "ocr" / f"{p.key}_text.pdf"
                 O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
                 ocr_text_pdf[p.key] = tl
+    return toc, vocab, ocr_text_pdf
 
+
+def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, ocr: bool) -> list[tuple]:
+    """Read and reconcile the printed page numbers, store them on the pages and return (label, confidence) per page."""
+    root = project.root
     # page numbers
     raw = []
     for p in pages:
@@ -306,6 +316,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         p.label = lab                       # report and checks show the new numbers
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
     project.rebuild_pages_dir()
+    return labels
+
+
+def _resolve_contents(project: Project, toc, vocab: set, pages: list, hocrs: dict, labels: list) -> None:
+    """Parse the entries of the table of contents and link each one to its page."""
+    root = project.root
     if toc.pages:
         toc.entries = T.parse_entries([hocrs.get(p.key) for p in pages], toc)
         for e in toc.entries:       # repair OCR slips in the titles with the book's own vocabulary (the bookmarks show them)
@@ -315,9 +331,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         console.print(f"[dim]Contents: {T.summary(toc)}[/]")
     project.toc = toc
 
+
+def _interactive_lists(project: Project, s: dict, res, pages: list, hocrs: dict, labels: list, partial: bool):
+    """Analyse index, bibliography, figures and timelines; returns the link plan or None."""
     # the other lists of a non-fiction book: index and registers, bibliography, figures, timelines - every page number a link
     reg_plan = None
-    if hocrs and s.get("interactive_lists", True) and not page_range:
+    if hocrs and s.get("interactive_lists", True) and not partial:
         try:
             from ..text import register as RG
             reg_plan = RG.build([hocrs.get(p.key) for p in pages], [l for l, _ in labels], [res.feats[p.key]["measure"]["ptype"] for p in pages])
@@ -325,7 +344,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             console.print(f"[dim]Lists: {RG.summary(reg_plan)}[/]")
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Lists skipped: {e}")
+    return reg_plan
 
+
+def _pdf_entries(res, pages: list, hocrs: dict, ocr_out: dict, ocr_text_pdf: dict) -> list[dict]:
+    """Per page what the PDF builder needs: renderings, placement, size and text layer."""
+    lay = res.layout
     # entries for the PDFs
     entries = []
     for p in pages:
@@ -334,11 +358,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                         "flat_size": (f["measure"]["W"], f["measure"]["H"]), "measure": f["measure"],
                         "textsig": stable_hash(hocrs[p.key].words, hocrs[p.key].page) if p.key in hocrs else None,
                         "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
+    return entries
 
-    meta = project.metadata()
-    meta.setdefault("language", "de")
-    name = project.name
-    pdf_dir = root / "pdf"
+
+def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
+                hocrs: dict, canvas, dpi: float, meta: dict, suffix: str) -> tuple[dict, set]:
+    """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
+
+    A `suffix` marks a page range: those PDFs get no links. Returns (outputs, names of the blocks in use).
+    """
+    name, root = project.name, project.root
+    partial = bool(suffix)
     tmp = root / "cache" / "pdfchunks"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -347,24 +377,6 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     keep_parts: set[str] = set()
     chunk = int(s["pdf_chunk"])
     outputs = {}
-    # bookmarks: chapter starts
-    outline = []
-    for i, p in enumerate(pages):
-        if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs:
-            t = O.first_line(hocrs[p.key])
-            if t:
-                outline.append((t, i))
-    labels_pdf = [l for l, _ in labels]
-    suffix = ""
-    if page_range:
-        a, b = max(1, int(page_range[0])), min(len(entries), int(page_range[1]))
-        if a > b:
-            raise ValueError(f"Page range {page_range[0]}-{page_range[1]} is outside the book (1-{len(entries)})")
-        entries, labels_pdf = entries[a - 1:b], labels_pdf[a - 1:b]
-        outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
-        suffix = f"_p{a}-{b}"
-    want_cbz, want_proof = "cbz" in variants, "proof" in variants
-    variants = [v for v in variants if v not in ("cbz", "proof")]
     for v in variants:
         parts = []
         with Progress(console=console) as prog:
@@ -391,11 +403,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 whole.save(merged)
             for src in sources:
                 src.close()
-        final = pdf_dir / f"{name}{suffix}_{v}.pdf"
+        final = root / "pdf" / f"{name}{suffix}_{v}.pdf"
         with pikepdf.open(merged) as pdf:
             _set_metadata(pdf, meta, v, len(entries))
             _labels_to_pdf(pdf, labels_pdf)
-            linked = any(e.target is not None for e in toc.entries) and not page_range
+            linked = any(e.target is not None for e in toc.entries) and not partial
             if linked:                 # clickable table of contents: nested bookmarks + link rectangles on the TOC pages
                 T.apply_to_pdf(pdf, toc, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi),
                                "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents")
@@ -403,7 +415,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 with pdf.open_outline() as ol:
                     for title, idx in outline:
                         ol.root.append(pikepdf.OutlineItem(title, idx))
-            if reg_plan and reg_plan.sections and not page_range:
+            if reg_plan and reg_plan.sections and not partial:
                 from ..text import register as RG
                 RG.apply_to_pdf(pdf, reg_plan, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi))
             if s.get("notes_in_pdf", True):
@@ -412,14 +424,13 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
     shutil.rmtree(tmp, ignore_errors=True)
-    if want_cbz and not page_range:
-        try:
-            from . import cbz
-            outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
-                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]CBZ skipped: {e}")
-    if reg_plan and not page_range:
+    return outputs, keep_parts
+
+
+def _write_list_files(pdf_dir: Path, name: str, reg_plan, labels: list) -> dict:
+    """Sources (with where they are cited) and timeline as files of their own."""
+    outputs = {}
+    if reg_plan:
         try:
             from ..text import register as RG
             if reg_plan.entries:
@@ -430,78 +441,83 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 outputs["timeline"] = pdf_dir / f"{name}_timeline.csv"
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]List files skipped: {e}")
-    if want_proof and not page_range:
-        try:
-            from . import ocrpack
-            outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Correction package skipped: {e}")
-    if page_range:
+    return outputs
+
+
+def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: dict, labels: list, ocr_out: dict, toc, reg_plan, outline: list, meta: dict) -> dict:
+    """Full text (Markdown and plain), table of contents and EPUB; nothing without recognised text."""
+    name, pdf_dir = project.name, project.root / "pdf"
+    outputs = {}
+    if not ocr_out:
         return outputs
-    for old in parts_dir.glob("*.pdf"):
-        if old.name not in keep_parts:
-            old.unlink(missing_ok=True)
-    for old in parts_dir.glob("*.tmp"):
-        old.unlink(missing_ok=True)
+    pg = []
+    for p, (lab, c) in zip(pages, labels):
+        if p.key in hocrs:
+            pg.append((lab, O.page_paragraphs(hocrs[p.key])))
+    md = O.fulltext_markdown(meta.get("title", name), pg)
+    (pdf_dir / f"{name}_fulltext.md").write_text(md)
+    outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
+    if toc.entries:
+        (pdf_dir / f"{name}_toc.md").write_text(T.markdown(toc, [l for l, _ in labels]))
+        outputs["toc"] = pdf_dir / f"{name}_toc.md"
+    try:
+        from .library import find_isbns
+        project.isbn_candidates = find_isbns(md)[:5]
+    except Exception:  # noqa: BLE001
+        project.isbn_candidates = []
+    try:
+        from .library import export_epub
+        epub_blocks, epub_cites, epub_nav = {}, [], []
+        epub_no, n_ep = {}, 0
+        for i_, p_ in enumerate(pages):                              # book position -> page number inside the EPUB text
+            if p_.key in hocrs:
+                n_ep += 1
+                epub_no[i_] = n_ep
+        if reg_plan is not None and reg_plan.sections:
+            from ..text import register as RG
+            epub_blocks, epub_cites, epub_nav = RG.epub_blocks(reg_plan, [hocrs.get(p_.key) for p_ in pages], [l for l, _ in labels], epub_no)
+        # chapters: from the table of contents if there is one, else the detected chapter pages
+        starts = [(c_["title"], c_["from"] - 1) for c_ in CH.plan(toc.to_dict()["entries"], len(pages))] if toc.entries else []
+        epub_chapters = []
+        for t_, i_ in starts or outline:
+            first = next((epub_no[j] for j in range(i_, len(pages)) if j in epub_no), None)      # a title page may have no text
+            if first:
+                epub_chapters.append((t_, first))
+        cover = next((x["renders"].get("color") or x["renders"].get("gray") for x, p_ in zip(entries, pages) if outside_role(p_) == "cover"), None)
+        outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta, epub_blocks, epub_cites, epub_nav,
+                                      chapters=epub_chapters, cover=cover, rtl=s.get("reading_direction") == "rtl")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]EPUB skipped: {e}")
+    plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
+    (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
+    return outputs
 
-    # full text: paragraphs instead of lines, hyphenation resolved, paragraphs joined across page breaks
-    if ocr_out:
-        pg = []
-        for p, (lab, c) in zip(pages, labels):
-            if p.key in hocrs:
-                pg.append((lab, O.page_paragraphs(hocrs[p.key])))
-        md = O.fulltext_markdown(meta.get("title", name), pg)
-        (pdf_dir / f"{name}_fulltext.md").write_text(md)
-        outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
-        if toc.entries:
-            (pdf_dir / f"{name}_toc.md").write_text(T.markdown(toc, [l for l, _ in labels]))
-            outputs["toc"] = pdf_dir / f"{name}_toc.md"
-        try:
-            from .library import find_isbns
-            project.isbn_candidates = find_isbns(md)[:5]
-        except Exception:  # noqa: BLE001
-            project.isbn_candidates = []
-        try:
-            from .library import export_epub
-            epub_blocks, epub_cites, epub_nav = {}, [], []
-            epub_no, n_ep = {}, 0
-            for i_, p_ in enumerate(pages):                              # book position -> page number inside the EPUB text
-                if p_.key in hocrs:
-                    n_ep += 1
-                    epub_no[i_] = n_ep
-            if reg_plan is not None and reg_plan.sections:
-                from ..text import register as RG
-                epub_blocks, epub_cites, epub_nav = RG.epub_blocks(reg_plan, [hocrs.get(p_.key) for p_ in pages], [l for l, _ in labels], epub_no)
-            epub_nav = [(t_, epub_no[i_]) for t_, i_ in outline if i_ in epub_no] + epub_nav        # chapters first, then the lists
-            outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta, epub_blocks, epub_cites, epub_nav)
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]EPUB skipped: {e}")
-        plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
-        (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
 
-    if (vitrine or iiif_base) and not page_range:
-        try:
-            from . import vitrine as VT
-            if not meta.get("rights"):
-                console.print("[yellow]No rights statement in the metadata (jbs meta {0} --rights \"public domain\" ...): the folder will say 'not stated'.[/]".format(name))
-            idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl",
-                           links=(reg_plan.links if reg_plan else None))
-            outputs["vitrine"] = idx
-            if iiif_base:
-                from . import iiif
-                outputs["iiif_manifest"] = iiif.write(idx.parent, iiif_base, meta, labels)
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Vitrine skipped: {e}")
-    # flipbook + overlay
-    if flipbook:
-        try:
-            outputs.update(_flipbook(root, pages, res.renders))
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Flipbook skipped: {e}")
+def _write_vitrine(pdf_dir: Path, name: str, s: dict, meta: dict, pages: list, entries: list, hocrs: dict, labels: list, canvas, outline: list, reg_plan, iiif_base: str | None) -> dict:
+    """The folder to hand on (with a IIIF manifest if a web address is given)."""
+    outputs = {}
+    try:
+        from . import vitrine as VT
+        if not meta.get("rights"):
+            console.print("[yellow]No rights statement in the metadata (jbs meta {0} --rights \"public domain\" ...): the folder will say 'not stated'.[/]".format(name))
+        idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl",
+                       links=(reg_plan.links if reg_plan else None))
+        outputs["vitrine"] = idx
+        if iiif_base:
+            from . import iiif
+            outputs["iiif_manifest"] = iiif.write(idx.parent, iiif_base, meta, labels)
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Vitrine skipped: {e}")
+    return outputs
 
+
+def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, ocr_out: dict, meta: dict) -> dict:
+    """Files that travel with the book: notes and cards, hOCR and page texts, citation data."""
+    name, pdf_dir = project.name, project.root / "pdf"
+    outputs = {}
     try:
         mine = NT.load(project)
-        if mine and not page_range:
+        if mine:
             (pdf_dir / f"{name}_notes.md").write_text(NT.markdown(meta, mine, pages, labels), encoding="utf-8")
             (pdf_dir / f"{name}_cards.tsv").write_text(NT.anki_csv(meta, mine, pages, labels), encoding="utf-8")
             outputs["notes"], outputs["cards"] = pdf_dir / f"{name}_notes.md", pdf_dir / f"{name}_cards.tsv"
@@ -525,9 +541,105 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         outputs["bibtex"], outputs["csl_json"] = pdf_dir / f"{name}.bib", pdf_dir / f"{name}.csl.json"
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Citation files skipped: {e}")
+    return outputs
+
+
+def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
+           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
+    """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
+    full text, EPUB or report then."""
+    t0 = time.time()
+    s = project.settings()
+    n_pages = len(project.pages())
+    need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
+    if free_gb(project.root) < need_gb:
+        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
+    res = P.run(project)
+    root = project.root
+    marker = root / "cache" / RUNNING            # stays behind if the export is cut off; the web UI says so
+    marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
+    canvas = res.layout["canvas"]
+    dpi = res.dpi
+    pages, outer = book_order([p for p in res.pages if p.key in res.renders])
+    if not pages:
+        raise RuntimeError("No processable pages.")
+
+    _log_cleanup(pages, res)
+
+    ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
+    ocr_out, hocrs = _recognise(root, s, res, pages, ocr, ocr_dpi)
+    toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi)
+    labels = _number_pages(project, res, pages, outer, hocrs, ocr)
+    _resolve_contents(project, toc, vocab, pages, hocrs, labels)
+    reg_plan = _interactive_lists(project, s, res, pages, hocrs, labels, bool(page_range))
+    entries = _pdf_entries(res, pages, hocrs, ocr_out, ocr_text_pdf)
+
+    meta = project.metadata()
+    meta.setdefault("language", "de")
+    meta["retouched"] = _retouched(res, pages)
+    name = project.name
+    pdf_dir = root / "pdf"
+    # bookmarks: chapter starts
+    outline = []
+    for i, p in enumerate(pages):
+        if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs:
+            t = O.first_line(hocrs[p.key])
+            if t:
+                outline.append((t, i))
+    labels_pdf = [l for l, _ in labels]
+    suffix = ""
+    if page_range:
+        a, b = max(1, int(page_range[0])), min(len(entries), int(page_range[1]))
+        if a > b:
+            raise ValueError(f"Page range {page_range[0]}-{page_range[1]} is outside the book (1-{len(entries)})")
+        entries, labels_pdf = entries[a - 1:b], labels_pdf[a - 1:b]
+        outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
+        suffix = f"_p{a}-{b}"
+    want_cbz, want_proof = "cbz" in variants, "proof" in variants
+    variants = [v for v in variants if v not in ("cbz", "proof")]
+    outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
+    if page_range:                                  # only the PDFs: no full text, EPUB or report
+        marker.unlink(missing_ok=True)
+        return outputs
+    if want_cbz:
+        try:
+            from . import cbz
+            outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
+                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]CBZ skipped: {e}")
+    if reg_plan:
+        try:
+            outputs.update(_write_list_files(pdf_dir, name, reg_plan, [l for l, _ in labels]))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]List files skipped: {e}")
+    if want_proof:
+        try:
+            from . import ocrpack
+            outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Correction package skipped: {e}")
+    for old in (root / "cache" / "pdfparts").glob("*.pdf"):
+        if old.name not in keep_parts:
+            old.unlink(missing_ok=True)
+    for old in (root / "cache" / "pdfparts").glob("*.tmp"):
+        old.unlink(missing_ok=True)
+
+    outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+    if vitrine or iiif_base:
+        outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
+    # flipbook + overlay
+    if flipbook:
+        try:
+            outputs.update(_flipbook(root, pages, res.renders))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Flipbook skipped: {e}")
+
+    outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     outputs["report"] = rep
     project.write_json_mirror()
+    marker.unlink(missing_ok=True)
     return outputs
 
 

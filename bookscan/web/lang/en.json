@@ -289,7 +289,6 @@
   "Turn to the missing pages and start the scan": "Turn to the missing pages and start the scan",
   "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Recognise pages by their content (no duplicates, a better shot replaces an older one)",
   "Before you start: be gentle with the book": "Before you start: be gentle with the book",
-  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.",
   "Got it": "Got it",
   "Start": "Start",
   "Recent projects": "Recent projects",
@@ -504,7 +503,24 @@
   "Drag over the output picture; the text below goes with the marking.": "Drag over the output picture; the text below goes with the marking.",
   "Marking saved - it goes into the next export": "Marking saved - it goes into the next export",
   "marked area": "marked area",
-  "Notes and markings in the PDFs": "Notes and markings in the PDFs"
+  "Notes and markings in the PDFs": "Notes and markings in the PDFs",
+  "Straightened": "Straightened",
+  "Straightened page": "Straightened page",
+  "Once more": "Once more",
+  "Take this page again - the new picture replaces it": "Take this page again - the new picture replaces it",
+  "This happens on {n} captures: {tip}": "This happens on {n} captures: {tip}",
+  "The last export did not finish. Start it again: the finished parts are used, only the rest is computed.": "The last export did not finish. Start it again: the finished parts are used, only the rest is computed.",
+  "What are you scanning?": "What are you scanning?",
+  "Document": "Document",
+  "Put something flat under the side with fewer pages, so that both pages lie level: otherwise the letters at the fold get lost. Do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books.": "Put something flat under the side with fewer pages, so that both pages lie level: otherwise the letters at the fold get lost. Do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books.",
+  "Test the set-up": "Test the set-up",
+  "One test picture: light, resolution and focus before the first page": "One test picture: light, resolution and focus before the first page",
+  "Taking a test picture …": "Taking a test picture …",
+  "A book or sheet is in view": "A book or sheet is in view",
+  "No book or sheet found: put it under the camera": "No book or sheet found: put it under the camera",
+  "Resolution on the table: about {n} dpi ({w} x {h} pixels)": "Resolution on the table: about {n} dpi ({w} x {h} pixels)",
+  "{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi": "{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi",
+  "The middle of the picture at full size. If letters look soft here, adjust the focus or the height.": "The middle of the picture at full size. If letters look soft here, adjust the focus or the height."
  },
  "server": {
   "Ready - turn the page": "Ready - turn the page",
@@ -752,6 +768,14 @@
   "soft_shot": [
    "This capture is much softer than the ones around it (sharpness {pct:.0f} % of theirs).",
    "Retake it: the focus was off or the book moved"
+  ],
+  "hand_in_picture": [
+   "A hand covers text in this picture.",
+   "Scan the page again with the hand beside the text"
+  ],
+  "text_lost_at_fold": [
+   "At the fold {pct:.0f} % of the lines can hardly be read: the page dives too steeply.",
+   "Support the side with fewer pages so that both pages lie level, then scan this page again"
   ]
  },
  "reasons": {

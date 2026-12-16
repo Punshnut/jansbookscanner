@@ -290,7 +290,6 @@
   "Turn to the missing pages and start the scan": "Iompaigh chuig na leathanaigh atá ar iarraidh agus tosaigh an scanadh",
   "Recognise pages by their content (no duplicates, a better shot replaces an older one)": "Aithin leathanaigh de réir a n-ábhair (gan dúbailtí, cuireann glacadh níos fearr ceann níos sine ina áit)",
   "Before you start: be gentle with the book": "Sula dtosaíonn tú: bí cúramach leis an leabhar",
-  "Let the pages curve, do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books. Lift pages at the outer corner. More tips are in the wiki.": "Lig do na leathanaigh cuar, ná brúigh an cnámh go cothrom. Coinnigh leathanach ag an imeall nó úsáid meáchan bog, gan clipeanna ar sheanleabhair. Tóg leathanaigh ag an gcúinne seachtrach. Tuilleadh leideanna sa wiki.",
   "Got it": "Tuigim",
   "Start": "Tús",
   "Recent projects": "Tograí le déanaí",
@@ -505,7 +504,24 @@
   "Drag over the output picture; the text below goes with the marking.": "Tarraing thar an bpictiúr aschuir; téann an téacs thíos leis an marc.",
   "Marking saved - it goes into the next export": "Marc sábháilte - rachaidh sé san chéad easpórtáil eile",
   "marked area": "limistéar marcáilte",
-  "Notes and markings in the PDFs": "Nótaí agus marcanna sna PDFanna"
+  "Notes and markings in the PDFs": "Nótaí agus marcanna sna PDFanna",
+  "Straightened": "Díreach",
+  "Straightened page": "Leathanach díreach",
+  "Once more": "Arís",
+  "Take this page again - the new picture replaces it": "Tóg an leathanach seo arís - cuirtear an pictiúr nua ina áit",
+  "This happens on {n} captures: {tip}": "Tarlaíonn sé seo i {n} ghabháil: {tip}",
+  "The last export did not finish. Start it again: the finished parts are used, only the rest is computed.": "Níor críochnaíodh an t-easpórtáil dheireanach. Tosaigh arís í: úsáidtear a bhfuil déanta, ní ríomhtar ach an chuid eile.",
+  "What are you scanning?": "Cad atá á scanadh agat?",
+  "Document": "Cáipéis",
+  "Put something flat under the side with fewer pages, so that both pages lie level: otherwise the letters at the fold get lost. Do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books.": "Cuir rud cothrom faoin taobh ar lú leathanaigh ionas go mbeidh an dá leathanach ar chomhairde: nó caillfear na litreacha ag an bhfillteán. Ná brúigh an droim cothrom. Coinnigh an leathanach ag an imeall amuigh nó úsáid meáchan bog, gan teanntáin ar sheanleabhair.",
+  "Test the set-up": "Tástáil an socrú",
+  "One test picture: light, resolution and focus before the first page": "Pictiúr tástála amháin: solas, taifeach agus fócas roimh an gcéad leathanach",
+  "Taking a test picture …": "Pictiúr tástála á thógáil …",
+  "A book or sheet is in view": "Tá leabhar nó leathán le feiceáil",
+  "No book or sheet found: put it under the camera": "Ní bhfuarthas leabhar ná leathán: cuir faoin gceamara é",
+  "Resolution on the table: about {n} dpi ({w} x {h} pixels)": "Taifeach ar an mbord: thart ar {n} dpi ({w} x {h} picteilín)",
+  "{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi": "{w} x {h} picteilín; cuir mata gearrtha nó an mata clóite faoin leabhar chun na dpi a thomhas",
+  "The middle of the picture at full size. If letters look soft here, adjust the focus or the height.": "Lár an phictiúir ag lánmhéid. Má tá na litreacha doiléir anseo, coigeartaigh an fócas nó an airde."
  },
  "server": {
   "Ready - turn the page": "Réidh - iompaigh an leathanach",
@@ -753,6 +769,14 @@
   "soft_shot": [
    "Tá an grianghraf seo i bhfad níos doiléire ná na cinn máguaird (géire {pct:.0f} % den cheann acu).",
    "Tóg arís é: bhí an fócas as áit nó bhog an leabhar"
+  ],
+  "hand_in_picture": [
+   "Tá lámh ag clúdach téacs sa phictiúr seo.",
+   "Scan an leathanach arís agus do lámh taobh leis an téacs"
+  ],
+  "text_lost_at_fold": [
+   "Ag an bhfillteán is ar éigean is féidir {pct:.0f} % de na línte a léamh: titeann an leathanach ró-ghéar.",
+   "Cuir taca faoin taobh ar lú leathanaigh go mbeidh an dá leathanach cothrom, ansin scan arís"
   ]
  },
  "reasons": {

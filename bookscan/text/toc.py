@@ -128,7 +128,10 @@ def _page_profile(h) -> dict:
 def _looks_like_toc(p: dict) -> bool:
     if p["aligned"] >= 4 and p["mono"] >= 0.8 and p["aligned"] >= 0.25 * max(1, p["rows"]):
         return True
-    return bool(p["heading"]) and p["aligned"] >= 2 and p["mono"] >= 0.7
+    if not p["heading"] or p["aligned"] < 2:
+        return False
+    # under a "Contents" heading a few misread numbers must not hide the list: the number column is read again later
+    return p["mono"] >= 0.7 or (p["rows"] >= 4 and p.get("short", 0) + p["aligned"] >= 0.8 * p["rows"])
 
 
 def _looks_like_plain_toc(p: dict) -> bool:

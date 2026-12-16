@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
 
+from ..core.system import end_orphaned_workers, exit_cleanly_on_signals
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.project import Project
 
@@ -752,6 +753,9 @@ def cmd_stop(_a):
     from . import instances
     found = instances.stop_all()
     console.print(f"Stopped {len(found)} server(s)." if found else "Nothing was running.")
+    left = end_orphaned_workers()
+    if left:
+        console.print(f"Ended {left} worker processes that an earlier run had left behind.")
 
 
 def cmd_status(_a):
@@ -949,7 +953,12 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if not args.cmd:
         args = build_parser().parse_args(["start"])
-    return args.fn(args) or 0
+    exit_cleanly_on_signals()                       # "kill" and a closed terminal clean up like Ctrl+C
+    try:
+        return args.fn(args) or 0
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+        return 130
 
 
 if __name__ == "__main__":
