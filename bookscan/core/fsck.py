@@ -3,7 +3,6 @@ and (if the raw pictures were sealed) are they still byte for byte what they wer
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 from .project import Project
@@ -31,7 +30,10 @@ def seal(p: Project) -> int:
 
 
 def check(p: Project, deep: bool = False) -> list[tuple[str, str]]:
-    """List of (level, message); level is 'error' or 'warn'. `deep` also decodes every raw picture and opens every PDF."""
+    """List of (level, message); level is 'error' or 'warn'. `deep` also decodes every raw picture and opens every PDF.
+
+    Read-only consistency check between database, raw folder and, with `deep`, the file contents.
+    """
     out: list[tuple[str, str]] = []
     bad = p.damaged()
     if bad:

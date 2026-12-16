@@ -33,6 +33,7 @@ def free_port() -> int:
 
 
 class Client:
+    """Small HTTP client for the server under test."""
     def __init__(self, port: int):
         self.port = port
 
@@ -64,6 +65,7 @@ def check(name: str, cond: bool, detail=""):
 
 
 def wait_for(fn, timeout=60.0, step=0.3):
+    """Poll fn until it returns something truthy or the timeout passes."""
     end = time.time() + timeout
     while time.time() < end:
         v = fn()
@@ -74,6 +76,7 @@ def wait_for(fn, timeout=60.0, step=0.3):
 
 
 def main() -> int:
+    """Start the server on a temporary project root with the fake camera, run all checks, shut it down."""
     tmp = Path(tempfile.mkdtemp(prefix="jbs-test-"))
     cam_dir = tmp / "cam"
     cam_dir.mkdir()
@@ -136,6 +139,7 @@ def crash_recovery(srv, start_server, c: Client, root: Path):
 
 
 def _alive(port: int) -> bool:
+    """Is something listening on the port?"""
     try:
         socket.create_connection(("127.0.0.1", port), 0.5).close()
         return True
@@ -144,6 +148,7 @@ def _alive(port: int) -> bool:
 
 
 def run_checks(c: Client, tmp: Path):
+    """The API scenario in order: security, projects, scanning, pages, import, export jobs, search and events."""
     # ---- basics, static files, security
     st, h = c.get("/api/health")
     check("health", st == 200 and h.get("motto") and "tools" in h, h)
@@ -244,6 +249,12 @@ def run_checks(c: Client, tmp: Path):
     check("trash listed", len(c.get(f"{base}/trash")[1]) >= 1)
     trash = c.get(f"{base}/trash")[1]
     check("restore", c.post(f"{base}/restore", {"scan": trash[0]["id"]})[0] == 200 and len(c.get(f"{base}/pages")[1]) >= 3)
+    c.post(f"{base}/pages/1/type", {"type": "image"})
+    st, ap = c.post(f"{base}/pages/1/apply", {"scope": "following", "fields": ["type"]})
+    check("apply: the type of the first page goes to the following pages", st == 200 and len(ap["changed"]) == len(ap["pages"]) - 1 and all(x["overrides"].get("ptype") == "image" for x in ap["pages"][1:]), ap if st != 200 else ap["changed"])
+    check("apply with a wrong scope -> 400", c.post(f"{base}/pages/1/apply", {"scope": "sideways"})[0] == 400)
+    c.post(f"{base}/pages/1/type", {"type": "auto"})
+    c.post(f"{base}/pages/1/apply", {"scope": "all", "fields": ["type"]})
     st, mk = c.post(f"{base}/pages/1/mark", {"value": "retake"})
     check("mark a page for retake", st == 200 and mk["pages"][0]["overrides"].get("mark") == "retake", mk)
     check("bad mark -> 400", c.post(f"{base}/pages/1/mark", {"value": "maybe"})[0] == 400)
@@ -278,7 +289,7 @@ def run_checks(c: Client, tmp: Path):
     check("import upload refuses other files", c.call("POST", f"{base}/import/upload?name=a.exe&batch=t1", raw=b"x")[0] == 400)
     st, pl = c.post(f"{base}/import/plan", {"paths": [up["path"]]})
     check("import plan sees the picture as a double page", st == 200 and pl["pages"] == 2, pl)
-    st, th = c.get(f"{base}/import/thumb?file=" + __import__("urllib.parse").parse.quote(pl["items"][0]["file"]))
+    st, th = c.get(f"{base}/import/thumb?file=" + urllib.parse.quote(pl["items"][0]["file"]))
     check("import thumbnail of a planned file", st == 200 and isinstance(th, bytes) and th[:2] == b"\xff\xd8", st)
     check("import thumbnail refuses other files", c.get(f"{base}/import/thumb?file=%2Fetc%2Fpasswd")[0] == 404)
     n0 = len(c.get(f"{base}/pages")[1])
@@ -301,6 +312,14 @@ def run_checks(c: Client, tmp: Path):
     check("note on an unknown page -> 400", c.post(f"{base}/notes", {"key": "s999_F", "text": "x"})[0] == 400)
     check("notes listed", len(c.get(f"{base}/notes")[1]) == 1)
     check("delete a note", c.call("DELETE", f"{base}/notes/{nt['id']}")[0] == 200 and c.get(f"{base}/notes")[1] == [])
+    check("coach endpoint answers (empty when nothing is said)", c.get(f"{base}/coach")[0] == 200)
+    st, pf = c.get(f"{base}/preflight")
+    check("preflight endpoint", st == 200 and pf["overall"] in ("ok", "warn", "bad") and any(i["key"] == "length" for i in pf["items"]), pf)
+    st, cl = c.get("/api/cleanup")
+    check("cleanup overview lists the projects with sizes", st == 200 and cl["free_gb"] > 0 and any(x["name"] for x in cl["projects"]), cl)
+    st, cr = c.post(f"{base}/cleanup", {"level": "light"})
+    check("clear temporary files of a project", st == 200 and "freed_mb" in cr, cr)
+    check("unknown cleanup level -> 400", c.post(f"{base}/cleanup", {"level": "x"})[0] == 400)
     st, fk = c.get(f"{base}/fsck")
     check("fsck endpoint", st == 200 and fk["errors"] == [] and "sealed" in fk, fk)
     st, rp = c.post(f"/api/report?project={name}")

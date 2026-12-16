@@ -10,8 +10,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-pedal = ["pynput"]
-heic = ["pillow-heif"]    # iPhone photos (HEIC) in the import     # foot pedal in the terminal preview
+pedal = ["pynput"]        # foot pedal in the terminal preview
+heic = ["pillow-heif"]    # iPhone photos (HEIC) in the import
+dev = ["ruff"]            # style and error check: ruff check .
 
 [project.scripts]
 jansbookscanner = "bookscan.app.cli:main"
@@ -25,4 +26,21 @@ build-backend = "setuptools.build_meta"
 include = ["bookscan*"]
 
 [tool.setuptools.package-data]
-bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*"]
+bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.json"]
+
+[tool.ruff]
+line-length = 230            # long lines are part of the house style
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = [
+  "E701", "E702",            # compact one-line statements are part of the house style
+  "E741",                    # short names such as l (line) and L (left page)
+  "B007", "B905",            # unused loop variables and zip() without strict= are harmless here
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402", "E501"]                        # tests set the environment first and keep fixtures inline
+"bookscan/core/sample.py" = ["E501"]                 # the text of the sample book
+"bookscan/output/vitrine.py" = ["E501"]              # HTML, CSS and JavaScript of the viewer

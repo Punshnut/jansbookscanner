@@ -36,7 +36,8 @@ try:
     ch = profiles.apply(fresh, "sheet")
     check("material profile on an empty project sets the layout", fresh.setting("layout") == "single" and fresh.setting("auto_spine") is False and "_skipped" not in ch, ch)
     sid = fresh.start_session("manual", "single")
-    import cv2, numpy as np
+    import cv2
+    import numpy as np
     fresh.add_capture(cv2.imencode(".jpg", np.full((40, 40, 3), 200, np.uint8))[1].tobytes(), sid, "manual", "single", {})
     ch = profiles.apply(fresh, "book")
     check("a scanned book keeps its layout", fresh.setting("layout") == "single" and ch.get("_skipped") == ["layout"] and fresh.setting("auto_spine") is True, ch)

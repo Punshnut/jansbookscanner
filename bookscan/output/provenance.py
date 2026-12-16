@@ -22,7 +22,10 @@ def manifest_path(project) -> Path:
 
 
 def build(project, sign: str | None = None) -> Path:
-    """Writes pdf/<name>_provenance.json (and .asc when `sign` names a gpg key). Raises RuntimeError if nothing was exported yet."""
+    """Writes pdf/<name>_provenance.json (and .asc when `sign` names a gpg key). Raises RuntimeError if nothing was exported yet.
+
+    The seal is a JSON manifest of SHA-256 sums over raw pictures and outputs, optionally with a detached signature.
+    """
     root = Path(project.root)
     out = targets.outputs_from_disk(project)
     files = {}
@@ -51,7 +54,10 @@ def build(project, sign: str | None = None) -> Path:
 
 
 def verify(project) -> list[tuple[str, str]]:
-    """[(level, message)]: 'error' when a picture or file differs from the seal, 'ok' lines for what matches, 'note' for the rest."""
+    """[(level, message)]: 'error' when a picture or file differs from the seal, 'ok' lines for what matches, 'note' for the rest.
+
+    Recompute every checksum in the manifest and report the differences.
+    """
     root = Path(project.root)
     path = manifest_path(project)
     if not path.is_file():

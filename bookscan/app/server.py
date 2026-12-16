@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
 import shutil
 import subprocess
@@ -19,11 +20,30 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import cv2
-import numpy as np
 
 from .. import __version__
+from ..capture import importer
+from ..capture.camera import list_video_devices
+from ..core import clean as CL
+from ..core import coach as COACH
+from ..core import fsck as FS
+from ..core import preflight as PF
+from ..core import profiles as PR
+from ..core import report as RP
+from ..core import sample as SM
+from ..core import update as UP
+from ..core.system import free_gb
+from ..imaging import pipeline
+from ..output import chapters as CH
+from ..output import health as HL
+from ..output import notes as NT
+from ..output import verify as V
+from ..output.export import export
+from ..output.library import search
+from ..text import corrections as CO
+from ..text import ocr as O
+from ..text import second as SC
 from ..core import progress as PG
-from ..capture import quality as Q
 from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
@@ -31,7 +51,8 @@ from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.system import have, tool
 from ..capture.engine import CameraHub, ScanEngine
-from ..core.project import Project, slugify
+from ..core.project import Project
+from ..core.log import swallowed
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PORT = 8765
@@ -43,6 +64,11 @@ ENGINE_LOCK = threading.Lock()
 # ---------------------------------------------------------------- jobs (process / check / export)
 
 class Jobs:
+    """Minimal in-memory job queue for long-running work (process, check, export, import).
+
+    Each job has its own thread, while run_lock lets only one compute-heavy job (or background batch) run at a
+    time. The job dicts are streamed to the browser as they change.
+    """
     def __init__(self):
         self.items: dict[str, dict] = {}
         self.lock = threading.Lock()
@@ -60,6 +86,11 @@ class Jobs:
         return job
 
     def _run(self, job: dict):
+        """Execute one job on its worker thread.
+
+        Opens a private Project handle, routes progress reports into the job dict and always ends in "done" or "error",
+        so the UI never waits on a dead job.
+        """
         with self.run_lock:
             job["state"], job["stage"] = "running", "starting …"
 
@@ -70,8 +101,6 @@ class Jobs:
             try:
                 p = Project.open(job["project"])
                 try:
-                    from ..imaging import pipeline
-                    from ..output import verify as V
                     kind, prm = job["kind"], job["params"]
                     if kind == "process":
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
@@ -81,7 +110,6 @@ class Jobs:
                         issues = V.collect(p, res)
                         job["result"] = {"issues": len(issues)}
                     elif kind == "export":
-                        from ..output.export import export
                         if prm.get("force"):
                             for sub in ("cache/geometry", "cache/render"):
                                 shutil.rmtree(p.root / sub, ignore_errors=True)
@@ -94,8 +122,12 @@ class Jobs:
                             rng = (int(a), int(b or a))
                         out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")))
                         job["result"] = {k: str(v) for k, v in out.items()}
+                        if p.setting("auto_clean"):                       # temporary files go; PDF blocks only when the disk is getting full
+                            try:
+                                job["result"]["cleaned_mb"] = str(CL.auto_after_export(p.root))
+                            except Exception:  # noqa: BLE001
+                                swallowed("server._run")
                     elif kind == "import":
-                        from ..capture import importer
                         pl = importer.plan(p, prm["paths"], prm.get("layout") or "auto", prm.get("order") or "name")
                         res = importer.run(p, pl["items"], prm.get("layout") or "auto", prm.get("skip_same", True) is not False,
                                            after=prm.get("after"), progress=cb, kind=prm.get("capture_kind") or "page",
@@ -141,6 +173,7 @@ def open_project(name: str) -> Project:
 
 
 def project_info(p: Project) -> dict:
+    """Project summary for the web UI: metadata, settings, exported files, lock state, last scan and forecast."""
     s = p.summary()
     s["metadata"] = p.metadata()
     s["settings"] = p.settings()
@@ -288,7 +321,7 @@ def system_check() -> dict:
         try:
             langs = subprocess.run([tool("tesseract"), "--list-langs"], capture_output=True, text=True, timeout=10).stdout.split()[1:]
         except Exception:  # noqa: BLE001
-            pass
+            swallowed("server.system_check")
     free = shutil.disk_usage(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()).free / 1e9
     return {"version": __version__, "motto": MOTTO, "tools": tools, "ocr_langs": [l for l in langs if l in ("deu", "eng", "osd")],
             "free_gb": round(free, 1), "scans_root": str(SCANS_ROOT), "camera_active": HUB.active,
@@ -298,6 +331,11 @@ def system_check() -> dict:
 # ---------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
+    """HTTP front end of the local web UI: static files, JSON API, MJPEG camera preview and server-sent events.
+
+    Built on the standard library only. _dispatch() guards access and maps exceptions to status codes; _api(),
+    _project_api() and _scan_api() form the routing tree.
+    """
     server_version = "jansbookscanner"
     protocol_version = "HTTP/1.1"
 
@@ -340,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            raise ValueError("Invalid Content-Length")
+            raise ValueError("Invalid Content-Length") from None
         if n > self.MAX_BODY:
             raise ValueError("Request body too large")
         if not n:
@@ -348,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
-            raise ValueError("Invalid JSON")
+            raise ValueError("Invalid JSON") from None
         if not isinstance(data, dict):
             raise ValueError("JSON body must be an object")
         return data
@@ -377,6 +415,11 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch()
 
     def _dispatch(self):
+        """Common entry for all methods.
+
+        Rejects non-local requests and translates exceptions: KeyError and FileNotFoundError to 404, ValueError and
+        IndexError to 400, anything else to 500 with the traceback appended to the log file.
+        """
         if not self._local_ok():
             return self._err(403, "local access only")
         u = urlparse(self.path)
@@ -398,10 +441,10 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             try:
                 SCANS_ROOT.mkdir(parents=True, exist_ok=True)
-                with open(SCANS_ROOT / "ui-fehler.log", "a") as fh:
+                with open(SCANS_ROOT / "ui-error.log", "a") as fh:
                     fh.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {self.command} {self.path}\n{tb}")
             except Exception:  # noqa: BLE001
-                pass
+                swallowed("server._dispatch")
             return self._err(500, f"{type(e).__name__}: {e}")
 
     def _static(self, path: str):
@@ -416,6 +459,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- API
     def _api(self, method: str, seg: list[str], q: dict):
+        """Top level of the /api routing: global endpoints and project list/create; per-project and scan routes are delegated."""
         global ENGINE
         head = seg[0]
 
@@ -423,15 +467,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(languages())
 
         if head == "update" and method in ("GET", "POST"):
-            from ..core import update as UP
             UP.refresh(force=method == "POST")
             return self._json(UP.status())
+        if head == "cleanup" and method == "GET":                      # what can be cleaned away, per project (the menu "Free up space")
+            return self._json({"free_gb": round(free_gb(SCANS_ROOT.expanduser()), 1), "projects": CL.all_projects()})
+        if head == "sample" and method == "POST":
+            p = SM.create()
+            info = project_info(p)
+            p.db.close()
+            return self._json(info, 201)
         if head == "report" and method == "POST":
-            from ..core import report as RP
             name = (q.get("project") or [""])[0]
             return self._json({"path": str(RP.build(Project.open(name) if name else None))})
         if head == "profiles" and method == "GET":
-            from ..core import profiles as PR
             return self._json(PR.describe((q.get("lang") or ["en"])[0]))
         if head == "health" and method == "GET":
             return self._json(system_check())
@@ -456,12 +504,11 @@ class Handler(BaseHTTPRequestHandler):
                     layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
                     p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
                     if b.get("profile"):
-                        from ..core import profiles as PR
                         try:
                             PR.apply(p, str(b["profile"]))
                         except KeyError as e:
                             p.db.close()
-                            raise ValueError(str(e).strip("'\""))
+                            raise ValueError(str(e).strip("'\"")) from None
                     for k in META_KEYS:
                         if b.get(k):
                             p.set_meta(k, b[k])
@@ -477,18 +524,16 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         p.db.close()
                     except Exception:  # noqa: BLE001
-                        pass
+                        swallowed("server._api")
 
         # ---------- Scan
         if head == "search" and method == "GET":
-            from ..output.library import search
             return self._json(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))
 
         if head == "scan":
             return self._scan_api(method, seg[1:])
 
         if head == "cameras" and method == "GET":
-            from ..capture.camera import list_video_devices
             return self._json([n for n in list_video_devices() if not n.startswith("Capture screen")])
 
         if head == "background":
@@ -535,6 +580,10 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
+        """Routes below /api/projects/<name>: project settings, page actions, trash/restore, findings, advice and more.
+
+        The handle `p` is opened and closed by the caller. Input is validated completely before anything is written.
+        """
         if not seg:
             if method == "GET":
                 return self._json(project_info(p))
@@ -589,6 +638,10 @@ class Handler(BaseHTTPRequestHandler):
                 p.update_page(pg.id, overrides=ov)
             elif act == "mode":
                 p.set_page_mode(pos, str(b.get("mode", "auto")))
+            elif act == "apply":                         # "apply to ...": take this page's mode and/or type over to others
+                changed = p.apply_overrides(pos, str(b.get("scope", "following")), list(b.get("fields") or ["mode", "type"]), [int(x) for x in b.get("positions", [])])
+                p.rebuild_pages_dir()
+                return self._json({"ok": True, "changed": changed, "pages": pages_json(p)})
             elif act == "stitch":
                 if b.get("clear"):
                     p.set_stitch(None, clear_at=pos)
@@ -625,13 +678,11 @@ class Handler(BaseHTTPRequestHandler):
             f = p.root / "cache" / "toc.json"
             return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
         if what == "import" and method == "GET" and len(seg) >= 2 and seg[1] == "thumb":
-            from ..capture import importer
             f = unquote(q.get("file", [""])[0])
             if f not in IMPORT_FILES.get(p.name, set()):
                 raise KeyError("File not in the last plan")
             return self._send(200, importer.thumbnail(Path(f), 120), "image/jpeg")
         if what == "import" and method == "POST" and len(seg) >= 2:
-            from ..capture import importer
             if seg[1] == "upload":                               # one picture per request, kept until the import ran
                 name = Path(unquote(q.get("name", ["file"])[0])).name
                 if Path(name).suffix.lower() not in importer.EXT:
@@ -648,7 +699,6 @@ class Handler(BaseHTTPRequestHandler):
                     k += 1
                 target.write_bytes(self.rfile.read(n))
                 if q.get("mtime"):
-                    import os
                     os.utime(target, (float(q["mtime"][0]) / 1000, float(q["mtime"][0]) / 1000))
                 return self._json({"path": str(d)})
             if seg[1] == "plan":
@@ -690,14 +740,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
             raise KeyError("Unknown image kind")
         if what == "profile" and method == "POST":
-            from ..core import profiles as PR
             try:
                 return self._json({"changed": PR.apply(p, str(self._body().get("name", "")))})
             except KeyError as e:
-                raise ValueError(str(e).strip("'\""))
+                raise ValueError(str(e).strip("'\"")) from None
         if what == "text" and method == "GET" and len(seg) >= 3 and seg[2] == "words":       # words of one page with their boxes, to correct by hand
-            from ..text import corrections as CO
-            from ..text import ocr as O
             pos = int(seg[1])
             pg = p.pages()[pos - 1]
             f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
@@ -713,8 +760,10 @@ class Handler(BaseHTTPRequestHandler):
                 ok = fx and fx[0] == w[0]
                 words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
             return self._json({"page": [pw, ph], "words": words, "ready": True})
+        if what == "text" and method == "GET" and len(seg) >= 3 and seg[2] == "second":      # second opinion: read the black-and-white picture again
+            d = SC.diff_for_page(p, p.pages()[int(seg[1]) - 1])
+            return self._json({"ready": d is not None, "diff": d or []})
         if what == "text" and method == "POST" and len(seg) >= 3 and seg[2] == "word":
-            from ..text import corrections as CO
             b = self._body()
             pos = int(seg[1])
             pg = p.pages()[pos - 1]
@@ -724,7 +773,6 @@ class Handler(BaseHTTPRequestHandler):
             CO.set_word(p, pg.key, int(b["index"]), str(b.get("original", "")), text, bool(b.get("name")))
             return self._json({"ok": True, "corrections": CO.count(p)})
         if what == "notes":
-            from ..output import notes as NT
             if method == "GET":
                 return self._json(NT.load(p))
             if method == "POST":
@@ -732,24 +780,31 @@ class Handler(BaseHTTPRequestHandler):
                 keys = {x.key for x in p.pages()}
                 if str(b.get("key")) not in keys:
                     raise ValueError("Unknown page")
-                return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", ""))), 201)
+                return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", "")), b.get("rect")), 201)
             if method == "DELETE" and len(seg) >= 2:
                 return self._json({"ok": NT.delete(p, seg[1])})
+        if what == "cleanup" and method == "POST":
+            busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
+                or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+            if busy:
+                raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
+            lv = str(self._body().get("level", "light"))
+            return self._json({"freed_mb": CL.run(p.root, lv), "after": CL.summary(p.root)})
+        if what == "coach" and method == "GET":
+            return self._json(COACH.for_project(p, time.time()) or {})
+        if what == "preflight" and method == "GET":
+            items = PF.run(p)
+            return self._json({"overall": PF.worst(items), "items": items})
         if what == "fsck" and method == "GET":
-            from ..core import fsck as FS
             return self._json(FS.summary(p, deep=(q.get("deep") or ["0"])[0] == "1"))
         if what == "evenness" and method == "GET":
-            from ..output import verify as V
             rows = evenness_rows(p)
             return self._json({"summary": V.evenness([x for x in rows]), "captures": rows})
         if what == "health" and method == "GET":
-            from ..output import health as HL
-            from ..output import verify as V
             f = p.root / "cache" / "ocr_conf.json"
             conf = json.loads(f.read_text()).get("mean") if f.exists() else None
             return self._json(HL.rate(load_issues(p), V.evenness(evenness_rows(p)), conf, len(p.pages()), int(p.setting("expected_pages") or 0)))
         if what in ("find", "hits") and method == "GET":
-            from ..text import ocr as O
             query = (q.get("q", [""])[0]).strip()
             if len(query) < 2:
                 raise ValueError("query too short (minimum 2 characters)")
@@ -768,7 +823,6 @@ class Handler(BaseHTTPRequestHandler):
                         rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n})
             return self._json(rows)
         if what == "chapters":
-            from ..output import chapters as CH
             if method == "GET":
                 items = CH.of_project(p, int(q["level"][0]) if q.get("level") else None)
                 have = {f.name for f in (p.root / "pdf" / "chapters").glob("*.pdf")} if (p.root / "pdf" / "chapters").exists() else set()
@@ -789,6 +843,10 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     def _scan_api(self, method: str, seg: list[str]):
+        """Control of the live scan engine (start, stop, pause, mode, trigger, undo ...).
+
+        Runs under ENGINE_LOCK, so there is never more than one engine and start/stop cannot race.
+        """
         global ENGINE
         with ENGINE_LOCK:
             eng = ENGINE
@@ -810,7 +868,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.check_lock()
                 except Exception as e:  # noqa: BLE001
                     p.db.close()
-                    raise ValueError(str(e))
+                    raise ValueError(str(e)) from None
                 if b.get("layout") in ("double", "single"):
                     p.set_setting("layout", b["layout"])
                 after = int(b["after"]) if b.get("after") not in (None, "") else None
@@ -857,6 +915,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- streams
     def _mjpeg(self):
+        """Live preview as a multipart MJPEG stream (960 px wide, about 15 fps at most) with the overlay drawn on the server."""
         try:
             cam = HUB.acquire()
         except Exception as e:  # noqa: BLE001
@@ -866,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        last_seq, mask_t, contour = -1, 0.0, None
+        last_seq = -1
         smooth = Smooth()
         try:
             while True:
@@ -879,8 +938,6 @@ class Handler(BaseHTTPRequestHandler):
                 v = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
                 HUB.overlay.want()
                 ov, cfg = HUB.overlay.data, HUB.overlay.cfg
-                Hh = v.shape[0]
-                sc = np.array([W, Hh], np.float32)
                 v = draw_overlay(v, ov, cfg, smooth)
                 ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 68])
                 data = buf.tobytes()
@@ -892,6 +949,7 @@ class Handler(BaseHTTPRequestHandler):
             HUB.release()
 
     def _sse(self):
+        """Server-sent event stream: engine state twice a second, new scan events, background status and active jobs."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -924,12 +982,24 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
+    """Start the web UI on localhost and block until it is stopped.
+
+    Registers the instance, starts the background processor and a delayed clean-up sweep; on exit it stops a
+    running scan before the server closes.
+    """
     srv = Server(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     if not keep:
         stop_when_orphaned(srv.shutdown)
     register(port)
     BG.start()
+
+    def sweep():                                       # once a month: idle projects lose diagnostics and PDF blocks (never raw pictures)
+        try:
+            CL.monthly_sweep()
+        except Exception:  # noqa: BLE001
+            swallowed("server.sweep")
+    threading.Timer(45, sweep).start()
     url = f"http://127.0.0.1:{port}"
     print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
     if open_browser:

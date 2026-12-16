@@ -21,6 +21,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..text import ocr as O
+from ..core.log import swallowed
 
 console = Console()
 
@@ -115,7 +116,10 @@ def _page_cut(model: dict) -> bool:
 
 
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
-    """Assess one page. Returns a list of (severity, code, params)."""
+    """Assess one page. Returns a list of (severity, code, params).
+
+    Rule set for a single page. Returns codes and parameters, not text, so the messages can be translated.
+    """
     out: list[tuple[str, str, dict]] = []
     if f and f.get("skip"):
         return []
@@ -311,7 +315,10 @@ def repeated_pages(hocrs: list, near: int = 6, share: float = 0.7) -> list[tuple
 
 
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
-    """Collect all problems of a project (after process/export)."""
+    """Collect all problems of a project (after process/export).
+
+    Book-level pass over all pages: per-page assessment plus what needs context, such as the typical page size.
+    """
     pages = res.pages
     feats = res.feats
     ok_sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in pages
@@ -360,7 +367,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "duplicate_image", msg, act, p.label,
                                     {"raw": str(project.root / p.file)}, params))
     except Exception:  # noqa: BLE001
-        pass
+        swallowed("verify.collect")
     reps, first, softs = [], {}, []
     for pos, p in enumerate(pages, 1):
         r = (raw_cache.get(p.capture_id) or {}).get("report") or {}
@@ -402,6 +409,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
 
 
 def print_issues(project, issues: list[Issue], title: str = "Check result", limit: int = 40) -> None:
+    """Show the findings as a console table with the most useful follow-up commands."""
     if not issues:
         console.print("[green]All clear - no problems found.[/]")
         return

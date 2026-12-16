@@ -27,6 +27,7 @@ def check(name, cond, info=""):
 
 
 def main():
+    """Let the background processor work through a synthetic book, including invalidation, restart and dismissing."""
     global ok
     P.FREEZE_PAGES = 6
     synth.main("BG", 6, False, False)

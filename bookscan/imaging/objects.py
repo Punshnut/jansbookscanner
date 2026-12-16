@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from ..core.log import swallowed
 
 
 def _text_touches(gray: np.ndarray, comp: np.ndarray, bbox) -> int:
@@ -93,6 +94,9 @@ def detect_objects(small: np.ndarray, paper: np.ndarray, debug: dict | None = No
       * bright-smooth with sharp edges (ruler)
     Printed photos/graphics (dense tone area, rectangular, aligned with the book) and the page edge of the book block
     (narrow strip along the outline) are not objects.
+
+    Multi-detector object segmentation: candidates are generated independently (colour, darkness, skin, edges) and
+    then judged by shape and context, which keeps printed pictures from being erased.
     """
     H, W = paper.shape
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -311,7 +315,6 @@ def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
     f = img.astype(np.float32)
     v = valid.astype(np.float32)
     out = np.zeros_like(f)
-    wsum_prev = None
     done = np.zeros(v.shape, bool)
     for sigma in (6, 20, 60, 160):
         num = cv2.GaussianBlur(f * v[..., None], (0, 0), sigma)
@@ -327,7 +330,10 @@ def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
 def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int], rng: np.random.Generator,
                    patch: int = 96) -> np.ndarray:
     """Imitate paper texture: high-pass patches (fibres, grain) of real paper spots, assembled with overlap
-    and a Hann window into one surface (no visible pattern, no repetition edges)."""
+    and a Hann window into one surface (no visible pattern, no repetition edges).
+
+    Patch-based texture synthesis: overlapping high-pass tiles, windowed to hide the seams.
+    """
     H, W = shape
     # suitable source spots: paper without text (small high-pass values), far away from the hole
     ok = cv2.erode(valid.astype(np.uint8), np.ones((patch, patch), np.uint8)) > 0
@@ -375,7 +381,10 @@ def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int
 
 def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, texture: bool = True) -> np.ndarray:
     """Remove objects: clean the border (dark edges/strokes), continue the paper colour smoothly, imitate the paper
-    texture, blend softly."""
+    texture, blend softly.
+
+    Inpainting tailored to paper: grow the mask over object remnants, rebuild the background tone, re-add grain.
+    """
     if mask is None or not mask.any():
         return img
     H, W = mask.shape[:2]
@@ -443,12 +452,11 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
             src = np.clip(base_fill_pad(fill, pad, P.shape), 0, 255).astype(np.uint8)[y0:y1, x0:x1]
             if msk.shape[0] < 8 or msk.shape[1] < 8:
                 continue
-            cen = ((x0 + x1) // 2, (y0 + y1) // 2)
             cloned = cv2.seamlessClone(src, P[:y1, :x1] if False else P, msk_full(msk, P.shape, x0, y0), cen_full(x0, y0, x1, y1), cv2.NORMAL_CLONE)
             P = cloned
         res = P[pad:-pad, pad:-pad]
     except Exception:
-        pass
+        swallowed("objects.fill_objects")
     return res
 
 

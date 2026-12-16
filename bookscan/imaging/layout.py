@@ -8,7 +8,11 @@ from ..core.project import Page
 
 
 def measure_page(flat: np.ndarray) -> dict:
-    """Text box, header/footer, folio area and page type of a flat, corrected page."""
+    """Text box, header/footer, folio area and page type of a flat, corrected page.
+
+    Page analysis on a half-size grayscale copy: connected components are split into glyph sized ink and large blobs
+    (pictures), which drives text box, folio and page type.
+    """
     H, W = flat.shape[:2]
     f = 2
     g = cv2.cvtColor(cv2.resize(flat, (W // f, H // f), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
@@ -127,14 +131,45 @@ def measure_page(flat: np.ndarray) -> dict:
     return res
 
 
+def _paper_layout(ok: list, special: list, feats: dict, cw: int, ch: int, dpi: float, frozen: list | None) -> dict:
+    """Pages placed by their paper edges (see book_layout, crop_to "paper")."""
+    scale = {}
+    for p in ok:
+        m, edges = feats[p.key]["measure"], feats[p.key]["model"]["edges"]
+        scale[p.key] = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06)) if edges.get("top") and edges.get("bottom") else 1.0
+    ws = [feats[p.key]["measure"]["W"] * scale[p.key] for p in ok]
+    hs = [feats[p.key]["measure"]["H"] * scale[p.key] for p in ok]
+    cw2, ch2 = int(np.ceil(np.percentile(ws, 98))), int(np.ceil(np.percentile(hs, 98)))
+    if frozen and cw2 <= int(frozen[0]) <= 1.02 * cw2 and ch2 <= int(frozen[1]) <= 1.02 * ch2:
+        cw2, ch2 = int(frozen[0]), int(frozen[1])
+    place = {}
+    for p in ok:
+        m, sc = feats[p.key]["measure"], scale[p.key]
+        w, h = m["W"] * sc, m["H"] * sc
+        dx = cw2 - w if p.part == "L" else 0.0 if p.part == "R" else (cw2 - w) / 2        # the inner edge lies on the gutter side
+        place[p.key] = {"scale": sc, "dx": float(dx), "dy": float((ch2 - h) / 2), "anchor": "paper"}
+    for p in special:
+        place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
+                        "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
+    return {"canvas": [cw2, ch2], "place": place, "dpi": dpi, "frozen": bool(frozen and [cw2, ch2] == [int(frozen[0]), int(frozen[1])]),
+            "jitter_median_mm": None, "jitter_p95_mm": None, "crop_to": "paper"}
+
+
 def _rolling_median(vals: list, idx: int, radius: int = 6):
     lo, hi = max(0, idx - radius), min(len(vals), idx + radius + 1)
     w = [v for v in vals[lo:hi] if v is not None]
     return float(np.median(w)) if w else None
 
 
-def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None) -> dict:
-    """Compute target size and placement (scale, offset) of all pages so that nothing jumps."""
+def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None, crop_to: str = "text") -> dict:
+    """Compute target size and placement (scale, offset) of all pages so that nothing jumps.
+    crop_to "text": the text blocks lie on the same place on every page (the type area stays put - the default).
+    crop_to "paper": the pages follow their paper edges instead: the inner edge of a double page's halves sits on the gutter side of the sheet,
+    the outer edge falls where the paper falls (nothing is cut away, the margin may vary by the real margin of the print).
+
+    Book-wide layout: one canvas for all pages, then a placement per page.
+    Sizes come from medians over reliably detected pages, so single outliers cannot distort the whole book.
+    """
     special = [p for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
     sp_keys = {p.key for p in special}
     ok = [p for p in pages if feats.get(p.key, {}).get("ok") and p.key not in sp_keys]
@@ -153,6 +188,8 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     groups: dict[str, list[Page]] = {}
     for p in ok:
         groups.setdefault(p.part, []).append(p)
+    if crop_to == "paper":
+        return _paper_layout(ok, special, feats, cw, ch, dpi, frozen)
     for part, plist in groups.items():
         n = len(plist)
         scale, tx, ty, ty2 = [], [], [], []

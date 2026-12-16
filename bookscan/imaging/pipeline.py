@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,10 +25,40 @@ from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, det
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
-from ..core.system import keeps_awake
+from ..core.system import available_gb, keeps_awake
 from ..core.utils import PARAMS_VERSION, stable_hash, workers
+from ..core.log import swallowed
 
 console = Console()
+
+
+LOW_MEMORY_GB = 1.2          # below this much free memory only one task runs at a time
+
+
+def rolling(ex, items, nmax: int):
+    """Runs tasks on the pool with at most `nmax` in flight and yields (key, future) as they finish. Unlike submitting everything at
+    once this lets the number of parallel tasks shrink to one when the computer runs short of memory (a 2000 page book takes hours;
+    other programs come and go), and grow again afterwards. items: iterable of (key, fn, args)."""
+    pending: dict = {}
+    it = iter(items)
+    exhausted = False
+
+    def limit() -> int:
+        free = available_gb()
+        return 1 if (free is not None and free < LOW_MEMORY_GB) else nmax
+    while pending or not exhausted:
+        while not exhausted and len(pending) < limit():
+            try:
+                key, fn, args = next(it)
+            except StopIteration:
+                exhausted = True
+                break
+            pending[ex.submit(fn, *args)] = key
+        if not pending:
+            break
+        done, _ = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
+        for f in done:
+            yield pending.pop(f), f
 
 
 def black_points(pages, per_page: dict[str, float], book: float, window: int = 12, step: float = 2.5) -> dict[str, float]:
@@ -126,6 +156,10 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     EXT = 0.06        # overlap beyond the gutter (share of the page width), then cut in the gutter margin
 
     def evaluate(cand):
+        """Try one gutter candidate end to end: fit, unwrap, deskew, crop.
+
+        The score (lower is better) combines text cut at the gutter with the width imbalance of the two halves.
+        """
         models, dbg, objmask, pagemask = G.analyze_capture(img, layout, settings.get("focal_factor", 0.85), priors=priors,
                                                            debug=True, spine=cand)
         # both halves of a book bulge about alike: a page that comes out far more magnified than its partner is a
@@ -329,7 +363,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
                 cv2.imwrite(str(sp), wide, [cv2.IMWRITE_JPEG_QUALITY, 93])
                 out[0]["spread_flat"] = str(sp)
             except Exception:  # noqa: BLE001
-                pass
+                swallowed("pipeline.process_capture")
     return out
 
 
@@ -422,6 +456,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         return capture_job(project, s, plist, priors, lamp)
 
     def run_jobs(jobs: dict, label: str, suffix: str = ""):
+        """Run the pending captures in a process pool, reusing cached geometry whose input hash still matches."""
         todo = {}
         for cid, (args, h) in jobs.items():
             gp = geo_dir / f"s{cid:06d}{suffix}.json"
@@ -438,9 +473,9 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             t = prog.add_task(label, total=len(todo))
             done_n = 0
             PG.report(label, 0, len(todo))
-            futs = {ex.submit(process_capture, *args): (cid, h) for cid, (args, h) in todo.items()}
-            for fu in as_completed(futs):
-                cid, h = futs[fu]
+            hs = {cid: h for cid, (args, h) in todo.items()}
+            for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nworkers or workers(s)):
+                h = hs[cid]
                 try:
                     res = fu.result()
                 except Exception as e:  # noqa: BLE001
@@ -512,7 +547,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             frozen = None
     if frozen and abs(frozen["dpi"] / dpi - 1) <= 0.03:
         dpi = float(frozen["dpi"])
-    lay = book_layout(pages, feats, dpi, frozen["canvas"] if frozen else None)
+    lay = book_layout(pages, feats, dpi, frozen["canvas"] if frozen else None, s.get("crop_to", "text"))
     if frozen and not lay.get("frozen"):
         frozen = None                     # something no longer fits: back to the layout of the whole book
         frozen_path.unlink(missing_ok=True)
@@ -533,7 +568,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     if freeze and not frozen and n_text >= FREEZE_PAGES:
         cw0, ch0 = lay["canvas"]
         frozen = {"canvas": [int(np.ceil(cw0 * 1.01)), int(np.ceil(ch0 * 1.01))], "dpi": dpi, "black": black, "pages": n_text}
-        lay = book_layout(pages, feats, dpi, frozen["canvas"])
+        lay = book_layout(pages, feats, dpi, frozen["canvas"], s.get("crop_to", "text"))
         if lay.get("frozen"):
             frozen_path.write_text(json.dumps(frozen))
 
@@ -569,10 +604,11 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))
-            futs = {ex.submit(render_page, f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
-                              str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key)): (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
-            for fu in as_completed(futs):
-                p, h, man, ctx = futs[fu]
+            info = {p.key: (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
+            jobs_r = [(p.key, render_page, (f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
+                                           str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key))) for p, f, pl, h, base, man, ctx in todo]
+            for key, fu in rolling(ex, jobs_r, nworkers or workers(s)):
+                p, h, man, ctx = info[key]
                 files = fu.result()
                 renders[p.key] = files
                 man.write_text(json.dumps({"hash": h, "files": files, "ctx": ctx}))

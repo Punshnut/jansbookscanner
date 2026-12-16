@@ -23,6 +23,10 @@ def _run(cmd: list[str]) -> str:
 
 
 def run_doctor(camera_name: str = "ET13S", test_camera: bool = True) -> bool:
+    """System check for tools, OCR languages, Python modules, disk space and, optionally, camera and lighting.
+
+    Prints a table and returns False if a required item is missing; optional items only warn.
+    """
     t = Table(title="jansbookscanner - system check", show_lines=False)
     t.add_column("Check")
     t.add_column("Status")

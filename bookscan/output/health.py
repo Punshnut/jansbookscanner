@@ -10,7 +10,10 @@ CODES = {"order": ("pages_swapped", "folio_backwards", "folio_jump", "folio_dupl
 
 
 def rate(issues: list[dict], ev: dict | None, conf: float | None, n_pages: int, expected: int = 0) -> dict:
-    """issues: findings as dicts (code, params); ev: V.evenness summary or None; conf: mean OCR confidence 0..1 or None."""
+    """issues: findings as dicts (code, params); ev: V.evenness summary or None; conf: mean OCR confidence 0..1 or None.
+
+    Thresholds live here: counts relative to the book length, the worst rating decides the overall one.
+    """
     def count(codes):
         return sum(1 for i in issues if i.get("code") in codes)
     rows = []

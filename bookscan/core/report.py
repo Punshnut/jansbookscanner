@@ -35,6 +35,7 @@ def system_info() -> dict:
 
 
 def project_info(p: Project) -> dict:
+    """Anonymised project facts for the report: counts, non-private settings, last engine events and damage state."""
     s = {k: v for k, v in p.settings().items() if k not in PRIVATE_SETTINGS}
     rows = p.db.execute("SELECT status, COUNT(*) n FROM captures GROUP BY status").fetchall()
     ev = []

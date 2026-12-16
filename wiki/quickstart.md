@@ -1,6 +1,6 @@
 # Quickstart
 
-> **Turn the page. Done. Searchable.**
+> **Keep the book whole. Find every word.**
 
 ## 1. Requirements
 - A scanner or camera that shows up as a webcam (tested: **CZUR ET13S**), the book on a dark, matte mat (ideally a cutting mat with a 1 cm grid, see [tips](tips.md)).
@@ -54,3 +54,17 @@ More in [practical tips](tips.md): which surface, light, holding the book gently
 ## Start screen
 
 The web interface opens on a start screen: a button to continue with the last project, the most recent projects with a thumbnail, and a short "What's new" list. The full project list is under "Projects".
+
+## Try it without a scanner
+
+On the start screen, **Try it with a sample book** (or `./jbs sample`) creates a small project from the opening of *Alice's Adventures in Wonderland* (public domain), drawn as photos of an open book. It goes through the real steps - straightening, text recognition, export - so you can see what comes out before you scan anything: open **Export**, press the button and look at the PDFs, the report and the folder to hand on (`--vitrine`).
+
+## A whole book, step by step
+
+1. `./jbs new <name> --profile book` (other materials: `magazine`, `notebook`, `sheet`, `album`, `comic`), then title, author and language under **Projects**.
+2. Set the printed length of the book (`expected_pages`) - the card **Ready to scan?** at the top of the Scan view offers a field for it and checks the camera, the OCR languages and the disk space. `./jbs preflight <name>` does the same in the terminal.
+3. Put a cutting mat or the sheet from `./jbs mat` under the book; optionally record the lamp once with a white sheet (`./jbs calibrate <name>`).
+4. Scan. The program tells you about problems while the book is still on the table; retake those pages right away.
+5. Work through the **Check** view: **N** jumps to the next problem, **D** ticks it off. Sort pages with **P** (keep), **X** (retake), **U** (clear). Correct doubtful words under **Text**.
+6. `./jbs export <name> --vitrine --seal` writes the PDFs, text, EPUB, report, a folder to hand on and a provenance seal. `./jbs benchmark <name>` says how well the text was read, `./jbs verify-copy <name>` checks the copy against its seal later.
+

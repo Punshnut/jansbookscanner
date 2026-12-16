@@ -32,6 +32,7 @@ class FakeHocr:
 
 
 def toc_page(entries: list[tuple[int, str, str]], heading: str | None = "Inhalt", start_y: int = 200, step: int = 60) -> FakeHocr:
+    """Fake hOCR of a contents page from (level, title, page number) entries."""
     rows = []
     if heading:
         rows.append((100, [(heading, 150)]))
@@ -50,6 +51,7 @@ def toc_page(entries: list[tuple[int, str, str]], heading: str | None = "Inhalt"
 
 
 def text_page(seed: int = 0) -> FakeHocr:
+    """Fake hOCR of a plain body text page."""
     rows = []
     for i in range(30):
         x, items = 120, []
@@ -106,6 +108,7 @@ def plain_toc_tests():
 
 
 def unit_tests():
+    """Detection, parsing, column re-reading and target resolution on fake data."""
     plain_toc_tests()
     e1 = [(0, "I EINLEITUNG", "9"), (1, "1. Die Quellen", "11"), (1, "2. Der Forschungsstand und seine Grenzen", "15"), (0, "II HAUPTTEIL", "21"),
           (1, "1. Ausgangslage", "23"), (1, "2. Verlauf", "30")]
@@ -194,6 +197,7 @@ def unit_tests():
 
 
 def e2e():
+    """Full run on a synthetic book: scan data, processing, export and the links of the resulting PDF."""
     from tests.synth import capture, make_page, make_toc_page
     import numpy as np
     from bookscan.capture.camera import encode_jpeg

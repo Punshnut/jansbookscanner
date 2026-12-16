@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en">
+<!-- Single page of the web UI: one <section> per view, filled by app.js; texts are translated by i18n.js. -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,12 +9,12 @@
 </head>
 <body>
 <header>
-  <div class="brand" title="jansbookscanner"><div><b>jbs</b><small id="motto" data-i18n="Turn the page. Done. Searchable.">Turn the page. Done. Searchable.</small></div></div>
+  <div class="brand" title="jansbookscanner"><div><b>jbs</b><small id="motto" data-i18n="Keep the book whole. Find every word.">Keep the book whole. Find every word.</small></div></div>
   <div class="navs"><nav id="nav"></nav>
   <nav id="subnav"></nav></div>
-  <div class="status"><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span></div>
+  <div class="status"><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span><button id="menuBtn" class="chip menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="Menu" title="Menu"><i></i><i></i><i></i></button><div id="menuPop" class="hidden" role="menu"></div></div>
 </header>
-<div id="banner" class="errbar hidden"></div>
+<div id="banner" class="errbar hidden" role="alert"></div>
 <main>
   <section id="v-home" class="view"></section>
   <section id="v-projects" class="view"></section>
@@ -25,8 +26,8 @@
   <section id="v-library" class="view"></section>
   <section id="v-settings" class="view"></section>
 </main>
-<div id="modal" class="modal hidden"><div class="modal-body" id="modalBody"></div></div>
-<div id="toast" class="toast hidden"></div>
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-body" id="modalBody"></div></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 <footer id="links">
   <span class="sig"><b>jansbookscanner</b> <span id="ver"></span> - AGPL-3.0</span>
   <a href="#" id="chkUpd" data-i18n="Check for updates">Check for updates</a>

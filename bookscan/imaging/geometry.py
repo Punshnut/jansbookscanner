@@ -33,10 +33,15 @@ def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
 
 @dataclass
 class PageModel:
+    """Geometric description of one page in a capture, and everything needed to flatten it.
+
+    The page is modelled as a bent sheet: a horizontal magnification k(x, y), a spline along the width plus a linear
+    term over the height, derived from the curvature of the text lines. Serialisable, so it can be cached as JSON.
+    """
     part: str                      # F | L | R
     ok: bool = True
     # everything in analysis coordinates (image rotated by theta, centre c)
-    scale: float = 0.5             # Analyse / Original
+    scale: float = 0.5             # analysis / original
     theta: float = 0.0             # rotation in degrees (image -> straight)
     cx: float = 0.0
     cy: float = 0.0
@@ -117,6 +122,7 @@ def paper_mask(small: np.ndarray) -> np.ndarray:
 
 
 def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
+    """Segment the paper: Otsu on brightness (optionally low saturation, no skin), morphology, large components, filled."""
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
     t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -514,7 +520,6 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
     Y = np.concatenate([c[:, 1] for c in curves])
     cid = np.concatenate([np.full(len(c), i) for i, c in enumerate(curves)])
     W8 = np.concatenate([np.full(len(c), w) for c, w in zip(curves, weights)])
-    nC = len(curves)
     y0_init = np.array([np.median(c[:, 1]) for c in curves])
     span = abs(model.x_outer - model.x_spine)
 
@@ -523,7 +528,6 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
     def unpack(p):
         return p[:NB], p[NB:-1]
 
-    Bx_cache = {}
 
     def kfun(coef, xv, yv):
         t = (xv - model.x_spine) / (model.x_outer - model.x_spine)
@@ -631,17 +635,8 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
         er = cv2.erode(region, np.ones((15, 15), np.uint8))
         er[objmask > 0] = 0          # do not count weights/fingers as text
         lines, imgmask = detect_lines(gray, er)
-        # rotation from lines (mean slope in the outer, flat third)
+        # rotation from the lines: median slope of a cubic fit per line
         slopes = []
-        x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
-        x_l, x_r = np.percentile(xs_, 1), np.percentile(xs_, 99)
-            # measure the slope only in the flat, outer part (near the gutter the line is curved)
-        if part == "L":
-            lo_x, hi_x = x_l, x_l + 0.45 * (x_r - x_l)
-        elif part == "R":
-            lo_x, hi_x = x_r - 0.45 * (x_r - x_l), x_r
-        else:
-            lo_x, hi_x = x_l, x_r
         for L in lines:
             c3 = np.polyfit(L[:, 0], L[:, 1], 1)
             slopes.append(np.degrees(np.arctan(c3[0])))
@@ -1094,7 +1089,9 @@ def trim_beyond_paper(flat: np.ndarray, part: str, extra: list) -> tuple[np.ndar
     for h in hits:
         x = start + h
         if dark[x:x + max(8, W // 100)].all():          # a solid band, not a rule or a letter stroke
-            cut = lambda a: a[:, :x] if part != "L" else a[:, W - x:]
+            def cut(a, x=x):
+                return a[:, :x] if part != "L" else a[:, W - x:]
+
             return cut(flat), [cut(e) for e in extra]
     return flat, extra
 

@@ -48,7 +48,10 @@ def usable(entry_measure: dict, renders: dict) -> bool:
 
 
 def page(pdf: pikepdf.Pdf, renders: dict, dpi_color: float, factor: int = 4, quality: int = 55) -> None:
-    """Appends one compact page to `pdf` (the page has the size of the colour render)."""
+    """Appends one compact page to `pdf` (the page has the size of the colour render).
+
+    Mixed raster content: a small JPEG background with the 1-bit text mask painted on top in black.
+    """
     cw, ch = Image.open(renders["color"]).size
     mask, msize = _mask_object(pdf, renders["bw"])
     if abs(msize[0] / msize[1] - cw / ch) > 0.01:                 # the two renders do not match: no risk, use the colour image

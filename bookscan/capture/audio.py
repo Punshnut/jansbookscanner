@@ -17,7 +17,10 @@ BLOCK = RATE // 50            # 20 ms analysis blocks
 
 
 class KnockDetector:
-    """Detects short impulses: a block whose RMS is `ratio` times the recent background level (and above `floor`)."""
+    """Detects short impulses: a block whose RMS is `ratio` times the recent background level (and above `floor`).
+
+    Adaptive onset detector: the threshold follows the median background level of the last seconds.
+    """
 
     def __init__(self, ratio: float = 6.0, floor: float = 0.02, refractory_s: float = 0.8):
         self.ratio, self.floor, self.refractory = ratio, floor, refractory_s
@@ -39,7 +42,10 @@ class KnockDetector:
 
 
 class KnockListener:
-    """Runs ffmpeg in the background and calls `callback()` on every knock. `error` holds a message if it cannot start."""
+    """Runs ffmpeg in the background and calls `callback()` on every knock. `error` holds a message if it cannot start.
+
+    Audio is read as raw float samples from an ffmpeg pipe on a daemon thread (avfoundation, so macOS only).
+    """
 
     def __init__(self, callback, device: str = "CZUR USB HD MIC", ratio: float = 6.0):
         self.callback, self.device, self.error = callback, device, None

@@ -13,8 +13,15 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `targets [list\|add\|remove] ...` · `send <p> <target>` | where finished books go (folder, Paperless-ngx, Calibre); `export --send <target>` delivers right after the export |
 | `provenance <p> [--sign KEY]` · `verify-copy <p>` | seal that ties the exported files to the raw pictures; check it later |
 | `export <p> --then "<command>"` | after the export run your own command (environment: `JBS_PROJECT`, `JBS_PDF`, `JBS_OUTPUTS`); executable files `~/Scans/hooks/after_export*` run too |
+| `reread <p> [--workers N] [--top N]` | second opinion for the whole book: every page read again, the pages where the readings differ most listed |
+| `orient <p> [--workers N]` | find pages that stand on their head or on their side, and recommend language data for the script (Fraktur, Greek ...) |
+| `sample [name]` | create a sample book (public domain text) to try the program without a scanner |
+| `clean [p] [--level light\|medium\|all] [--dry-run]` | free disk space: caches and diagnostics (never raw pictures, database, corrections or finished files); without a project: an overview |
+| `apply <p> <pos> [--scope following\|every_other\|same_side\|all\|selection] [--fields mode,type]` | take the mode and/or type of one page over to others |
+| `pdfa <p> [--convert]` | check the PDFs for PDF/A-2b; `--convert` writes archive copies with Ghostscript |
 | `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
 | `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
+| `preflight <p>` | before a whole book: camera, OCR languages, disk space, length, metadata |
 | `report [project] [--out dir]` | diagnostic package for a bug report (no book content) |
 | `fsck <p> [--deep] [--seal]` | check a project; `--seal` records checksums of the raw pictures |
 | `mat [--size a3\|a4\|letter]` | printable calibration mat (10 mm grid, scale bar, step wedge) |

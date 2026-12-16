@@ -45,5 +45,5 @@ Pages > "Find in this book" searches the recognised text of the last export (a w
 
 ## Notes on pages
 
-Open a page and write a note (with a quote from the page if you like) under **Notes**. They are kept in the project (`notes.json`) and belong to the page, so moving pages does not lose them. Every export writes them out: `<p>_notes.md` (Markdown with the printed page number and a citation for each note, for Obsidian and similar programs) and `<p>_cards.tsv` (one card per note, tab separated, for the Anki import: quote on the front, note and source on the back).
+Open a page and write a note (with a quote from the page if you like) under **Notes**. They are kept in the project (`notes.json`) and belong to the page, so moving pages does not lose them. **Mark an area** lets you drag a rectangle over the output picture; the marking can carry a note or stand alone. Notes are also found by the Library search and are written into the PDFs as annotations (highlights and sticky notes) - switch off *Notes and markings in the PDFs* in the settings before you pass a PDF on if they are private. Every export writes them out: `<p>_notes.md` (Markdown with the printed page number and a citation for each note, for Obsidian and similar programs) and `<p>_cards.tsv` (one card per note, tab separated, for the Anki import: quote on the front, note and source on the back).
 

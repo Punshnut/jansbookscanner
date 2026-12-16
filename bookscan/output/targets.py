@@ -137,6 +137,7 @@ def _send_paperless(t: dict, outputs: dict, meta: dict, name: str) -> list[str]:
 
 
 def _send_calibre(t: dict, outputs: dict, meta: dict, name: str) -> list[str]:
+    """Add PDF and EPUB to a Calibre library through calibredb; returns one message per file."""
     msgs = []
     exe = t.get("tool") or tool("calibredb")
     for kind, f in _files(t, outputs):

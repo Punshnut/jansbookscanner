@@ -72,6 +72,8 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
     Protected (with tolerance): text box, running head, folio, picture areas. Any other dark spot is a remnant
     of objects, shadows or the book edge. Small remnants are removed, large ones are only reported.
     Returns (image, {"removed": n, "removed_area": share, "left": n, "left_area": share, "boxes": [...]})
+
+    Safety net after rendering. Works as an allow list: everything outside the protected boxes is suspect.
     """
     H, W = img.shape[:2]
     info = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
@@ -236,7 +238,10 @@ def crop_to_pagemask(flat: np.ndarray, pm: np.ndarray, max_cut: float = 0.15) ->
 
 
 def remove_edge_clamps(flat: np.ndarray) -> tuple[np.ndarray, int]:
-    """Clamps/weights at the border of a coloured page: strongly red or almost black blobs touching the image border."""
+    """Clamps/weights at the border of a coloured page: strongly red or almost black blobs touching the image border.
+
+    Blob filter for clamp remnants: only compact red or near-black shapes close to the border qualify.
+    """
     H, W = flat.shape[:2]
     f = 4
     sm = cv2.resize(flat, (W // f, H // f), interpolation=cv2.INTER_AREA)
@@ -248,7 +253,6 @@ def remove_edge_clamps(flat: np.ndarray) -> tuple[np.ndarray, int]:
     cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(cand, 8)
     hh, ww = cand.shape
-    zone = np.zeros_like(cand)
     kill = np.zeros_like(cand)
     cnt = 0
     for i in range(1, n):
@@ -347,7 +351,10 @@ def gutter_squeeze(flat: np.ndarray, part: str) -> float | None:
 
 def text_columns(flat: np.ndarray) -> dict:
     """Is the text set in one or two columns? Looks for a vertical gap in the middle of the page that stays free of print over
-    most text rows. Returns {"columns": 1|2, "gap": [x0, x1] (share of the width) or None}. Only the print counts, not pictures."""
+    most text rows. Returns {"columns": 1|2, "gap": [x0, x1] (share of the width) or None}. Only the print counts, not pictures.
+
+    Column detection via the vertical projection profile of glyph sized components in the middle of the page.
+    """
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
     H, W = g.shape
     f = 3

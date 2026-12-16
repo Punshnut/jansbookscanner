@@ -1,3 +1,4 @@
+/* Stylesheet of the web UI. Colours and radii are CSS variables with a dark variant; later blocks refine earlier rules. */
 :root{--r:3px;--bg:#f6f2ea;--panel:#fffdf8;--panel2:#efe9dc;--line:#ddd4c2;--fg:#1d2433;--dim:#6f7482;--acc:#23407a;--accfg:#fff;--ok:#2f8a55;--warn:#b9791a;--bad:#b83a2e;
 --hturn:#e3ebf8;--hwait:#f7ecd0;--hok:#e0f0e5;--hbad:#f8e1dd;--chipok:#d9eedf;--chipokfg:#1f6b3f;--err:#f8e1dd;--errfg:#6b1d15;--mk:#f6e08a;--mkfg:#1d2433;
 --shadow:0 1px 2px #3b2f1a14,0 6px 18px #3b2f1a0f;--serif:"Iowan Old Style","Palatino Linotype",Palatino,"Source Serif 4",Georgia,serif}
@@ -187,6 +188,9 @@ h2{margin:calc(var(--u)*3) 0 calc(var(--u)*2)}h3{margin:calc(var(--u)*3) 0 calc(
 #subnav button{padding:6px 16px}
 header{row-gap:4px}
 
+/* marked areas on the page picture, and the layer that catches the drag while marking */
+i.mark{position:absolute;background:rgba(232,182,79,.3);border:1px solid rgba(184,121,26,.9);mix-blend-mode:multiply}
+.marking{position:absolute;inset:0;cursor:crosshair;touch-action:none}
 /* found words on the page picture */
 #dView{position:relative}#dView img.big{display:block;width:100%}
 i.hit{position:absolute;background:rgba(232,182,79,.38);box-shadow:0 0 0 1px rgba(184,121,26,.7);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}
@@ -209,3 +213,10 @@ tr.done td{opacity:.45}
 .txt{position:relative}.txt .tw{position:absolute;inset:0}.txt .tw i{position:absolute;cursor:pointer;border-radius:2px}.txt .tw i:hover{background:rgba(35,64,122,.18)}
 .txt .tw i.doubt{outline:1.5px solid var(--warn)}.txt .tw i.fix{background:rgba(47,138,85,.25);outline:1.5px solid var(--ok)}
 .txt .wi{position:absolute;z-index:3;padding:3px 6px;font-size:15px;box-shadow:var(--shadow)}.txt label.nm{position:absolute;z-index:3;background:var(--panel);padding:2px 8px;font-size:12px;border-radius:2px;box-shadow:var(--shadow)}
+.txt .tw i.alt{outline:1.5px solid #9b6bd6;background:rgba(155,107,214,.15)}.txt button.sg{position:absolute;z-index:3}
+.pg.kf{outline:2px solid var(--acc);outline-offset:2px}
+.status{position:relative}.menuBtn{display:inline-flex;flex-direction:column;justify-content:center;gap:3px;padding:6px 8px;cursor:pointer;border:0}.menuBtn i{display:block;width:16px;height:2px;background:currentColor;border-radius:1px}
+#menuPop{position:absolute;right:0;top:calc(100% + 6px);min-width:230px;background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:6px;z-index:25}
+#menuPop button{display:block;width:100%;text-align:left;background:transparent;border:0;padding:8px 10px;border-radius:2px;cursor:pointer;color:var(--fg);font:inherit}#menuPop button:hover{background:var(--panel2)}
+.clean td,.clean th{padding:6px 10px}.clean td.n{text-align:right;white-space:nowrap}
+body.calm header,body.calm #links,body.calm #banner{display:none}body.calm main{padding-top:14px}

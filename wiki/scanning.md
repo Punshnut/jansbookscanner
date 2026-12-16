@@ -41,6 +41,14 @@ slow computers and batteries), `workers`, and the **Sound on/off** button next t
 
 See also the [practical tips](tips.md).
 
+## Before a whole book
+
+`./jbs preflight <project>` (and the card **Ready to scan?** at the top of the Scan view, shown while something needs attention) goes through what to settle first: the camera is connected, the text languages for the book's language are installed, the disk has room for the rest of the book, the length (`expected_pages`) and the metadata are set, the script of the first pages fits the OCR languages (Latin, Fraktur, Greek, Cyrillic ...; looked at on a few pages once they are straightened), a lamp profile exists (optional). Each line says ok, check or problem and what to do.
+
+## The scan coach
+
+While you scan, one quiet line under the status says something only when it has something to say: your **pace** in pages an hour when it differs clearly (a quarter or more) from your usual pace in earlier runs, a **break** after 45 minutes of scanning without a pause (ten minutes without a capture count as a pause), the **lamp** when the paper has become clearly darker or brighter than in the captures before, a **skipped page** when the printed numbers of the last pages jump by more than a page pair (for example 46 to 49), and the **halfway marks** of the book (25, 50, 75 %, if you set the length). It never shows more than one line and nothing blocks you.
+
 ## Long books
 Scan in as many sessions as you like: every start says where the book stands (pages, last printed page number, earlier
 sessions). The computer is kept awake while scanning and exporting. Scanning warns below 8 GB of free disk space and

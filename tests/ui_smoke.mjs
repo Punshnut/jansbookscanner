@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Drives a headless Chrome directly over its debugging port, so no npm packages are needed.
 const [port, project] = process.argv.slice(2);
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const dbg = 9300 + Math.floor(Math.random() * 500);

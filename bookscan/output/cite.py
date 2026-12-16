@@ -44,6 +44,7 @@ def bibtex(meta: dict, name: str) -> str:
 
 
 def csl_json(meta: dict, name: str) -> str:
+    """The book as a CSL-JSON item, the exchange format of Zotero and pandoc."""
     item = {"id": cite_key(meta, name), "type": "book", "title": meta.get("title") or name,
             "author": [{k: v for k, v in a.items() if v} for a in authors(meta)]}
     if meta.get("year"):

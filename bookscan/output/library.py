@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import uuid
 import zipfile
@@ -29,13 +30,15 @@ def _pages_of_markdown(md: str) -> list[tuple[str, str]]:
 
 
 def search(query: str, base: Path | None = None, limit: int = 200, context: int = 70) -> list[dict]:
-    """Case-insensitive search over all `<project>/pdf/*_fulltext.md` files. Returns hits with a snippet."""
+    """Case-insensitive search over the full text of the exports and over the notes of all projects. Returns hits with a snippet."""
     q = query.strip()
     if len(q) < 2:
         raise ValueError("query too short (minimum 2 characters)")
     root = (base or SCANS_ROOT).expanduser()
     rx = re.compile(re.escape(q), re.IGNORECASE)
-    hits: list[dict] = []
+    hits: list[dict] = _note_hits(root, rx, limit)
+    if len(hits) >= limit:
+        return hits
     for proj in sorted(root.glob("*/pdf/*_fulltext.md")):
         name = proj.parent.parent.name
         for label, text in _pages_of_markdown(proj.read_text(errors="replace")):
@@ -47,24 +50,51 @@ def search(query: str, base: Path | None = None, limit: int = 200, context: int 
     return hits
 
 
-def export_epub(fulltext_md: Path, out: Path, meta: dict) -> Path:
-    """Write a simple reflowable EPUB 3 (one XHTML file, page anchors as page-list) from the full-text markdown."""
+def _note_hits(root: Path, rx: re.Pattern, limit: int) -> list[dict]:
+    """Hits in notes.json of every project; the page is named by its position in the book."""
+    hits: list[dict] = []
+    for f in sorted(root.glob("*/notes.json")):
+        try:
+            found = [n for n in json.loads(f.read_text(encoding="utf-8")) if rx.search(f"{n.get('quote', '')} {n.get('text', '')}")]
+        except (OSError, ValueError, AttributeError):
+            continue
+        for n in found:
+            snippet = " - ".join(x for x in (n.get("quote"), n.get("text")) if x).replace("\n", " ")
+            hits.append({"project": f.parent.name, "page": "note", "snippet": snippet[:200]})
+            if len(hits) >= limit:
+                return hits
+    return hits
+
+
+def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None) -> Path:
+    """Write a simple reflowable EPUB 3 (one XHTML file, page anchors as page-list) from the full-text markdown.
+
+    Dependency-free EPUB 3 writer: the XHTML, navigation and package files are built by hand and zipped.
+    """
     title = meta.get("title") or fulltext_md.stem
     lang = (meta.get("language") or "de")[:2]
     pages = _pages_of_markdown(fulltext_md.read_text(errors="replace"))
     body, nav_pages = [], []
+    cite_rx = [(re.compile(r"(" + re.escape(sn) + r")([^<>]{0,22}?)(" + re.escape(yr) + r"[a-z]?\)?)"), anchor) for sn, yr, anchor in (cites or [])]
     for i, (label, text) in enumerate(pages):
         pid = f"p{i + 1}"
         body.append(f'<span epub:type="pagebreak" id="{pid}" title="{html.escape(label)}"></span>')
         nav_pages.append(f'<li><a href="text.xhtml#{pid}">{html.escape(label)}</a></li>')
+        if blocks and (i + 1) in blocks:                       # a register or bibliography page: page numbers and entries as links
+            body.extend(blocks[i + 1])
+            continue
         for para in (t.strip() for t in text.split("\n\n")):
             if para:
-                body.append(f"<p>{html.escape(para)}</p>")
+                esc = html.escape(para)
+                for rx, anchor in cite_rx:                       # a short reference such as "Meier 2011" leads to its entry
+                    esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)
+                body.append(f"<p>{esc}</p>")
     ns = 'xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
     text_xhtml = (f'<?xml version="1.0" encoding="utf-8"?>\n<html {ns} lang="{lang}"><head><title>{html.escape(title)}</title></head>'
                   f'<body><h1>{html.escape(title)}</h1>\n' + "\n".join(body) + "</body></html>")
     nav = (f'<?xml version="1.0" encoding="utf-8"?>\n<html {ns} lang="{lang}"><head><title>Navigation</title></head><body>'
-           f'<nav epub:type="toc"><ol><li><a href="text.xhtml">{html.escape(title)}</a></li></ol></nav>'
+           f'<nav epub:type="toc"><ol><li><a href="text.xhtml">{html.escape(title)}</a></li>'
+           + "".join(f'<li><a href="text.xhtml#p{n}">{html.escape(tt)}</a></li>' for tt, n in (nav_items or [])) + '</ol></nav>'
            f'<nav epub:type="page-list" hidden="hidden"><ol>{"".join(nav_pages)}</ol></nav></body></html>')
     uid = f"urn:uuid:{uuid.uuid4()}"
     opf = (f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'

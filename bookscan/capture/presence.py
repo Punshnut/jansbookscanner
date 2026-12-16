@@ -38,6 +38,7 @@ HAND_ON_TEXT = 0.009      # share of the frame: a hand that covers printed text 
 
 
 def _hull_and_skin(img: np.ndarray):
+    """Shared basis of the hand checks: (hull of the open book or None, skin mask, small picture or None)."""
     skin = _skin_from_outside(img)
     if not skin.any():
         return None, skin, None

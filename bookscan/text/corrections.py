@@ -12,6 +12,7 @@ def _file(project) -> Path:
 
 
 def load(project) -> dict:
+    """The stored corrections; a missing or broken file yields the empty structure."""
     f = _file(project)
     try:
         d = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}

@@ -49,7 +49,10 @@ def slug(s: str, n: int = 48) -> str:
 
 
 def extract(project, first: int, last: int, variant: str = "gray", title: str | None = None, number: int | None = None) -> Path:
-    """Pages first..last (1-based) of the book PDF -> pdf/chapters/<nn>_<title>.pdf. The book PDF must exist (export first)."""
+    """Pages first..last (1-based) of the book PDF -> pdf/chapters/<nn>_<title>.pdf. The book PDF must exist (export first).
+
+    Copies page objects with pikepdf, so images and text layer stay byte for byte and nothing is recompressed.
+    """
     import pikepdf
     src = project.root / "pdf" / f"{project.name}_{variant}.pdf"
     if not src.exists():

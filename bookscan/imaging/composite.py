@@ -7,7 +7,6 @@ import cv2
 import numpy as np
 from rich.console import Console
 
-from . import geometry as G
 from .pageclean import fill_empty_corners, remove_edge_clamps
 from .layout import measure_page
 from ..core.project import Page, Project
@@ -18,7 +17,10 @@ console = Console()
 
 def stitch_groups(project: Project, pages: list[Page], feats: dict, proc_dir: Path, lamp: str | None) -> list[Page]:
     """Maps/posters/fold-outs from several slightly shifted captures: the dewarped page images are joined into one
-    image by feature matching (OpenCV scans mode). Overlapping areas are blended."""
+    image by feature matching (OpenCV scans mode). Overlapping areas are blended.
+
+    Fold-out stitching with OpenCV's scan mode; on failure the first capture stays usable and the parts are kept.
+    """
     heads = [p for p in pages if (p.overrides or {}).get("stitch")]
     drop = {p.key for p in pages if (p.overrides or {}).get("stitch_into")}
     for hp in heads:
@@ -69,6 +71,8 @@ def merge_spreads(project: Project, pages: list[Page], feats: dict, proc_dir: Pa
     """Join double pages with a picture running over the gutter (auto-detected or set manually) into ONE wide page.
 
     The left page carries the result, the right one is dropped. Returns the page list without the right halves.
+
+    Spread merging is cached: a key file records the sources, so unchanged pairs are not joined again.
     """
     by_cap: dict[int, dict[str, Page]] = {}
     for p in pages:

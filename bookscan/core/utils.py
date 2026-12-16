@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from .system import memory_gb
+from .system import available_gb, memory_gb
 
 # Cache version: changes automatically whenever the processing code changes
 _FILES = sorted((Path(__file__).parent.parent / "imaging").glob("*.py"))
@@ -14,11 +14,17 @@ PARAMS_VERSION = hashlib.sha1(b"".join(f.read_bytes() for f in _FILES)).hexdiges
 
 
 def workers(settings: dict) -> int:
-    """Number of worker processes: setting `workers`, or CPU cores minus two."""
+    """Number of worker processes: setting `workers`, or CPU cores minus two.
+
+    Bounded by cores, installed memory and currently free memory.
+    """
     w = int(settings.get("workers") or 0)
     if w > 0:
         return w
     n = max(1, min((os.cpu_count() or 4) - 2, int(memory_gb() // 2.5)))       # each worker needs about 2 GB
+    free = available_gb()                                                     # and what is free right now: other programs are open too
+    if free is not None:
+        n = max(1, min(n, int(free // 1.6)))
     return min(n, 2) if settings.get("power_save") else n
 
 

@@ -47,7 +47,10 @@ def _end(pid: int, sig: int):
 
 
 def stop_all(wait: float = 5.0) -> list[tuple[int, int]]:
-    """Ask every server to end (a running scan is stopped cleanly); returns what was stopped."""
+    """Ask every server to end (a running scan is stopped cleanly); returns what was stopped.
+
+    Graceful first (interrupt, so a scan can finish), forced only for servers that ignore it.
+    """
     found = running()
     for pid, _ in found:
         _end(pid, signal.SIGTERM if os.name == "nt" else signal.SIGINT)

@@ -1,6 +1,8 @@
 """Export: 3 searchable PDFs (color/gray/bw), full text, folios, bookmarks, report, flipbook."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import os
 import re
@@ -20,12 +22,14 @@ from rich.progress import Progress
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
+from . import notes as NT
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
 from ..core.system import free_gb, keeps_awake
 from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
 from ..core.project import Project, OUTSIDE
+from ..core.log import swallowed
 
 console = Console()
 PT = 72.0
@@ -34,7 +38,7 @@ PT = 72.0
 def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
     """PDF page labels: roman (r) / arabic (D), continued consecutively."""
     nums = []
-    prev_style, prev_val = None, None
+    prev_style, prev_val, prev_i = None, None, 0
     for i, lab in enumerate(labels):
         style, val = None, None
         if lab:
@@ -56,6 +60,7 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
 
 
 def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
+    """Write the bibliographic metadata twice, as XMP and as the classic PDF info dictionary."""
     title = meta.get("title", "")
     with pdf.open_metadata(set_pikepdf_as_editor=False) as xmp:
         xmp["dc:title"] = title
@@ -109,6 +114,10 @@ def _toc_rect(entry: dict, h, bbox, canvas, dpi: float, pad: float = 2.0) -> tup
 
 
 def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Path):
+    """Assemble a part of the PDF: one image page per entry plus the invisible text layer.
+
+    The "compact" variant splits text and background where the page allows it and falls back to the colour image.
+    """
     cw, ch = canvas
     pdf = pikepdf.new()
     for e in entries:
@@ -127,7 +136,7 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
         img_path = e["renders"]["color" if variant == "compact" else variant]
         vdpi = float(e["renders"].get("dpi_color" if variant == "compact" else f"dpi_{variant}", dpi))
         data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((vdpi, vdpi)))
-        src = pikepdf.open(__import__("io").BytesIO(data))
+        src = pikepdf.open(io.BytesIO(data))
         pdf.pages.append(src.pages[0])
         _overlay_text(pdf, e, canvas, dpi)
     pdf.save(out)
@@ -145,7 +154,6 @@ def _overlay_text(pdf: pikepdf.Pdf, e: dict, canvas, dpi: float):
 
 def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> str:
     """What a PDF block depends on: the page images, the text layers (by content) and the placement."""
-    import hashlib
     h = hashlib.sha1(json.dumps([variant, list(canvas), dpi, PDF_PART_VERSION]).encode())
     for e in entries:
         img = Path(e["renders"]["color" if variant == "compact" else variant])
@@ -198,7 +206,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     t0 = time.time()
     s = project.settings()
     n_pages = len(project.pages())
-    need_gb = n_pages * 4e6 / 1e9 + 1.0            # PDFs (three variants) and their kept blocks, plus room to work
+    need_gb = n_pages * 6e6 / 1e9 + 1.0            # the PDFs (about 3 MB a page for three variants) and their kept blocks (as much again), plus room to work
     if free_gb(project.root) < need_gb:
         raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
     res = P.run(project)
@@ -235,7 +243,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 try:
                     hocrs[p.key] = O.parse_hocr(ocr_out[p.key].with_suffix(".hocr"))
                 except Exception:  # noqa: BLE001
-                    pass
+                    swallowed("export.export")
 
     # post-correct typical OCR errors (ü/ii, ı, 1000/rooo, truncated final letters) using the book's own vocabulary,
     # then build our own invisible text layer from the corrected text
@@ -270,7 +278,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
                 ocr_text_pdf[p.key] = tl
 
-    # Seitenzahlen
+    # page numbers
     raw = []
     for p in pages:
         man = p.overrides.get("label") if p.overrides else None
@@ -306,6 +314,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         (root / "cache" / "toc.json").write_text(json.dumps(toc.to_dict(), ensure_ascii=False, indent=1))
         console.print(f"[dim]Contents: {T.summary(toc)}[/]")
     project.toc = toc
+
+    # the other lists of a non-fiction book: index and registers, bibliography, figures, timelines - every page number a link
+    reg_plan = None
+    if hocrs and s.get("interactive_lists", True) and not page_range:
+        try:
+            from ..text import register as RG
+            reg_plan = RG.build([hocrs.get(p.key) for p in pages], [l for l, _ in labels], [res.feats[p.key]["measure"]["ptype"] for p in pages])
+            project.reg_plan = reg_plan
+            console.print(f"[dim]Lists: {RG.summary(reg_plan)}[/]")
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Lists skipped: {e}")
 
     # entries for the PDFs
     entries = []
@@ -384,6 +403,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 with pdf.open_outline() as ol:
                     for title, idx in outline:
                         ol.root.append(pikepdf.OutlineItem(title, idx))
+            if reg_plan and reg_plan.sections and not page_range:
+                from ..text import register as RG
+                RG.apply_to_pdf(pdf, reg_plan, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi))
+            if s.get("notes_in_pdf", True):
+                NT.annotate(pdf, NT.load(project), [x["key"] for x in entries])
             pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
@@ -395,6 +419,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                                        [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]CBZ skipped: {e}")
+    if reg_plan and not page_range:
+        try:
+            from ..text import register as RG
+            if reg_plan.entries:
+                (pdf_dir / f"{name}_sources.md").write_text(RG.sources_markdown(reg_plan, [l for l, _ in labels]), encoding="utf-8")
+                outputs["sources"] = pdf_dir / f"{name}_sources.md"
+            if reg_plan.timeline:
+                (pdf_dir / f"{name}_timeline.csv").write_text(RG.timeline_csv(reg_plan, [l for l, _ in labels]), encoding="utf-8")
+                outputs["timeline"] = pdf_dir / f"{name}_timeline.csv"
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]List files skipped: {e}")
     if want_proof and not page_range:
         try:
             from . import ocrpack
@@ -428,7 +463,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             project.isbn_candidates = []
         try:
             from .library import export_epub
-            outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta)
+            epub_blocks, epub_cites, epub_nav = {}, [], []
+            epub_no, n_ep = {}, 0
+            for i_, p_ in enumerate(pages):                              # book position -> page number inside the EPUB text
+                if p_.key in hocrs:
+                    n_ep += 1
+                    epub_no[i_] = n_ep
+            if reg_plan is not None and reg_plan.sections:
+                from ..text import register as RG
+                epub_blocks, epub_cites, epub_nav = RG.epub_blocks(reg_plan, [hocrs.get(p_.key) for p_ in pages], [l for l, _ in labels], epub_no)
+            epub_nav = [(t_, epub_no[i_]) for t_, i_ in outline if i_ in epub_no] + epub_nav        # chapters first, then the lists
+            outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta, epub_blocks, epub_cites, epub_nav)
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]EPUB skipped: {e}")
         plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
@@ -439,7 +484,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             from . import vitrine as VT
             if not meta.get("rights"):
                 console.print("[yellow]No rights statement in the metadata (jbs meta {0} --rights \"public domain\" ...): the folder will say 'not stated'.[/]".format(name))
-            idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl")
+            idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl",
+                           links=(reg_plan.links if reg_plan else None))
             outputs["vitrine"] = idx
             if iiif_base:
                 from . import iiif
@@ -454,7 +500,6 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             console.print(f"[yellow]Flipbook skipped: {e}")
 
     try:
-        from . import notes as NT
         mine = NT.load(project)
         if mine and not page_range:
             (pdf_dir / f"{name}_notes.md").write_text(NT.markdown(meta, mine, pages, labels), encoding="utf-8")
@@ -487,6 +532,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
 
 def _flipbook(root: Path, pages, renders) -> dict:
+    """Debug aids: an average of all page thumbnails (shows drift) and, with ffmpeg, a flip-through video."""
     dbg = root / "debug"
     thumbs = [renders[p.key]["thumb"] for p in pages if "thumb" in renders[p.key]]
     if not thumbs:
@@ -508,6 +554,11 @@ def _flipbook(root: Path, pages, renders) -> dict:
 
 
 def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
+    """Write the Markdown quality report.
+
+    Collects overview, geometry, retouching, PDF/A, OCR confidence, evenness, health card and files. Each optional
+    section is guarded on its own, so one failing statistic never costs the report.
+    """
     from . import verify as V
     lay = res.layout
     types = {}
@@ -530,8 +581,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         rms = [float(res.feats[p.key]["measure"]["rms"]) for p in pages
                if res.feats[p.key].get("ok") and res.feats[p.key]["measure"].get("rms") is not None]
         if rms:
-            import numpy as _np
-            md.append(f"- Geometry: lines straight to a median of {_np.median(rms):.2f} px (95 % of the pages within {_np.percentile(rms, 95):.2f} px; "
+            md.append(f"- Geometry: lines straight to a median of {np.median(rms):.2f} px (95 % of the pages within {np.percentile(rms, 95):.2f} px; "
                       f"{sum(1 for r in rms if r > 2.8)} above 2.8 px)")
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Geometry figures skipped: {e}")
@@ -546,6 +596,21 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
             md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Retouching figures skipped: {e}")
+    try:
+        rp = getattr(project, "reg_plan", None)
+        if rp is not None and rp.sections:
+            from ..text import register as RG
+            md.append(f"- Lists made interactive: {RG.summary(rp)}")
+    except Exception:  # noqa: BLE001
+        swallowed("export._report")
+    try:
+        from . import pdfa as PA
+        for k_, f_ in outputs.items():
+            if k_ in ("color", "gray", "bw", "compact") and Path(f_).is_file():
+                md.append(f"- PDF/A ({k_}): {PA.summary(PA.check(Path(f_)))}" + ("" if PA.check(Path(f_))["ok"] else "; `jbs pdfa <project> --convert` writes archive copies"))
+                break                                           # the PDFs share their construction: one line is enough
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]PDF/A check skipped: {e}")
     confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
              if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
     if confs:

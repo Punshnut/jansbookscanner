@@ -99,7 +99,10 @@ def pick_layout(w: int, h: int, wanted: str) -> str:
 
 def plan(p: Project, paths: list, layout: str = "auto", order: str = "name") -> dict:
     """Items for the preview, one per picture (a multi-page TIFF or a PDF gives several).
-    status: new | copy (same file twice in the list) | imported (already in the project) | unreadable | small."""
+    status: new | copy (same file twice in the list) | imported (already in the project) | unreadable | small.
+
+    Side-effect free dry run that classifies every picture before anything is written.
+    """
     files = order_files(collect(paths), order)
     have = known_hashes(p)
     seen: set[str] = set()
@@ -131,7 +134,10 @@ def plan(p: Project, paths: list, layout: str = "auto", order: str = "name") -> 
 def store(p: Project, ident: FingerprintStore, sid: int, img: np.ndarray, it: dict, layout: str, skip_same: bool, after: int | None,
           kind: str, raw_file: bytes | None, trigger: str = "import") -> dict:
     """Puts one picture into the book. The same decisions as in a live scan: by content the page is new, replaces an earlier
-    shot of it (better quality), or is dropped. Returns {"verdict", "scan", "pages", ...}."""
+    shot of it (better quality), or is dropped. Returns {"verdict", "scan", "pages", ...}.
+
+    Single-picture ingest: quality report, content fingerprint verdict, then add or replace the capture.
+    """
     try:
         from . import quality as Q
         report = Q.analyze(img)
@@ -161,7 +167,11 @@ def store(p: Project, ident: FingerprintStore, sid: int, img: np.ndarray, it: di
 def run(p: Project, items: list[dict], layout: str = "auto", skip_same: bool = True, after: int | None = None,
         progress: Callable[[str, int, int], None] | None = None, kind: str = "page", first_cover: bool = False) -> dict:
     """Stores the items whose status is 'new' (in list order). skip_same: a picture of a page already in the book is left out,
-    unless it is clearly better - then it replaces the old shot (like a retake during scanning)."""
+    unless it is clearly better - then it replaces the old shot (like a retake during scanning).
+
+    Sequential import with the same duplicate logic as a live scan. Only the last decoded file is cached, to keep
+    memory flat with large multi-page inputs.
+    """
     todo = [i for i in items if i.get("status") == "new"]
     ident = FingerprintStore(p.root)
     sid = p.start_session("import", layout if layout != "auto" else "double", "imported from files")

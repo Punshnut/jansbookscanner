@@ -21,6 +21,7 @@ def placeholders(text: str) -> set[str]:
 
 
 def main() -> int:
+    """Check the language files against the texts used in the code."""
     bad = 0
     if not shutil.which("node"):
         print("SKIP  node not installed")

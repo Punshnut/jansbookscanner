@@ -56,7 +56,10 @@ def glare_share(img: np.ndarray, layout: str = "double") -> dict:
 
 def blend_patches(a: np.ndarray, wb: np.ndarray, covered: np.ndarray, width: int | None = None) -> tuple[np.ndarray, float]:
     """Fill the reflections of `a` with what the aligned picture `wb` shows there, the tone carried in smoothly.
-    `covered` marks where `wb` has content, `width` the scale of the spots. Returns (picture, share replaced)."""
+    `covered` marks where `wb` has content, `width` the scale of the spots. Returns (picture, share replaced).
+
+    Glare repair by patching from a second, aligned exposure, with tone matching to avoid visible seams.
+    """
     glare = glare_map(a)
     if not glare.any():
         return a, 0.0
@@ -168,6 +171,8 @@ def cover_quad(img: np.ndarray, quick: bool = False) -> np.ndarray | None:
 
     The segmentation is tried with several settings (mat lines and lamp halo mislead single ones); the most
     rectangular result wins.
+
+    Ensemble of GrabCut runs with different settings, because no single one survives both mat lines and lamp halo.
     """
     sc = 640 / img.shape[1]
     small = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
@@ -255,7 +260,10 @@ def cone_share(img: np.ndarray) -> float:
 
 def clear_cones(a: np.ndarray, b: np.ndarray, moved: list | None = None) -> np.ndarray:
     """Two shots of a page, the book moved a little in between: where `a` is clearly brighter than the aligned `b`,
-    a reflection lies on `a` - take `b` there. The lamp stays put, the page does not."""
+    a reflection lies on `a` - take `b` there. The lamp stays put, the page does not.
+
+    Two-shot reflection removal: SIFT features and a RANSAC homography align the shots before pixels are exchanged.
+    """
     sc = 1600 / a.shape[1]
     ga, gb = (cv2.cvtColor(cv2.resize(x, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for x in (a, b))
     sift = cv2.SIFT_create(5000)

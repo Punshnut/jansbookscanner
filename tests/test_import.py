@@ -19,6 +19,7 @@ def check(name, ok, detail=""):
 
 
 def page(seed, w=1600, h=1200):
+    """Synthetic picture with random words; the seed makes each page distinct."""
     rng = np.random.default_rng(seed)
     img = np.full((h, w, 3), 235, np.uint8)
     for _ in range(260):
@@ -95,7 +96,8 @@ try:
     res3 = I.run(r_, I.plan(r_, [blurry / "b.jpg"])["items"], "single")
     check("a better shot replaces the earlier one", res3["replaced"] == 1 and len(r_.pages()) == 1, res3)
     # watch: a file that appears in the folder is taken in
-    import threading, time as _t
+    import threading
+    import time as _t
     w = tmp / "hot"
     w.mkdir()
     cv2.imwrite(str(w / "old.jpg"), page(31))

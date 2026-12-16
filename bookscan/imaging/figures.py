@@ -10,6 +10,8 @@ def figure_mask(flat: np.ndarray) -> np.ndarray:
 
     A picture is a large, densely printed, roughly rectangular patch that leaves a paper margin at the top, bottom and
     at least one side. Text lines are thin and vanish when opened; a hand or a cover reaches the border.
+
+    Purely morphological detector: what survives an opening and is large, dense and convex counts as a picture.
     """
     H0, W0 = flat.shape[:2]
     sc = 500 / W0

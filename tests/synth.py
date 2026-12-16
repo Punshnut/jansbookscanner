@@ -59,6 +59,7 @@ def make_toc_page(num: int, entries: list[tuple[int, str, int | None]], heading:
 
 
 def make_page(num: int, kind: str, rng: np.random.Generator, title: str | None = None) -> np.ndarray:
+    """Draw one synthetic book page of the given kind."""
     if kind in ("posterL", "posterR"):
         return _poster(kind[-1])
     img = Image.new("RGB", (PAGE_W, PAGE_H), (238, 232, 218))
@@ -129,7 +130,7 @@ def capture(left: np.ndarray, right: np.ndarray, shift=(0, 0), rot=0.0, lift=0.0
     shade = 1.0 - 0.55 * np.exp(-np.abs(x0) / 60.0)
     cone = 0.75 + 0.3 * np.exp(-(((xx - W * 0.35) / 1300) ** 2 + ((yy - H * 0.45) / 1100) ** 2)) \
         + 0.3 * np.exp(-(((xx - W * 0.65) / 1300) ** 2 + ((yy - H * 0.45) / 1100) ** 2))
-    tint = np.array([0.92, 0.98, 1.05], np.float32)  # leicht warm
+    tint = np.array([0.92, 0.98, 1.05], np.float32)  # slightly warm
     out = out * (shade * cone)[..., None] * tint
     out += rng.normal(0, 3, out.shape)
     return np.clip(out, 0, 255).astype(np.uint8)
@@ -167,7 +168,7 @@ def add_fingers(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndar
     if kind % 2 == 0:   # thumbs bottom left and bottom right, coming in from the side
         fingers.append(((int(W_ * 0.2), int(H_ * 0.62)), (int(W_ * 0.30), int(H_ * 0.67)), 130, -12))
         fingers.append(((int(W_ * 0.80), int(H_ * 0.60)), (int(W_ * 0.69), int(H_ * 0.66)), 120, 15))
-    else:               # Zwei Finger von unten
+    else:               # two fingers from below
         fingers.append(((int(W_ * 0.38), int(H_ * 0.95)), (int(W_ * 0.40), int(H_ * 0.80)), 95, 0))
         fingers.append(((int(W_ * 0.47), int(H_ * 0.97)), (int(W_ * 0.47), int(H_ * 0.82)), 90, 5))
     for (x0, y0), (x1, y1), wid, _ in fingers:
@@ -189,6 +190,7 @@ def add_fingers(img: np.ndarray, rng: np.random.Generator, kind: int) -> np.ndar
 
 
 def main(name: str = "TestBook", n: int = 8, weights: bool = False, fingers: bool = False):
+    """Create a project filled with synthetic captures: curved double pages with lighting and, optionally, objects."""
     rng = np.random.default_rng(1)
     p = Project.create(name, layout="double")
     p.set_meta("author", "Synthetic Author")

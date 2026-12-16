@@ -40,6 +40,12 @@ def _nice():
 
 
 class Background:
+    """Idle-time processing pipeline that runs next to the live scan.
+
+    Work is tracked as tasks (geometry, OCR, render) in the project database and picked up by one daemon thread,
+    so progress survives restarts. It yields to the scan states and to exports/checks (shared run_lock) and records
+    advice (retake, lighting, duplicates) while the book is still on the stand.
+    """
     def __init__(self, run_lock: threading.Lock, engine_info):
         """engine_info() -> (project name or None, engine state or None, scan running)."""
         self.run_lock = run_lock
@@ -89,6 +95,11 @@ class Background:
             self._stop.wait(0.3 if busy else 1.5)
 
     def _tick(self) -> bool:
+        """One scheduler pass; returns True if a batch ran.
+
+        Resolves the active project, honours the background setting and the pause states, resyncs the task table at
+        most every 2 s and runs the next batch under run_lock. Idle worker processes are released after 90 s.
+        """
         proj, state, running = self.engine_info()
         if running and proj:
             self.watch(proj)
@@ -218,6 +229,12 @@ class Background:
         return self._pool
 
     def _run_batch(self, p: Project, s: dict, todo: list):
+        """Execute one batch, in dependency order.
+
+        Geometry goes first (CPU bound, process pool) and returns early so the next pass can read the freshly dewarped
+        pages. A render task runs only when no OCR is waiting. OCR uses threads, since Tesseract is a subprocess anyway.
+        Failures are stored per task and never abort the batch.
+        """
         geo = [r for r in todo if r["kind"] == "geo"]
         ocr = [r for r in todo if r["kind"] == "ocr"]
         ren = [r for r in todo if r["kind"] == "render"]
@@ -282,6 +299,7 @@ class Background:
         self._last_sync = 0.0
 
     def _ocr_capture(self, p: Project, s: dict, cid: int, plist: list, lamp) -> str:
+        """OCR all dewarped pages of one capture into cache/ocr and return the input hash that marks the task done."""
         from ..output.export import ocr_input_png
         _, h = P.capture_job(p, s, plist, None, lamp)
         feats = P.read_geometry(p, cid, h)
@@ -324,6 +342,11 @@ class Background:
                           old.get((it.get("part", ""), it["code"]), 0), time.time()))
 
     def _advice_page(self, p: Project, cid: int, plist: list, feats: list):
+        """Turn the measurements of a fresh capture into retake advice.
+
+        Page sizes are compared with the median of the other captures (from five on); only codes that a retake can fix
+        are kept.
+        """
         ref = None
         sizes = [v for (n, c), v in self.sizes.items() if n == p.name and c != cid]
         if len(sizes) >= 5:
@@ -348,7 +371,7 @@ class Background:
         """The same page captured twice (also covers and pictures, which carry no text): compared by content with ALL other
         captures through their fingerprints, wherever they lie in the book."""
         import cv2
-        from ..capture.identity import SAME, FingerprintStore, fingerprint
+        from ..capture.identity import FingerprintStore, fingerprint
         store = FingerprintStore(p.root)
         files = {}
         for pg in p.pages():

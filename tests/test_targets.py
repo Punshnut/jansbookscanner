@@ -1,6 +1,5 @@
 """Send targets: folder copy, Paperless upload against a local test server, Calibre through a stand-in program, targets file."""
 import http.server
-import json
 import os
 import shutil
 import stat
@@ -25,6 +24,7 @@ GOT = {}
 
 
 class H(http.server.BaseHTTPRequestHandler):
+    """Stand-in for the Paperless upload endpoint: records the request and checks the token."""
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         GOT["path"], GOT["auth"], GOT["ctype"] = self.path, self.headers.get("Authorization"), self.headers.get("Content-Type")

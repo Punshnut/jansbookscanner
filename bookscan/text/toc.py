@@ -238,7 +238,7 @@ def choose_monotonic(candidates: list[list[tuple[str, float]]], skip_cost: float
     for cands in candidates:
         nxt: dict[float, tuple[float, list[str | None]]] = {}
 
-        def put(last: float, cost: float, path: list):
+        def put(last: float, cost: float, path: list, nxt=nxt):
             if last not in nxt or cost < nxt[last][0]:
                 nxt[last] = (cost, path)
         for last, (cost, path) in best.items():
@@ -374,6 +374,11 @@ def _plain_entries(h, pi: int, entries: list[Entry], firsts: list) -> None:
 
 
 def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
+    """Turn the OCR rows of the contents pages into structured entries.
+
+    A right-aligned number closes an entry, earlier rows without one are its wrapped title. Levels come from
+    indentation clusters (measured per page side, since margins mirror) refined by numbering markers.
+    """
     entries: list[Entry] = []
     firsts: list[tuple[int, float]] = []              # (entry index, x0 / page width) for the indentation clustering
     for pi in toc.pages:
@@ -598,7 +603,7 @@ def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents") -> tupl
     for e in linked:
         page = pdf.pages[e.page_index]
         rect = rect_for(e.page_index, e.bbox)
-        annot = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Link, Rect=Array(rect), Border=Array([0, 0, 0]),
+        annot = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Link, Rect=Array(rect), Border=Array([0, 0, 0]), F=4,
                                              A=Dictionary(S=Name.GoTo, D=Array([pdf.pages[e.target].obj, Name.Fit]))))
         if "/Annots" not in page.obj:
             page.obj.Annots = pdf.make_indirect(Array())

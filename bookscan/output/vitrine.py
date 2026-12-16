@@ -43,13 +43,19 @@ def _picture(src: str, dst: Path, width: int, quality: int):
 
 
 def build(out: Path, meta: dict, pages: list, entries: list[dict], hocrs: dict, labels: list, canvas, outline: list | None = None,
-          width: int = 1100, quality: int = 72, rtl: bool = False) -> Path:
-    """Writes the folder `out` (index.html, data.js, p/ pictures, w/ word boxes) and returns the path of index.html."""
+          width: int = 1100, quality: int = 72, rtl: bool = False, links: list | None = None) -> Path:
+    """Writes the folder `out` (index.html, data.js, p/ pictures, w/ word boxes) and returns the path of index.html.
+
+    Static viewer export. Data is shipped as script files, because browsers block fetch() on file:// URLs.
+    """
     out = Path(out)
     shutil.rmtree(out, ignore_errors=True)
     (out / "p").mkdir(parents=True)
     (out / "w").mkdir()
     book_pages = []
+    by_page: dict[int, list] = {}
+    for lk in links or []:
+        by_page.setdefault(lk.page, []).append(lk)
     for i, (pg, e) in enumerate(zip(pages, entries), 1):
         src = e["renders"].get("color") or e["renders"].get("gray")
         _picture(src, out / "p" / f"{i:04d}.jpg", width, quality)
@@ -60,7 +66,8 @@ def build(out: Path, meta: dict, pages: list, entries: list[dict], hocrs: dict, 
                 if w[0]:
                     words.append([w[0]] + _box(e, h, canvas, w[2:6]))
             text = " ".join(w[0] for w in words)
-            (out / "w" / f"{i:04d}.js").write_text(f"W({i},{json.dumps(words, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
+            lk = [_box(e, h, canvas, l.bbox) + [l.target + 1] for l in by_page.get(i - 1, [])]          # clickable page numbers and references
+            (out / "w" / f"{i:04d}.js").write_text(f"W({i},{json.dumps(words, ensure_ascii=False, separators=(',', ':'))},{json.dumps(lk)});", encoding="utf-8")
         lab = labels[i - 1][0] if i - 1 < len(labels) and labels[i - 1] else None
         book_pages.append({"l": lab, "t": text})
     lang = (meta.get("language") or "de")[:2]
@@ -80,6 +87,7 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 header h1{font:600 18px Georgia,serif;margin:0 8px 0 0}input,select,button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:5px 9px}
 button{cursor:pointer}input#q{min-width:200px}input#n{width:64px}main{display:flex;gap:14px;padding:14px;justify-content:center;align-items:flex-start}
 #view{display:flex;gap:6px;justify-content:center;flex:1}.pg{position:relative;background:#fff;box-shadow:0 1px 8px rgba(0,0,0,.25);max-width:100%}.pg img{display:block;width:100%}
+.lk{position:absolute;border-bottom:1px dotted var(--acc);cursor:pointer}.lk:hover{background:rgba(35,64,122,.18)}
 .hit{position:absolute;background:rgba(255,214,0,.4);mix-blend-mode:multiply;border-radius:2px}
 #res{width:300px;max-height:calc(100vh - 90px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:3px;display:none}
 #res div{padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}#res div:hover{background:var(--bg)}#res b{color:var(--acc)}
@@ -92,13 +100,13 @@ footer{text-align:center;color:var(--dim);font-size:12px;padding:18px}.sp{flex:1
 <script src="data.js"></script>
 <script>
 const U=BOOK.ui,P=BOOK.pages,N=P.length,$=s=>document.querySelector(s),pad=i=>String(i).padStart(4,"0");
-const WORDS={};function W(i,w){WORDS[i]=w;(W.cb[i]||[]).forEach(f=>f());W.cb[i]=[]}W.cb={};
+const WORDS={},LINKS={};function W(i,w,l){WORDS[i]=w;LINKS[i]=l||[];(W.cb[i]||[]).forEach(f=>f());W.cb[i]=[]}W.cb={};
 function words(i,f){if(WORDS[i])return f();(W.cb[i]=W.cb[i]||[]).push(f);const s=document.createElement("script");s.src="w/"+pad(i)+".js";s.onerror=()=>f();document.head.append(s)}
 let cur=1,two=false,hl=[];
 const norm=s=>s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
 function show(i){cur=Math.max(1,Math.min(N,i));const list=two?(cur%2===0?[cur,cur+1]:[cur-1,cur].filter(x=>x>=1)):[cur];
  $("#view").innerHTML="";if(BOOK.rtl)list.reverse();list.filter(x=>x<=N).forEach(x=>{const d=document.createElement("div");d.className="pg";d.style.width=(two?48:70)+"%";d.innerHTML='<img alt="" src="p/'+pad(x)+'.jpg">';$("#view").append(d);
-  words(x,()=>{(WORDS[x]||[]).forEach(w=>{if(hl.some(t=>norm(w[0]).includes(t))){const b=document.createElement("i");b.className="hit";b.style.cssText="left:"+w[1]/100+"%;top:"+w[2]/100+"%;width:"+(w[3]-w[1])/100+"%;height:"+(w[4]-w[2])/100+"%";d.append(b)}})})});
+  words(x,()=>{(WORDS[x]||[]).forEach(w=>{if(hl.some(t=>norm(w[0]).includes(t))){const b=document.createElement("i");b.className="hit";b.style.cssText="left:"+w[1]/100+"%;top:"+w[2]/100+"%;width:"+(w[3]-w[1])/100+"%;height:"+(w[4]-w[2])/100+"%";d.append(b)}});(LINKS[x]||[]).forEach(l=>{const a=document.createElement("a");a.className="lk";a.href="#"+l[4];a.style.cssText="left:"+l[0]/100+"%;top:"+l[1]/100+"%;width:"+(l[2]-l[0])/100+"%;height:"+(l[3]-l[1])/100+"%";a.onclick=e=>{e.preventDefault();show(l[4])};d.append(a)})})});
  $("#n").value=cur;$("#of").textContent=U.of+" "+N+(P[cur-1].l?" ("+U.printed+" "+P[cur-1].l+")":"");history.replaceState(null,"","#"+cur);scrollTo(0,0)}
 function search(){const q=norm($("#q").value.trim());hl=q?q.split(/\s+/).filter(Boolean):[];const r=$("#res");
  if(!hl.length){r.style.display="none";$("#cnt").textContent="";show(cur);return}

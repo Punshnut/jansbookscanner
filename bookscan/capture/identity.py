@@ -37,7 +37,10 @@ def match(a: dict | None, b: dict | None) -> float:
 
 
 class FingerprintStore:
-    """The fingerprints of a project, one small file per capture in cache/fp/."""
+    """The fingerprints of a project, one small file per capture in cache/fp/.
+
+    Two-level cache (memory and compressed .npz files) for the image features that identify a page.
+    """
 
     def __init__(self, root: Path):
         self.dir = Path(root) / "cache" / "fp"

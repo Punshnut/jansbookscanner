@@ -5,7 +5,6 @@ from pathlib import Path
 
 from bookscan.core.project import Project
 from bookscan.output import benchmark
-from bookscan.text import ocr as O
 
 bad = 0
 

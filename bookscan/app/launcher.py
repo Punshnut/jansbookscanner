@@ -11,9 +11,9 @@ import sys
 import time
 import traceback
 import webbrowser
-from pathlib import Path
 
 from ..core.config import SCANS_ROOT
+from ..core.log import swallowed
 
 PORT = 8765
 
@@ -35,10 +35,15 @@ def message(text: str, title: str = "jansbookscanner") -> None:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, text, title, 0x10)
     except Exception:  # noqa: BLE001
-        pass
+        swallowed("launcher.message")
 
 
 def main() -> int:
+    """Entry point of the packaged desktop app.
+
+    Reuses an already running instance, otherwise serves the web UI on a free port. Startup errors go to
+    launcher.log and a native message box, because there is no console to read them from.
+    """
     multiprocessing.freeze_support()                     # needed by the frozen Windows program for its worker processes
     from . import instances
     from .server import serve

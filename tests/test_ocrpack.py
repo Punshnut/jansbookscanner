@@ -39,7 +39,8 @@ try:
     t = ocrpack.pages_text(pages, hocrs, labels)
     check("text has a separator line per read page", t.count("-----File: ") == 2 and "-----File: 0001.png-----" in t and "-----File: 0002.png-----" in t, t)
     check("text of the page follows its separator", "Hello world" in t.split("-----File: 0002")[0], t)
-    import cv2, numpy as np
+    import cv2
+    import numpy as np
     pic = tmp / "g.jpg"
     cv2.imwrite(str(pic), np.full((20, 20, 3), 200, np.uint8))
     entries = [{"renders": {"gray": str(pic)}} for _ in pages]

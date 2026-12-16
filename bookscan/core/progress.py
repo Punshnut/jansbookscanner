@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from .log import swallowed
 
 callback = None          # callable(stage: str, done: int, total: int)
 _local = threading.local()
@@ -19,9 +20,10 @@ def silent():
 
 
 def report(stage: str, done: int, total: int) -> None:
+    """Forward progress to the callback; a failing listener never breaks the task."""
     cb = callback
     if cb is not None and not getattr(_local, "off", 0):
         try:
             cb(stage, done, total)
         except Exception:  # noqa: BLE001
-            pass
+            swallowed("progress.report")

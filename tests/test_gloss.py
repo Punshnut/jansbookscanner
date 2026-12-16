@@ -27,6 +27,7 @@ def check(name: str, ok: bool):
 
 
 def picture() -> np.ndarray:
+    """Synthetic textured page on a dark mat, without reflections."""
     rng = np.random.default_rng(1)
     img = np.full((1200, 1600, 3), 25, np.uint8)
     img[150:1050, 250:1350] = (150, 190, 200)
@@ -45,6 +46,7 @@ def soft_spot(img: np.ndarray, centre: tuple[int, int]) -> np.ndarray:
 
 
 def main() -> int:
+    """Check reflection removal and cover detection on synthetic pictures."""
     clean = picture()
     shiny = clean.copy()
     shiny = soft_spot(shiny, (600, 500))

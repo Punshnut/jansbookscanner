@@ -77,3 +77,30 @@ For viewers of libraries and archives (Mirador, Universal Viewer): `./jbs export
 
 `./jbs export <p> --then "<command>"` runs a command of yours when the export is done, for example to copy the PDF somewhere or to start another program. It receives `JBS_PROJECT`, `JBS_PROJECT_DIR`, `JBS_PDF` (the best PDF) and `JBS_OUTPUTS` (JSON: kind to file). Executable files named `after_export*` in `~/Scans/hooks/` run after every export in the same way. Nothing runs unless you ask or put a file there; the commands run with your own rights, so only use ones you wrote or trust.
 
+Scanning has two hooks of its own, again executable files in `~/Scans/hooks/`:
+
+| Name starts with | Runs | Also gets |
+|---|---|---|
+| `before_capture` | before the pictures of a page are taken (for example to switch a lamp); the scan waits at most 5 seconds | |
+| `after_capture` | after a new capture is stored, in the background | `JBS_CAPTURE`, `JBS_PICTURE` (raw picture), `JBS_PAGES` |
+
+`before_capture` can run without a following capture, when the picture is then refused (movement, a hand on the text). A hook that fails or cannot start appears as a message in the scan view.
+
+## Indexes, bibliography and other lists
+
+Besides the table of contents the export makes the other lists of a non-fiction book usable. A heading starts a list (*Register*, *Index*, *Personenregister*, *Literaturverzeichnis*, *Quellenverzeichnis*, *Bibliography*, *Abbildungsverzeichnis*, *Abkürzungsverzeichnis*, *Zeittafel*, *Glossar* and similar):
+
+| List | What becomes interactive |
+|---|---|
+| Index, registers, word lists with page references | **every single page number** in a line is its own link to that page (ranges such as `45-47` and `12 f.` / `12 ff.` link to the first page); a bookmark for the register |
+| List of figures, tables | the page numbers at the end of each line link to the page |
+| Bibliography, sources | a bookmark; short references in the text such as *Meier 2011* link to the entry; the entry links back to the first page that cites it; `<p>_sources.md` lists every entry with the pages that cite it |
+| Timeline | a bookmark; `<p>_timeline.csv` (date, event, page); a year in the table leads to the one page of the text that names the same year, if it is clear |
+| Abbreviations, glossary | a bookmark |
+
+The links are invisible rectangles over the page numbers; nothing on the page picture changes. The folder to hand on (`--vitrine`) has the same clickable page numbers. A page number is only linked if the page exists in the book; the printed numbers are used, so scan the pages the index points to. Switch it off with the setting `interactive_lists`. The EPUB has them too: the register pages with every page number as a link, short references leading to the bibliography entry, and a navigation that lists the chapters and these lists. The headings are recognised in German, English, French, Spanish, Italian, Dutch, Portuguese, Latin, Swedish, Danish, Polish and Czech (`bookscan/text/headings.json`; the lists for languages other than German and English are not yet checked on real books).
+
+## PDF/A (archive PDF)
+
+The PDFs are normal searchable PDFs, not PDF/A: the invisible text layer uses a standard font that is not embedded, and the colours have no output intent. The report says so in one line, and `./jbs pdfa <project>` checks every PDF and names what stops it from being PDF/A-2b (identification in the metadata, a colour profile, embedded fonts, scripts, links without the print flag). **`./jbs pdfa <project> --convert`** writes archive copies (`<name>_<variant>_pdfa.pdf`) with Ghostscript: fonts embedded, an sRGB output intent, the metadata flagged; the text layer, page labels, bookmarks and the clickable links stay. The check is no validator: it finds known blockers; if [veraPDF](https://verapdf.org) is installed it is asked as well. Converting a big book takes time, so it is a separate step.
+

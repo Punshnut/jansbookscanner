@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "jansbookscanner"
-MOTTO = "Turn the page. Done. Searchable."
+MOTTO = "Keep the book whole. Find every word."
 
 # Projects live here; JBS_HOME overrides it (used by the tests)
 SCANS_ROOT = Path(os.environ.get("JBS_HOME") or Path.home() / "Scans")
@@ -59,6 +59,10 @@ DEFAULTS: dict = {
     "workers": 0,               # 0 = automatic (cores - 2)
     "reading_direction": "ltr", # ltr or rtl (manga, Arabic, Hebrew): goes into the CBZ and the folder to hand on
     "bw_method": "adaptive",    # black and white: adaptive, sauvola, wolf or otsu
+    "notes_in_pdf": True,       # write the page notes and markings into the PDFs as annotations
+    "interactive_lists": True,  # make indexes, bibliography, lists of figures and timelines clickable in the PDFs
+    "auto_clean": True,         # after an export: remove diagnostics and temporary files (PDF blocks only if the disk is getting full)
+    "crop_to": "text",          # text: the type area stays in the same place on every page; paper: pages follow their paper edges
     "ocr": True,                # read the text on export (off for handwriting, photo albums, comics)
     "variants": ["color", "gray", "bw"],      # which PDFs an export writes (profiles set this)
 }
@@ -75,11 +79,14 @@ RANGES: dict[str, tuple[float, float]] = {
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
-CHOICES = {"bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
+CHOICES = {"crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
 
 
 def validate_setting(key: str, value):
-    """Return the value if it is acceptable for setting `key`, else raise ValueError (used by API and CLI)."""
+    """Return the value if it is acceptable for setting `key`, else raise ValueError (used by API and CLI).
+
+    The type of the default value decides which rule applies, so a new setting needs no extra code.
+    """
     if key not in DEFAULTS:
         raise ValueError(f"Unknown setting: {key}")
     default = DEFAULTS[key]

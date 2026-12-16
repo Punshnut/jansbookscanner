@@ -4,7 +4,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .gloss import blend_patches, glare_map
+from .gloss import blend_patches
 
 WORK_W = 960
 
@@ -44,7 +44,11 @@ def spine_quad(img: np.ndarray) -> np.ndarray | None:
 
 def spine_candidate(img: np.ndarray) -> dict | None:
     """The best spine-like strip with its measurements: quad, score, colour (distance from both sides), length share,
-    width share, evenness. None if nothing is spine-like."""
+    width share, evenness. None if nothing is spine-like.
+
+    Search over pairs of roughly parallel long lines; a pair scores when the strip between them differs in colour
+    from both sides over most of its length.
+    """
     sc = WORK_W / img.shape[1]
     small = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
     H, W = small.shape[:2]
@@ -208,7 +212,10 @@ def _join(out: np.ndarray, strip: np.ndarray, width: int, below: bool) -> np.nda
 
 
 def stitch_spine(images: list[np.ndarray]) -> np.ndarray:
-    """One upright spine from several shots (upper and lower part; reflections lie at other places in each)."""
+    """One upright spine from several shots (upper and lower part; reflections lie at other places in each).
+
+    Greedy multi-shot fusion: start with the least reflective strip and add whichever shot improves it most.
+    """
     strips = []
     for img in images:
         q = spine_quad(img)

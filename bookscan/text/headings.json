@@ -1,0 +1,492 @@
+{
+ "_note": "Words that start a section of lists at the back of a book, by language. Add a language or a word here (lower case); run tests.test_register to check. Words that mean 'table of contents' in some language (indice, indice, innehåll ...) must not appear: they would turn the contents into an index.",
+ "de": {
+  "index": [
+   "register",
+   "index",
+   "sachregister",
+   "personenregister",
+   "ortsregister",
+   "namenregister",
+   "namensregister",
+   "personenindex",
+   "sachindex",
+   "ortsindex",
+   "autorenregister",
+   "stichwortverzeichnis",
+   "schlagwortverzeichnis",
+   "namenverzeichnis",
+   "personenverzeichnis",
+   "ortsverzeichnis",
+   "sachverzeichnis"
+  ],
+  "bibliography": [
+   "literaturverzeichnis",
+   "literatur",
+   "quellenverzeichnis",
+   "quellen",
+   "quellen und literatur",
+   "quellen- und literaturverzeichnis",
+   "bibliographie",
+   "literaturhinweise",
+   "gedruckte quellen",
+   "ungedruckte quellen",
+   "benutzte literatur",
+   "weiterführende literatur"
+  ],
+  "figures": [
+   "abbildungsverzeichnis",
+   "tabellenverzeichnis",
+   "kartenverzeichnis",
+   "verzeichnis der abbildungen",
+   "verzeichnis der tabellen",
+   "bildverzeichnis",
+   "abbildungen"
+  ],
+  "abbrev": [
+   "abkürzungsverzeichnis",
+   "abkürzungen",
+   "siglen",
+   "siglenverzeichnis"
+  ],
+  "timeline": [
+   "zeittafel",
+   "zeittafeln",
+   "chronologie",
+   "chronik",
+   "zeitleiste",
+   "zeitstrahl",
+   "datentafel",
+   "zeittafel zum buch"
+  ],
+  "glossary": [
+   "glossar",
+   "wörterverzeichnis",
+   "begriffserklärungen",
+   "begriffe"
+  ]
+ },
+ "en": {
+  "index": [
+   "index",
+   "subject index",
+   "name index",
+   "index of names",
+   "general index",
+   "indices",
+   "index of persons",
+   "index of places"
+  ],
+  "bibliography": [
+   "bibliography",
+   "references",
+   "works cited",
+   "sources",
+   "further reading",
+   "select bibliography",
+   "literature",
+   "sources and bibliography"
+  ],
+  "figures": [
+   "list of figures",
+   "list of illustrations",
+   "list of tables",
+   "list of maps",
+   "list of plates",
+   "figures",
+   "illustrations"
+  ],
+  "abbrev": [
+   "abbreviations",
+   "list of abbreviations",
+   "abbreviations and sigla"
+  ],
+  "timeline": [
+   "timeline",
+   "chronology",
+   "chronicle",
+   "time line",
+   "key dates"
+  ],
+  "glossary": [
+   "glossary",
+   "glossary of terms"
+  ]
+ },
+ "fr": {
+  "index": [
+   "index",
+   "index des noms",
+   "index des matières",
+   "index général",
+   "index des noms de personnes",
+   "index des lieux",
+   "table alphabétique"
+  ],
+  "bibliography": [
+   "bibliographie",
+   "sources",
+   "références",
+   "références bibliographiques",
+   "sources et bibliographie",
+   "bibliographie sélective",
+   "ouvrages cités"
+  ],
+  "figures": [
+   "liste des figures",
+   "liste des illustrations",
+   "liste des tableaux",
+   "table des illustrations",
+   "table des figures"
+  ],
+  "abbrev": [
+   "abréviations",
+   "liste des abréviations",
+   "sigles",
+   "liste des sigles"
+  ],
+  "timeline": [
+   "chronologie",
+   "chronique",
+   "repères chronologiques",
+   "tableau chronologique"
+  ],
+  "glossary": [
+   "glossaire",
+   "lexique"
+  ]
+ },
+ "es": {
+  "index": [
+   "índice analítico",
+   "índice onomástico",
+   "índice de materias",
+   "índice de nombres",
+   "índice temático",
+   "índice de autores",
+   "indice analitico"
+  ],
+  "bibliography": [
+   "bibliografía",
+   "fuentes",
+   "referencias",
+   "obras citadas",
+   "fuentes y bibliografía",
+   "bibliografía selecta",
+   "referencias bibliográficas"
+  ],
+  "figures": [
+   "índice de figuras",
+   "índice de ilustraciones",
+   "índice de tablas",
+   "lista de figuras",
+   "lista de ilustraciones",
+   "lista de tablas"
+  ],
+  "abbrev": [
+   "abreviaturas",
+   "lista de abreviaturas",
+   "siglas"
+  ],
+  "timeline": [
+   "cronología",
+   "tabla cronológica",
+   "cronograma"
+  ],
+  "glossary": [
+   "glosario"
+  ]
+ },
+ "it": {
+  "index": [
+   "indice analitico",
+   "indice dei nomi",
+   "indice dei luoghi",
+   "indice dei nomi e dei luoghi",
+   "indice delle cose notevoli",
+   "indice dei nomi di persona"
+  ],
+  "bibliography": [
+   "bibliografia",
+   "fonti",
+   "fonti e bibliografia",
+   "riferimenti bibliografici",
+   "opere citate"
+  ],
+  "figures": [
+   "indice delle figure",
+   "indice delle illustrazioni",
+   "elenco delle figure",
+   "elenco delle illustrazioni",
+   "elenco delle tabelle"
+  ],
+  "abbrev": [
+   "abbreviazioni",
+   "elenco delle abbreviazioni",
+   "sigle"
+  ],
+  "timeline": [
+   "cronologia",
+   "tavola cronologica",
+   "cronaca"
+  ],
+  "glossary": [
+   "glossario"
+  ]
+ },
+ "nl": {
+  "index": [
+   "register",
+   "index",
+   "trefwoordenregister",
+   "namenregister",
+   "personenregister",
+   "zaakregister",
+   "plaatsregister"
+  ],
+  "bibliography": [
+   "literatuur",
+   "literatuurlijst",
+   "bronnen",
+   "bronnenlijst",
+   "bibliografie",
+   "geraadpleegde literatuur"
+  ],
+  "figures": [
+   "lijst van afbeeldingen",
+   "lijst van figuren",
+   "lijst van tabellen",
+   "afbeeldingenlijst"
+  ],
+  "abbrev": [
+   "afkortingen",
+   "lijst van afkortingen",
+   "afkortingenlijst"
+  ],
+  "timeline": [
+   "tijdlijn",
+   "chronologie",
+   "kroniek",
+   "tijdtafel"
+  ],
+  "glossary": [
+   "woordenlijst",
+   "verklarende woordenlijst",
+   "verklarende lijst"
+  ]
+ },
+ "pt": {
+  "index": [
+   "índice remissivo",
+   "índice onomástico",
+   "índice de assuntos",
+   "índice de nomes",
+   "índice analítico"
+  ],
+  "bibliography": [
+   "bibliografia",
+   "referências",
+   "fontes",
+   "fontes e bibliografia",
+   "obras citadas",
+   "referências bibliográficas"
+  ],
+  "figures": [
+   "lista de figuras",
+   "lista de ilustrações",
+   "lista de tabelas",
+   "índice de figuras"
+  ],
+  "abbrev": [
+   "abreviaturas",
+   "lista de abreviaturas",
+   "siglas"
+  ],
+  "timeline": [
+   "cronologia",
+   "tabela cronológica",
+   "linha do tempo"
+  ],
+  "glossary": [
+   "glossário"
+  ]
+ },
+ "la": {
+  "index": [
+   "index nominum",
+   "index rerum",
+   "index locorum",
+   "index verborum",
+   "index auctorum",
+   "indices"
+  ],
+  "bibliography": [
+   "bibliographia",
+   "fontes",
+   "conspectus librorum",
+   "index librorum"
+  ],
+  "figures": [
+   "index imaginum",
+   "index tabularum"
+  ],
+  "abbrev": [
+   "conspectus siglorum",
+   "siglae",
+   "abbreviationes"
+  ],
+  "timeline": [
+   "tabula chronologica",
+   "chronologia"
+  ],
+  "glossary": [
+   "glossarium",
+   "lexicon"
+  ]
+ },
+ "sv": {
+  "index": [
+   "register",
+   "personregister",
+   "sakregister",
+   "ortsregister",
+   "namnregister"
+  ],
+  "bibliography": [
+   "litteratur",
+   "källor",
+   "källförteckning",
+   "litteraturförteckning",
+   "referenser",
+   "tryckta källor",
+   "otryckta källor"
+  ],
+  "figures": [
+   "figurförteckning",
+   "tabellförteckning",
+   "bildförteckning"
+  ],
+  "abbrev": [
+   "förkortningar",
+   "förkortningslista"
+  ],
+  "timeline": [
+   "tidslinje",
+   "kronologi",
+   "tidstavla"
+  ],
+  "glossary": [
+   "ordlista",
+   "glossarium"
+  ]
+ },
+ "da": {
+  "index": [
+   "register",
+   "personregister",
+   "sagregister",
+   "stedregister",
+   "navneregister"
+  ],
+  "bibliography": [
+   "litteratur",
+   "kilder",
+   "litteraturliste",
+   "kildeliste",
+   "referencer",
+   "litteraturfortegnelse",
+   "kildefortegnelse"
+  ],
+  "figures": [
+   "figurfortegnelse",
+   "tabelfortegnelse",
+   "billedfortegnelse"
+  ],
+  "abbrev": [
+   "forkortelser",
+   "forkortelsesliste"
+  ],
+  "timeline": [
+   "tidslinje",
+   "kronologi",
+   "tidstavle"
+  ],
+  "glossary": [
+   "ordliste",
+   "glossar"
+  ]
+ },
+ "pl": {
+  "index": [
+   "indeks",
+   "skorowidz",
+   "indeks osób",
+   "indeks nazw",
+   "indeks rzeczowy",
+   "indeks geograficzny",
+   "indeks nazwisk"
+  ],
+  "bibliography": [
+   "bibliografia",
+   "literatura",
+   "źródła",
+   "spis literatury",
+   "źródła i literatura"
+  ],
+  "figures": [
+   "spis ilustracji",
+   "spis rysunków",
+   "spis tabel",
+   "spis map"
+  ],
+  "abbrev": [
+   "wykaz skrótów",
+   "skróty",
+   "spis skrótów"
+  ],
+  "timeline": [
+   "kalendarium",
+   "chronologia",
+   "oś czasu"
+  ],
+  "glossary": [
+   "słowniczek",
+   "glosariusz"
+  ]
+ },
+ "cs": {
+  "index": [
+   "rejstřík",
+   "jmenný rejstřík",
+   "věcný rejstřík",
+   "místní rejstřík",
+   "rejstřík osob"
+  ],
+  "bibliography": [
+   "literatura",
+   "prameny",
+   "seznam literatury",
+   "prameny a literatura",
+   "použitá literatura"
+  ],
+  "figures": [
+   "seznam obrázků",
+   "seznam tabulek",
+   "seznam ilustrací",
+   "seznam map"
+  ],
+  "abbrev": [
+   "zkratky",
+   "seznam zkratek"
+  ],
+  "timeline": [
+   "chronologie",
+   "časová osa",
+   "kronika"
+  ],
+  "glossary": [
+   "slovníček",
+   "glosář"
+  ]
+ }
+}

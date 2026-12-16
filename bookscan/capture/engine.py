@@ -17,8 +17,10 @@ import os
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
+from ..core import hooks as HK
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
+from ..core.log import swallowed
 
 
 PENDING_SECONDS = 45.0     # how long a second-capture procedure may wait for the next shot before the program goes on
@@ -40,6 +42,7 @@ class CameraHub:
         self.overlay = OverlayWorker(self)
 
     def acquire(self, settings: dict | None = None) -> Camera:
+        """Return the shared camera, opening and warming it up for the first user (reference counted)."""
         with self.lock:
             if settings:
                 self.settings.update({k: settings[k] for k in ("camera_name", "width", "height", "warmup_s") if k in settings})
@@ -98,6 +101,10 @@ class OverlayWorker:
         self.demand = time.time()
 
     def _loop(self):
+        """Analyse preview frames off the video path: book outline, objects and gutter in relative coordinates.
+
+        It only works while somebody asked for the overlay in the last 3 s, and errors skip that frame.
+        """
         from ..imaging import geometry as G
         from ..imaging import objects as O
         while True:
@@ -138,13 +145,20 @@ class OverlayWorker:
                             out["spine"] = [b / W, 0.0, (a * H + b) / W, 1.0]
                 self.data = out
             except Exception:  # noqa: BLE001
-                pass
+                swallowed("engine._loop")
             self.busy_ms = int((time.time() - t0) * 1000)
 
 
 class ScanEngine:
+    """The live scanning state machine, shared by the web UI and the terminal preview.
+
+    A capture thread watches the camera, detects page turns, takes bursts and stores the best frame. Other threads
+    talk to it only through flags, a queue of actions and an event log. It also drives the multi-shot procedures
+    (glare, lamp cones, standing spine, fold-out maps).
+    """
     def __init__(self, hub: CameraHub, project: Project, mode: str | None = None,
                  after: int | None = None, replace: int | None = None):
+        """Set up the state for one scan run. `after` inserts behind that page, `replace` retakes that page."""
         self.hub = hub
         self.p = project
         self.s = project.settings()
@@ -253,7 +267,7 @@ class ScanEngine:
             with open(self.p.root / "events.jsonl", "a") as fh:
                 fh.write(json.dumps({"t": round(entry.pop("t", time.time()), 2), "session": self.sid, **entry}, ensure_ascii=False, default=str) + "\n")
         except Exception:  # noqa: BLE001
-            pass
+            swallowed("engine._log")
 
     def __setattr__(self, name, value):
         if name == "shift_pending" and isinstance(value, dict) and "deadline" not in value:
@@ -282,8 +296,20 @@ class ScanEngine:
             "error": self.error, "last_event": self.ev_id, "shift_pending": self.shift_pending, "suggest": self.suggest,
         }
 
-    # ---------- Hauptschleife ----------
+    def _hooks(self, prefix: str, extra: dict | None = None, wait: float = 0.0):
+        """Run the user's capture hooks; problems become info messages and never stop the scan."""
+        for line in HK.run_capture_hooks(prefix, self.p, extra, wait):
+            self.event("info", {"message": f"Hook {line}"})
+
     def _save(self, img: np.ndarray, rep: Q.FrameReport | None, extra: dict | None = None):
+        """Store an accepted frame.
+
+        A pending multi-shot procedure (glare, cone, spine) takes the frame first, unless it clearly shows another page.
+        Otherwise it becomes a new capture: added to the project, graded, announced, and checked for whether a second
+        shot would improve it. A suspected spine is saved as a normal page first, so nothing is lost.
+
+        ---------- main loop ----------
+        """
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
         if free_gb(self.p.root) < DISK_STOP_GB:                  # stop cleanly while everything so far is safe
             raise RuntimeError(f"Disk almost full ({free_gb(self.p.root):.1f} GB free) - scanning stopped, nothing is lost")
@@ -317,6 +343,8 @@ class ScanEngine:
         self.replace = None
         cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
                                        after_position=self.after, replace_position=rep_pos)
+        row = self.p.db.execute("SELECT file FROM captures WHERE id=?", (cid,)).fetchone()
+        self._hooks("after_capture", {"JBS_CAPTURE": cid, "JBS_PICTURE": self.p.root / row["file"], "JBS_PAGES": len(self.p.pages())})
         if self.after is not None:
             self.after += len(pids)
         if rep_pos is None:
@@ -399,6 +427,7 @@ class ScanEngine:
         self._spine_next()
 
     def _spine_next(self):
+        """Pick the next instruction of the spine procedure (upper end, lower end, glare, done), limited to six shots."""
         s = self.shift_pending
         if not s["upper"]:
             step, text = "upper", "Spine: move the book down until its upper end is visible"
@@ -460,6 +489,10 @@ class ScanEngine:
         return True
 
     def _cone_shot(self, data: bytes, img: np.ndarray):
+        """Merge a further shot with the book moved slightly, to clear the lamp reflections.
+
+        The shot is kept only if the page really moved; a second attempt is requested while it still pays off.
+        """
         pend = self.shift_pending
         self.status = "Checking reflections …"
         moved: list[float] = []
@@ -598,10 +631,17 @@ class ScanEngine:
         self.status = status
 
     def _burst(self, cam: Camera, why: str = "calm after movement"):
+        """Take a burst and decide whether to keep it.
+
+        Frames are ranked by the quality score and the best one without a hand on the text wins. It is then refused if
+        the page was not turned, is nearly identical to the last capture, or the book fills the frame. Every decision is
+        logged with its numbers, so a missed page can be explained afterwards.
+        """
         if self.refocus or self.kind in ("cover", "spine") or (self.shift_pending or {}).get("kind") == "spine":
             self._wait_for_focus(cam)
             self.refocus = False
         self.burst_saved = False
+        self._hooks("before_capture", wait=HK.BEFORE_WAIT)
         n = max(1, int(self.s["auto_shots"]))
         self._why("burst", why, frames=n, motion=self.motion, capture_kind=self.kind, mode=self.mode)
         frames, ref = [], None
@@ -673,7 +713,7 @@ class ScanEngine:
             try:
                 self.ident.put(self.last_scan_id, getattr(self, "_fp_now", None) or fingerprint(img))
             except Exception:  # noqa: BLE001
-                pass
+                swallowed("engine._remember")
         self._fp_now = None
 
     def _identify(self, img: np.ndarray, rep, manual: bool = False) -> bool:
@@ -709,6 +749,11 @@ class ScanEngine:
         return False
 
     def _run(self):
+        """Body of the capture thread.
+
+        Auto mode cycles through wait_turn -> moving -> settling -> burst, driven by frame-to-frame motion; manual mode
+        waits for a trigger (key, pedal or knock). Disk space, project consistency and lock are checked up front.
+        """
         p = self.p
         try:
             cam = self.hub.acquire(self.s)
@@ -743,7 +788,7 @@ class ScanEngine:
                         self.last_capture_small = Q.small_gray(img0)
                         self.last_capture_img = img0
                 except Exception:  # noqa: BLE001
-                    pass
+                    swallowed("engine._run")
             self.status = "Ready - turn the page" if self.mode == "auto" else "Ready - space bar / key"
             self.event("started", {})
             self.knock = None
@@ -815,6 +860,7 @@ class ScanEngine:
                         self.refocus = False
                     if not self.paused:
                         self.status = "Capturing …"
+                        self._hooks("before_capture", wait=HK.BEFORE_WAIT)
                         _, sq, _ = cam.latest()
                         f, _, _ = cam.wait_new(sq)
                         if f is not None:

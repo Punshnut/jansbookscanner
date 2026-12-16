@@ -26,6 +26,7 @@ WIDE = {"map": 30}            # the fold-out has no visible crease: anywhere in 
 
 
 def main() -> int:
+    """Compare the detected gutter of each fixture with its expected position."""
     bad = 0
     for name, (top, bottom) in EXPECTED.items():
         img = cv2.imread(str(FIX / f"{name}.jpg"))

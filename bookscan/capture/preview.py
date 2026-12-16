@@ -49,6 +49,7 @@ class PedalListener:
     """Global key listener (a foot pedal usually sends a key press). Needs input-monitoring permission."""
 
     def __init__(self, keys: list[str], callback):
+        """Global key listener for a foot pedal that acts as a keyboard. Silently inactive if pynput is unavailable."""
         self.keys = {k.lower() for k in keys}
         self.callback = callback
         self.listener = None
@@ -94,6 +95,7 @@ class ScanSession:
 
     # ---------- display ----------
     def _overlay(self, frame: np.ndarray, snap: dict) -> np.ndarray:
+        """Draw the status HUD (page count, mode, light, hints, motion bar) onto a downscaled preview frame."""
         h, w = frame.shape[:2]
         width = 1280
         height = int(h * width / w)
@@ -182,8 +184,14 @@ class ScanSession:
             console.print(f"[yellow]Check skipped: {e}")
             return []
 
-    # ---------- main loop ----------
     def run(self):
+        """Run an interactive terminal session around the ScanEngine.
+
+        Shows the preview window, maps keys and pedal to engine commands and, on exit, waits for the engine to finish,
+        then checks the new captures. Returns the findings.
+
+        ---------- main loop ----------
+        """
         p, eng = self.p, self.engine
         summary = p.summary()
         console.rule(f"[bold]{p.name}[/]  ·  {MOTTO}")

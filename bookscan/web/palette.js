@@ -4,6 +4,9 @@
   const RECENT = "palette_recent";
   let box = null, items = [], shown = [], cur = 0, opener = null;
 
+  /**
+   * Small subsequence matcher: a substring hit beats a scattered one, -1 means no match.
+   */
   const fuzzy = (q, s) => {                         // subsequence match; lower is better, -1 = no match
     q = q.toLowerCase(); s = s.toLowerCase();
     if (!q) return 0;
@@ -13,6 +16,9 @@
     return 100 + gaps;
   };
 
+  /**
+   * Gather every command available right now: views, actions, languages, page jump and projects.
+   */
   async function collect(q) {
     const out = [];
     const add = (id, label, hint, run) => out.push({ id, label, hint, run });
@@ -81,7 +87,8 @@
 
   function help() {
     const rows = [["Ctrl/Cmd + K", t("Command palette")], ["?", t("Keyboard shortcuts")], ["Space", t("Scan: capture now")], ["P", t("Scan: pause or continue")],
-      ["M", t("Scan: automatic or manual")], ["U", t("Scan: undo the last capture")], ["← →", t("Pages: previous or next page")], ["Esc", t("Close")]];
+      ["M", t("Scan: automatic or manual")], ["U", t("Scan: undo the last capture")], ["← →", t("Pages: previous or next page")], ["↑ ↓ ← → Enter", t("Page grid: move and open")], ["E R C T A", t("Page window: page, raw, compare, text, analysis")],
+      ["P X U", t("Page window: keep, retake, clear")], ["N D", t("Next problem, mark done")], ["Ctrl/Cmd + Z", t("Undo the last move or delete")], ["L", t("Calm view: hide or show the bars")], ["Esc", t("Close")]];
     openModal(`<h2>${esc(t("Keyboard shortcuts"))}</h2><table class="keys">${rows.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table>`);
   }
 

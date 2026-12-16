@@ -40,6 +40,7 @@ def cmd_doctor(a):
 
 
 def cmd_version(a):
+    """Print the version; with --check, refresh the release information in the background and wait up to 6 s for it."""
     from ..core import update as UP
     st = UP.status()
     console.print(f"jansbookscanner {st['current']}")
@@ -135,14 +136,14 @@ def cmd_mat(a):
 
 
 def cmd_profile(a):
+    """`jbs profile`: list the profiles, save a project's settings as a new one, or apply one to a project."""
     from ..core import profiles
     if a.save:
-        from ..core import profiles as PR
         if not a.project:
             console.print("Give the project: jbs profile <project> --save <name>")
             return 1
         try:
-            path = PR.save_from_project(_open(a.project), a.save, "material" if a.material else "quality")
+            path = profiles.save_from_project(_open(a.project), a.save, "material" if a.material else "quality")
         except ValueError as e:
             console.print(f"[red]{e}[/red]")
             return 1
@@ -180,6 +181,7 @@ def cmd_benchmark(a):
 
 
 def cmd_targets(a):
+    """`jbs targets`: list, add or remove delivery targets (folder, Paperless-ngx, Calibre). Tokens are masked in the list."""
     from ..output import targets
     act = a.action or "list"
     if act == "list":
@@ -264,6 +266,133 @@ def cmd_camera_card(a):
     return 0
 
 
+def cmd_preflight(a):
+    from ..core import preflight
+    items = preflight.run(_open(a.project))
+    mark = {"ok": "[green]ok[/green]    ", "warn": "[yellow]check[/yellow] ", "bad": "[red]problem[/red]"}
+    for i in items:
+        console.print(f"{mark[i['level']]} {i['text']}" + (f"\n          -> {i['fix']}" if i["fix"] and i["level"] != "ok" else ""))
+    return 1 if preflight.worst(items) == "bad" else 0
+
+
+def cmd_reread(a):
+    from ..text import second
+    p = _open(a.project)
+    with console.status("Reading every page a second time ..."):
+        res = second.run_book(p, a.workers)
+    if not res:
+        console.print("No recognised text found: export the project first (jbs export).")
+        return 1
+    pos = {q.key: i for i, q in enumerate(p.pages(), 1)}
+    total = sum(len(v) for v in res.values())
+    console.print(f"{len(res)} pages read twice; the readings differ on {total} words.")
+    worst = sorted(res.items(), key=lambda kv: -len(kv[1]))[:a.top]
+    for k, d in worst:
+        if d:
+            console.print(f"  page {pos.get(k, '?'):>4}: {len(d):>3} words, e.g. " + ", ".join(f"{x[1]} / {x[2]}" for x in d[:3]))
+    console.print("Open the page in the Text view and press Second opinion to go through them.")
+    return 0
+
+
+def cmd_orient(a):
+    """`jbs orient`: report text pages that lie the wrong way round and recommend OCR languages for the detected script."""
+    import subprocess
+    from ..core.system import tool
+    from ..text import orient
+    p = _open(a.project)
+    with console.status("Checking orientation and script of the text pages ..."):
+        r = orient.run_book(p, a.workers)
+    if not r["checked"]:
+        console.print("No text pages checked: process the project first (jbs process).")
+        return 1
+    console.print(f"{r['checked']} text pages checked.")
+    if r["turned"]:
+        for pos, rot, conf in r["turned"][:30]:
+            console.print(f"  [yellow]page {pos}[/yellow] seems turned by {rot} degrees (confidence {conf:.0f}) - rescan it the right way up, or fix the capture")
+    else:
+        console.print("[green]All pages stand the right way up.[/green]")
+    try:
+        langs = [x.strip() for x in subprocess.run([tool("tesseract"), "--list-langs"], capture_output=True, text=True, timeout=15).stdout.splitlines()[1:]]
+    except Exception:  # noqa: BLE001
+        langs = []
+    for line in orient.recommend(r["scripts"], p.setting("ocr_langs"), langs) or [f"Script: {', '.join(k for k, _ in r['scripts'].most_common(2)) or 'Latin'} - the OCR languages ({p.setting('ocr_langs')}) are fine"]:
+        console.print("  " + line)
+    return 0
+
+
+def cmd_sample(a):
+    from ..core import sample
+    p = sample.create(a.name)
+    console.print(f"Sample book ready: {p.root}  ({len(p.pages())} pages). Open it with `jbs` and press Export, or run `jbs export {p.name}`.")
+    return 0
+
+
+def cmd_clean(a):
+    """`jbs clean`: free disk space in three levels (light, medium, all).
+
+    Without a project it prints an overview of all of them. Raw pictures, database, corrections and finished files
+    are never removed; above "light" it asks for confirmation.
+    """
+    from ..core import clean
+    from ..core.system import free_gb
+    if not a.project:
+        rows = clean.all_projects()
+        t = Table(title=f"What can be cleaned away (free: {free_gb(SCANS_ROOT.expanduser()):.1f} GB)")
+        for c in ("Project", "Raw MB", "Light MB", "Medium MB", "All MB"):
+            t.add_column(c, justify="right" if c != "Project" else "left")
+        for r in rows:
+            t.add_row(r["name"], f"{r['raw_mb']:.0f}", f"{r['light']:.0f}", f"{r['medium']:.0f}", f"{r['all']:.0f}")
+        console.print(t)
+        console.print("Light: diagnostics and temporary files. Medium: also the page renderings (the next export renders again). All: also straightened pages, geometry and text (the next export starts nearly from scratch).")
+        console.print("Clean one: jbs clean <project> --level light|medium|all   (raw pictures, database, corrections, notes and finished files are never touched)")
+        return 0
+    p = _open(a.project)
+    s_ = clean.summary(p.root)
+    mb = s_[a.level]
+    for i in clean.by_level(s_["items"], a.level):
+        console.print(f"  {i['key']:10} {i['mb']:8.1f} MB   remake: {i['note']}")
+    console.print(f"{mb:.0f} MB would be freed ({a.level}).")
+    if a.dry_run or not mb:
+        return 0
+    if a.level != "light" and not a.yes and not Confirm.ask(f"Remove it? Remaking takes time ({a.level})", default=False):
+        return 0
+    console.print(f"[green]Freed {clean.run(p.root, a.level):.0f} MB.[/green]")
+    return 0
+
+
+def cmd_apply(a):
+    p = _open(a.project)
+    try:
+        ch = p.apply_overrides(a.pos, a.scope, a.fields.split(","), [int(x) for x in a.positions.split(",")] if a.positions else None)
+    except (ValueError, IndexError) as e:
+        console.print(f"[red]{e}[/red]")
+        return 1
+    console.print(f"Mode/type of page {a.pos} taken over to {len(ch)} pages." + (f" First: {ch[:12]}" if ch else ""))
+    return 0
+
+
+def cmd_pdfa(a):
+    """`jbs pdfa`: check every exported PDF for PDF/A and, with --convert, write *_pdfa.pdf copies via Ghostscript."""
+    from ..output import pdfa
+    p = _open(a.project)
+    files = [p.root / "pdf" / f"{p.name}_{v}.pdf" for v in ("color", "gray", "bw", "compact") if (p.root / "pdf" / f"{p.name}_{v}.pdf").is_file()]
+    if not files:
+        console.print("No PDFs yet: export the project first (jbs export).")
+        return 1
+    for f in files:
+        res = pdfa.check(f)
+        console.print(f"{f.name}: " + ("[green]" if res["ok"] else "[yellow]") + pdfa.summary(res) + "[/]")
+        if a.convert and not res["ok"]:
+            dst = f.with_name(f.stem + "_pdfa.pdf")
+            try:
+                with console.status(f"Writing {dst.name} with Ghostscript ..."):
+                    pdfa.convert(f, dst)
+                console.print(f"  -> {dst.name}: " + pdfa.summary(pdfa.check(dst)))
+            except RuntimeError as e:
+                console.print(f"  [red]{e}[/red]")
+    return 0
+
+
 def cmd_pages(a):
     p = _open(a.project)
     t = Table(title=f"{p.name} - pages")
@@ -309,6 +438,7 @@ def cmd_scan(a):
 
 
 def cmd_import(a):
+    """`jbs import`: bring existing pictures into a book, either as a one-off (plan, confirm, run) or by watching a folder."""
     from ..capture import importer
     p = _open(a.project)
     if a.watch:
@@ -341,6 +471,7 @@ def cmd_import(a):
 
 
 def cmd_chapters(a):
+    """`jbs chapters`: list chapters from the table of contents and cut chapters or a page range out as PDFs."""
     from ..output import chapters as CH
     p = _open(a.project)
     items = CH.of_project(p, a.level)
@@ -402,7 +533,7 @@ def _parse_range(text: str | None):
     try:
         return int(a), int(b or a)
     except ValueError:
-        raise SystemExit(f"--pages: use FIRST-LAST, e.g. 1-100 (got {text!r})")
+        raise SystemExit(f"--pages: use FIRST-LAST, e.g. 1-100 (got {text!r})") from None
 
 
 def _redo_ocr(p: Project):
@@ -421,6 +552,11 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
 
 
 def cmd_export(a):
+    """`jbs export`: build the outputs, then run the optional follow-ups.
+
+    Order: export, provenance seal (--seal), after-export hooks, delivery targets (--send), quality findings and,
+    unless --no-ask, the interactive rescan loop.
+    """
     from ..output import verify as V
     p = _open(a.project)
     if a.redo_ocr:
@@ -435,10 +571,9 @@ def cmd_export(a):
             console.print(f"  seal           {provenance.build(p, a.sign)}")
         except RuntimeError as e:
             console.print(f"  [red]{e}[/red]")
-    if True:
-        from ..core import hooks
-        for line in hooks.run_after_export(p, out, a.then):
-            console.print(f"  [cyan]hook[/cyan] {line}")
+    from ..core import hooks
+    for line in hooks.run_after_export(p, out, a.then):
+        console.print(f"  [cyan]hook[/cyan] {line}")
     if a.send:
         from ..output import targets
         for tn in a.send.split(","):
@@ -636,6 +771,7 @@ def _load_issues(p: Project):
 
 
 def cmd_menu(_a=None):
+    """Interactive terminal menu: pick or create a project, then scan, export, list pages or edit metadata in a loop."""
     console.rule(f"[bold]jansbookscanner[/] · {MOTTO}")
     choices = [pp.name for pp in Project.list_all()]
     console.print("Projects: " + (", ".join(choices[:10]) if choices else "none yet"))
@@ -682,6 +818,11 @@ def cmd_menu(_a=None):
 
 # ---------------------------------------------------------------- argument parser
 def build_parser() -> argparse.ArgumentParser:
+    """Declare the whole command line interface.
+
+    Every sub-command is one cmd() call that binds name, handler, help text and argument specs; main() dispatches
+    through the `fn` default set on the sub-parser.
+    """
     ap = argparse.ArgumentParser(prog="jbs", description=f"jansbookscanner - {MOTTO}")
     sub = ap.add_subparsers(dest="cmd")
 
@@ -772,6 +913,19 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("lang", cmd_lang, "check the interface translations against English (for contributors)", ("action", {"nargs": "?", "choices": ["check"]}))
     cmd("camera-card", cmd_camera_card, "a few lines about your camera and what the program measured, to paste into an issue or the compatibility list",
         ("project", {"nargs": "?"}))
+    cmd("preflight", cmd_preflight, "before a whole book: camera, text languages, disk space, length, metadata - what to do first", project)
+    cmd("reread", cmd_reread, "second opinion for the whole book: read every page again and list the pages where the two readings differ most (after an export)", project,
+        ("--workers", {"type": int, "default": 3}), ("--top", {"type": int, "default": 15}))
+    cmd("orient", cmd_orient, "find pages that stand on their head or on their side, and recommend language data for the script (Fraktur, Greek ...)", project,
+        ("--workers", {"type": int, "default": 3}))
+    cmd("sample", cmd_sample, "create a sample book (public domain text) to try the program without a scanner", ("name", {"nargs": "?", "default": "Sample book"}))
+    cmd("clean", cmd_clean, "free disk space: caches and diagnostics that are made again when needed (never raw pictures, database, corrections or finished files)",
+        ("project", {"nargs": "?"}), ("--level", {"choices": ["light", "medium", "all"], "default": "light"}),
+        ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
+    cmd("apply", cmd_apply, "take the mode and/or type of one page over to others (the first double page of a book, a run of pictures ...)", project, ("pos", {"type": int}),
+        ("--scope", {"choices": ["following", "every_other", "same_side", "all", "selection"], "default": "following"}),
+        ("--fields", {"default": "mode,type", "help": "mode, type or mode,type"}), ("--positions", {"help": "with --scope selection: e.g. 4,5,9"}))
+    cmd("pdfa", cmd_pdfa, "check the PDFs for PDF/A-2b (archive PDF) and, with --convert, write PDF/A copies with Ghostscript", project, ("--convert", {"action": "store_true"}))
     cmd("pages", cmd_pages, "list pages", project)
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
     cmd("set", cmd_set, "change a setting (JSON value)", project, ("key", {}), ("value", {}))

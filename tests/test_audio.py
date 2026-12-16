@@ -12,6 +12,7 @@ from bookscan.capture.audio import BLOCK, KnockDetector
 
 
 def main() -> int:
+    """Feed synthetic audio with knocks into the detector and check which ones are reported."""
     rng = np.random.default_rng(0)
     det = KnockDetector()
     hits = []

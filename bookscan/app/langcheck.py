@@ -8,6 +8,7 @@ LANG = Path(__file__).resolve().parent.parent / "web" / "lang"
 
 
 def _flat(d: dict, prefix: str = "") -> dict[str, str]:
+    """Flatten a nested translation table into dotted keys (lists as key[i]), so languages compare key by key."""
     out = {}
     for k, v in d.items():
         if isinstance(v, dict):

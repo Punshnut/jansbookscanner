@@ -11,11 +11,13 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
     """Estimate the illumination field (per colour channel) of a flat page.
 
     Returns (illum at full resolution float32 0..255, image-area mask, statistics).
+
+    Flat-field estimation: text is removed morphologically, pictures are masked out and the remaining paper is
+    extrapolated, at quarter resolution for speed.
     """
     H, W = img.shape[:2]
     f = 4
     sm = cv2.resize(img, (W // f, H // f), interpolation=cv2.INTER_AREA)
-    g = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
     k = max(9, int((text_h / f if text_h else 6) * 3) | 1)
     se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     # remove text: closing (dark strokes vanish), per channel
@@ -70,6 +72,8 @@ def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarr
     """Fill picture areas with a smooth 2-D polynomial surface fitted to the paper pixels.
 
     The polynomial also models the shape of the lamp cones (better than plain inpainting from the border).
+
+    Robust least squares (iterative 3-sigma clipping) keeps leftover ink from bending the fitted surface.
     """
     h, w = hole.shape
     yy, xx = np.mgrid[0:h, 0:w]

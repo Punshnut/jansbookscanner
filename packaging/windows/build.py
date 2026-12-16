@@ -26,6 +26,11 @@ def run(*cmd, **kw):
 
 
 def main() -> int:
+    """Build the Windows package.
+
+    PyInstaller freezes the launcher, Tesseract and its language data are copied next to it, and the folder is
+    zipped (plus an installer if Inno Setup is present).
+    """
     if sys.platform != "win32":
         sys.exit("This builds the Windows package and must run on Windows.")
     version = sys.argv[1] if len(sys.argv) > 1 else "0.0.0"
@@ -58,12 +63,15 @@ def main() -> int:
             print(f"warning: language data {lang} missing in {tess / 'tessdata'}")
     for name in ("LICENSE", "README.md"):
         shutil.copy(ROOT / name, app / name)
-    (app / "LIES-MICH.txt").write_text(
-        "jansbookscanner\r\n\r\nDoppelklick auf jansbookscanner.exe. Ein Fenster bleibt offen, solange das Programm laeuft; "
-        "der Browser oeffnet sich von selbst.\r\nWindows meldet beim ersten Start evtl. 'Der Computer wurde durch Windows geschuetzt': "
-        "'Weitere Informationen' > 'Trotzdem ausfuehren' (das Programm ist nicht signiert).\r\n\r\n"
+    # English first, German below. utf-8-sig: the BOM lets older Windows editors show the umlauts.
+    (app / "README.txt").write_text(
+        "jansbookscanner\r\n\r\n"
         "Double-click jansbookscanner.exe. A window stays open while it runs; the browser opens by itself.\r\n"
-        "If Windows says it protected your PC: 'More info' > 'Run anyway' (the program is not signed).\r\n", encoding="utf-8")
+        "If Windows says it protected your PC: 'More info' > 'Run anyway' (the program is not signed).\r\n\r\n"
+        "Deutsch\r\n\r\n"
+        "Doppelklick auf jansbookscanner.exe. Ein Fenster bleibt offen, solange das Programm läuft; der Browser öffnet sich von selbst.\r\n"
+        "Wenn Windows meldet, der Computer wurde geschützt: 'Weitere Informationen' > 'Trotzdem ausführen' (das Programm ist nicht signiert).\r\n",
+        encoding="utf-8-sig", newline="")
 
     zip_base = out / f"jansbookscanner-{version}-windows-x64"
     shutil.make_archive(str(zip_base), "zip", work / "dist", "jansbookscanner")

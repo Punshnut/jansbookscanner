@@ -9,6 +9,7 @@ def line(x0, y0, x1, w):
 
 
 def two_cols():
+    """Synthetic lines of a two-column page with headings and a full-width line."""
     ls = [line(100, 60, 900, "HEAD"), line(100, 200, 900, "TITLE")]
     for i in range(10):
         ls.append(line(100, 300 + i * 50, 470, f"L{i}"))

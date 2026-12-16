@@ -52,6 +52,7 @@ def refresh(force: bool = False) -> None:
         _state["busy"] = True
 
     def work():
+        """Body of the background thread: fetch the latest tag and record the result or the error type."""
         try:
             tag = _fetch()
             _state.update(latest=tag or None, error=None)

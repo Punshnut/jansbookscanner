@@ -104,6 +104,11 @@ LIGHT_TEXT = {
 
 
 def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
+    """Fast quality assessment of one frame.
+
+    Measures the book area without hands, exposure, colour cast, noise, sharpness and position, derives the lamp
+    advice and user hints and combines it all into the score that ranks the frames of a burst.
+    """
     r = FrameReport()
     mask, scale = book_mask(img)
     skin = _skin_from_outside(img)              # a hand holding the book is not the book: no false "move the book" hints
@@ -135,7 +140,7 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
         cg = cv2.resize(cg, (cg.shape[1] // 2, cg.shape[0] // 2), interpolation=cv2.INTER_AREA)
         r.sharpness = float(cv2.Laplacian(cg, cv2.CV_32F).var())
 
-    # Lage
+    # position
     if area > 0.05:
         cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         c = max(cnts, key=cv2.contourArea)

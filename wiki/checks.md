@@ -30,3 +30,7 @@ In long books the report groups the findings by chapter, and the Check view can 
 
 The Check view and the report (`<name>_report.md`) start with a short health card of the copy: six ratings - **complete** (no pages missing), **in order** (page numbers follow), **sharp** (no capture much softer than its neighbours, text recognised well), **even** (light and paper brightness steady), **readable** (mean text recognition confidence, after an export) and **clean** (no objects on the text, little glare). Each is ok, check or problem; the card is as bad as its worst rating. A rating that cannot be measured yet (for example readable before the first export) is shown as not measured and does not count.
 
+## Orientation and script
+
+`./jbs orient <project>` asks Tesseract about orientation and script of the text pages. It lists pages that seem turned (the text recognition would read nothing on them) and recommends language data when the book is not in Latin letters: Fraktur (`frk`, `deu_latf`), Greek, Cyrillic, Hebrew, Arabic ... The advice says whether the data is installed and how to add it to `ocr_langs`.
+

@@ -67,7 +67,6 @@ def _score(base: Path) -> tuple[float, int]:
 def _variant_b(src: Path, dst: Path) -> None:
     """Second variant for difficult pages: contrast (CLAHE), light denoising, binarisation with a soft edge."""
     import cv2
-    import numpy as np
     g = cv2.imread(str(src), cv2.IMREAD_GRAYSCALE)
     g = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(g)
     g = cv2.fastNlMeansDenoising(g, None, 6, 7, 21)
@@ -152,6 +151,7 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
 
 
 class _Hocr(HTMLParser):
+    """Streaming parser for Tesseract's hOCR: words with confidence and box, grouped into lines and paragraphs."""
     def __init__(self):
         super().__init__()
         self.words = []          # (text, conf, x0, y0, x1, y1)
@@ -473,7 +473,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     left = x0s[len(x0s) // 5]                       # typical left margin (20th percentile)
     rights = sorted(l["bbox"][2] for l in lines)
     right = rights[int(len(rights) * 0.8)]
-    ragged = (rights[int(len(rights) * 0.8)] - rights[int(len(rights) * 0.2)]) > 6 * lh     # Flattersatz/Gedicht/Liste
+    ragged = (rights[int(len(rights) * 0.8)] - rights[int(len(rights) * 0.2)]) > 6 * lh     # ragged setting, poem or list
     out, cur = [], None
 
     def flush():
@@ -538,8 +538,6 @@ def assemble_fulltext(pages: list[tuple[str | None, list[dict]]]) -> list[dict]:
                 continue
             carry = {"label": label, "text": t, "kind": "body", "pages": [label]}
             result.append(carry)
-        # remember the running head of this page (for the marker)
-        run = [p["text"] for p in paras if p["kind"] == "running"]
         if result:
             result[-1].setdefault("running", [])
         carry = result[-1] if result and result[-1]["kind"] == "body" else None
@@ -580,7 +578,7 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
     return "\n".join(lines).replace("\n\n\n", "\n\n")
 
 
-# ---------------------------------------------------------------- Nachkorrektur typischer OCR-Verwechslungen
+# ---------------------------------------------------------------- post-correction of typical OCR confusions
 
 _SUBS = [("y", "v"), ("v", "y"), ("rn", "m"), ("m", "rn"), ("c", "e"), ("e", "c"), ("l", "I"), ("I", "l"),
          ("0", "o"), ("o", "0"), ("1", "l"), ("l", "1"), ("5", "s"), ("s", "5"), ("ii", "ü"), ("ä", "a"), ("a", "ä"),
@@ -600,6 +598,11 @@ def build_vocab(hocrs) -> set[str]:
 
 
 def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
+    """Conservative post-correction of one OCR word.
+
+    Fixes typical confusions (digits read as letters, "ii" for u-umlaut, cut-off final letters). Uncertain words are
+    only changed if the result occurs in the book's own vocabulary.
+    """
     m = _WORD.match(tok)
     lead, core, trail = m.group(1), m.group(2), m.group(3)
     if not core:
@@ -637,6 +640,24 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
                     t = t.capitalize() if core[:1].isupper() else t
                     break
     return lead + t + trail
+
+
+def compare_readings(a: "_Hocr", b: "_Hocr", map_b=None) -> list[list]:
+    """Second opinion: two readings of the same page (the pictures may have different sizes). For every word of `a` the words of `b`
+    whose centres lie inside its box are joined; where that differs from the word (ignoring case and punctuation) the pair is
+    returned as [index in a, word of a, other reading]. Words nobody else read are not disagreements.
+    `map_b(x, y)` turns a position on picture b (fractions) into a position on picture a when the two pictures show the page differently."""
+    _, _, aw, ah = a.page
+    _, _, bw, bh = b.page
+    cent = [(*(map_b(c[0], c[1]) if map_b else c[:2]), w[0]) for w in b.words for c in [((w[2] + w[4]) / 2 / bw, (w[3] + w[5]) / 2 / bh)]]
+    out = []
+    for i, w in enumerate(a.words):
+        x0, y0, x1, y1 = w[2] / aw, w[3] / ah, w[4] / aw, w[5] / ah
+        inside = sorted(((cx, t) for cx, cy, t in cent if x0 <= cx <= x1 and y0 <= cy <= y1), key=lambda c: c[0])
+        other = " ".join(t for _, t in inside)
+        if other and _tok(other) != _tok(w[0]):
+            out.append([i, w[0], other])
+    return out
 
 
 def apply_manual(h: _Hocr, fixes: dict) -> int:
@@ -678,16 +699,15 @@ def apply_corrections(h: _Hocr, vocab: set[str]) -> int:
     return changed
 
 
-# ---------------------------------------------------------------- eigene, unsichtbare Textebene (korrigierter Text)
+# ---------------------------------------------------------------- our own invisible text layer (corrected text)
 
 def text_layer_pdf(h: _Hocr, out: Path, dpi: float) -> None:
     """Create a PDF page containing only invisible text (word positions from hOCR, corrected text)."""
-    import pikepdf
     _, _, PW, PH = h.page
     wpt, hpt = PW * 72.0 / dpi, PH * 72.0 / dpi
     k = 72.0 / dpi
     cmds = ["BT", "3 Tr"]
-    from pikepdf import Pdf, Name, Dictionary, Array
+    from pikepdf import Pdf, Name, Dictionary
     for text, conf, x0, y0, x1, y1 in h.words:
         try:
             t = text.encode("cp1252", errors="replace").decode("cp1252")

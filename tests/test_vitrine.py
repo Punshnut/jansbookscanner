@@ -1,6 +1,5 @@
 """Vitrine: the folder to hand on - files, data, word boxes on the page picture, and the viewer script parses."""
 import json
-import re
 import shutil
 import subprocess
 import tempfile
@@ -42,11 +41,16 @@ try:
           and data["pages"][0]["t"] == "Wasser Brot" and data["toc"] == [["Kapitel", 1]], data)
     check("German texts for a German book", data["ui"]["search"] == "Im Buch suchen")
     w = (tmp / "v" / "w" / "0001.js").read_text()
-    words = json.loads(re.match(r"W\(1,(.*)\);", w).group(1))
+    words = json.loads("[" + w[len("W(1,"):-2] + "]")[0]
     # word 'Wasser' bbox x 100..400 of 1000 flat px, y 200..260 of 2000 (hOCR page 1000x2000, flat 1000x1600): canvas 1200x1800
     x0 = round(10000 * (100 + 100 / 1000 * 1000) / 1200)
     y0 = round(10000 * (50 + 200 / 2000 * 1600) / 1800)
     check("word box is mapped onto the page picture", words[0][0] == "Wasser" and abs(words[0][1] - x0) <= 1 and abs(words[0][2] - y0) <= 1, (words[0], x0, y0))
+    from bookscan.text.register import Link
+    idx2 = vitrine.build(tmp / "v2", {"title": "T"}, pages, entries, {"a": h}, [("12", 1.0), (None, 0.0)], (1200, 1800), None, width=500, links=[Link(0, (100, 200, 400, 260), 1, "ref")])
+    w2 = (tmp / "v2" / "w" / "0001.js").read_text()
+    lk = json.loads("[" + w2[len("W(1,"):-2] + "]")[1]
+    check("a page-number link becomes a clickable box leading to page 2", len(lk) == 1 and lk[0][4] == 2 and lk[0][0] > 0, lk)
     check("page without OCR has no word file", not (tmp / "v" / "w" / "0002.js").exists())
     html = idx.read_text()
     check("title is escaped in the HTML", "Wasser &lt;&&gt; Brot" in html or "Wasser &lt;&" in html)

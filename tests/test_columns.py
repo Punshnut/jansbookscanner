@@ -17,6 +17,7 @@ rng = np.random.default_rng(3)
 
 
 def page(columns: int, picture: bool = False):
+    """Synthetic page with one or two text columns."""
     img = np.full((1400, 1000, 3), 245, np.uint8)
     xs = [(100, 900)] if columns == 1 else [(100, 470), (530, 900)]
     for x0, x1 in xs:

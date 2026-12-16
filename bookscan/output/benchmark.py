@@ -15,11 +15,13 @@ import numpy as np
 
 from ..core.utils import PARAMS_VERSION
 from ..text import ocr as O
+from ..core.log import swallowed
 
 _WORD = re.compile(r"^\W*(.*?)\W*$", re.S)
 
 
 def page_figures(h, vocab: set[str]) -> dict | None:
+    """Figures of one page: mean confidence and share of words found in the vocabulary; None if there is too little text."""
     words = [(w[0], w[1]) for w in h.words if w[0]]
     toks = [(_WORD.match(t).group(1), c) for t, c in words]
     toks = [(t.lower(), c) for t, c in toks if len(t) >= 3 and t.isalpha()]
@@ -47,12 +49,14 @@ def measure(hocrs: dict) -> dict:
 
 
 def load_hocrs(project) -> dict:
+    """Parse every cached hOCR file of a project; unreadable ones are skipped."""
     d = Path(project.root) / "cache" / "ocr"
     out = {}
     for f in sorted(d.glob("*.hocr")) if d.is_dir() else []:
         try:
             out[f.stem] = O.parse_hocr(f)
         except Exception:  # noqa: BLE001
+            swallowed("benchmark.load_hocrs")
             continue
     return out
 

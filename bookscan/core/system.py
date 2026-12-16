@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import cv2
+from .log import swallowed
 
 MAC = sys.platform == "darwin"
 WINDOWS = os.name == "nt"
@@ -88,6 +89,7 @@ def list_cameras() -> list[str]:
 
 
 def pid_alive(pid: int) -> bool:
+    """Check whether a process still exists, without signalling it (Windows needs the Win32 API for that)."""
     if WINDOWS:                                     # os.kill(pid, 0) would send a console event on Windows
         import ctypes
         k = ctypes.windll.kernel32
@@ -152,6 +154,31 @@ def memory_gb() -> float:
         return 8.0
 
 
+def available_gb() -> float | None:
+    """Memory that can be used right now without pushing other programs out (free plus easily reclaimed); None if unknown."""
+    try:
+        if WINDOWS:
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(f"v{i}", ctypes.c_ulonglong) for i in range(7)]
+            st = Status()
+            st.length = ctypes.sizeof(st)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+            return st.v1 / 2**30
+        if MAC:
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            page = int(re.search(r"page size of (\d+)", out).group(1))
+            pages = sum(int(re.search(rf"{k}:\s+(\d+)", out).group(1)) for k in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"))
+            return pages * page / 2**30
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 2**20
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def install_hint(tool: str) -> str:
     """How to get a missing external program on this system."""
     if MAC:
@@ -190,7 +217,7 @@ class KeepAwake:
                 import ctypes
                 ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
         except Exception:  # noqa: BLE001
-            pass
+            swallowed("system.stop")
         self.proc, self.win = None, False
 
     def __enter__(self):

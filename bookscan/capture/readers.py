@@ -15,6 +15,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from ..core.log import swallowed
 
 PICTURE = {".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".tif", ".tiff", ".bmp", ".webp", ".gif", ".mpo", ".heic", ".heif", ".jp2"}
 DOCUMENT = {".pdf"}
@@ -50,6 +51,7 @@ def _limit(img: np.ndarray) -> np.ndarray:
 
 
 def _pil(data: bytes) -> list[np.ndarray]:
+    """Decode any Pillow-readable file (including HEIC and multi-page TIFF) into 8-bit BGR frames, upright per EXIF."""
     from PIL import Image, ImageOps
     if heic_available():
         import pillow_heif
@@ -90,6 +92,7 @@ def _pdf(path: Path) -> list[np.ndarray]:
                     if w * h > area:
                         best, area = raw, w * h
                 except Exception:  # noqa: BLE001
+                    swallowed("readers._pdf")
                     continue
             if best is None:
                 continue
@@ -98,6 +101,7 @@ def _pdf(path: Path) -> list[np.ndarray]:
                 a = np.asarray(pil.convert("RGB"))
                 out.append(cv2.cvtColor(a, cv2.COLOR_RGB2BGR))
             except Exception:  # noqa: BLE001
+                swallowed("readers._pdf")
                 continue
     return out
 

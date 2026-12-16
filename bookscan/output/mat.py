@@ -18,6 +18,7 @@ def _text(x, y, s, size=6, gray=0.2):
 
 
 def content(w: float, h: float) -> str:
+    """PDF content stream of the calibration mat: 10/50 mm grid, 100 mm scale bar, step wedge and slanted squares."""
     out = ["q\n"]
     for step, width, gray in ((10, 0.25, 0.62), (50, 0.6, 0.35)):       # light 10 mm lines, darker 50 mm lines
         out.append(f"{width} w {gray} G\n")

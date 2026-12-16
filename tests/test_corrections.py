@@ -33,6 +33,13 @@ try:
     check("the fix does not apply when the word at that place is another one", O.apply_manual(h2, {"1": ["Anderes", "X"]}) == 0 and h2.words[1][0] == "Feuerbaeher")
     CO.set_word(p, "s1_F", 1, "Feuerbaeher", "Feuerbaeher")
     check("the original text removes the correction", CO.count(p) == 0)
+    # second opinion: the same page read from a picture twice as large, one word read differently
+    HB = HOCR.replace("bbox 0 0 1000 400", "bbox 0 0 2000 800").replace("bbox 10 10 200 60", "bbox 20 20 400 120").replace("bbox 220 10 500 60", "bbox 440 20 1000 120") \
+        .replace("bbox 520 10 800 60", "bbox 1040 20 1600 120").replace("Feuerbaeher", "Feuerbacher")
+    (tmp / "h2.hocr").write_text(HB)
+    diff = O.compare_readings(O.parse_hocr(f), O.parse_hocr(tmp / "h2.hocr"))
+    check("second opinion finds the word read differently, across picture sizes", diff == [[1, "Feuerbaeher", "Feuerbacher"]], diff)
+    check("identical readings agree", O.compare_readings(O.parse_hocr(f), O.parse_hocr(f)) == [])
     p.db.close()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

@@ -23,6 +23,7 @@ def check(name: str, cond: bool, detail=""):
 
 
 def main() -> int:
+    """Run the engine on a static fake camera and count the captures."""
     tmp = Path(tempfile.mkdtemp(prefix="jbs-engine-"))
     cam = tmp / "cam"
     cam.mkdir()

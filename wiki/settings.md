@@ -28,6 +28,7 @@ are rejected.
 | `match_pages` | on | evens out the whole book: a stretch scanned in other light (new day, other lamp) gets its own black point instead of being dragged along by the rest |
 | `workers` | 0 | processes; 0 = by cores and memory |
 | `out_dpi`, `bw_dpi` | 400, 600 | output resolution |
+| `crop_to` | text | where a page sits on the sheet: `text` keeps the type area in the same place on every page (calm when you flip through the PDF, the default); `paper` follows the paper edges instead (the gutter edge of a double page's halves on the gutter side, nothing of the paper cut away; the type area moves with the real margins of the print - good for archives that want the page as it is) |
 | `bw_method` | adaptive | how the black-and-white PDF (and the compact PDF's text mask) decides what is ink: `adaptive` (local mean, the default), `sauvola` and `wolf` (local mean and spread: faint ink, uneven paper), `otsu` (one threshold, flat even pages) |
 | `denoise`, `sharpen`, `jpeg_out` | 3, 0.6, 90 | output quality |
 | `ocr_langs`, `pdf_chunk` | deu+eng, 25 | OCR and PDF blocks |
@@ -48,7 +49,8 @@ A profile is a named set of settings for a purpose. Pick one in **Settings > Pro
 
 | Profile | For | What it sets |
 |---|---|---|
-| `book` | an ordinary book | double pages, automatic gutter, reflections handled, text recognised |
+| `book` | an ordinary book |
+| `oldprint` | Fraktur and early printed books | Fraktur text recognition (`frk+deu`), natural paper tone, gentle processing; needs the Tesseract data `frk` | double pages, automatic gutter, reflections handled, text recognised |
 | `magazine` | glossy colour pages | reflections handled, colour kept, no spine search, colour and compact PDF |
 | `notebook` | handwriting | no text recognition, natural paper tone, gentle processing |
 | `sheet` | letters, forms, folders | one sheet per capture, no gutter |
@@ -69,4 +71,12 @@ A book that is already scanned keeps its page layout: a profile leaves `layout` 
 Profiles are plain JSON files. The built-in ones live in `bookscan/profiles/`; your own go into `~/Scans/profiles/` (same format, a file with the same name replaces the built-in one). Each file has `group`, `title` and `description` (per language, English is the fallback) and `settings`. The setting `variants` chooses which PDFs an export writes (`color`, `gray`, `bw`, `compact`).
 
 A finished book can become the start of the next volume of a series: `./jbs profile <project> --save series-x` writes its settings (resolution, tone, languages, lamp scale ...) as your own profile, and `./jbs profile <next> series-x` applies them.
+
+## Free up space
+
+Caches and diagnostic pictures make the program fast, but they take room. **Menu (top right) > Free up space** lists every project with what can be cleaned away and offers *Clear temporary files* (quick, nothing slow to remake) and *Clear everything* (also the straightened pages and the text: the next export starts nearly from scratch). In the terminal: `./jbs clean` shows the sizes, `./jbs clean <project> --level light|medium|all` cleans one project.
+
+Never touched: the raw pictures, the project database and its backups, your corrections and notes, and the finished files in `pdf/`.
+
+It also happens by itself: after an export the diagnostic and temporary files are removed (the PDF blocks too if the disk is getting full or they are big), and once a month projects left alone for two weeks lose their PDF blocks. Switch the first off with the setting `auto_clean`, the second by creating the file `~/Scans/.no-auto-clean`.
 

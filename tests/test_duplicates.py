@@ -1,4 +1,4 @@
-"""Dubletten über den Inhalt: dieselbe Seite zweimal (auch ohne Text) wird gemeldet, andere Seiten nicht."""
+"""Duplicates by content: the same page twice (even without text) is reported, different pages are not."""
 import os
 import sys
 import tempfile

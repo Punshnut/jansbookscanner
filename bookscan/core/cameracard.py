@@ -13,6 +13,7 @@ from . import system
 
 
 def info(project=None) -> dict:
+    """Collect the facts of the camera card; with a project also picture size, camera setting, dpi and page count."""
     d = {"version": __version__, "system": platform.platform(), "cameras": system.list_cameras(), "tesseract": system.have("tesseract")}
     if project is not None:
         row = project.db.execute("SELECT file FROM captures WHERE status='ok' ORDER BY id DESC LIMIT 1").fetchone()
@@ -31,6 +32,7 @@ def info(project=None) -> dict:
 
 
 def markdown(d: dict) -> str:
+    """Format the facts as Markdown, ready to paste into an issue, with a prompt for the user's own experience."""
     lines = ["**Camera card**", "", f"- jansbookscanner: {d['version']}", f"- System: {d['system']}",
              f"- Cameras the computer offers: {', '.join(d['cameras']) or 'none found'}"]
     if "camera_setting" in d:

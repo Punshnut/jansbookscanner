@@ -9,6 +9,7 @@ import cv2
 
 
 def manifest(base: str, meta: dict, pictures: list[Path], labels: list, lang: str = "de") -> dict:
+    """Build a IIIF Presentation 3 manifest: one canvas per page picture, addressed below `base`."""
     base = base.rstrip("/") + "/"
     canvases = []
     for i, pic in enumerate(pictures, 1):

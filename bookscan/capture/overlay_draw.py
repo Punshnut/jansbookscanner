@@ -19,7 +19,10 @@ INK = (250, 245, 238)
 
 class Smooth:
     """Eases outlines towards the latest measurement (it arrives about once a second) and fades layers in and out.
-    The easing is time based, so it looks the same at any frame rate."""
+    The easing is time based, so it looks the same at any frame rate.
+
+    Frame-rate independent exponential smoothing for overlay geometry and opacity.
+    """
 
     TAU = 0.22          # seconds until about two thirds of a jump are covered
     FADE = 0.35         # seconds for a layer to fade in or out
@@ -80,7 +83,10 @@ def _text(v, text, org, colour=INK, scale=0.45):
 
 
 def draw(v: np.ndarray, data: dict, cfg: dict, smooth: Smooth) -> np.ndarray:
-    """Draws the enabled layers of `data` on the preview picture `v` and returns it."""
+    """Draws the enabled layers of `data` on the preview picture `v` and returns it.
+
+    Compositing of the overlay layers (book, spine, objects) with fades, so the slow analysis does not flicker.
+    """
     H, W = v.shape[:2]
     size = (W, H)
     style = cfg.get("style", "calm")

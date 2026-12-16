@@ -1,6 +1,6 @@
 # Features
 
-**Turn the page. Done. Searchable.** Put a book under a webcam scanner, turn the pages, get searchable PDFs and an EPUB.
+**Keep the book whole. Find every word.** Put a book under a webcam scanner, turn the pages, get searchable PDFs and an EPUB.
 Everything runs on your computer: no cloud, no account, no subscription.
 
 > **New here?** Read [Your first book](#your-first-book) first. Ten minutes of preparation save most rescans.

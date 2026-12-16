@@ -1,9 +1,6 @@
 """Camera access (UVC via AVFoundation/OpenCV) with a background capture thread."""
 from __future__ import annotations
 
-import re
-import shutil
-import subprocess
 import threading
 import time
 
@@ -32,6 +29,12 @@ class Camera:
     _other: set = set()    # indices that belong to other cameras
 
     def __init__(self, name: str = "ET13S", width: int = 4608, height: int = 3456, index: int | None = None):
+        """Open the scanner camera and start the frame grabbing thread.
+
+        Device indices differ between OpenCV and ffmpeg, so the camera is identified by the resolution it delivers.
+        Indices that turned out to be other cameras are remembered and skipped, and opening is retried because the OS
+        releases a camera with some delay. Raises RuntimeError if nothing suitable answers.
+        """
         self.name = name
         known = " ".join(list_video_devices()).lower()
         if known and name.lower() not in known:      # without a list, the camera is found by its resolution

@@ -1,0 +1,30 @@
+{
+ "group": "material",
+ "title": {
+  "en": "Old print (Fraktur)",
+  "de": "Altdruck (Fraktur)",
+  "es": "Impreso antiguo (fraktur)",
+  "ga": "Sean-chló (Fraktur)"
+ },
+ "description": {
+  "en": "Fraktur and early printed books: Fraktur text recognition (frk with German), natural paper tone, gentle processing. Needs the Tesseract data frk.",
+  "de": "Fraktur und frühe Drucke: Fraktur-Texterkennung (frk mit Deutsch), natürlicher Papierton, schonende Bearbeitung. Braucht die Tesseract-Daten frk.",
+  "es": "Fraktur e impresos antiguos: reconocimiento fraktur (frk con alemán), tono natural del papel, procesado suave. Necesita los datos de Tesseract frk.",
+  "ga": "Fraktur agus leabhair chlóite luatha: aithint téacs Fraktur (frk le Gearmáinis), tone nádúrtha páipéir, próiseáil mhín. Teastaíonn sonraí Tesseract frk."
+ },
+ "settings": {
+  "layout": "double",
+  "auto_spine": false,
+  "glare_second_shot": true,
+  "page_identity": true,
+  "ocr": true,
+  "ocr_langs": "frk+deu",
+  "keep_paper_tone": true,
+  "denoise": 1,
+  "sharpen": 0.3,
+  "variants": [
+   "color",
+   "gray"
+  ]
+ }
+}

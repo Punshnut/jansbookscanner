@@ -46,7 +46,10 @@ def pages_text(pages: list, hocrs: dict, labels: list, image_ext: str = "png") -
 
 def proof_zip(out: Path, pages: list, entries: list[dict], hocrs: dict, labels: list) -> Path:
     """The correction package for proofreading projects (Distributed Proofreaders, Wikisource) and tools such as Transkribus:
-    images/0001.jpg (the page picture) next to text/0001.txt (the recognised text), in book order, and book.txt with all pages."""
+    images/0001.jpg (the page picture) next to text/0001.txt (the recognised text), in book order, and book.txt with all pages.
+
+    Picture and text share one running number, which is how proofreading tools pair them.
+    """
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for i, (p, e) in enumerate(zip(pages, entries), 1):
             src = e["renders"].get("gray") or e["renders"].get("color")

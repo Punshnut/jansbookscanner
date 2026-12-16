@@ -1,6 +1,6 @@
 "use strict";
 // jansbookscanner web UI - plain JS, no dependencies. Everything goes through the JSON API under /api.
-// All visible texts go through t() (see i18n.js): English keys, German translations, live language switch.
+// All visible texts go through t() (see i18n.js): English keys, one JSON file per language, live language switch.
 const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstChild; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -14,9 +14,16 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { toast(tsrv(j.error || r.statusText), "bad"); throw new Error(j.error || r.statusText); }
   return j;
 }
+/**
+ * Transient notification. With `action` it gets a button and is pushed onto the undo stack (Ctrl/Cmd+Z).
+ */
 function toast(msg, kind = "", action = null) {
   const n = $("#toast"); n.textContent = msg; n.className = "toast " + kind;
-  if (action) { const b = document.createElement("button"); b.className = "tact"; b.textContent = action.label; b.onclick = async () => { n.classList.add("hidden"); await action.fn(); }; n.append(b); }
+  if (action) {
+    const entry = { msg, fn: action.fn }; (S.undo = S.undo || []).push(entry); if (S.undo.length > 20) S.undo.shift();       // Ctrl/Cmd+Z runs the latest
+    const b = document.createElement("button"); b.className = "tact"; b.textContent = action.label;
+    b.onclick = async () => { n.classList.add("hidden"); S.undo = (S.undo || []).filter((x) => x !== entry); await action.fn(); }; n.append(b);
+  }
   clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.add("hidden"), action ? 9000 : kind === "bad" ? 7000 : 3500);
 }
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
@@ -34,6 +41,9 @@ function badge() { const n = S.issues.filter((i) => i.severity !== "info" && !is
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); setHash({ page: null }); }
 // the address always says where you are (project, view, page): copy it, bookmark it, or follow a link from a report
+/**
+ * Mirror project, view and page into the URL hash (replaceState), so a reload restores the place.
+ */
 function setHash(change = {}) {
   const h = new URLSearchParams(location.hash.slice(1));
   const want = { project: S.project, view: S.view, ...change };
@@ -50,8 +60,9 @@ const VIEWNAME = { home: "Start", projects: "Projects", library: "Library", scan
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : "");
-  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : ""}</button>`).join("");
-  $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
+  $("#nav").setAttribute("aria-label", t("Main navigation")); $("#subnav").setAttribute("aria-label", t("Sections"));
+  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : ""}</button>`).join("");
+  $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
   badge();
 }
@@ -98,6 +109,9 @@ async function viewImport() {
     } catch (e) { toast(t("Error: {e}", { e: e.message }), "bad"); }
   };
 }
+/**
+ * Upload the chosen files one by one into a server-side batch folder; returns its path for the import job.
+ */
 async function uploadAll(v, st) {
   const batch = "b" + Date.now(); let n = 0, dir = "";
   for (const f of st.files) {
@@ -134,7 +148,7 @@ function startCard(list) {
     [list.some((p) => p.pages > 0), "Scan or import the first pages"], [list.some((p) => p.exported), "Export the book as PDF"]];
   const done = steps.filter((x) => x[0]).length;
   if (done === steps.length) return "";
-  return `<h3>${esc(t("First steps"))} <span class="hint">${esc(t("{a} of {b} done", { a: done, b: steps.length }))}</span></h3><div class="card"><ul class="steps">${steps.map(([ok, txt]) => `<li class="${ok ? "yes" : ""}">${esc(t(txt))}</li>`).join("")}</ul><a href="#" id="gsHide">${esc(t("Hide"))}</a></div>`;
+  return `<h3>${esc(t("First steps"))} <span class="hint">${esc(t("{a} of {b} done", { a: done, b: steps.length }))}</span></h3><div class="card"><ul class="steps">${steps.map(([ok, txt]) => `<li class="${ok ? "yes" : ""}">${esc(t(txt))}</li>`).join("")}</ul><button class="b" id="gsSample">${esc(t("Try it with a sample book"))}</button> <a href="#" id="gsHide">${esc(t("Hide"))}</a></div>`;
 }
 async function viewHome() {
   const v = $("#v-home");
@@ -143,7 +157,7 @@ async function viewHome() {
   const cur = list.find((p) => p.name === S.project) || list[0];
   const thumb = (p) => (p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}" alt="">` : '<img alt="">');
   v.innerHTML = `<div class="home">
-    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Turn the page. Done. Searchable."))}</p>
+    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Keep the book whole. Find every word."))}</p>
       <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || cur.name }))}</button>` : ""}
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
     <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
@@ -155,6 +169,10 @@ async function viewHome() {
   if (cur) $("#hCont", v).onclick = () => open(cur, "scan");
   $("#hNew", v).onclick = () => go("projects");
   v.querySelectorAll(".rc").forEach((c) => (c.onclick = () => open(list[+c.dataset.i], "scan")));
+  const gs = $("#gsSample", v); if (gs) gs.onclick = async () => {
+    gs.disabled = true; toast(t("Preparing the sample book …"));
+    const r = await api("sample", "POST", {}); setProject(r.name); await refreshInfo(); toast(t("The sample book is ready - open Export to see what comes out"), "ok"); go("pages");
+  };
   const gh = $("#gsHide", v); if (gh) gh.onclick = (e) => { e.preventDefault(); localStorage.setItem("gs_hide", "1"); viewHome(); };
   const all = $("#hAll", v); if (all) all.onclick = (e) => { e.preventDefault(); go("projects"); };
 }
@@ -191,10 +209,39 @@ async function viewProjects() {
 function startPreview() { const i = $("#pv"); if (i && !i.dataset.on) { i.src = "/api/camera/stream?" + Date.now(); i.dataset.on = 1; $("#pvph").textContent = t("Camera starting …"); } }
 function stopPreview() { const i = $("#pv"); if (i) { i.removeAttribute("src"); delete i.dataset.on; } }
 
+// ready to scan? only shown while something needs attention (or on request), so it does not get in the way during a scan
+async function paintPreflight(force) {
+  const box = $("#pfCard"); if (!box || !S.project) return;
+  const d = await api(P("preflight")).catch(() => null); if (!d) return;
+  if (d.overall === "ok" && !force) { box.innerHTML = ""; return; }
+  const mark = { ok: "ok", warn: "check", bad: "problem" };
+  box.innerHTML = `<div class="card" style="margin-bottom:12px"><div class="row"><b>${esc(t("Ready to scan?"))}</b><span class="sp"></span><a href="#" id="pfHide">${esc(t("Hide"))}</a></div>
+    <ul class="steps">${d.items.map((i) => `<li class="${i.level === "ok" ? "yes" : ""}"><span class="chip hl ${i.level}">${esc(t(mark[i.level]))}</span> ${esc(i.text)}${i.fix && i.level !== "ok" ? ` <span class="hint">- ${esc(i.fix)}</span>` : ""}${i.key === "length" && i.level !== "ok" ? ` <input id="pfLen" type="number" min="1" max="5000" placeholder="${esc(t("pages"))}" style="width:90px"> <button class="b" id="pfLenGo">${esc(t("Save"))}</button>` : ""}</li>`).join("")}</ul></div>`;
+  if ($("#pfLenGo")) $("#pfLenGo").onclick = async () => {
+    const n = Number($("#pfLen").value); if (!(n >= 1)) return toast(t("Enter the number of pages"), "bad");
+    await api(P(), "PATCH", { settings: { expected_pages: n } }); toast(t("Saved"), "ok"); await refreshInfo(); paintPreflight(true);
+  };
+  $("#pfHide").onclick = (e) => { e.preventDefault(); box.innerHTML = ""; };
+}
+// the scan coach: one quiet line, only when there is something worth saying (pace, a break, the lamp, halfway marks)
+const COACH = {
+  light_darker: "The light is about {n} darker than before - check the lamp", light_brighter: "The light is about {n} brighter than before - check the lamp",
+  break: "You have been scanning for {n} minutes - a short break is good for hands and eyes", slower: "{pages_h} pages an hour: {n} % slower than your usual pace",
+  faster: "{pages_h} pages an hour: {n} % faster than your usual pace", gap: "The page numbers jump from {a} to {b} - was a page skipped?", mark: "{n} % of the book is done ({pages} of {of} pages)",
+};
+async function paintCoach() {
+  const box = $("#coach"); if (!box || !S.project) { clearInterval(S.coachT); return; }
+  const h = await api(P("coach")).catch(() => ({}));
+  box.textContent = h && h.key && COACH[h.key] ? t(COACH[h.key], h) : "";
+  clearInterval(S.coachT); S.coachT = setInterval(() => { if (S.view !== "scan") return clearInterval(S.coachT); paintCoach(); }, 20000);
+}
+/**
+ * Build the scan view: preview, overlay toggles and controls. Live values are filled in later by paintScan().
+ */
 function viewScan() {
   const v = $("#v-scan");
   if (!S.project) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No project chosen yet"))}</div>${esc(t("Choose a project above or create a new one."))}<br><br><button class="b pri" onclick="go('projects')">${esc(t("To the projects"))}</button></div>`; return; }
-  v.innerHTML = `<div id="tips"></div><div id="suggest"></div><div id="advice"></div><div id="hero" class="hero idle"></div>
+  v.innerHTML = `<div id="pfCard"></div><div id="coach" class="hint" aria-live="polite" style="min-height:1.4em"></div><div id="tips"></div><div id="suggest"></div><div id="advice"></div><div id="hero" class="hero idle"></div>
   <div class="grid cols2">
   <div>
     <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div><div class="caption" id="caption"></div></div>
@@ -235,6 +282,7 @@ function viewScan() {
   <div class="card hidden" style="margin-top:14px" id="doneCard"></div>
   </div></div>`;
   $("#pvBtn").onclick = () => ($("#pv").dataset.on ? stopPreview() : startPreview());
+  paintPreflight(false); paintCoach();
   $("#pv").onerror = () => { delete $("#pv").dataset.on; $("#pvph").textContent = t("Camera not reachable - is the scanner plugged in?"); };
   $("#pv").onload = () => ($("#pvph").textContent = "");
   const setOvStyle = (st) => { localStorage.setItem("ovStyle", st); document.querySelectorAll("#ovStyle button").forEach((b) => b.classList.toggle("on", b.dataset.os === st)); api("camera/overlay", "POST", { style: st }).catch(() => {}); };
@@ -322,6 +370,9 @@ function paintSuggest() {                  // the program thinks the last captur
     <div class="acts"><button class="b pri" id="sgYes">${esc(t("Yes, as spine"))}</button><button class="b" id="sgNo">${esc(t("No, it is a page"))}</button></div></div></div>` : "";
   if (sg) { $("#sgYes").onclick = () => api("scan/suggest", "POST", { accept: true }); $("#sgNo").onclick = () => api("scan/suggest", "POST", { accept: false }); }
 }
+/**
+ * Re-render the live parts of the scan view from S.scan. Called on every state event of the engine.
+ */
 function paintScan() {
   sayInstruction();
   paintMonitor();
@@ -369,6 +420,9 @@ function paintScan() {
   } else d.classList.add("hidden");
 }
 // Full-screen monitor: huge page counter + traffic light + status, readable from across the room
+/**
+ * Full-screen readout (page count, state, lamp) that can be read from the scanning position.
+ */
 function paintMonitor() {
   let m = $("#monitor");
   if (!S.monitor) { if (m) m.remove(); return; }
@@ -388,6 +442,9 @@ function renderStrip() {
 
 // ---------------------------------------------------------------- pages
 const SEV_RANK = { error: 3, warn: 2, info: 1 };
+/**
+ * Page overview: thumbnails with findings, filters and selection mode for stitching fold-outs.
+ */
 async function viewPages() {
   const v = $("#v-pages"); if (!need()) { v.innerHTML = ""; return; }
   const [pages, issues] = await Promise.all([api(P("pages")), api(P("issues"))]);
@@ -491,18 +548,28 @@ async function textView(p) {
   box.innerHTML = `<div class="hint">${esc(t("Loading the text …"))}</div>`;
   const d = await api(P(`text/${p.pos}/words`)).catch(() => null);
   if (!d || !d.ready) { box.innerHTML = `<div class="card">${esc(t("The text of this page has not been read yet - export the book first."))}</div>`; return; }
-  box.innerHTML = `<div class="hint" style="margin-bottom:6px">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</div>
+  box.innerHTML = `<div class="row" style="margin-bottom:6px"><span class="hint">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</span><span class="sp"></span><button class="b" id="tSecond">${esc(t("Second opinion"))}</button></div>
     <div class="txt"><img class="big" src="/api/${P("images/page/" + p.key)}?w=1400"><div class="tw"></div></div>`;
   const layer = box.querySelector(".tw");
-  const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : w[2] < 80 ? "doubt" : ""}" title="${esc(w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
+  const alt = {};                          // second opinion: word index -> the other reading
+  const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : alt[w[0]] ? "alt" : w[2] < 80 ? "doubt" : ""}" title="${esc(alt[w[0]] ? w[1] + " / " + alt[w[0]] : w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
   paint();
+  $("#tSecond").onclick = async () => {
+    const b = $("#tSecond"); b.disabled = true; b.textContent = t("Reading again …");
+    const r = await api(P(`text/${p.pos}/second`)).catch(() => null);
+    b.disabled = false; b.textContent = t("Second opinion");
+    if (!r || !r.ready) return toast(t("No second reading possible - export the book first"), "bad");
+    r.diff.forEach((x) => (alt[x[0]] = x[2])); paint();
+    toast(r.diff.length ? t("{n} words read differently the second time (purple)", { n: r.diff.length }) : t("Both readings agree"), "ok");
+  };
   layer.onclick = (e) => {
     const el_ = e.target.closest("i"); if (!el_) return; const w = d.words[+el_.dataset.n];
-    layer.querySelectorAll("input,label.nm").forEach((x) => x.remove());
+    layer.querySelectorAll("input,label.nm,button.sg").forEach((x) => x.remove());
     const inp = document.createElement("input"); inp.value = w[1]; inp.className = "wi";
     inp.style.cssText = `left:${w[3] * 100}%;top:${Math.min(w[6] * 100, 96)}%;min-width:${Math.max((w[5] - w[3]) * 100, 8)}%`;
     const nm = el(`<label class="nm" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 30px)"><input type="checkbox"> ${esc(t("a name: leave it alone from now on"))}</label>`);
     layer.append(inp, nm); inp.focus(); inp.select();
+    if (alt[w[0]]) { const sg = el(`<button class="b sg" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 54px)">${esc(t("Other reading"))}: ${esc(alt[w[0]])}</button>`); sg.onclick = (ev) => { ev.stopPropagation(); inp.value = alt[w[0]]; inp.focus(); }; layer.append(sg); }
     const stop = (ev) => ev.stopPropagation();
     inp.onclick = stop; nm.onclick = stop;
     inp.onkeydown = async (ev) => {
@@ -515,6 +582,9 @@ async function textView(p) {
     };
   };
 }
+/**
+ * Modal for one page: image variants, findings and all per-page actions, with previous/next navigation.
+ */
 function pageDetail(p, view) {
   S.cur = p; setHash({ page: p.pos });
   const iss = S.issues.filter((i) => i.pos === p.pos);
@@ -528,10 +598,13 @@ function pageDetail(p, view) {
     <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
+    <label>${esc(t("Take mode and type over to"))}<select id="dScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="all">${esc(t("all pages"))}</option></select></label>
+    <button class="b" id="dApplyTo">${esc(t("Apply to these"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>
     ${headPos ? `<button class="b" id="dUnstitch">${esc(t("Undo stitching"))}</button>` : ""}
     <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>
     <h3>${esc(t("Notes"))}</h3><div id="dNotes"></div>
+    <div class="row" style="margin-bottom:6px;gap:6px"><button class="b" id="dMark">${esc(t("Mark an area"))}</button><span class="hint">${esc(t("Drag over the output picture; the text below goes with the marking."))}</span></div>
     <div class="row" style="gap:6px;align-items:flex-start"><textarea id="dNoteQ" rows="2" placeholder="${esc(t("Quote from the page (optional)"))}" style="flex:1"></textarea><textarea id="dNoteT" rows="2" placeholder="${esc(t("Your note"))}" style="flex:1"></textarea><button class="b pri" id="dNoteAdd">${esc(t("Add note"))}</button></div>
     <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
       <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
@@ -539,10 +612,18 @@ function pageDetail(p, view) {
   document.querySelectorAll("#modalBody [data-mk]").forEach((b) => (b.onclick = () => markPage(p, b.dataset.mk)));
   const paintNotes = async () => {
     const all = await api(P("notes")).catch(() => []); const mine = all.filter((n) => n.key === p.key);
-    $("#dNotes").innerHTML = mine.map((n) => `<div class="card" style="margin-bottom:6px">${n.quote ? `<i>“${esc(n.quote)}”</i><br>` : ""}${esc(n.text)} <span class="hint">${esc(n.time)}</span> <button class="b" data-nd="${n.id}">${esc(t("Delete"))}</button></div>`).join("");
+    $("#dNotes").innerHTML = mine.map((n) => `<div class="card" style="margin-bottom:6px">${n.quote ? `<i>“${esc(n.quote)}”</i><br>` : ""}${esc(n.text || t("marked area"))} <span class="hint">${esc(n.time)}</span> <button class="b" data-nd="${n.id}">${esc(t("Delete"))}</button></div>`).join("");
     $("#dNotes").querySelectorAll("[data-nd]").forEach((b) => (b.onclick = async () => { await api(P("notes/" + b.dataset.nd), "DELETE"); paintNotes(); }));
+    S.marks = mine; paintMarks();
   };
   paintNotes();
+  $("#dMark").onclick = () => {
+    const out = document.querySelector('#dSeg [data-k="render"]'); if (!out.classList.contains("on")) out.click();
+    markArea(async (rect) => {
+      await api(P("notes"), "POST", { key: p.key, text: $("#dNoteT").value.trim(), quote: $("#dNoteQ").value.trim(), rect });
+      $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Marking saved - it goes into the next export"), "ok");
+    });
+  };
   $("#dNoteAdd").onclick = async () => {
     const text = $("#dNoteT").value.trim(); if (!text) return toast(t("Write a note first"), "bad");
     await api(P("notes"), "POST", { key: p.key, text, quote: $("#dNoteQ").value.trim() });
@@ -558,9 +639,15 @@ function pageDetail(p, view) {
     if (k === "text") return textView(p);
     const id = k === "raw" || k === "analysis" ? p.scan : p.key;
     $("#dView").innerHTML = `<img class="big" id="dImg" src="/api/${P("images/" + k + "/" + id)}?w=1400">`;
-    if (k === "render") showHits(p);
+    if (k === "render") { showHits(p); paintMarks(); }
   };
   if (view === "render") { const b = document.querySelector('#dSeg [data-k="render"]'); if (b) b.click(); }
+  $("#dApplyTo").onclick = async () => {              // the first double page right, then the rest of the book the same way - any page can still differ
+    if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
+    await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
+    const r = await api(P(`pages/${p.pos}/apply`), "POST", { scope: $("#dScope").value, fields: ["mode", "type"] });
+    S.pages = r.pages; toast(t("{n} pages changed - takes effect on the next export", { n: r.changed.length }), "ok"); closeModal(); viewPages();
+  };
   $("#dSave").onclick = async () => {
     await api(P(`pages/${p.pos}/label`), "POST", { label: $("#dLab").value });
     await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
@@ -586,6 +673,31 @@ async function showHits(p) {
   const v = $("#dView"); if (!v || !r.boxes.length) return;
   v.style.position = "relative";
   v.insertAdjacentHTML("beforeend", r.boxes.map((b) => `<i class="hit" style="left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%"></i>`).join(""));
+}
+/** Lay the marked areas of the open page over the output picture (not over the other picture variants). */
+function paintMarks() {
+  const v = $("#dView"); if (!v) return;
+  v.querySelectorAll("i.mark").forEach((x) => x.remove());
+  if (!document.querySelector('#dSeg [data-k="render"].on')) return;
+  v.style.position = "relative";
+  v.insertAdjacentHTML("beforeend", (S.marks || []).filter((n) => n.rect).map((n) => `<i class="mark" title="${esc(n.text)}" style="left:${n.rect[0] * 100}%;top:${n.rect[1] * 100}%;width:${(n.rect[2] - n.rect[0]) * 100}%;height:${(n.rect[3] - n.rect[1]) * 100}%"></i>`).join(""));
+}
+/** Let the user drag one rectangle over the picture; `done` gets it as shares of the picture [x0, y0, x1, y1]. */
+function markArea(done) {
+  const v = $("#dView"); if (!v) return;
+  v.style.position = "relative";
+  const layer = el('<div class="marking"></div>'); v.append(layer);
+  const at = (e) => { const r = layer.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  layer.onpointerdown = (e) => {
+    e.preventDefault(); layer.setPointerCapture(e.pointerId);
+    const from = at(e), box = el('<i class="mark"></i>'); layer.append(box);
+    const span = (to) => [Math.min(from[0], to[0]), Math.min(from[1], to[1]), Math.max(from[0], to[0]), Math.max(from[1], to[1])];
+    layer.onpointermove = (m) => { const [a, b, c, d] = span(at(m)); box.style.cssText = `left:${a * 100}%;top:${b * 100}%;width:${(c - a) * 100}%;height:${(d - b) * 100}%`; };
+    layer.onpointerup = async (u) => {
+      const rect = span(at(u)); layer.remove();
+      if (rect[2] - rect[0] > 0.01 && rect[3] - rect[1] > 0.01) await done(rect);
+    };
+  };
 }
 // Before/after comparison: raw image below, processed page above, a slider reveals one or the other
 function compareView(p) {
@@ -641,12 +753,25 @@ async function nextProblem(dir = 1) {
   S.pages = await api(P("pages")); const pg = S.pages[k.pos - 1]; S.lastProblem = k.pos;
   if (pg) pageDetail(pg);
 }
+// what keeps coming back: the findings that occur on several pages, with the suggestion - fix the cause once instead of page by page
+function paintCommon(issues) {
+  const by = {};
+  issues.filter((i) => i.severity !== "info" && !isDone(i)).forEach((i) => ((by[i.code] = by[i.code] || []).push(i)));
+  const top = Object.values(by).filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 3);
+  if (!top.length) return;
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("What keeps coming back"))}</b><ul class="steps" style="margin-top:8px">${top.map((l) => { const x = issueText(l[0]); return `<li><b>${esc(t("{n} pages", { n: l.length }))}</b>: ${esc(x.message.replace(/\d+([.,]\d+)?/g, "…"))}${x.action ? ` <span class="hint">- ${esc(x.action)}</span>` : ""}</li>`; }).join("")}</ul></div>`);
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
+/**
+ * Check view: health card, evenness, recurring problems and the filterable list of findings.
+ */
 async function viewIssues() {
   const v = $("#v-issues"); if (!need()) { v.innerHTML = ""; return; }
   const issues = await api(P("issues")); S.issues = issues; badge();
+  if (!(S.info && S.info.pages)) { await refreshInfo(); if (!(S.info && S.info.pages)) return emptyBook(v, t("The check looks at scanned pages - there are none yet.")); }
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
-  paintHealth(); paintEven();
+  paintHealth(); paintEven(); paintCommon(issues);
   const b = $("#ibody");
   if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
   const fl = { sev: "warn", q: "", limit: 150, done: false };
@@ -676,10 +801,23 @@ async function viewIssues() {
 }
 
 // ---------------------------------------------------------------- export
+// a view that needs pages, with none yet: say what is missing, why, and the one thing to do
+function emptyBook(v, why) {
+  v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(why)}<br><br><button class="b pri" onclick="go('scan')">${esc(t("Scan"))}</button> <button class="b" onclick="go('import')">${esc(t("Import"))}</button></div>`;
+}
 async function viewExport() {
   const v = $("#v-export"); if (!need()) { v.innerHTML = ""; return; }
   await refreshInfo(); const i = S.info, md = i.metadata || {};
-  v.innerHTML = `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
+  if (!i.pages) return emptyBook(v, t("There is nothing to export before the first pages are scanned or imported."));
+  const issues = await api(P("issues")).catch(() => []); S.issues = issues;
+  const MB = { color: 1.5, gray: 1.2, bw: 0.3, compact: 0.15, cbz: 1.5, proof: 1.3 };
+  const vars_ = (i.settings.variants || ["color", "gray", "bw"]); const est = i.pages * vars_.reduce((s_, k) => s_ + (MB[k] || 1), 0);
+  const open_ = issues.filter((x) => x.severity !== "info" && !isDone(x)).length, fc = i.forecast || {};
+  const preview = `<div class="card" style="margin-bottom:14px"><b>${esc(t("Before you start"))}</b><ul class="steps" style="margin-top:8px">
+    <li class="yes">${esc(t("{n} pages become {v}", { n: i.pages, v: vars_.join(" + ") }))}${i.settings.ocr === false ? ` - ${esc(t("without text recognition"))}` : ""}</li>
+    <li class="yes">${esc(t("About {s} of files, {g} GB free", { s: est >= 1024 ? (est / 1024).toFixed(1) + " GB" : Math.round(est) + " MB", g: fc.free_gb != null ? fc.free_gb : "?" }))}</li>
+    <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li></ul></div>`;
+  v.innerHTML = preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
    <div class="card"><div class="row">
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
@@ -740,7 +878,7 @@ async function viewLibrary() {
     const q = $("#qBox").value.trim(); if (q.length < 2) return toast(t("Please enter at least 2 characters"), "bad");
     const hits = await api("search?q=" + encodeURIComponent(q));
     const hl = (s) => esc(s).replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`);
-    $("#qRes").innerHTML = hits.length ? `<div class="card"><table><tr><th>${esc(t("Project"))}</th><th>${esc(t("Page"))}</th><th>${esc(t("Context"))}</th></tr>${hits.map((h) => `<tr><td>${esc(h.project)}</td><td>${esc(h.page)}</td><td>${hl(h.snippet)}</td></tr>`).join("")}</table></div>` : `<div class="card">${esc(t("No hits. (Only exported projects are searchable.)"))}</div>`;
+    $("#qRes").innerHTML = hits.length ? `<div class="card"><table><tr><th>${esc(t("Project"))}</th><th>${esc(t("Page"))}</th><th>${esc(t("Context"))}</th></tr>${hits.map((h) => `<tr><td>${esc(h.project)}</td><td>${esc(h.page === "note" ? t("Notes") : h.page)}</td><td>${hl(h.snippet)}</td></tr>`).join("")}</table></div>` : `<div class="card">${esc(t("No hits. (Only exported projects are searchable.)"))}</div>`;
   };
   $("#qGo").onclick = run; $("#qBox").onkeydown = (e) => { if (e.key === "Enter") run(); };
 }
@@ -749,9 +887,12 @@ async function viewLibrary() {
 const SETDEF = () => [
   [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
-  [t("Text"), [["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
+  [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
+/**
+ * Settings view, generated from the SETDEF() table, plus profile selection.
+ */
 async function viewSettings() {
   const v = $("#v-settings"); if (!need()) { v.innerHTML = ""; return; }
   await refreshInfo(); const st = S.info.settings;
@@ -785,6 +926,9 @@ async function viewSettings() {
 }
 
 // ---------------------------------------------------------------- live events (SSE)
+/**
+ * Subscribe to the server event stream; this is the single source of live updates for the whole UI.
+ */
 function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("state", (e) => {
@@ -866,8 +1010,32 @@ function paintChip() {
 }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }
-  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U"].includes(e.key)) return; }
+  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U", "e", "E", "r", "R", "c", "C", "t", "T", "a", "A"].includes(e.key)) return; }
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing && S.undo && S.undo.length) {
+    e.preventDefault(); const u = S.undo.pop(); u.fn(); toast(t("Undone: {what}", { what: u.msg }), "ok"); return;
+  }
+  const modalOpen = !$("#modal").classList.contains("hidden");
+  if (!typing && !modalOpen && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "l" || e.key === "L") && S.view !== "scan") { document.body.classList.toggle("calm"); toast(document.body.classList.contains("calm") ? t("Calm view: press L to bring the bars back") : t("Bars shown"), "ok"); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (modalOpen) {                                   // in the page window: letters choose the picture (like loupe, compare ...)
+      const km = { e: "page", r: "raw", c: "compare", t: "text", a: "analysis" }[e.key.toLowerCase()];
+      const b = km && document.querySelector(`#dSeg [data-k="${km}"]`);
+      if (b) { e.preventDefault(); b.click(); return; }
+    } else if (S.view === "pages" && $("#pgrid")) {      // in the grid: arrows move, Enter opens
+      const cards = [...document.querySelectorAll("#pgrid .pg")];
+      if (cards.length && ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End", "Enter"].includes(e.key)) {
+        e.preventDefault();
+        let i = cards.findIndex((c) => c.classList.contains("kf"));
+        if (e.key === "Enter") { if (i >= 0) cards[i].click(); return; }
+        const cols = Math.max(1, cards.filter((c) => c.offsetTop === cards[0].offsetTop).length);
+        const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+        i = e.key === "Home" ? 0 : e.key === "End" ? cards.length - 1 : i < 0 ? 0 : Math.max(0, Math.min(cards.length - 1, i + step));
+        cards.forEach((c) => c.classList.remove("kf")); cards[i].classList.add("kf"); cards[i].scrollIntoView({ block: "nearest" });
+        return;
+      }
+    }
+  }
   if (!typing && (S.view === "issues" || !$("#modal").classList.contains("hidden")) && !e.ctrlKey && !e.metaKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); nextProblem(e.shiftKey ? -1 : 1); return; }
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && !e.ctrlKey && !e.metaKey && ["p", "P", "x", "X", "u", "U"].includes(e.key) && S.view === "pages") { e.preventDefault(); markPage(S.cur, { p: "keep", x: "retake", u: "none" }[e.key.toLowerCase()]); return; }
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && (e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey) { const here = S.issues.filter((i) => i.pos === S.cur.pos); if (here.length) { markDone(here); toast(t("Marked as done"), "ok"); badge(); nextProblem(1); } return; }
@@ -923,3 +1091,37 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
     try { S.pages = await api(P("pages")); S.issues = S.issues || []; const pg = S.pages[Number(hp.get("page")) - 1]; if (pg) pageDetail(pg); } catch {}
   }
 })();
+
+
+// ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
+(function () {
+  const btn = $("#menuBtn"), pop = $("#menuPop");
+  const items = () => [[t("Free up space"), freeSpace], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+    [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()]];
+  const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!pop.classList.contains("hidden")) return close();
+    pop.innerHTML = items().map(([label], i) => `<button role="menuitem" data-i="${i}">${esc(label)}</button>`).join("");
+    pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
+    pop.querySelectorAll("button").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
+  };
+  document.addEventListener("click", (e) => { if (!pop.contains(e.target)) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+})();
+async function freeSpace() {
+  const d = await api("cleanup").catch(() => null); if (!d) return toast(t("Could not read the folders"), "bad");
+  const mb = (x) => (x >= 1024 ? (x / 1024).toFixed(1) + " GB" : Math.round(x) + " MB");
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Free up space"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    <p class="hint">${esc(t("{g} GB free. Temporary files and caches are made again when needed; your raw pictures, pages, corrections, notes and finished files are never touched. Temporary files are also cleaned up automatically after an export.", { g: d.free_gb }))}</p>
+    <table class="clean"><tr><th>${esc(t("Project"))}</th><th class="n">${esc(t("Raw pictures"))}</th><th class="n">${esc(t("Temporary files"))}</th><th class="n">${esc(t("+ page renderings"))}</th><th class="n">${esc(t("Everything that can be rebuilt"))}</th><th></th></tr>
+    ${d.projects.map((p) => `<tr><td>${esc(p.name)}</td><td class="n">${mb(p.raw_mb)}</td><td class="n">${mb(p.light)}</td><td class="n">${mb(p.medium)}</td><td class="n">${mb(p.all)}</td>
+      <td style="white-space:nowrap"><button class="b" data-p="${esc(p.name)}" data-l="light">${esc(t("Clear temporary files"))}</button> <button class="b" data-p="${esc(p.name)}" data-l="all">${esc(t("Clear everything"))}</button></td></tr>`).join("") || `<tr><td colspan="6">${esc(t("No projects yet"))}</td></tr>`}</table>`);
+  document.querySelectorAll("#modalBody button[data-l]").forEach((b) => (b.onclick = async () => {
+    if (b.dataset.l === "all" && !confirm(t("Remove everything that can be rebuilt? The next export will take much longer (the pages are straightened and read again)."))) return;
+    try {
+      const r = await api(`projects/${encodeURIComponent(b.dataset.p)}/cleanup`, "POST", { level: b.dataset.l });
+      toast(t("Freed {n}", { n: mb(r.freed_mb) }), "ok"); freeSpace();
+    } catch (e) { toast(String(e.message || e), "bad"); }
+  }));
+}

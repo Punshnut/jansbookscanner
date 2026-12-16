@@ -11,6 +11,7 @@ BUILTIN = Path(__file__).resolve().parent.parent / "profiles"
 
 
 def _load(folder: Path) -> dict[str, dict]:
+    """Read the profile JSON files of a folder, keyed by file name; broken files are ignored."""
     out = {}
     for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
@@ -26,7 +27,7 @@ def all_profiles() -> dict[str, dict]:
     return {**_load(BUILTIN), **_load(SCANS_ROOT.expanduser() / "profiles")}
 
 
-ORDER = ("book", "magazine", "notebook", "sheet", "album", "comic", "reading", "research", "archive", "small")
+ORDER = ("book", "oldprint", "magazine", "notebook", "sheet", "album", "comic", "reading", "research", "archive", "small")
 LOCKED_AFTER_SCAN = ("layout",)                  # a book that is already scanned keeps its page layout
 
 
@@ -35,7 +36,7 @@ def describe(lang: str = "en") -> list[dict]:
     out = []
     items = sorted(all_profiles().items(), key=lambda kv: (ORDER.index(kv[0]) if kv[0] in ORDER else len(ORDER), kv[0]))
     for name, d in items:
-        pick = lambda k: (d.get(k) or {}).get(lang) or (d.get(k) or {}).get("en") or name   # noqa: E731
+        pick = lambda k, d=d, name=name: (d.get(k) or {}).get(lang) or (d.get(k) or {}).get("en") or name   # noqa: E731
         out.append({"name": name, "group": d.get("group", "quality"), "title": pick("title"), "description": pick("description"), "settings": d["settings"]})
     return out
 

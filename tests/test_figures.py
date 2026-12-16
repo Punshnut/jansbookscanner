@@ -18,6 +18,7 @@ def check(name: str, ok: bool):
 
 
 def page() -> np.ndarray:
+    """Synthetic page with text, a painting and a thumb at the edge."""
     rng = np.random.default_rng(3)
     img = np.full((2000, 1400, 3), 232, np.uint8)
     for row in range(1300, 1800, 46):                       # text block

@@ -41,6 +41,9 @@ function fmt(tpl, vars = {}) {
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const word = (w) => (L && has(L.words, w) ? L.words[w] : w);
 function t(key, vars) { return fmt(L && has(L.ui, key) ? L.ui[key] : key, vars); }
+/**
+ * Translate a server message: exact match first, then the regex PATTERNS; unknown texts stay English.
+ */
 function tsrv(text) {
   if (!L || !text) return text;
   if (has(L.server, text)) return L.server[text];
@@ -50,6 +53,9 @@ function tsrv(text) {
   }
   return text;
 }
+/**
+ * Localise a finding from its code and parameters; falls back to the English text of the server.
+ */
 function issueText(i) {
   if (!L || !has(L.issues, i.code)) return { message: i.message, action: i.action };
   const p = { ...i.params };

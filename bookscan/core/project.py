@@ -99,6 +99,11 @@ class ProjectLocked(RuntimeError):
 
 
 class Project:
+    """One book on disk: raw pictures, derived caches and a SQLite database that is the single source of truth.
+
+    The database runs in WAL mode; a .lock file holding the process id keeps two programs from writing at once.
+    Captures (camera shots) and pages (what ends up in the book) are separate records.
+    """
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
         self.name = self.root.name
@@ -314,6 +319,8 @@ class Project:
         except Exception:
             self.db.execute("ROLLBACK")
             raise
+        if cid % 40 == 0:                       # a long session: a copy of the database every 40 captures, not only when it ends
+            self.backup(keep=8)
         return cid, pids
 
     def _active_keys(self) -> list[float]:
@@ -382,7 +389,7 @@ class Project:
                          + time.strftime("%Y-%m-%d %H:%M", time.localtime(done[-1]["ended"])))
         return "Continuing: " + ", ".join(parts) + ". New pages are added at the end."
 
-    PAGE_MB = 6.0            # raw picture, caches and PDFs per page (measured on a 300 page book)
+    PAGE_MB = 9.0            # per page: raw picture and caches about 6 MB (measured: 250 MB for 42 pages), the three PDFs about 3 MB
 
     def forecast(self) -> dict:
         """Disk space for the rest of the book: free space, what the missing pages will need, and the next printed page number
@@ -452,6 +459,55 @@ class Project:
                 ov["mode"] = mode
             self.update_page(q.id, overrides=ov)
         return [pages.index(q) + 1 for q in targets]
+
+    def apply_overrides(self, source: int, scope: str, fields: list[str], positions: list[int] | None = None) -> list[int]:
+        """Takes the mode and/or the page type of page `source` over to other pages ("apply to ..."): scope following (this one and all after it),
+        every_other (this one, the third ... : the same side of a double page), same_side (all pages of the same side after it), all, selection
+        (`positions`). Modes that do not fit a page (cover/spine on a double page) are skipped. Returns the positions that changed."""
+        pages = self.pages()
+        if not 1 <= source <= len(pages):
+            raise IndexError(f"Position {source} does not exist (1..{len(pages)})")
+        src = pages[source - 1]
+        mode = (src.overrides or {}).get("mode", "auto")
+        ptype = (src.overrides or {}).get("ptype")
+        n = len(pages)
+        if scope == "following":
+            idx = list(range(source - 1, n))
+        elif scope == "every_other":
+            idx = list(range(source - 1, n, 2))
+        elif scope == "same_side":
+            idx = [i for i in range(source - 1, n) if pages[i].part == src.part]
+        elif scope == "all":
+            idx = list(range(n))
+        elif scope == "selection":
+            idx = [q - 1 for q in (positions or []) if 1 <= q <= n]
+        else:
+            raise ValueError("scope: following | every_other | same_side | all | selection")
+        if not set(fields) <= {"mode", "type"} or not fields:
+            raise ValueError("fields: mode and/or type")
+        changed = []
+        for i in idx:
+            q = pages[i]
+            if q.id == src.id:
+                continue
+            did = False
+            if "mode" in fields:
+                try:
+                    self.set_page_mode(i + 1, mode)
+                    did = True
+                except ValueError:
+                    pass                                   # e.g. cover on a double page
+            if "type" in fields:
+                ov = dict(self.pages()[i].overrides)
+                if ptype:
+                    ov["ptype"] = ptype
+                else:
+                    ov.pop("ptype", None)
+                self.update_page(q.id, overrides=ov)
+                did = True
+            if did:
+                changed.append(i + 1)
+        return changed
 
     def set_stitch(self, positions: list[int] | None, clear_at: int | None = None) -> list[str]:
         """Fold-out/map from several captures: the pages at these positions (one per capture, photographed slightly

@@ -17,6 +17,7 @@ rng = np.random.default_rng(3)
 
 
 def page_with_text():
+    """Clean synthetic page with body text, running head and folio."""
     img = np.full((2200, 1500, 3), 245, np.uint8)
     for i in range(30):
         cv2.putText(img, "Die Bauern zogen im Fruehjahr durch das Land", (170, 320 + i * 52), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
@@ -59,7 +60,7 @@ def main() -> int:
         ok = d < 0.5
         bad += not ok
         print(("OK  " if ok else "FAIL"), name, "unchanged", f"{d:.2f}")
-    # Vollbild: nichts anfassen
+    # full-page picture: leave untouched
     meas2 = dict(meas, mode="fullbleed")
     out2, info2 = P.clean_fragments(img, meas2)
     ok = info2["removed"] == 0

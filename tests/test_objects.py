@@ -40,6 +40,7 @@ def frac(mask: np.ndarray, box) -> float:
 
 
 def main() -> int:
+    """Compare the detected objects of every fixture with the reference."""
     exp = json.loads(FIX.read_text())
     bad = 0
     for case in exp:

@@ -5,11 +5,15 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import light as Lt
 
 
 def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: dict, out_base: str,
                 black: float, keep_tone: bool, q: dict, tone_gain=None) -> dict:
+    """Render one flattened page onto the common book canvas.
+
+    Applies tone and scale, fades shadow remnants at the edges without touching print, places the page on paper
+    coloured background, carries the picture mask along and hands over to enhance_and_save() for the variants.
+    """
     cv2.setNumThreads(2)
     flat = cv2.imread(flat_path, cv2.IMREAD_COLOR)
     if tone_gain:                                  # book-wide evening out of the natural paper tone (keep_paper_tone)
