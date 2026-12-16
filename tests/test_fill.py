@@ -1,0 +1,56 @@
+"""Filling gaps: what is missing follows from the page numbers, and a capture finds its place by the number read on it."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ["JBS_HOME"] = tempfile.mkdtemp()
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+from bookscan.capture import fill  # noqa: E402
+from bookscan.core.project import Project  # noqa: E402
+
+ok = True
+
+
+def check(name, cond, info=""):
+    global ok
+    ok &= bool(cond)
+    print("OK  " if cond else "FAIL", name, info)
+
+
+jpg = cv2.imencode(".jpg", np.full((40, 60, 3), 200, np.uint8))[1].tobytes()
+p = Project.create("Gaps", Path(os.environ["JBS_HOME"]), layout="double")
+
+
+def capture(first, extra=None):
+    cid, ids = p.add_capture(jpg, None, "auto", "double", extra or {})[:2]
+    for pid, n in zip(ids, (first, first + 1) if first else (None, None)):
+        p.db.execute("UPDATE pages SET label=?, label_conf=0.9 WHERE id=?", (str(n) if n else None, pid))
+    return cid
+
+
+for n in (10, 12, 16, 18, 22):                                     # 14-15 and 20-21 were never taken
+    capture(n)
+found = [g["numbers"] for g in fill.gaps(p)]
+check("both missing double pages are found", found == [[14, 15], [20, 21]], found)
+
+late = capture(None, {"fill": "waiting"})                          # taken for a gap, its number not read yet
+state = fill.settle(p)
+check("a waiting capture does not disturb the gaps and is being read", [g["numbers"] for g in state["gaps"]] == found
+      and state["captures"][0]["state"] == "reading", state["captures"])
+fill.place(p, late, state["gaps"][1], {"L": 20, "R": 21})
+order = [pg.capture_id for pg in p.pages()]
+check("it moves between its neighbours", order.index(late) == 8, order)
+left = [g["numbers"] for g in fill.gaps(p)]
+check("its gap is closed, the other stays", left == [[14, 15]], left)
+other = capture(None, {"fill": "waiting"})
+fill.place(p, other, fill.gaps(p)[0])                              # said by hand, without a readable number
+check("placed by hand: the gap is closed", fill.gaps(p) == [], fill.gaps(p))
+kept = capture(None, {"fill": "waiting"})
+fill.place(p, kept, None)
+check("left at the end stays at the end", p.pages()[-1].capture_id == kept)
+print("Result:", "all ok" if ok else "FAILED")
+sys.exit(0 if ok else 1)

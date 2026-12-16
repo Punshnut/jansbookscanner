@@ -112,9 +112,11 @@ async function viewExport() {
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
   v.innerHTML = cut + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
    <div class="card"><div class="row">
+     <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
+     <label style="flex-direction:row;align-items:center;gap:6px" title="${esc(t("Off: they are shrunk onto the page size of the book"))}"><input type="checkbox" id="xOwn" ${i.settings.own_page_sizes === false ? "" : "checked"}> ${esc(t("Fold-outs and maps keep their own size"))}</label>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xVit"> ${esc(t("also a folder to hand on (opens in any browser)"))}</label>
      <label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label></div>
@@ -125,6 +127,8 @@ async function viewExport() {
    <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
   v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
+  $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
+  $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
   $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a><span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
@@ -168,7 +172,9 @@ function paintJobs() {
   const j = $("#jobs"); if (!j) return;
   j.innerHTML = S.jobs.filter((x) => !S.project || x.project === S.project).map((x) => {
     const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
-    const state = x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") : tsrv(x.stage) + timeLeft(x);
+    const said = x.result && x.kind === "import" ? " - " + t("{n} imported, {m} already in the book", { n: x.result.imported, m: x.result.same_page })
+      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
+    const state = x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x);
     return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
@@ -190,7 +196,7 @@ async function viewLibrary() {
 const SETDEF = () => [
   [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
   [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
 /**
@@ -201,12 +207,41 @@ async function viewSettings() {
   await refreshInfo(); const st = S.info.settings;
   const profs = await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
   const profCard = profs.length ? `<h3>${esc(t("Profile"))}</h3><div class="card"><div class="row"><select id="profSel">${["material", "quality"].map((g) => `<optgroup label="${esc(t(g === "material" ? "Material" : "Quality"))}">${profs.filter((x) => x.group === g).map((x) => `<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select><button class="b" id="profGo">${esc(t("Apply"))}</button></div><div class="hint" id="profHint"></div></div>` : "";
-  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + profCard + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
+  const lv = localStorage.getItem("setLevel") || "basic";
+  const tools = `<div class="row" style="margin-bottom:10px"><div class="seg" id="setLevel">${[["basic", t("Basic")], ["more", t("Advanced")], ["all", t("Everything")]].map(([id, label]) => `<button data-lv="${id}" class="${id === lv ? "on" : ""}">${esc(label)}</button>`).join("")}</div>
+    <input id="setFind" type="search" placeholder="${esc(t("Search"))}" size="24"></div>`;
+  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + tools + profCard + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
     const val = st[k];
     const inp = Array.isArray(ty) ? `<select data-k="${k}">${ty.map((o) => `<option ${o === val ? "selected" : ""}>${o}</option>`).join("")}</select>` :
       ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
       `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
-    return `<label>${esc(label)}${inp}</label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
+    const std = (S.info.defaults || {})[k];
+    return `<label data-row="${k}" class="${std !== undefined && std !== val ? "changed" : ""}">${esc(label)}${inp}<button type="button" class="reset" data-std="${k}" title="${esc(t("Back to the default"))}">↺</button></label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
+  // which settings show: the everyday ones, those one may tune, or all; a search looks through all of them
+  const BASIC = ["mode", "layout", "sound", "speech", "mute", "page_identity", "ocr", "ocr_langs", "variants", "keep_paper_tone", "crop_to", "own_page_sizes"];
+  const EXPERT = ["motion_on", "motion_off", "settle_s", "auto_shots", "knock_ratio", "jpeg_quality", "jpeg_out", "denoise", "sharpen", "bw_method", "bw_dpi"];
+  const sift = () => {
+    const level = localStorage.getItem("setLevel") || "basic", q = $("#setFind").value.trim().toLowerCase();
+    v.querySelectorAll("[data-row]").forEach((row) => {
+      const k = row.dataset.row, changed = row.classList.contains("changed");
+      const shown = q ? (row.textContent + " " + k).toLowerCase().includes(q) : level === "all" || changed || BASIC.includes(k) || (level === "more" && !EXPERT.includes(k));
+      row.classList.toggle("hidden", !shown);
+    });
+    v.querySelectorAll(".card .set").forEach((set) => {
+      if (!set.querySelector("[data-row]")) return;
+      const none = !set.querySelector("[data-row]:not(.hidden)");
+      set.closest(".card").classList.toggle("hidden", none); set.closest(".card").previousElementSibling.classList.toggle("hidden", none);
+    });
+  };
+  $("#setFind").oninput = sift;
+  $("#setLevel").onclick = (e) => { const b = e.target.closest("[data-lv]"); if (!b) return; localStorage.setItem("setLevel", b.dataset.lv); $("#setLevel").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); sift(); };
+  v.querySelectorAll("[data-std]").forEach((b) => (b.onclick = (e) => {
+    e.preventDefault();
+    const k = b.dataset.std, field = v.querySelector(`[data-k="${k}"]`);
+    field.value = String(S.info.defaults[k]); b.closest("label").classList.remove("changed");
+    toast(t("Set to the default - Save keeps it"));
+  }));
+  sift();
   if (profs.length) {
     const hint = () => { const x = profs.find((q) => q.name === $("#profSel").value); $("#profHint").textContent = x ? x.description : ""; };
     $("#profSel").onchange = hint; hint();

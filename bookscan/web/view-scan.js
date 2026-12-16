@@ -36,7 +36,8 @@ async function paintCoach() {
 function viewScan() {
   const v = $("#v-scan");
   if (!S.project) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No project chosen yet"))}</div>${esc(t("Choose a project above or create a new one."))}<br><br><button class="b pri" onclick="go('projects')">${esc(t("To the projects"))}</button></div>`; return; }
-  v.innerHTML = `<div id="pfCard"></div><div id="coach" class="hint" aria-live="polite" style="min-height:1.4em"></div><div id="tips"></div><div id="suggest"></div><div id="advice"></div><div id="hero" class="hero idle"></div>
+  v.innerHTML = `<div class="herobar"><div id="hero" class="hero idle"></div></div>
+  <div id="pfCard"></div><div id="coach" class="hint" aria-live="polite" style="min-height:1.4em"></div><div id="tips"></div><div id="suggest"></div>
   <div class="grid cols2">
   <div>
     <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div><div class="caption" id="caption"></div></div>
@@ -48,7 +49,7 @@ function viewScan() {
     <div id="flatCard" class="hidden"><h3>${esc(t("Straightened"))}</h3><div class="flat" id="flat"></div></div>
     <h3>${esc(t("Latest captures"))}</h3><div class="strip" id="strip"></div>
   </div>
-  <div>
+  <div class="side">
   <div class="card">
     <div class="count" id="cnt">-<small>${esc(t("pages"))}</small></div>
     <div class="light" style="margin-top:8px"><div class="lamp" id="lamp"></div><div><div id="lightTxt">${esc(t("Light: -"))}</div><div class="hints" id="hints"></div></div></div>
@@ -70,6 +71,8 @@ function viewScan() {
     <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div></div>
     <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still - the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
+  <div class="card hidden" style="margin-top:14px" id="gapCard"></div>
+  <div id="advice" style="margin-top:14px"></div>
   <div class="card" style="margin-top:14px" id="whereCard">
     <b>${esc(t("Where does it continue?"))}</b>
     <div class="pcard" style="margin-top:8px"><img id="lastImg" alt=""><div><div id="lastTxt" class="hint"></div>
@@ -88,7 +91,7 @@ function viewScan() {
   v.querySelectorAll("[data-ov]").forEach((c) => (c.onchange = () => api("camera/overlay", "POST", { [c.dataset.ov]: c.checked })));
   $("#bStart").onclick = startScan;
   $("#bTest").onclick = testSetup;
-  refreshAdvice();
+  refreshAdvice(); refreshGaps();
   $("#bgPause").onclick = async () => { S.bg = await api("background", "POST", { paused: !(S.bg && S.bg.user_paused) }); paintScan(); };
   $("#bMute").onclick = async () => { await api(P(), "PATCH", { settings: { mute: !muted() } }); await refreshInfo(); };
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
@@ -126,6 +129,7 @@ async function startScan() {
   const body = { project: S.project, mode };
   if (S.place === "after") { if (n === "") return toast(t("Please say after which page to insert"), "bad"); body.after = Number(n); }
   if (S.place === "replace") { if (n === "") return toast(t("Please say which page to replace"), "bad"); body.replace = Number(n); }
+  if (S.place === "fill") body.fill = true;
   banner(""); $("#bStart").disabled = true;
   try { await api("scan/start", "POST", body); S.shots = []; startPreview(); toast(t("Scan running - turn the page now"), "ok"); }
   catch (e) { banner(`<b>${esc(t("Scan could not start:"))}</b> ${esc(tsrv(e.message))} <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`); }
@@ -218,7 +222,7 @@ function paintScan() {
   $("#placeWrap").classList.toggle("hidden", S.place === "append"); $("#placeN").disabled = run;
   const i = S.info;
   if (i && i.last_scan) { $("#lastImg").src = `/api/${P("images/thumb/" + i.last_scan)}`; $("#lastImg").style.visibility = "visible"; } else if ($("#lastImg")) $("#lastImg").style.visibility = "hidden";
-  const where = S.place === "append" ? t("Turn to the spot in the book that comes next.") : S.place === "after" ? t("New pages go after the given position.") : t("The capture of the given page is retaken (the old one stays in the archive).");
+  const where = S.place === "fill" ? t("Turn to the missing pages, in any order.") : S.place === "append" ? t("Turn to the spot in the book that comes next.") : S.place === "after" ? t("New pages go after the given position.") : t("The capture of the given page is retaken (the old one stays in the archive).");
   $("#lastTxt").innerHTML = i && i.pages ? `${t("Last scanned: <b>page {n}</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
   const d = $("#doneCard");
   if (!run && S.doneSummary) {
@@ -236,10 +240,10 @@ function paintScan() {
 function paintHero(s, cls, big, sub) {
   const hero = $("#hero"), filling = s.running && (s.state === "settling" || s.state === "burst");
   const again = s.running && !s.paused && !s.shift_pending && s.state === "wait_turn" && (s.last_keys || []).length;
-  const skip = s.shift_pending ? `<button class="b" data-do="skip_shift" style="margin-top:6px">${esc(s.shift_pending.kind !== undefined ? t("Finish now") : t("Skip (only one capture)"))}</button>` : "";
+  const skip = s.shift_pending ? `<button class="b" data-do="skip_shift" >${esc(s.shift_pending.kind !== undefined ? t("Finish now") : t("Skip (only one capture)"))}</button>` : "";
   const ring = filling ? `<span class="ring${s.state === "burst" ? " full" : ""}" style="animation-duration:${s.settle_s || 1}s" aria-hidden="true"></span>` : "";
   const more = again ? `<button class="b" data-do="retake" title="${esc(t("Take this page again - the new picture replaces it"))}">${esc(t("Once more"))}</button>` : "";
-  const html = `${ring}<div style="flex:1"><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div>${skip}</div>${more}`;
+  const html = `${ring}<div class="txt" title="${esc(sub)}"><div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>${skip}${more}`;
   hero.className = "hero " + cls;
   if (hero.dataset.html !== html) { hero.innerHTML = html; hero.dataset.html = html; }
   hero.onclick = (e) => { const b = e.target.closest("button[data-do]"); if (b) api("scan/" + b.dataset.do, "POST"); };

@@ -25,6 +25,8 @@ import cv2
 from .. import __version__
 from ..capture import importer
 from ..capture import quality as Q
+from ..capture import fill as FILL
+from ..core import archive as ARCH
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
 from ..core import flight as FR
@@ -52,7 +54,7 @@ from ..imaging.objects import mat_grid_period
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
-from ..core.config import META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
+from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.system import have, tool
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project
@@ -203,11 +205,12 @@ def project_info(p: Project) -> dict:
     s = p.summary()
     s["metadata"] = p.metadata()
     s["settings"] = p.settings()
+    s["defaults"] = DEFAULTS
     pdfs = {}
     d = p.root / "pdf"
     if d.exists():
         for f in sorted(d.iterdir()):
-            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv"):
+            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv", ".jbs"):
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
@@ -331,7 +334,7 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
 
 
 def resized_jpeg(path: Path, width: int | None) -> bytes:
-    img = cv2.imread(str(path))
+    img = cv2.imread(str(path)) if Path(path).exists() else None      # not made yet: the page asks again, quietly
     if img is None:
         raise KeyError("Image not found")
     if width and img.shape[1] > width:
@@ -656,7 +659,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "toc": "_p_toc", "import":
+    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":
         "_p_import", "jobs": "_p_jobs", "images": "_p_images", "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":
         "_p_preflight", "fsck": "_p_fsck", "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files"}
 
@@ -763,8 +766,29 @@ class Handler(BaseHTTPRequestHandler):
     def _p_issues(self, p: Project, method: str, seg: list[str], q: dict):
         return self._json(load_issues(p))
 
+    def _p_gaps(self, p: Project, method: str, seg: list[str], q: dict):
+        """Missing pages and the captures taken for them. POST {capture, after: page id of the gap, or null = leave at the end}."""
+        if method == "POST":
+            b = self._body()
+            after = b.get("after")
+            gap = None
+            if after is not None:
+                gap = next((g for g in FILL.gaps(p) if g["after"] == int(after)), None)
+                if gap is None:
+                    raise ValueError("This gap is already closed")
+            FILL.place(p, int(b["capture"]), gap)
+        return self._json(FILL.settle(p))
+
+    def _p_pack(self, p: Project, method: str, seg: list[str], q: dict):
+        if method != "POST":
+            raise KeyError("Unknown endpoint")
+        if ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name:
+            raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
+        out = ARCH.pack(p)
+        return self._json({"file": out.name})
+
     def _p_advice(self, p: Project, method: str, seg: list[str], q: dict):
-        if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss":
+        if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss" and seg[1] != "scan":
             BG.dismiss(p, advice_id=int(seg[1]))
         elif method == "POST" and len(seg) >= 3 and seg[1] == "scan" and seg[2] == "dismiss":
             BG.dismiss(p, scan=int(self._body()["scan"]))
@@ -1015,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
                 if repl is not None and not 1 <= repl <= n_pages:
                     p.db.close()
                     raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
-                ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl)
+                ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl, fill=bool(b.get("fill")))
                 BG.watch(p.name)
                 ENGINE.on_finished = lambda name: JOBS.create(name, "check", {})
                 ENGINE.start()

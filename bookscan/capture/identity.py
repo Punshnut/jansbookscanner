@@ -8,9 +8,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .presence import _features
+from .presence import _features, one_to_one
 
 N_FEATURES = 400
+SURE = 0.25              # only from here on a capture is replaced or left out: keeping a duplicate is harmless, losing a page is not
 SAME = 0.12              # share of features found again, consistently placed: the same page (different pages stay below 0.03)
 
 
@@ -26,8 +27,7 @@ def match(a: dict | None, b: dict | None) -> float:
     """Share (0..1) of the features of the smaller fingerprint that the other one shows again at consistent places."""
     if not a or not b:
         return 0.0
-    pairs = [m for m, n in (p for p in cv2.BFMatcher().knnMatch(a["desc"].astype(np.float32), b["desc"].astype(np.float32), k=2) if len(p) == 2)
-             if m.distance < 0.7 * n.distance]
+    pairs = one_to_one(a["desc"].astype(np.float32), b["desc"].astype(np.float32))
     if len(pairs) < 10:
         return 0.0
     src = np.float32([a["pts"][m.queryIdx] for m in pairs])
@@ -84,22 +84,34 @@ class FingerprintStore:
         return (best, score) if score >= SAME else (None, score)
 
 
-def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, manual: bool = False) -> dict:
+OTHER_VIEW = 0.1         # share of the frame: the paper takes up this much more or less - unfolded, another flap, not a retake
+
+
+def other_view(a: float | None, b: float | None) -> bool:
+    return a is not None and b is not None and abs(a - b) > OTHER_VIEW
+
+
+def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, coverage: float | None = None) -> dict:
     """The decision both ways of getting pages into a book share (live scan and import): is this picture a page that is
-    already there? verdict: "new" | "replace" (same page, the new shot is better or was asked for) | "drop" (same page, not better).
+    already there? verdict: "new" | "replace" (same page, the new shot is better) | "drop" (same page, not better).
     Also returns scan (capture id), position (1-based, or None), match, old_score."""
     import json
     cid, score = ident.find(fp)
     out = {"verdict": "new", "scan": cid, "position": None, "match": float(score), "old_score": 0.0}
-    if cid is None:
+    if cid is None or score < SURE:
         return out
     row = p.db.execute("SELECT status, info FROM captures WHERE id=?", (cid,)).fetchone()
     if not row or row["status"] != "ok":
         return out
     try:
-        out["old_score"] = float((json.loads(row["info"] or "{}").get("report") or {}).get("score") or 0.0)
+        info = json.loads(row["info"] or "{}")
+        old = info.get("report") or {}
+        out["old_score"] = float(old.get("score") or 0.0)
     except (ValueError, TypeError):
-        pass
+        info, old = {}, {}
+    # a shot somebody took on purpose is never taken out by the automatic mode, and another view of a fold-out is not the same page
+    if info.get("trigger") == "manual" or other_view(old.get("coverage"), coverage):
+        return out
     out["position"] = next((i for i, q in enumerate(p.pages(), 1) if q.capture_id == cid), None)
-    out["verdict"] = "replace" if (manual or new_score > out["old_score"] * 1.05 + 1.0) else "drop"
+    out["verdict"] = "replace" if new_score > out["old_score"] * 1.05 + 1.0 else "drop"
     return out

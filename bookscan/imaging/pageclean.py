@@ -33,7 +33,13 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     keep_dark = (g < 90)[..., None]
     out = img.astype(np.float32) * (1 - w) + paper * w
-    return np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)
+    out = np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)
+    # skin, clamp or cover showing in the blank margin of a text page: colour has no business there, so it goes entirely
+    colour = (cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1] > 55).astype(np.uint8)
+    colour[:, :] &= (w[0, :, 0] > 0).astype(np.uint8)[None, :]
+    colour = cv2.dilate(colour, np.ones((15, 15), np.uint8))
+    out[colour > 0] = 245
+    return out
 
 
 def edge_ink(flat: np.ndarray, strip: float = 0.015) -> dict:

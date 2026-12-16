@@ -120,3 +120,4 @@ session, front/back ordering and very long originals. The accuracy on A4 sheets 
 | understand a warning | [Checks](checks.md) |
 | script it | [API](api.md) |
 | help with code or translations | [Development](development.md) |
+| **The project as one file** | `jbs pack` / Export > Save project as one file: raw pictures, corrections and notes with checksums; `jbs unpack` restores without overwriting. | [Export](export.md) |

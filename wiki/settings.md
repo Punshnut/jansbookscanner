@@ -24,6 +24,8 @@ are rejected.
 | `sound`, `speech` | on, off | feedback |
 | `auto_check_after_scan` | on | check when a scan ends |
 | `dpi`, `field_width_mm`, `focal_factor` | auto, 460, 0.85 | scale and dewarping |
+| `volume_pages` | 0 | also write each PDF in parts of this many pages (`_t1`, `_t2` ...) beside the whole book |
+| `own_page_sizes` | on | fold-outs and maps keep their own size in the PDF; off shrinks them onto the page of the book (also a checkbox in Export) |
 | `keep_paper_tone`, `paper_texture` | off, on | paper appearance (with `keep_paper_tone` the natural tone is evened out over the book, within 10 %) |
 | `match_pages` | on | evens out the whole book: a stretch scanned in other light (new day, other lamp) gets its own black point instead of being dragged along by the rest |
 | `workers` | 0 | processes; 0 = by cores and memory |

@@ -2,8 +2,9 @@
 :root{--r:3px;--bg:#f6f2ea;--panel:#fffdf8;--panel2:#efe9dc;--line:#ddd4c2;--fg:#1d2433;--dim:#6f7482;--acc:#23407a;--accfg:#fff;--ok:#2f8a55;--warn:#b9791a;--bad:#b83a2e;
 --hturn:#e3ebf8;--hwait:#f7ecd0;--hok:#e0f0e5;--hbad:#f8e1dd;--chipok:#d9eedf;--chipokfg:#1f6b3f;--err:#f8e1dd;--errfg:#6b1d15;--mk:#f6e08a;--mkfg:#1d2433;
 --shadow:0 1px 2px #3b2f1a14,0 6px 18px #3b2f1a0f;--serif:"Iowan Old Style","Palatino Linotype",Palatino,"Source Serif 4",Georgia,serif}
-@media(prefers-color-scheme:dark){:root{--bg:#15171d;--panel:#1d2028;--panel2:#272b35;--line:#343a47;--fg:#ebe6da;--dim:#9299a8;--acc:#8fb0f2;--accfg:#0d1730;--ok:#5ccb88;--warn:#e8b64f;--bad:#f06a5c;
---hturn:#1b2c4d;--hwait:#43360f;--hok:#173826;--hbad:#47201c;--chipok:#1f4d33;--chipokfg:#9ff0bb;--err:#4a1f1b;--errfg:#ffd9d4;--mk:#6b5a12;--mkfg:#fff;--shadow:0 1px 2px #0006,0 8px 22px #0004}}
+html[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;--bg:#15171d;--panel:#1d2028;--panel2:#272b35;--line:#343a47;--fg:#ebe6da;--dim:#9299a8;--acc:#8fb0f2;--accfg:#0d1730;--ok:#5ccb88;--warn:#e8b64f;--bad:#f06a5c;
+--hturn:#1b2c4d;--hwait:#43360f;--hok:#173826;--hbad:#47201c;--chipok:#1f4d33;--chipokfg:#9ff0bb;--err:#4a1f1b;--errfg:#ffd9d4;--mk:#6b5a12;--mkfg:#fff;--shadow:0 1px 2px #0006,0 8px 22px #0004}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Helvetica,Arial,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:10px 18px;background:var(--panel);position:sticky;top:0;z-index:5}
@@ -132,9 +133,9 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520'%3E%3Cfilter id='d' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.035' numOctaves='4' seed='3' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' lighting-color='%23ffffff' surfaceScale='2.2' diffuseConstant='1.05'%3E%3CfeDistantLight azimuth='40' elevation='64'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23d)'/%3E%3C/svg%3E"),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .38 0 0 0 0 .31 0 0 0 0 .2 0 0 0 .8 -.34'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
   background-blend-mode:multiply,multiply,normal;opacity:.72}
-@media(prefers-color-scheme:dark){body::before{mix-blend-mode:soft-light;opacity:.5;background-blend-mode:normal,normal,normal}}
+:root[data-theme=dark] body::before{filter:invert(1);mix-blend-mode:screen;opacity:.16}
 .card,.pg,.hero,.modal-body{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='h' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .40 0 0 0 0 .33 0 0 0 0 .22 0 0 0 .4 -.17'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23h)'/%3E%3C/svg%3E")}
-@media(prefers-color-scheme:dark){.card,.pg,.hero,.modal-body{background-image:none}}
+:root[data-theme=dark] :is(.card,.pg,.hero,.modal-body){background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='h' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .92 0 0 0 0 .86 0 0 0 0 .72 0 0 0 .2 -.085'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23h)'/%3E%3C/svg%3E")}
 .hero.turn,.hero.wait,.hero.ok,.hero.bad{background-image:none}
 
 .caption{position:absolute;left:14px;right:14px;bottom:14px;padding:11px 16px;border-radius:var(--r);background:rgba(14,19,30,.74);color:#fff;font:600 18px/1.3 var(--serif);backdrop-filter:blur(8px);opacity:0;transition:opacity .25s;border-left:4px solid transparent;pointer-events:none}
@@ -230,3 +231,28 @@ tr.done td{opacity:.45}
 #menuPop button{display:block;width:100%;text-align:left;background:transparent;border:0;padding:8px 10px;border-radius:2px;cursor:pointer;color:var(--fg);font:inherit}#menuPop button:hover{background:var(--panel2)}
 .clean td,.clean th{padding:6px 10px}.clean td.n{text-align:right;white-space:nowrap}
 body.calm header,body.calm #links,body.calm #banner{display:none}body.calm main{padding-top:14px}
+
+/* Scan view: the status field and the controls stay put under the header; the status field never changes its height */
+.herobar{position:sticky;top:var(--hdr,0px);z-index:4;background:var(--bg);padding-top:8px;margin-top:-8px;margin-bottom:14px}
+.herobar .hero{height:92px;margin:0;overflow:hidden}
+.herobar .hero .txt{flex:1;min-width:0}
+.herobar .hero .big{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.herobar .hero .sub{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.3;font-size:14px}
+@media(min-width:900px){.side{position:sticky;top:calc(var(--hdr,0px) + 114px);align-self:start;max-height:calc(100vh - var(--hdr,0px) - 126px);overflow-y:auto}}
+.side .advice{margin:0}.side .adv{flex-wrap:wrap}
+/* the motto sits small at the very top right, the left corner is just "jbs" */
+header{padding-top:20px}
+#motto{position:absolute;top:3px;right:22px;color:var(--dim);font:italic 12px var(--serif);line-height:1.2;white-space:nowrap}
+#menuPop .seg{display:flex;margin:6px 4px 2px;border-top:1px solid var(--line);padding-top:8px}#menuPop .seg button{flex:1;width:auto;text-align:center;padding:6px 8px}
+#menuPop .seg button.on{background:var(--acc);color:var(--accfg)}
+/* missing pages */
+.gaps{display:flex;flex-wrap:wrap;gap:10px 18px;margin:10px 0}.gap{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px}
+.edges{display:flex;align-items:center;gap:4px}.edges img,.shot>img{width:34px;height:46px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.edges i{color:var(--dim)}
+.shot{display:flex;gap:10px;align-items:flex-start;margin-top:10px}.shot .row{margin-top:6px;gap:6px}.shot .row .b{padding:3px 9px;font-size:12.5px}.okc{color:var(--ok)}
+/* settings */
+.set label{position:relative}.set label.changed{border-inline-start:3px solid var(--acc);padding-inline-start:8px}
+.set .reset{display:none;position:absolute;right:0;top:0;background:none;border:0;color:var(--acc);cursor:pointer;padding:0 4px}.set label.changed .reset{display:block}
+/* the traffic light also differs in shape: round = good, triangle = look, square = bad */
+.lamp.yellow{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}.lamp.red{border-radius:2px}
+a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media(prefers-contrast:more){:root{--line:#6b6353;--dim:#3d4352}:root[data-theme=dark]{--line:#8b93a5;--dim:#c6ccd9}.card,.pg,.hero{border:1px solid var(--line)}body::before{display:none}}

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 os.environ["JBS_HOME"] = tempfile.mkdtemp()
 
 import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
 from bookscan.capture.engine import CameraHub, ScanEngine  # noqa: E402
 from bookscan.core.project import Project  # noqa: E402
@@ -38,9 +39,25 @@ check("the same page again, worse shot: dropped (found among all earlier capture
 e.status = ""
 check("the same page again, better shot: replaces the old capture", e._identify(moved, SimpleNamespace(score=95.0)) is True and e.replace == 1, e.replace)
 e.replace = None
-check("taken by hand: always replaces", e._identify(moved, poor, manual=True) is True and e.replace == 1)
-e.replace = None
 check("a different page is new even after going back", e._identify(cv2.flip(b, 1), good) is True and e.replace is None)
 check("nothing was added meanwhile", len(p.pages()) == n)
+from bookscan.capture.identity import match  # noqa: E402
+
+rng = np.random.default_rng(1)
+pts = np.float32(rng.uniform(0, 1000, (200, 2)))
+desc = rng.integers(0, 120, (200, 128)).astype(np.uint8)
+other = {"pts": pts, "desc": desc[::-1].copy()}
+other["desc"][5:] = rng.integers(130, 255, (195, 128))           # nothing in common but a handful of look-alike spots
+many = {"pts": np.float32(rng.uniform(0, 1000, (200, 2))), "desc": np.tile(other["desc"][0], (200, 1))}
+check("many features that all look like one spot of another page do not make it the same page", match(many, other) == 0.0, match(many, other))
+from bookscan.capture.identity import judge  # noqa: E402
+
+first = p.pages()[0].capture_id
+fp = e.ident.get(first)
+check("a sharper shot of the same page may replace it", judge(p, e.ident, fp, 99.0)["verdict"] == "replace")
+p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80, "coverage": 0.3}}', first))
+check("much more paper in the picture (unfolded): a new page", judge(p, e.ident, fp, 99.0, 0.65)["verdict"] == "new")
+p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80}, "trigger": "manual"}', first))
+check("a shot taken by hand is never replaced by the automatic mode", judge(p, e.ident, fp, 99.0)["verdict"] == "new")
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

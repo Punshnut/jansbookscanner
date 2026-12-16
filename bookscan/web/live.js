@@ -10,7 +10,7 @@ function connect() {
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
     paintChip();
     if (!was && s.running) S.doneSummary = null;
-    if (was && !s.running) { S.doneSummary = { captures: s.captures }; refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
+    if (was && !s.running) { S.doneSummary = { captures: s.captures }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
     paintScan();
   });
   es.addEventListener("scan", (e) => {
@@ -33,6 +33,7 @@ function connect() {
 // ---------------------------------------------------------------- early findings: "please retake"
 const muted = () => !!((S.info || {}).settings || {}).mute;
 async function refreshAdvice() {
+  if (S.view === "scan") refreshGaps();
   if (!S.project || S.view !== "scan") return;
   try { S.advice = await api(P("advice")); } catch { return; }
   paintAdvice(); speakAdvice();
@@ -52,7 +53,7 @@ function paintAdvice() {
     <div class="acts">${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
     ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "";
   box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
-  box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter(Number(b.dataset.add) - 1)));
+  box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter()));
   box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));
 }
 /** The same kind of finding on three or more captures: say once what to change, instead of repeating it page by page. */
@@ -64,9 +65,8 @@ function repeatedTip() {
   const tip = issueText(worst.item).action;
   return tip ? `<div class="adv heavy" role="status"><div class="sp"><b>${esc(t("This happens on {n} captures: {tip}", { n: worst.scans.size, tip }))}</b></div></div>` : "";
 }
-async function addAfter(pos) {              // pages are missing before this one: new captures go right after the page before it
-  if (S.scan.running) { toast(t("Stop the scan first, then add the missing pages"), "bad"); return; }
-  S.place = "after"; paintScan(); $("#placeN").value = Math.max(0, pos); toast(t("Turn to the missing pages and start the scan"), "ok");
+function addAfter() {                          // pages are missing: they are scanned in any order and sorted in by number
+  startFill();
 }
 async function retake(pos) {
   if (S.scan.running) { try { await api("scan/replace", "POST", { position: pos }); toast(t("Lay the page as before - the next capture replaces it"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } return; }

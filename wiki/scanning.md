@@ -25,7 +25,7 @@ check the bar with a ruler, and put it under the book. The program reads the pag
 ## Which page is this?
 Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
 that is already in the book is not added again: a clearly better shot replaces the old one, otherwise the new one is dropped
-and the status says "Page N is already there". A capture taken by hand (key, button, pedal) of a known page always replaces it.
+and the status says "Page N is already there". A capture taken by hand (key, button, pedal) is always kept and replaces nothing - use **Retake** to replace a page. The automatic mode leaves a shot out or replaces one only when the two are clearly the same page: a duplicate is easy to delete, a lost page is not.
 A second shot for reflections is only accepted if it shows the same page. A standing book spine is only suggested (a card
 asks "as spine?"), never switched to silently; flat covers are not taken for spines. Every decision with its reason is
 written to `events.jsonl` in the project and shown in the session timeline of the Check view.

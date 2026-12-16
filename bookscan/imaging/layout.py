@@ -155,6 +155,10 @@ def _paper_layout(ok: list, special: list, feats: dict, cw: int, ch: int, dpi: f
             "jitter_median_mm": None, "jitter_p95_mm": None, "crop_to": "paper"}
 
 
+PAGE_TO_TEXT = 1.33      # page width over the usual width of the text lines
+MIN_TEXT_PAGES = 12      # fewer text pages do not say how wide the type area is
+
+
 def _rolling_median(vals: list, idx: int, radius: int = 6):
     lo, hi = max(0, idx - radius), min(len(vals), idx + radius + 1)
     w = [v for v in vals[lo:hi] if v is not None]
@@ -276,6 +280,12 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
             pl["dy"] += sy
         cw = int(max(cw, np.percentile(E[:, 2], 98) + sx + mx))
         ch = int(max(ch, np.percentile(E[:, 3], 98) + sy + my))
+    # a few odd pages (a finger or the page stack taken for print) must not widen the whole book: the width of a book
+    # page follows from its type area, which leaves about an eighth of its width as margin on either side
+    widths = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * place[p.key]["scale"]
+              for p in ok if feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"]["ptype"] == "text"]
+    if len(widths) >= MIN_TEXT_PAGES:
+        cw = min(cw, int(np.median(widths) * PAGE_TO_TEXT))
     frozen_used = False
     if frozen:           # a canvas fixed earlier (while scanning) keeps the renders valid, as long as everything fits
         fw, fh = int(frozen[0]), int(frozen[1])
@@ -298,6 +308,14 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         for p in plist:
             place[p.key]["dx"] += sx
             place[p.key]["dy"] += sy
+    # no page loses print to the common width: a text block that would reach over an edge is moved inwards
+    for p in ok:
+        tb, pl = feats[p.key]["measure"].get("text_box"), place.get(p.key)
+        if tb and pl and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
+            lo, hi = pl["dx"] + tb[0] * pl["scale"], pl["dx"] + tb[2] * pl["scale"]
+            edge = 0.02 * cw
+            if hi - lo <= cw - 2 * edge:
+                pl["dx"] += max(0.0, edge - lo) - max(0.0, hi - (cw - edge))
     # jitter (deviation of the text box from the group median, in mm)
     px_mm = dpi / 25.4
     jit = []

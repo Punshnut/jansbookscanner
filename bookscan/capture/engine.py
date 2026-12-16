@@ -10,8 +10,8 @@ import cv2
 import numpy as np
 
 from . import quality as Q
-from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge
-from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, hand_blocks, same_page
+from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, other_view
+from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_blocks, same_page
 import os
 
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
@@ -159,8 +159,10 @@ class ScanEngine:
     (glare, lamp cones, standing spine, fold-out maps).
     """
     def __init__(self, hub: CameraHub, project: Project, mode: str | None = None,
-                 after: int | None = None, replace: int | None = None):
-        """Set up the state for one scan run. `after` inserts behind that page, `replace` retakes that page."""
+                 after: int | None = None, replace: int | None = None, fill: bool = False):
+        """Set up the state for one scan run. `after` inserts behind that page, `replace` retakes that page,
+        `fill` takes missing pages: they wait at the end until their page number puts them in place (capture/fill.py)."""
+        self.fill = fill
         self.hub = hub
         self.p = project
         self.s = project.settings()
@@ -201,6 +203,7 @@ class ScanEngine:
         self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
         self.refocus = False
         self.last_capture_img: np.ndarray | None = None
+        self.last_coverage = None
         self.initial = False                        # auto mode: capture the page that lies there when the scan starts
         self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
@@ -324,6 +327,8 @@ class ScanEngine:
         ---------- main loop ----------
         """
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
+        if self.fill and self.kind == "page":
+            info["fill"] = "waiting"
         if info.get("trigger") == "manual" and self.kind == "page":         # auto mode refuses such pictures, a key press does not
             info["hand_on_text"] = round(hand_blocks(img)[2], 4)
         if free_gb(self.p.root) < DISK_STOP_GB:                  # stop cleanly while everything so far is safe
@@ -375,7 +380,7 @@ class ScanEngine:
         self.last_keys, self.last_pos = [k for _, k in mine], mine[0][0] if mine else None
         self.times.append(time.time())
         self.last_capture_small = Q.small_gray(img)
-        self.last_capture_img = img
+        self.last_capture_img, self.last_coverage = img, rep.coverage if rep else None
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
         score = rep.score if rep else 90.0
@@ -700,15 +705,17 @@ class ScanEngine:
             return
         _, best, rep = clear[0]
         scores = [round(t[0], 1) for t in frames]
+        same = UNJUDGED
         if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None and self.s.get("page_identity", True)):
             same = same_page(self.last_capture_img, best)
-            if same > SAME_PAGE:
+            if same > SAME_PAGE and not other_view(self.last_coverage, rep.coverage):
                 self._why("refused", "same page as the last capture (nothing was turned)", same_page=same, limit=SAME_PAGE)
                 self.state, self.status = "wait_turn", "This page is already saved in good quality - please turn the page"
                 self.rejected += 1
                 self.last_capture_small = Q.small_gray(best)          # where the book lies now
                 return
-        if self.last_capture_small is not None and not self.shift_pending:
+        # two pages of running text differ very little as a whole picture: only ask this where the content cannot tell
+        if self.last_capture_small is not None and not self.shift_pending and same == UNJUDGED:
             diff = Q.motion(Q.small_gray(best), self.last_capture_small)
             if diff < self.s["duplicate_thresh"]:
                 self._why("refused", "the picture hardly differs from the last capture", difference=diff, limit=self.s["duplicate_thresh"])
@@ -738,10 +745,11 @@ class ScanEngine:
                 swallowed("engine._remember")
         self._fp_now = None
 
-    def _identify(self, img: np.ndarray, rep, manual: bool = False) -> bool:
+    def _identify(self, img: np.ndarray, rep) -> bool:
         """By content: is this page already in the book (anywhere, not only the last capture)? A better shot replaces the old
         one, a worse one is not kept. Returns False if the capture should not be saved."""
-        if self.kind != "page" or self.shift_pending or self.replace is not None or self.after is not None or not self.s.get("page_identity", True):
+        self._fp_now = None                                # never file an earlier picture's fingerprint under this capture
+        if self.fill or self.kind != "page" or self.shift_pending or self.replace is not None or self.after is not None or not self.s.get("page_identity", True):
             return True
         try:
             fp = fingerprint(img)
@@ -753,13 +761,13 @@ class ScanEngine:
         if cid is None:
             self._why("identity", "a new page (no earlier capture shows it)", best_match=score, limit=SAME_IDENTITY)
             return True
-        j = judge(self.p, self.ident, fp, rep.score, manual)
+        j = judge(self.p, self.ident, fp, rep.score, getattr(rep, "coverage", None))
         if j["verdict"] == "new":
             return True
         pos, old = j["position"], j["old_score"]
         better = j["verdict"] == "replace"
         if better:
-            self._why("identity", "the page is already in the book: the new shot replaces it" + (" (taken by hand)" if manual else " (it is better)"),
+            self._why("identity", "the page is already in the book: the new shot replaces it (it is better)",
                       same_as_scan=cid, position=pos, match=score, new_score=rep.score, old_score=old)
             self.replace = pos
             return True
@@ -888,7 +896,9 @@ class ScanEngine:
                         if f is not None:
                             self.report = Q.analyze(f)
                             self._why("capture", "taken by hand (key, button or pedal)", score=self.report.score, sharpness=self.report.sharpness)
-                            self._identify(f, self.report, manual=True)
+                            # a picture taken by hand is always kept, beside the others: it never replaces one on a guess
+                            # (an unfolded flap looks like the folded one). "Retake" is there for replacing.
+                            self._fp_now = None
                             self._save(f, self.report, {"trigger": "manual"})
                             self._remember(f)
                 if self._undo.is_set():

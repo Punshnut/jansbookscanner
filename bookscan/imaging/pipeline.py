@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
@@ -16,8 +17,10 @@ from . import geometry as G
 from . import light as Lt
 from . import objects as O
 from ..core import progress as PG
+from .closed import mark_covers
 from .composite import merge_spreads, stitch_groups
 from .figures import figure_mask, print_mask
+from ..capture.presence import _skin_from_outside
 from .gloss import clear_cones, combine_glare, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
@@ -235,13 +238,74 @@ def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout:
     return [m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew]
 
 
+def hands_to_the_edge(flat: np.ndarray, part: str) -> tuple[np.ndarray, np.ndarray]:
+    """Fingers that reach into a flat page from its outer, upper or lower edge, as two masks: the skin itself, and what
+    to fill - the skin widened (nail, plaster, its shadow) and continued to the outer edge. Beside a finger there is only
+    margin, page stack and table, and a finger seen only as far as the paper leaves its other half standing."""
+    H, W = flat.shape[:2]
+    mirrored = part == "L"                                     # from here on the outer edge is on the right
+    skin = _skin_from_outside(flat[:, ::-1] if mirrored else flat, reach=0.82 if part in ("L", "R") else None)
+    sh, sw = skin.shape
+    fill = np.zeros_like(skin)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(skin, 8)
+    keep = np.zeros_like(skin)
+    pad = max(3, int(0.035 * sw))
+    for i in range(1, n):
+        x, y, w, h, _a = st[i]
+        outer = part in ("L", "R") and x + w >= 0.82 * sw and x > 0.45 * sw
+        low_or_high = (y <= 1 or y + h >= sh - 2) and h < 0.25 * sh
+        if not (outer or low_or_high):
+            continue
+        blob = (lab == i).astype(np.uint8)
+        keep |= blob
+        wide = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1)))
+        if outer:
+            tip = int(0.07 * sw)                               # a plaster or nail beyond the skin, towards the text
+            wide[:, :-tip] |= wide[:, tip:]
+            wide = np.maximum.accumulate(wide, axis=1)
+        fill |= wide
+    if part == "L":
+        keep, fill = keep[:, ::-1], fill[:, ::-1]
+    if part in ("L", "R"):                                     # mat or clamp showing through at the outer edge
+        small = cv2.resize(flat, (sw, sh), interpolation=cv2.INTER_AREA)
+        dark = (cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) < 70).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(dark, 8)
+        for i in range(1, n):
+            x, _y, w, _h, a = st[i]
+            at_edge = x + w >= sw - 1 if part == "R" else x <= 1
+            inside = x > 0.8 * sw if part == "R" else x + w < 0.2 * sw
+            if at_edge and inside and a > 0.001 * sw * sh:
+                fill |= cv2.dilate((lab == i).astype(np.uint8), np.ones((5, 5), np.uint8))
+
+    def full(a):
+        return cv2.resize((a * 255).astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+
+    return full(keep), full(fill)
+
+
+def outside_type_area(fill: np.ndarray, words: np.ndarray, part: str) -> np.ndarray:
+    """The hand fill without the lines of print: a column where print stands in many rows belongs to the text, and so
+    does everything on the inner side of the outermost such column (with room for a hyphen or a full stop)."""
+    if part not in ("L", "R"):
+        return fill
+    columns = np.nonzero((words > 0).mean(axis=0) > 0.03)[0]
+    if not len(columns):
+        return fill
+    out, room = fill.copy(), int(0.02 * fill.shape[1])
+    if part == "R":
+        out[:, : min(fill.shape[1], int(columns[-1]) + room)] = 0
+    else:
+        out[:, max(0, int(columns[0]) - room):] = 0
+    return out
+
+
 def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     """An ordinary page on paper: take out objects and remnants, even the light.
 
     Returns [model, flat, object mask, picture mask, light figures, corrected, skew].
     """
     attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
-    flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached])
+    flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached], hidden=hands_to_the_edge(flat, m.part)[0])
     obj, n_int = prune_interior(obj)
     junk = O.border_junk(flat)
     if junk.any():
@@ -259,7 +323,9 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     obj = intruding_only(obj)
     obj = np.maximum(obj, attached)
     obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
-    illum, imask, lst = Lt.estimate_illumination(flat, exclude=obj)
+    skin, hands = hands_to_the_edge(flat, m.part)
+    # a hand beside the text is filled away, but it is no "object on the page": the findings look at everything else
+    illum, imask, lst = Lt.estimate_illumination(flat, exclude=np.maximum(obj, hands))
     lst_net = limit_removal(obj)[1]
     corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
     if settings.get("keep_paper_tone", False):
@@ -270,6 +336,12 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     if pm is not None and pm.shape[:2] == words.shape:
         words &= pm > 0                      # what looks like letters outside the page (digits of the mat's ruler) is no print
     lst["kept_back"] = lst_net or kept_back
+    hands = outside_type_area(hands, words & (skin == 0), m.part)          # hyphens and full stops are print too
+    hh, ww = obj.shape[:2]
+    core = (obj > 0) & (hands == 0) & (words == 0)
+    lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
+    obj = np.maximum(obj, hands)                                            # a finger is never "left as photographed"
+    words &= skin == 0                                                      # nail, plaster and creases are no letters
     obj = np.where(words, 0, obj).astype(np.uint8)
     clean = corr.copy()
     corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
@@ -298,7 +370,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
     lst.setdefault("kept_back", False)
     hh_, ww_ = obj.shape[:2]
     core = obj[int(hh_ * 0.08): int(hh_ * 0.92), int(ww_ * 0.08): int(ww_ * 0.92)]
-    lst["occluded_core"] = float((core > 0).mean()) if core.size else 0.0
+    lst["occluded_core"] = lst.pop("core_without_hands", float((core > 0).mean()) if core.size else 0.0)
     lst["edge_covered"] = round(band_cover(obj), 3)
     meas = measure_page(corr)
     ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
@@ -549,8 +621,11 @@ def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bo
 def _book_dpi(s: dict, feats: dict) -> float:
     """Resolution of the book: the setting, else the grid of the cutting mat, else the field width of the camera."""
     # scale: cutting mat (1 cm grid) next to the book -> real DPI; otherwise setting/estimate
-    mats = [f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok") and f["model"]["pose"].get("mat_dpi")
-            and 120 <= f["model"]["pose"]["mat_dpi"] <= 500]
+    # the grid found on the mat may be its half or double lines: the field width of the camera says which is meant
+    expected = s["width"] / s["field_width_mm"] * 25.4
+    mats = [min((v * k for k in (0.5, 1.0, 2.0)), key=lambda x: abs(math.log(x / expected)))
+            for v in (f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok")) if v]
+    mats = [v for v in mats if 0.7 * expected <= v <= 1.4 * expected]
     if len(mats) < max(1, len(feats) // 3):
         mats = []        # only if the majority of captures show a grid
     if s.get("dpi"):
@@ -558,8 +633,18 @@ def _book_dpi(s: dict, feats: dict) -> float:
     elif mats:
         dpi = float(np.median(mats))
     else:
-        dpi = s["width"] / s["field_width_mm"] * 25.4
+        dpi = expected
     return dpi
+
+
+def fit_to_book_page(lay: dict) -> None:
+    """Pages with a size of their own (fold-outs, maps) are shrunk, never enlarged, onto the page of the book and centred."""
+    cw, ch = lay["canvas"]
+    for pl in lay["place"].values():
+        own = pl.pop("canvas", None)
+        if own:
+            sc = min(cw / own[0], ch / own[1], 1.0)
+            pl.update(scale=sc, dx=(cw - own[0] * sc) / 2, dy=(ch - own[1] * sc) / 2)
 
 
 def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: float, freeze: bool) -> tuple:
@@ -601,6 +686,8 @@ def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: 
         lay = book_layout(pages, feats, dpi, frozen["canvas"], s.get("crop_to", "text"))
         if lay.get("frozen"):
             frozen_path.write_text(json.dumps(frozen))
+    if not s.get("own_page_sizes", True):
+        fit_to_book_page(lay)
     return lay, dpi, black, page_black, page_tone
 
 
@@ -670,6 +757,8 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     root = project.root
     proc_dir = root / "cache" / "processed"
     (root / "cache" / "render").mkdir(parents=True, exist_ok=True)
+    if project.settings().get("layout") == "double" and mark_covers(project):
+        console.print("Closed book in the picture: taken as cover")
     pages = project.pages()
     if not pages:
         raise RuntimeError("The project has no pages yet.")

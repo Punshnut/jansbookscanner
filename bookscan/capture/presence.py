@@ -7,11 +7,14 @@ import numpy as np
 from ..imaging.geometry import paper_mask
 
 HAND_SHARE = 0.006        # skin reaching in from the picture border, share of the frame
+UNJUDGED = -1.0           # too little print on one of the two to compare them (blank pages)
 SAME_PAGE = 0.2           # one double page: 0.4 and more, two different ones: below 0.05
 
 
-def _skin_from_outside(img: np.ndarray) -> np.ndarray:
-    """Mask (small picture) of skin that reaches in from the picture border; skin tones in printed pictures do not."""
+def _skin_from_outside(img: np.ndarray, reach: float | None = None) -> np.ndarray:
+    """Mask (small picture) of skin that reaches in from the picture border; skin tones in printed pictures do not.
+    reach: also skin that only gets as far right as this share of the width (on a flat page the mat can show between a
+    finger and the cut edge)."""
     small = cv2.resize(img, (320, int(img.shape[0] * 320 / img.shape[1])), interpolation=cv2.INTER_AREA)
     cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -25,7 +28,8 @@ def _skin_from_outside(img: np.ndarray) -> np.ndarray:
     out = np.zeros_like(skin)
     for i in range(1, n):
         x, y, w, hh, a = st[i]
-        if (x <= 1 or y <= 1 or x + w >= W - 1 or y + hh >= H - 1) and a > 0.002 * H * W:
+        beyond = reach is not None and x + w >= reach * W and x > 0.6 * W
+        if (beyond or x <= 1 or y <= 1 or x + w >= W - 1 or y + hh >= H - 1) and a > (0.002 if reach is None else 0.0006) * H * W:
             blob = lab == i
             if strict[blob].mean() > 0.12:          # warm paper alone has no real skin tones
                 out[blob] = 1
@@ -95,12 +99,24 @@ def _features(img: np.ndarray):
     return cv2.SIFT_create(2500).detectAndCompute(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), mask)
 
 
+def one_to_one(da: np.ndarray, db: np.ndarray) -> list:
+    """Ratio-test matches from a to b, each feature of b used once (the closest wins). Without this, many features of a
+    page may all point at the same few of another page, and a degenerate homography "confirms" pages that share nothing."""
+    best: dict[int, object] = {}
+    for p in cv2.BFMatcher().knnMatch(da, db, k=2):
+        if len(p) == 2 and p[0].distance < 0.7 * p[1].distance:
+            m = p[0]
+            if m.trainIdx not in best or m.distance < best[m.trainIdx].distance:
+                best[m.trainIdx] = m
+    return list(best.values())
+
+
 def same_page(a: np.ndarray, b: np.ndarray) -> float:
     """Share of the features of one capture found again, consistently placed, in the other (0..1)."""
     (ka, da), (kb, db) = _features(a), _features(b)
     if da is None or db is None or len(ka) < 60 or len(kb) < 60:
-        return 0.0
-    pairs = [m for m, n in (p for p in cv2.BFMatcher().knnMatch(da, db, k=2) if len(p) == 2) if m.distance < 0.7 * n.distance]
+        return UNJUDGED
+    pairs = one_to_one(da, db)
     if len(pairs) < 12:
         return 0.0
     src = np.float32([ka[m.queryIdx].pt for m in pairs])

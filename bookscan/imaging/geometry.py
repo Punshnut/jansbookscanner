@@ -1213,11 +1213,14 @@ def crop_to_gutter(flat: np.ndarray, part: str, ext_px: int, extra: list | None 
     return out, ex, info
 
 
-def trim_beyond_paper(flat: np.ndarray, part: str, extra: list) -> tuple[np.ndarray, list]:
-    """Cut a flat page where the paper ends: from the first mostly dark column outwards there is only cover and table."""
+def trim_beyond_paper(flat: np.ndarray, part: str, extra: list, hidden: np.ndarray | None = None) -> tuple[np.ndarray, list]:
+    """Cut a flat page where the paper ends: from the first mostly dark column outwards there is only cover and table.
+    hidden: mask of a hand lying there - it says nothing about what is under it, so it does not count."""
     g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
     W = g.shape[1]
-    dark = (g[int(g.shape[0] * 0.1): int(g.shape[0] * 0.9)] < 90).mean(axis=0) > 0.6
+    rows = slice(int(g.shape[0] * 0.1), int(g.shape[0] * 0.9))
+    seen = np.ones_like(g[rows], bool) if hidden is None else hidden[rows] == 0
+    dark = ((g[rows] < 90) & seen).sum(axis=0) > 0.6 * np.maximum(seen.sum(axis=0), 0.2 * seen.shape[0])
     if part == "L":
         dark = dark[::-1]
     start = int(W * 0.55)

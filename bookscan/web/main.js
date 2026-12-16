@@ -56,9 +56,14 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
   btn.onclick = (e) => {
     e.stopPropagation();
     if (!pop.classList.contains("hidden")) return close();
-    pop.innerHTML = items().map(([label], i) => `<button role="menuitem" data-i="${i}">${esc(label)}</button>`).join("");
+    const looks = [["auto", t("Automatic")], ["light", t("Light")], ["dark", t("Dark")]];
+    pop.innerHTML = items().map(([label], i) => `<button role="menuitem" data-i="${i}">${esc(label)}</button>`).join("") +
+      `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
-    pop.querySelectorAll("button").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
+    pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
+    const mark = () => pop.querySelectorAll("[data-theme-choice]").forEach((b) => b.classList.toggle("on", b.dataset.themeChoice === THEME.choice));
+    pop.querySelectorAll("[data-theme-choice]").forEach((b) => (b.onclick = () => { THEME.set(b.dataset.themeChoice); mark(); }));
+    mark();
   };
   document.addEventListener("click", (e) => { if (!pop.contains(e.target)) close(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
@@ -79,3 +84,7 @@ async function freeSpace() {
     } catch (e) { toast(String(e.message || e), "bad"); }
   }));
 }
+
+// the header wraps to different heights (width, language): what sticks below it needs to know how tall it is
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--hdr", `${Math.round(e.borderBoxSize[0].blockSize)}px`))
+  .observe(document.querySelector("header"));

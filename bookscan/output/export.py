@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+from collections import Counter
 import subprocess
 import time
 from datetime import datetime
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import cv2
 import img2pdf
+from PIL import Image
 import numpy as np
 import pikepdf
 from rich.console import Console
@@ -176,6 +178,29 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
 
 
 PDF_PART_VERSION = 2
+
+
+Image.MAX_IMAGE_PIXELS = 300_000_000      # our own renders: fold-outs and maps are larger than Pillow's guard expects
+
+def split_volumes(pdf: Path, per: int) -> list[Path]:
+    """A long book also as parts of at most `per` pages (<name>_t1.pdf, _t2 ...), beside the whole one. Parts of an
+    earlier export are removed first. Page labels stay right; bookmarks and links are only in the whole file."""
+    for old in pdf.parent.glob(f"{pdf.stem}_t*.pdf"):
+        old.unlink()
+    out = []
+    with pikepdf.open(pdf) as whole:
+        total = len(whole.pages)
+        if total <= per:
+            return []
+        labels = [p.label for p in whole.pages]
+        for n, a in enumerate(range(0, total, per), 1):
+            part = pdf.with_name(f"{pdf.stem}_t{n}.pdf")
+            with pikepdf.Pdf.new() as vol:
+                vol.pages.extend(whole.pages[a:a + per])
+                _labels_to_pdf(vol, labels[a:a + per])
+                vol.save(part)
+            out.append(part)
+    return out
 
 
 def outside_role(p) -> str | None:
@@ -423,6 +448,9 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
             pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
+        per = int(s.get("volume_pages") or 0)
+        if per and not suffix:
+            outputs.update({f"{v}_t{n}": f for n, f in enumerate(split_volumes(final, per), 1)})
     shutil.rmtree(tmp, ignore_errors=True)
     return outputs, keep_parts
 
@@ -434,10 +462,10 @@ def _write_list_files(pdf_dir: Path, name: str, reg_plan, labels: list) -> dict:
         try:
             from ..text import register as RG
             if reg_plan.entries:
-                (pdf_dir / f"{name}_sources.md").write_text(RG.sources_markdown(reg_plan, [l for l, _ in labels]), encoding="utf-8")
+                (pdf_dir / f"{name}_sources.md").write_text(RG.sources_markdown(reg_plan, labels), encoding="utf-8")
                 outputs["sources"] = pdf_dir / f"{name}_sources.md"
             if reg_plan.timeline:
-                (pdf_dir / f"{name}_timeline.csv").write_text(RG.timeline_csv(reg_plan, [l for l, _ in labels]), encoding="utf-8")
+                (pdf_dir / f"{name}_timeline.csv").write_text(RG.timeline_csv(reg_plan, labels), encoding="utf-8")
                 outputs["timeline"] = pdf_dir / f"{name}_timeline.csv"
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]List files skipped: {e}")
@@ -651,6 +679,8 @@ def _flipbook(root: Path, pages, renders) -> dict:
         return {}
     imgs = [cv2.imread(t, cv2.IMREAD_GRAYSCALE) for t in thumbs]
     imgs = [i for i in imgs if i is not None]
+    w, h = Counter((i.shape[1], i.shape[0]) for i in imgs).most_common(1)[0][0]      # covers and maps have other sizes
+    imgs = [i for i in imgs if i.shape == (h, w)]
     acc = np.mean(np.stack(imgs[: 400]).astype(np.float32), axis=0)
     ov = dbg / "overlay.jpg"
     cv2.imwrite(str(ov), acc.astype(np.uint8))

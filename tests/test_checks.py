@@ -10,9 +10,11 @@ def check(name, cond, info=""):
     print("OK  " if cond else "FAIL", name, info)
 
 
-check("all page edges seen -> not cut", not V._page_cut({"edges": {"top": True, "bottom": True, "outer": True, "spine": True}}))
-check("top edge missing -> cut", V._page_cut({"edges": {"top": False, "bottom": True, "outer": True}}))
-check("no edge knowledge -> trust the capture", V._page_cut({}))
+ALL = ["left", "top", "right", "bottom"]
+check("all page edges seen -> not cut", not V._page_cut({"part": "L", "edges": {"top": True, "bottom": True, "outer": True, "spine": True}}, ALL))
+check("top edge missing -> cut", V._page_cut({"part": "L", "edges": {"top": False, "bottom": True, "outer": True}}, ["top"]))
+check("the border on the other page's side does not count", not V._page_cut({"part": "R", "edges": {"top": True, "bottom": False, "outer": True}}, ["left"]))
+check("no edge knowledge -> trust the capture", V._page_cut({}, ["left"]))
 def codes(nums):
     labels = [(str(n), 0.9) for n in nums]
     return [(i, c) for i, _, c, _ in V.label_issues([None] * len(nums), labels)]

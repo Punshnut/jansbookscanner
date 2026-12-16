@@ -238,6 +238,8 @@ def worker_init(nice: int = 0) -> None:
     for name in ("SIGTERM", "SIGHUP"):                  # a forked worker inherits the parent's handlers: back to default
         if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) not in (signal.SIG_IGN, signal.SIG_DFL):
             signal.signal(getattr(signal, name), signal.SIG_DFL)
+    if multiprocessing.parent_process() is not None:    # Ctrl+C in the terminal reaches the workers too: the parent decides
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     parent = multiprocessing.parent_process()
     if parent is not None:
         def watch():

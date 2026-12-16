@@ -110,13 +110,18 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
-def _page_cut(model: dict) -> bool:
+SIDES = {"L": {"left": "outer", "top": "top", "bottom": "bottom"}, "R": {"right": "outer", "top": "top", "bottom": "bottom"}}
+
+
+def _page_cut(model: dict, touched: list) -> bool:
     """The book touching the image border is only a problem when the page itself is cut there: clamps, a hand or the
     side of the book also touch the border while the model still sees all page edges."""
     edges = model.get("edges") or {}
     if not edges:
         return True            # no edge knowledge (cover, flat): trust the capture report
-    return not all(edges.get(k, True) for k in ("top", "bottom", "outer"))
+    # only a border on this page's own side counts, and only if the page edge there was not found
+    sides = SIDES.get(model.get("part"), {s: "outer" if s in ("left", "right") else s for s in touched})
+    return any(not edges.get(sides[s], True) for s in touched if s in sides)
 
 
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
@@ -174,7 +179,10 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "wavy_lines", {"rms": m["rms"]}))
     if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank":     # an empty page has no text box to size it by
         w, h = me["W"], me["H"]
-        if abs(w - size_ref[0]) / size_ref[0] > 0.18 or abs(h - size_ref[1]) / size_ref[1] > 0.12:
+        tb = me.get("text_box")
+        # a sheet cut wider than the others is harmless (the margin is trimmed to the book page) unless its print is wider too
+        wide = w > 1.18 * size_ref[0] and (not tb or tb[2] - tb[0] > 0.98 * size_ref[0])
+        if w < 0.82 * size_ref[0] or wide or abs(h - size_ref[1]) / size_ref[1] > 0.12:
             out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
     # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}
@@ -203,7 +211,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     # capture: book cropped by the image border
     if raw:
         rep = raw.get("report") or {}
-        if rep.get("touches") and _page_cut(m):
+        if rep.get("touches") and _page_cut(m, rep["touches"]):
             out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
         if (raw.get("hand_on_text") or 0) >= HAND_ON_TEXT:
             out.append(("warn", "hand_in_picture", {}))

@@ -101,6 +101,20 @@ def cmd_info(a):
     console.print_json(json.dumps({**p.summary(), "metadata": p.metadata(), "settings": p.settings()}, default=str))
 
 
+def cmd_pack(a):
+    from ..core import archive
+    out = archive.pack(_open(a.project), a.out)
+    console.print(f"Saved: {out} ({out.stat().st_size / 1e6:.0f} MB)")
+    return 0
+
+
+def cmd_unpack(a):
+    from ..core import archive
+    target = archive.unpack(Path(a.archive).expanduser(), SCANS_ROOT.expanduser(), a.name)
+    console.print(f"Restored: {target} - the pages and PDFs are computed again with `jbs export {target.name}`")
+    return 0
+
+
 def cmd_fsck(a):
     from ..core import fsck
     p = _open(a.project)
@@ -891,6 +905,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
     cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
         ("--limit", {"type": int, "default": 50}))
+    cmd("pack", cmd_pack, "save a whole project as one file (.jbs) with checksums", project, ("--out", {"help": "target file (default: in the project's pdf folder)"}))
+    cmd("unpack", cmd_unpack, "restore a project from a .jbs file (nothing is overwritten)", ("archive", {}), ("--name", {}))
     cmd("fsck", cmd_fsck, "check a project: database, raw pictures, PDFs (--seal records checksums of the raw pictures)", project,
         ("--deep", {"action": "store_true", "help": "also decode every raw picture and open every PDF"}),
         ("--seal", {"action": "store_true", "help": "record the checksums of the raw pictures; later runs notice changes"}))
