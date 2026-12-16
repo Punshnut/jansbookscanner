@@ -12,10 +12,15 @@ import numpy as np
 import pikepdf
 from PIL import Image
 
+from .figures_out import boxes_of
 
-def _mask_object(pdf: pikepdf.Pdf, bw_path: str):
-    """The black-and-white render as an image mask (CCITT G4, text = painted), as an object of `pdf`."""
+
+def _mask_object(pdf: pikepdf.Pdf, bw_path: str, leave: list):
+    """The black-and-white render as an image mask (CCITT G4, text = painted), as an object of `pdf`; nothing is painted
+    in the areas `leave` (shares of the page)."""
     bw = np.array(Image.open(bw_path).convert("L"))
+    for x0, y0, x1, y1 in leave:
+        bw[int(y0 * bw.shape[0]): int(y1 * bw.shape[0]), int(x0 * bw.shape[1]): int(x1 * bw.shape[1])] = 255
     im = Image.fromarray(np.where(bw < 128, 0, 255).astype(np.uint8)).convert("1")
     buf = io.BytesIO()
     im.save(buf, format="TIFF", compression="group4")
@@ -41,10 +46,22 @@ def _background(color_path: str, factor: int, quality: int) -> tuple[bytes, tupl
     return jpg.tobytes(), (small.shape[1], small.shape[0])
 
 
+MAX_PICTURES = 0.6        # share of the page: beyond that the page is a picture and stays one image
+PICTURE_QUALITY = 85
+
+
 def usable(entry_measure: dict, renders: dict) -> bool:
-    """Only plain text pages are split into mask and background."""
-    return (entry_measure.get("ptype") in ("text", "chapter", "toc", "blank") and not entry_measure.get("image_boxes")
-            and "bw" in renders and "color" in renders)
+    """Pages of text, also with pictures on them; covers, plates and maps stay one image."""
+    return (entry_measure.get("ptype") in ("text", "chapter", "toc", "blank", "mixed")
+            and entry_measure.get("mode", "normal") not in ("fullbleed", "spread") and "bw" in renders and "color" in renders)
+
+
+def _image(pdf: pikepdf.Pdf, jpg: bytes, size: tuple[int, int]):
+    obj = pdf.make_stream(jpg)
+    obj.Type, obj.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+    obj.Width, obj.Height = size
+    obj.ColorSpace, obj.BitsPerComponent, obj.Filter = pikepdf.Name.DeviceRGB, 8, pikepdf.Name.DCTDecode
+    return obj
 
 
 def page(pdf: pikepdf.Pdf, renders: dict, dpi_color: float, factor: int = 4, quality: int = 55) -> None:
@@ -53,15 +70,22 @@ def page(pdf: pikepdf.Pdf, renders: dict, dpi_color: float, factor: int = 4, qua
     Mixed raster content: a small JPEG background with the 1-bit text mask painted on top in black.
     """
     cw, ch = Image.open(renders["color"]).size
-    mask, msize = _mask_object(pdf, renders["bw"])
+    col = cv2.imread(renders["color"], cv2.IMREAD_COLOR)
+    boxes = boxes_of(col)
+    shares = [(x0 / cw, y0 / ch, x1 / cw, y1 / ch) for x0, y0, x1, y1 in boxes]
+    if sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in shares) > MAX_PICTURES:
+        raise ValueError("mostly pictures")
+    mask, msize = _mask_object(pdf, renders["bw"], shares)
     if abs(msize[0] / msize[1] - cw / ch) > 0.01:                 # the two renders do not match: no risk, use the colour image
         raise ValueError("render sizes differ")
-    jpg, (bw_, bh_) = _background(renders["color"], factor, quality)
+    jpg, size = _background(renders["color"], factor, quality)
     w, h = cw * 72.0 / dpi_color, ch * 72.0 / dpi_color
-    bg = pdf.make_stream(jpg)
-    bg.Type, bg.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
-    bg.Width, bg.Height, bg.ColorSpace, bg.BitsPerComponent, bg.Filter = bw_, bh_, pikepdf.Name.DeviceRGB, 8, pikepdf.Name.DCTDecode
-    content = f"q {w:.3f} 0 0 {h:.3f} 0 0 cm /Bg Do Q\nq 0 g {w:.3f} 0 0 {h:.3f} 0 0 cm /Fg Do Q\n".encode()
-    pg = pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, w, h], Contents=pdf.make_stream(content),
-                            Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(Bg=bg, Fg=mask)))
+    images = pikepdf.Dictionary(Bg=_image(pdf, jpg, size), Fg=mask)
+    content = [f"q {w:.3f} 0 0 {h:.3f} 0 0 cm /Bg Do Q", f"q 0 g {w:.3f} 0 0 {h:.3f} 0 0 cm /Fg Do Q"]
+    for n, ((x0, y0, x1, y1), (sx0, sy0, sx1, sy1)) in enumerate(zip(boxes, shares)):      # pictures as they are, on top
+        ok, part = cv2.imencode(".jpg", col[y0:y1, x0:x1], [cv2.IMWRITE_JPEG_QUALITY, PICTURE_QUALITY])
+        images[f"/P{n}"] = _image(pdf, part.tobytes(), (x1 - x0, y1 - y0))
+        content.append(f"q {(sx1 - sx0) * w:.3f} 0 0 {(sy1 - sy0) * h:.3f} {sx0 * w:.3f} {(1 - sy1) * h:.3f} cm /P{n} Do Q")
+    pg = pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, w, h], Contents=pdf.make_stream(("\n".join(content) + "\n").encode()),
+                            Resources=pikepdf.Dictionary(XObject=images))
     pdf.pages.append(pikepdf.Page(pg))

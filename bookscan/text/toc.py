@@ -604,6 +604,8 @@ def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents") -> tupl
     linked = [e for e in toc.entries if e.target is not None and 0 <= e.target < len(pdf.pages)]
     links = 0
     for e in linked:
+        if e.bbox[2] <= e.bbox[0]:                  # a line added by hand stands nowhere on the contents page: bookmark only
+            continue
         page = pdf.pages[e.page_index]
         rect = rect_for(e.page_index, e.bbox)
         annot = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Link, Rect=Array(rect), Border=Array([0, 0, 0]), F=4,

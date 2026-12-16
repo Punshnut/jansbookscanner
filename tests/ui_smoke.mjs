@@ -42,7 +42,7 @@ async function main() {
   await ev("localStorage.setItem('lang','en')"); await send("Page.reload"); await sleep(2500);
   check("page loads, nav translated (EN)", (await ev(pagesLabel)) === "Pages");
 
-  const views = ["projects", "scan", "pages", "issues", "export", "library", "settings"];
+  const views = ["projects", "scan", "pages", "read", "issues", "export", "library", "settings"];
   for (const v of views) {
     await ev(`go('${v}')`); await sleep(900);
     const html = await ev(`document.querySelector('#v-${v}').innerHTML.length`);

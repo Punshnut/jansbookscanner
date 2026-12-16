@@ -1,0 +1,38 @@
+"""Turns a capture the right way up before anything else is done with it (a book or sheet laid upside down or sideways).
+
+Tesseract's orientation detection on a reduced picture, and only acted on where it is sure: turning a good page by
+mistake would be far worse than leaving a turned one, which the check still reports."""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from ..text import orient
+
+SURE = 7.0               # Tesseract's orientation confidence; upright captures are reported as upright at any confidence
+LONG_SIDE = 2200
+TURNS = {180: cv2.ROTATE_180, 90: cv2.ROTATE_90_CLOCKWISE, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
+
+def turn_of(img: np.ndarray, sideways: bool) -> int:
+    """0, 90, 180 or 270: how far the picture has to be turned clockwise. sideways: whether quarter turns may apply
+    (an open double page is always lying across the picture)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    f = LONG_SIDE / max(gray.shape)
+    if f < 1:
+        gray = cv2.resize(gray, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "probe.png"
+        cv2.imwrite(str(probe), gray)
+        found = orient.detect(probe, 150)
+    if not found or found["conf"] < SURE or found["rotate"] not in TURNS or (found["rotate"] != 180 and not sideways):
+        return 0
+    return found["rotate"]
+
+
+def upright(img: np.ndarray, sideways: bool) -> np.ndarray:
+    turn = turn_of(img, sideways)
+    return cv2.rotate(img, TURNS[turn]) if turn else img

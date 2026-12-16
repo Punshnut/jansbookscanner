@@ -104,3 +104,25 @@ The links are invisible rectangles over the page numbers; nothing on the page pi
 
 The PDFs are normal searchable PDFs, not PDF/A: the invisible text layer uses a standard font that is not embedded, and the colours have no output intent. The report says so in one line, and `./jbs pdfa <project>` checks every PDF and names what stops it from being PDF/A-2b (identification in the metadata, a colour profile, embedded fonts, scripts, links without the print flag). **`./jbs pdfa <project> --convert`** writes archive copies (`<name>_<variant>_pdfa.pdf`) with Ghostscript: fonts embedded, an sRGB output intent, the metadata flagged; the text layer, page labels, bookmarks and the clickable links stay. The check is no validator: it finds known blockers; if [veraPDF](https://verapdf.org) is installed it is asked as well. Converting a big book takes time, so it is a separate step.
 
+
+## Blacking out
+
+Pages > page window > **Black out**: drag over the dewarped page. The pixels are overwritten before text recognition and
+before any file is made, so there is nothing under the black: no picture, no hidden text, no searchable word. Notes of such
+a page are left out of the export, and the next export first removes this book's earlier export files in the project's `pdf/` folder.
+
+What this does **not** cover: copies of earlier exports you already saved or sent elsewhere, the raw pictures, and the
+project archive (`.jbs`), which all still show everything. Never pass the project folder on; pass on the exported files.
+
+## Pictures in the text
+
+Every printed picture gets a number, the same one in the Markdown, the EPUB, the list of pictures and the text layer of the
+PDF. In the text a framed block stands where the picture is, with its caption and the words that can clearly be read inside
+it; the sentence around it goes on. Front cover, spine and back cover are named, not numbered. What is read inside pictures
+is only what was read surely; small or decorative lettering is left out.
+
+## Master copy and sign-off
+
+The variant `master` writes `<name>_master.pdf`: every capture whole, as the camera took it, beside the finished copies (not
+for books with blacked-out pages). In the Pages view, ticking pages off with **P** and then **Sign off** writes a short record
+into `pdf/`: who checked, when, which pages are still open, and a checksum of the raw pictures.

@@ -4,6 +4,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .figures import print_mask
+
 from .layout import measure_page  # noqa: F401  (re-exported for callers)
 
 
@@ -17,6 +19,10 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     if not tb or meas.get("ptype") not in ("text", "chapter", "mixed") or meas.get("image_frac", 0) > 0.2:
         return img
     H, W = img.shape[:2]
+    # the text box can take a remnant in the margin for print: where lines of print really stand is what counts
+    columns = np.nonzero((print_mask(img) > 0).mean(axis=0) > 0.03)[0]
+    if len(columns):
+        tb = [max(tb[0], int(columns[0])), tb[1], min(tb[2], int(columns[-1])), tb[3]]
     if part == "R":
         edge = tb[2] + 0.30 * (W - tb[2])
         ramp = np.clip((np.arange(W) - edge) / max(8.0, 0.06 * W), 0, 1)
@@ -212,9 +218,11 @@ def trim_paper_strip(flat: np.ndarray, side: str, max_frac: float = 0.10) -> np.
     colored = (np.hypot(lab[..., 1] - 128, lab[..., 2] - 128) > 18).mean(axis=0)
     w = colored.shape[0]
     lim = int(w * max_frac)
-    cols = colored[::-1] if side == "right" else colored
+    ink = (cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY) < 110).mean(axis=0)     # a line of print crosses a column here and there
+    printed = (ink > 0.004) & (ink < 0.4)                                # (a shadow or mat fills it)
+    cols, printed = (colored[::-1], printed[::-1]) if side == "right" else (colored, printed)
     n = 0
-    while n < lim and cols[n] < 0.04:
+    while n < lim and cols[n] < 0.04 and not printed[n: n + 3].all():
         n += 1
     if n < 2:
         return flat
@@ -272,7 +280,9 @@ def remove_edge_clamps(flat: np.ndarray) -> tuple[np.ndarray, int]:
         rest = touching and fill >= 0.6 and a >= 0.0008 * hh * ww and float(red[lab == i].mean()) >= 0.5
         if a < 0.002 * hh * ww and not rest:
             continue
-        if not near or (fill < 0.35):
+        # a clamp seen from the side: a narrow strip along the border, black handles with a red tip
+        side = (x <= 1 or x + w >= ww - 1) and w < 0.07 * ww and float(red[lab == i].mean()) >= 0.1
+        if not near or (fill < 0.35 and not side):
             continue
         kill[lab == i] = 1
         cnt += 1

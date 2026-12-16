@@ -48,6 +48,6 @@ def refused(edit) -> bool:
 
 
 check("a damaged file is refused, nothing is left behind", refused(lambda n, d: (n, d + b"x" if n.endswith(".jpg") else d)))
-check("a name leading outside is refused", refused(lambda n, d: (n, d.replace(b"project.json", b"../evil.json") if n == archive.SUMS else d)))
+check("a name leading outside is refused", refused(lambda n, d: (n, d.replace(b"  project.db", b"  ../evil.db") if n == archive.SUMS else d)))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

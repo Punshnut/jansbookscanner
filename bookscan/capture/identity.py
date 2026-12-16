@@ -3,6 +3,8 @@ capture, kept in the project, so that a new capture can be compared with ALL ear
 makes paging back and forth, retakes and second shots safe: the same page is recognised wherever it lies in the book."""
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -21,6 +23,17 @@ def fingerprint(img: np.ndarray) -> dict | None:
         return None
     order = np.argsort([-k.response for k in kp])[:N_FEATURES]
     return {"pts": np.float32([kp[i].pt for i in order]), "desc": np.clip(des[order], 0, 255).astype(np.uint8)}
+
+
+def _could_match(q: np.ndarray, q2: np.ndarray, desc: np.ndarray) -> bool:
+    """Whether match() can reach SAME at all: its consistent pairs are a part of the features that pass the ratio test,
+    and counting those is one matrix product - many times faster than the matcher."""
+    d = desc.astype(np.float32)
+    far = q2[:, None] + np.einsum("ij,ij->i", d, d)[None, :] - 2.0 * (q @ d.T)       # squared distances
+    best = np.partition(far, 1, axis=1)
+    passed = best[:, 0] < 0.49 * best[:, 1]                                         # 0.49: the 0.7 ratio, squared
+    passing = len(np.unique(far.argmin(axis=1)[passed]))                             # one per feature over there
+    return passing >= max(10, SAME * min(len(q), len(d)))
 
 
 def match(a: dict | None, b: dict | None) -> float:
@@ -75,10 +88,16 @@ class FingerprintStore:
     def find(self, fp: dict | None, cids: list[int] | None = None, exclude: set[int] | None = None) -> tuple[int | None, float]:
         """The earlier capture that shows the same page: (capture id, score) of the best match above SAME, else (None, best score)."""
         best, score = None, 0.0
-        for cid in (cids if cids is not None else self.known()):
-            if exclude and cid in exclude:
+        q = None if fp is None else fp["desc"].astype(np.float32)
+        q2 = None if q is None else np.einsum("ij,ij->i", q, q)
+        ids = [c for c in (cids if cids is not None else self.known()) if not (exclude and c in exclude)]
+        stored = [(c, o) for c, o in ((c, self.get(c)) for c in ids) if o is not None and len(o["desc"]) >= 2] if q is not None else []
+        with ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 1))) as pool:            # the matrix products run side by side
+            near = list(pool.map(lambda x: _could_match(q, q2, x[1]["desc"]), stored))
+        for (cid, other), maybe in zip(stored, near):
+            if not maybe:
                 continue
-            s = match(fp, self.get(cid))
+            s = match(fp, other)
             if s > score:
                 best, score = cid, s
         return (best, score) if score >= SAME else (None, score)

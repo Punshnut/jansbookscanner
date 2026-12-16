@@ -76,6 +76,11 @@ def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> li
             esc = html.escape(para)
             for rx, anchor in cite_rx:                         # a short reference such as "Meier 2011" leads to its entry
                 esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)
+            esc = esc.replace("  \n", "<br/>")                     # line under line (lists, contents, figure blocks)
+            if para.startswith("&gt; ") or esc.startswith("&gt; "):   # a picture's place in the text
+                esc = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc).replace("<br/>&gt; ", "<br/>")[5:]
+                out.append(f'<aside class="figure"><p>{esc}</p></aside>')
+                continue
             out.append(f"<p>{esc}</p>")
     return out
 

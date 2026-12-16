@@ -63,6 +63,21 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
             mcan[ya:yb, xa:xb] = im[ya - dy:yb - dy, xa - dx:xb - dx]
     if pl.get("anchor") == "fullbleed":
         q = {**q, "picture": True, "jpeg": max(q["jpeg"], 95)}          # pictures in the best quality
+    for x0, y0, x1, y1 in pl.get("erase") or []:                  # areas rubbed out by hand, as shares of the finished page
+        area = np.s_[int(y0 * ch): int(np.ceil(y1 * ch)), int(x0 * cw): int(np.ceil(x1 * cw))]
+        canvas_img[area] = paper.astype(np.uint8)
+        mcan[area] = 0
+    def area(rect):
+        x0, y0, x1, y1 = rect
+        return np.s_[int(y0 * ch): int(np.ceil(y1 * ch)), int(x0 * cw): int(np.ceil(x1 * cw))]
+
+    for rect in pl.get("picture") or []:                           # said by hand: a picture, keeps its tones in black and white
+        mcan[area(rect)] = 255
+    if pl.get("crop"):                                             # only this stays, the rest is plain paper
+        outside = np.ones((ch, cw), bool)
+        outside[area(pl["crop"])] = False
+        canvas_img[outside] = paper.astype(np.uint8)
+        mcan[outside] = 0
     return enhance_and_save(canvas_img, mcan, out_base, black, q)
 
 

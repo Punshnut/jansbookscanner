@@ -21,11 +21,17 @@ import pikepdf
 from rich.console import Console
 from rich.progress import Progress
 
+from ..text import clean_read
+from ..text import figures_text
+from ..text import toc_edit as TE
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
+from . import figures_out
+from . import pdfa, tagging
 from . import chapters as CH
 from . import notes as NT
+from ..imaging import redact
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
 from ..core.system import free_gb, keeps_awake
@@ -70,6 +76,15 @@ def _retouched(res, pages: list) -> str:
     return ", ".join(hit)
 
 
+def language_code(name: str | None) -> str:
+    """"deutsch", "German", "de-DE" -> "de-DE": the tag a PDF reader expects."""
+    text = (name or "de").strip().lower()
+    for start, code in (("de", "de-DE"), ("ger", "de-DE"), ("en", "en"), ("es", "es"), ("spa", "es"), ("fr", "fr"), ("it", "it"), ("ga", "ga"), ("ir", "ga")):
+        if text.startswith(start):
+            return code
+    return text[:2]
+
+
 def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     """Write the bibliographic metadata twice, as XMP and as the classic PDF info dictionary."""
     title = meta.get("title", "")
@@ -95,6 +110,9 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
         xmp["dc:description"] = desc
         xmp["xmp:CreatorTool"] = APP_NAME
     pdf.docinfo["/Title"] = title
+    # for screen readers: the language of the text (they choose the voice by it) and the title instead of the file name
+    pdf.Root.Lang = pikepdf.String(language_code(meta.get("language")))
+    pdf.Root.ViewerPreferences = pikepdf.Dictionary(DisplayDocTitle=True)
     if meta.get("author"):
         pdf.docinfo["/Author"] = meta["author"]
     if meta.get("keywords"):
@@ -203,6 +221,15 @@ def split_volumes(pdf: Path, per: int) -> list[Path]:
     return out
 
 
+def write_master(out: Path, project: Project, pages: list) -> Path:
+    """The master beside the access copies: every capture of the book whole, with its surroundings, nothing cropped,
+    straightened or removed; the camera's JPEG as it is (not compressed again)."""
+    files = list(dict.fromkeys(str(project.root / p.file) for p in pages))
+    with open(out, "wb") as fh:
+        img2pdf.convert(files, outputstream=fh, rotation=img2pdf.Rotation.ifvalid)
+    return out
+
+
 def outside_role(p) -> str | None:
     mode = (p.overrides or {}).get("mode")
     return mode if mode in OUTSIDE else None
@@ -267,7 +294,7 @@ def _recognise(root: Path, s: dict, res, pages: list, ocr: bool, ocr_dpi: float)
     return ocr_out, hocrs
 
 
-def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: float):
+def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: float, outer: dict):
     """Post-correct the recognised words, find the table of contents and write the invisible text layers.
 
     Changes `hocrs` in place and returns (table of contents, the book's vocabulary, text layer PDFs by page key).
@@ -302,8 +329,23 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
                 png = _ocr_input(res, root, pages[i].key, ocr_dpi)
                 T.rescan_number_column(order[i], png)
                 png.unlink(missing_ok=True)
+        litter = 0                        # what was read into pictures and dirt goes, from the text layer and every text file
+        for i, p in enumerate(pages):
+            if p.key in hocrs and i not in toc.pages:
+                feat = res.feats[p.key]
+                whole = feat["measure"]["ptype"] == "image" or feat["measure"].get("mode") in ("fullbleed", "spread")
+                mask = None if whole else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]))
+                litter += clean_read.clean(hocrs[p.key], mask, whole)
+        if litter:
+            console.print(f"[dim]{litter} misread fragments (pictures, dirt) left out of the text")
+        lang = project.metadata().get("language")
+        around = {p.key: {"cover": "Cover", "spine": "Spine"}[outside_role(p)] for p in pages if outside_role(p)}
+        around.update(outer)                                       # the front, spine and back as the book has them
+        project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around)
         for p in pages:
             if p.key in hocrs:
+                if project.figures.get(p.key):
+                    figures_text.label_layer(hocrs[p.key], project.figures[p.key], lang)
                 tl = root / "cache" / "ocr" / f"{p.key}_text.pdf"
                 O.text_layer_pdf(hocrs[p.key], tl, ocr_dpi)
                 ocr_text_pdf[p.key] = tl
@@ -347,10 +389,13 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
 def _resolve_contents(project: Project, toc, vocab: set, pages: list, hocrs: dict, labels: list) -> None:
     """Parse the entries of the table of contents and link each one to its page."""
     root = project.root
-    if toc.pages:
-        toc.entries = T.parse_entries([hocrs.get(p.key) for p in pages], toc)
+    edits = TE.load(root)
+    if toc.pages or edits:
+        toc.entries = T.parse_entries([hocrs.get(p.key) for p in pages], toc) if toc.pages else []
         for e in toc.entries:       # repair OCR slips in the titles with the book's own vocabulary (the bookmarks show them)
             e.title = " ".join(O.fix_token(w, 60, vocab) for w in e.title.split())
+        if edits is not None:
+            TE.apply(toc, edits)
         T.resolve_targets(toc.entries, [l for l, _ in labels], [hocrs.get(p.key) for p in pages], set(toc.pages))
         (root / "cache" / "toc.json").write_text(json.dumps(toc.to_dict(), ensure_ascii=False, indent=1))
         console.print(f"[dim]Contents: {T.summary(toc)}[/]")
@@ -384,6 +429,14 @@ def _pdf_entries(res, pages: list, hocrs: dict, ocr_out: dict, ocr_text_pdf: dic
                         "textsig": stable_hash(hocrs[p.key].words, hocrs[p.key].page) if p.key in hocrs else None,
                         "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
     return entries
+
+
+def _descriptions(project: Project, meta: dict, key: str) -> list[str]:
+    """What a screen reader says for the pictures of one page: number, caption and the words read inside."""
+    out = []
+    for fig in getattr(project, "figures", {}).get(key, []):
+        out.append(". ".join(x for x in (figures_text.title_of(fig, meta.get("language")), fig.caption, fig.words) if x))
+    return out
 
 
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
@@ -444,10 +497,16 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                 from ..text import register as RG
                 RG.apply_to_pdf(pdf, reg_plan, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi))
             if s.get("notes_in_pdf", True):
-                NT.annotate(pdf, NT.load(project), [x["key"] for x in entries])
+                NT.annotate(pdf, NT.exportable(project), [x["key"] for x in entries])
+            tagging.tag(pdf, [_descriptions(project, meta, x["key"]) for x in entries])
             pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
+        if s.get("pdfa") and not suffix:
+            try:
+                outputs[f"{v}_pdfa"] = pdfa.convert(final, final.with_name(f"{final.stem}_pdfa.pdf"))
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[yellow]PDF/A copy skipped: {e}")
         per = int(s.get("volume_pages") or 0)
         if per and not suffix:
             outputs.update({f"{v}_t{n}": f for n, f in enumerate(split_volumes(final, per), 1)})
@@ -478,10 +537,15 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     outputs = {}
     if not ocr_out:
         return outputs
-    pg = []
+    pg, whole = [], []
     for p, (lab, c) in zip(pages, labels):
         if p.key in hocrs:
-            pg.append((lab, O.page_paragraphs(hocrs[p.key])))
+            found = getattr(project, "figures", {}).get(p.key, [])
+            paras = O.page_paragraphs(figures_text.without(hocrs[p.key], found))
+            pg.append((lab, figures_text.insert(paras, found, meta.get("language"))))
+            whole.append(False)
+    pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
+                      [p.key for p in pages if p.key in hocrs], [p.key for p in pages])
     md = O.fulltext_markdown(meta.get("title", name), pg)
     (pdf_dir / f"{name}_fulltext.md").write_text(md)
     outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
@@ -516,7 +580,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
                                       chapters=epub_chapters, cover=cover, rtl=s.get("reading_direction") == "rtl")
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]EPUB skipped: {e}")
-    plain = "\n\n".join(re.sub(r"<!--.*?-->", "", b).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
+    plain = "\n\n".join(re.sub(r"<!--.*?-->|\*\*|^> |  $", "", b, flags=re.M).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
     (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
     return outputs
 
@@ -544,7 +608,7 @@ def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, 
     name, pdf_dir = project.name, project.root / "pdf"
     outputs = {}
     try:
-        mine = NT.load(project)
+        mine = NT.exportable(project)
         if mine:
             (pdf_dir / f"{name}_notes.md").write_text(NT.markdown(meta, mine, pages, labels), encoding="utf-8")
             (pdf_dir / f"{name}_cards.tsv").write_text(NT.anki_csv(meta, mine, pages, labels), encoding="utf-8")
@@ -584,6 +648,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
     res = P.run(project)
     root = project.root
+    if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
+        gone = redact.clear_outputs(root, project.name)
+        if gone:
+            console.print(f"[yellow]Blacked-out pages: {len(gone)} earlier export files removed before writing new ones")
     marker = root / "cache" / RUNNING            # stays behind if the export is cut off; the web UI says so
     marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
     canvas = res.layout["canvas"]
@@ -596,7 +664,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
     ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
     ocr_out, hocrs = _recognise(root, s, res, pages, ocr, ocr_dpi)
-    toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi)
+    toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi, outer)
     labels = _number_pages(project, res, pages, outer, hocrs, ocr)
     _resolve_contents(project, toc, vocab, pages, hocrs, labels)
     reg_plan = _interactive_lists(project, s, res, pages, hocrs, labels, bool(page_range))
@@ -623,12 +691,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         entries, labels_pdf = entries[a - 1:b], labels_pdf[a - 1:b]
         outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
         suffix = f"_p{a}-{b}"
-    want_cbz, want_proof = "cbz" in variants, "proof" in variants
-    variants = [v for v in variants if v not in ("cbz", "proof")]
+    want_cbz, want_proof, want_master = "cbz" in variants, "proof" in variants, "master" in variants
+    variants = [v for v in variants if v not in ("cbz", "proof", "master")]
     outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
     if page_range:                                  # only the PDFs: no full text, EPUB or report
         marker.unlink(missing_ok=True)
         return outputs
+    if want_master:
+        if any((p.overrides or {}).get("redact") for p in pages):
+            console.print("[yellow]Master copy skipped: it shows the untouched captures, and this book has blacked-out pages")
+        else:
+            outputs["master"] = write_master(pdf_dir / f"{name}_master.pdf", project, pages)
     if want_cbz:
         try:
             from . import cbz
@@ -654,6 +727,13 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         old.unlink(missing_ok=True)
 
     outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+    try:
+        found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])]
+        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range else None
+        if listed:
+            outputs["figures"] = listed
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Pictures skipped: {e}")
     if vitrine or iiif_base:
         outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
     # flipbook + overlay

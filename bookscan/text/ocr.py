@@ -456,6 +456,46 @@ def reading_order(lines: list[dict], PW: int, PH: int) -> list[dict]:
     return out
 
 
+FOOTNOTE_START = re.compile(r"^\W{0,2}(\d{1,3}|\*{1,3}|†)\s*[\]\).:]?\s+\S")
+FOOTNOTE_SIZE = 0.86      # footnotes are set smaller than the running text
+
+
+def split_footnotes(lines: list[dict], PH: int) -> tuple[list[dict], list[dict]]:
+    """(the page without its footnotes, the footnote lines): the block of small print at the foot of the page, set apart
+    from the text above and starting with a number or a star."""
+    body_lines = [l for l in lines if PH * 0.085 < l["bbox"][1] and l["bbox"][3] < PH * 0.93]
+    if len(body_lines) < 6:
+        return lines, []
+    sizes = sorted(l["bbox"][3] - l["bbox"][1] for l in body_lines)
+    size = sizes[int(len(sizes) * 0.7)]
+    ordered = sorted(body_lines, key=lambda l: l["bbox"][1])
+    start = len(ordered)
+    while start > 0 and ordered[start - 1]["bbox"][3] - ordered[start - 1]["bbox"][1] <= FOOTNOTE_SIZE * size:
+        start -= 1
+    block = ordered[start:]
+    # the block begins with its first numbered line that stands apart from what is above it
+    for i, l in enumerate(block):
+        above = ordered[start + i - 1] if start + i else None
+        if FOOTNOTE_START.match(" ".join(l["words"])) and above is not None and l["bbox"][1] - above["bbox"][3] > 0.6 * size \
+                and l["bbox"][1] > 0.5 * PH:
+            notes = block[i:]
+            return [x for x in lines if x not in notes], notes
+    return lines, []
+
+
+def footnote_paragraphs(notes: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for l in notes:
+        text = " ".join(l["words"])
+        if FOOTNOTE_START.match(text) or not out:
+            out.append({"text": _norm(text), "kind": "footnote", "lines": 1, "indent": False, "y": l["bbox"][1]})
+        else:
+            last = out[-1]["text"]
+            joined = last[:-1] + text if re.search(r"[A-Za-zÄÖÜäöüß]{2,}-$", last) and text[:1].islower() else last + " " + text
+            out[-1].update(text=_norm(joined), lines=out[-1]["lines"] + 1)
+    return out
+
+
 def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     """Lines -> paragraphs of one page. Header/footer lines (folio, running head) are returned separately.
 
@@ -466,6 +506,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     lines = [l for l in hocr.lines if l["words"]]
     if not lines:
         return []
+    lines, notes = split_footnotes(lines, PH)
     lines = reading_order(lines, PW, PH)
     heights = sorted(l["bbox"][3] - l["bbox"][1] for l in lines)
     lh = heights[len(heights) // 2]
@@ -482,6 +523,13 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
             out.append(cur)
             cur = None
 
+    def beside(k: int) -> int:
+        """The line this one is set against: the next one if it follows closely, else the one before."""
+        for j in (k + 1, k - 1):
+            if 0 <= j < len(lines) and abs(lines[j]["bbox"][1] - lines[k]["bbox"][1]) < 2.2 * lh:
+                return lines[j]["bbox"][0]
+        return left
+
     for k, l in enumerate(lines):
         x0, y0, x1, y1 = l["bbox"]
         txt = " ".join(l["words"])
@@ -490,18 +538,22 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
             flush()
             out.append({"text": _norm(txt), "kind": "running", "lines": 1, "indent": False})
             continue
-        indent = x0 - left > 0.9 * lh
+        # indented against its neighbour, not against the page: text set beside a picture is shifted as a whole
+        indent = x0 - min(left, beside(k)) > 0.9 * lh and x0 - beside(k) > 0.9 * lh
         prev = lines[k - 1] if k else None
         gap = (y0 - prev["bbox"][3]) if prev is not None else 0
-        new_par = cur is None or indent or gap > 0.9 * lh
+        # a gap (picture, box) does not end a sentence: it goes on where a small letter follows unfinished words
+        goes_on = cur is not None and txt[:1].islower() and not cur["text"].rstrip().endswith(END_PUNCT)
+        new_par = cur is None or (not goes_on and (indent or gap > 0.9 * lh))
         if not ragged and not new_par and prev is not None:
             if l["par"] != prev["par"] and (prev["bbox"][2] < right - 2.2 * lh or cur["text"].rstrip().endswith(END_PUNCT)):
                 new_par = True
-            if prev["bbox"][2] < right - 3.0 * lh and cur["text"].rstrip().endswith(END_PUNCT):
+            near = max(ln["bbox"][2] for ln in lines[max(0, k - 3): k + 2])       # the measure here: narrower beside a picture
+            if prev["bbox"][2] < min(right, near) - 3.0 * lh and cur["text"].rstrip().endswith(END_PUNCT):
                 new_par = True
         if new_par:
             flush()
-            cur = {"text": txt, "kind": "body", "lines": 1, "indent": indent}
+            cur = {"text": txt, "kind": "body", "lines": 1, "indent": indent, "y": y0}
         else:
             t = cur["text"]
             if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", t) and txt[:1].islower():
@@ -514,6 +566,28 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     flush()
     for p in out:
         p["text"] = _norm(p["text"])
+    return out + footnote_paragraphs(notes)
+
+
+LIST_LINE = re.compile(r"(?:^|\s)\d{1,4}(?:\s*(?:f\.|ff\.)|[,\-–]\s*\d{1,4})*\s*$")      # ends in page numbers or a year
+
+
+def tidy_pages(pg: list, whole: list[bool], contents: dict, keys: list, all_keys: list) -> list:
+    """Page paragraphs as they read best: a picture page (cover, map) as one block, and a page of the table of contents
+    from the recognised entries, one line each, instead of the loose lines of title and number.
+
+    contents: {index of the page in the book: its entries}; keys: the pages of `pg`; all_keys: every page of the book."""
+    at = {all_keys[i]: found for i, found in contents.items() if found and i < len(all_keys)}
+    out = []
+    for (label, paras), picture, key in zip(pg, whole, keys):
+        running = [p for p in paras if p["kind"] == "running"]
+        if key in at:
+            paras = running + [{"text": f"{'  ' * e.level}{e.title} {e.number}".rstrip(), "kind": "body", "lines": 1, "indent": False}
+                               for e in at[key]]
+        elif picture:
+            text = " ".join(p["text"] for p in paras if p["kind"] == "body")
+            paras = running + ([{"text": text, "kind": "body", "lines": 2, "indent": True}] if text else [])
+        out.append((label, paras))
     return out
 
 
@@ -553,12 +627,15 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
     carry_open = None
     for label, paras in pages:
         lines.append(f"<!-- Page {label or '?'} -->")
-        body = [p for p in paras if p["kind"] == "body"]
+        body = [p for p in paras if p["kind"] in ("body", "figure")]
         run = [p["text"] for p in paras if p["kind"] == "running"]
         if run:
             lines.append(f"<!-- Header: {' | '.join(run)} -->")
         for idx, p in enumerate(body):
             t = p["text"]
+            if p["kind"] == "figure":
+                lines += [t, ""]
+                continue
             # a sentence that goes on: lower case after an unfinished line (also within a page, where a slanted
             # margin looks like an indent); a number only counts as continuation across the page break
             open_end = carry_open is not None and not lines[carry_open].rstrip().endswith(END_PUNCT)
@@ -570,10 +647,17 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
                 else:
                     lines[carry_open] = prev + " " + t
                 continue
+            entry = p["lines"] == 1 and bool(LIST_LINE.search(t))
+            if entry and len(lines) > 2 and lines[-1] == "" and LIST_LINE.search(lines[-2]):
+                lines[-2] += "  "                     # entries of a list stand line under line, not a paragraph apart
+                lines.pop()
             lines.append(t)
             lines.append("")
-            carry_open = len(lines) - 2
-        if body and body[-1]["text"].rstrip().endswith(END_PUNCT):
+            carry_open = None if entry else len(lines) - 2
+        text = [p for p in body if p["kind"] == "body"]
+        for note in (p for p in paras if p["kind"] == "footnote"):
+            lines += [f"> {note['text']}", ""]
+        if text and text[-1]["text"].rstrip().endswith(END_PUNCT):
             carry_open = None
     return "\n".join(lines).replace("\n\n\n", "\n\n")
 

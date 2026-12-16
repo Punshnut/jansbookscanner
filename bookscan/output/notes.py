@@ -18,6 +18,12 @@ def _file(project) -> Path:
     return Path(project.root) / "notes.json"
 
 
+def exportable(project) -> list[dict]:
+    """The notes that may leave the project: none from a page with blacked-out areas (a quote could repeat what is hidden)."""
+    hidden = {p.key for p in project.pages() if (p.overrides or {}).get("redact")}
+    return [n for n in load(project) if n["key"] not in hidden]
+
+
 def load(project) -> list[dict]:
     f = _file(project)
     try:

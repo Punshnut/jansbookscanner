@@ -36,5 +36,24 @@ check("even sharpness: nothing", V.soft_shots([(i, 100.0) for i in range(20)]) =
 check("new light reported once at its first capture", [c for c, _ in V.light_shifts(changed)] == [9], V.light_shifts(changed))
 msg, act = V.describe("book_small", {"pct": 22.0})
 check("small-book finding has text with the number", "22 %" in msg and "Cover or spine" in act, msg)
+from types import SimpleNamespace as _NS  # noqa: E402
+
+pages_ = [_NS(lines=[{"words": t.split()}]) for t in ("Abb. 1: a", "Abb. 2: b", "Abb. 5: c", "as Abb. 9 shows")]
+gap = V.caption_gaps(pages_)
+check("missing caption numbers are named", gap == [(3, {"kind": "Figure", "missing": "3, 4", "a": 2, "b": 5})], gap)
+check("a mention in running text is no caption", V.caption_gaps(pages_[3:] * 3) == [])
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+from bookscan.imaging.pipeline import print_lost  # noqa: E402
+
+page_ = np.full((1200, 900, 3), 235, np.uint8)
+for i in range(14):
+    cv2.putText(page_, "lines of print that must survive processing", (60, 100 + 75 * i), 0, 1.1, (20, 20, 20), 3)
+none = np.zeros(page_.shape[:2], np.uint8)
+holed = page_.copy()
+holed[300:600, 100:700] = 245
+check("an untouched page loses nothing", print_lost(page_, page_, none) == 0.0)
+check("a filled hole in the text is noticed", print_lost(page_, holed, none) > 0.1, print_lost(page_, holed, none))
 print("Result:", "all ok" if ok else "FAILED")
 raise SystemExit(0 if ok else 1)

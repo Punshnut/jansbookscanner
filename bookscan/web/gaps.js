@@ -10,6 +10,7 @@ async function refreshGaps() {
   if (!S.project) return;
   try { GAP.data = await api(P("gaps")); } catch { return; }
   paintGaps();
+  if (S.doneSummary && S.view === "scan") paintScan();
   clearTimeout(GAP.timer);                                  // as long as page numbers are still being read, look again
   if (GAP.data.captures.some((c) => c.state === "reading")) GAP.timer = setTimeout(refreshGaps, 3000);
 }
@@ -49,4 +50,29 @@ function paintGaps() {
     } catch (e) { toast(tsrv(e.message), "bad"); }
     refreshGaps();
   };
+}
+
+// pictures the automatic mode did not take: they can be looked at, and taken over after all
+const REASONS = () => ({ "a hand covers the text or lies far on the page in every frame": t("a hand was on the page"),
+  "same page as the last capture (nothing was turned)": t("looked like the page before"), "the picture hardly differs from the last capture": t("looked like the page before"),
+  "the book touches three picture borders (lifted or too close)": t("the book was too close"), "the page is already in the book and the new shot is not better": t("already in the book") });
+async function refreshRefused() {
+  if (!S.project || !$("#refCard")) return;
+  const list = await api(P("refused")).catch(() => []);
+  const box = $("#refCard");
+  box.classList.toggle("hidden", !list.length);
+  if (!list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<b>${esc(t("Not taken: {n}", { n: list.length }))}</b> <button class="b" id="refShow">${esc(t("Look"))}</button>`;
+  $("#refShow").onclick = () => showRefused(list);
+}
+function showRefused(list) {
+  if (!list.length) { closeModal(); return refreshRefused(); }
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Not taken: {n}", { n: list.length }))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    <div class="refused">${list.map((e) => `<figure><img loading="lazy" alt="" src="/api/${P("refused/" + e.file)}?w=600"><figcaption>${esc(REASONS()[e.reason] || e.reason)}
+      <span class="row"><button class="b pri" data-take="${e.file}">${esc(t("Take it"))}</button><button class="b" data-drop="${e.file}">${esc(t("Delete"))}</button></span></figcaption></figure>`).join("")}</div>`);
+  $("#modalBody").querySelectorAll("[data-take],[data-drop]").forEach((b) => (b.onclick = async () => {
+    const left = await api(P("refused"), "POST", { file: b.dataset.take || b.dataset.drop, action: b.dataset.take ? "take" : "drop" });
+    if (b.dataset.take) { toast(t("Taken into the book"), "ok"); refreshInfo(); }
+    showRefused(left);
+  }));
 }

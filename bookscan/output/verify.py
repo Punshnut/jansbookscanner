@@ -12,6 +12,7 @@ params. The web UI translates by code, so the template placeholders are part of 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -81,6 +82,10 @@ TEXT: dict[str, tuple[str, str]] = {
     "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
     "double_capture": ("Same text as page {other} - probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
+    "print_removed": ("{pct:.1f} % of the print of this page is gone in the finished copy (filled or cut away).",
+                      "Compare with the raw picture (Changes view); set the page to normal or scan it again"),
+    "number_gap": ("The numbering of the captions jumps: {kind} {missing} is not found (between {a} and {b}).",
+                   "Check whether a page or a fold-out is missing there"),
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
     "folio_backwards": ("Folio jumps backwards ({a} -> {b}).", "Check the order"),
@@ -110,6 +115,7 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
+PRINT_LOST = 0.01          # share of the print that may vanish in processing before it is reported (healthy pages: 0)
 SIDES = {"L": {"left": "outer", "top": "top", "bottom": "bottom"}, "R": {"right": "outer", "top": "top", "bottom": "bottom"}}
 
 
@@ -151,6 +157,8 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     slope = f.get("measure", {}).get("margin_slope", 0.0)
     if slope > 0.035 and f.get("measure", {}).get("mode") == "normal":
         out.append(("warn", "crooked", {}))
+    if (li.get("print_lost") or 0.0) > PRINT_LOST:
+        out.append(("error", "print_removed", {"pct": li["print_lost"] * 100}))
     core = li.get("occluded_core", 0.0)
     if li.get("kept_back"):                      # hand or picture mistaken for an object: nothing was deleted
         out.append(("warn", "large_removal", {"pct": core * 100}))
@@ -215,6 +223,36 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
         if (raw.get("hand_on_text") or 0) >= HAND_ON_TEXT:
             out.append(("warn", "hand_in_picture", {}))
+    return out
+
+
+CAPTIONS = {"Figure": ("abb", "abbildung", "fig", "figure"), "Table": ("tab", "tabelle", "table"), "Map": ("karte", "map")}
+MAX_NUMBER_GAP = 3        # more numbers gone at once: rather another counting (per chapter) than lost pages
+
+
+def caption_gaps(hocrs: list) -> list[tuple[int, dict]]:
+    """Numbers missing in the running count of figures, tables and maps, read from lines that begin like a caption.
+    Returns (position of the next caption after the gap, params)."""
+    words = {w: kind for kind, names in CAPTIONS.items() for w in names}
+    seen: dict[str, dict[int, int]] = {}
+    for pos, h in enumerate(hocrs, 1):
+        for line in (h.lines if h is not None else []):
+            m = re.match(r"\s*([A-Za-z]+)\.?\s*(\d{1,3})\s*[:.\-–—]", " ".join(line["words"]))
+            if m and m.group(1).lower() in words:
+                seen.setdefault(words[m.group(1).lower()], {}).setdefault(int(m.group(2)), pos)
+    for pos, h in enumerate(hocrs, 1):                     # footnotes, as far as their block is recognised
+        for note in (p for p in (O.page_paragraphs(h) if h is not None and h.lines and getattr(h, "page", None) else []) if p["kind"] == "footnote"):
+            m = re.match(r"\W{0,2}(\d{1,3})\b", note["text"])
+            if m:
+                seen.setdefault("Footnote", {}).setdefault(int(m.group(1)), pos)
+    out = []
+    for kind, numbers in seen.items():
+        found = sorted(numbers)
+        if len(found) < 3:                                  # too few to call it a count
+            continue
+        for a, b in zip(found, found[1:]):
+            if 1 < b - a <= MAX_NUMBER_GAP + 1:
+                out.append((numbers[b], {"kind": kind, "missing": ", ".join(str(n) for n in range(a + 1, b)), "a": a, "b": b}))
     return out
 
 
@@ -449,6 +487,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         msg, act = describe("double_capture", params)
         issues.append(Issue(pos, p.key, p.capture_id, "warn", "double_capture", msg, act, p.label,
                             {"raw": str(project.root / p.file)}, params))
+    for pos, params in caption_gaps([hocrs.get(p.key) if hocrs else None for p in pages]):
+        p = pages[pos - 1]
+        msg, act = describe("number_gap", params)
+        issues.append(Issue(pos, p.key, p.capture_id, "warn", "number_gap", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
     if labels:
         for pos, sev, code, params in label_issues(pages, labels):
             p = pages[pos - 1]

@@ -9,8 +9,8 @@ function connect() {
   es.addEventListener("state", (e) => {
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
     paintChip();
-    if (!was && s.running) S.doneSummary = null;
-    if (was && !s.running) { S.doneSummary = { captures: s.captures }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
+    if (!was && s.running) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
+    if (was && !s.running) { S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
     paintScan();
   });
   es.addEventListener("scan", (e) => {
@@ -19,6 +19,10 @@ function connect() {
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
     if (ev.kind === "light") toast(tsrv(ev.text));
+    if (ev.kind === "pages_skipped") {                  // stays until dismissed: turning back is easy now, not later
+      banner(`<b>${esc(t("Page {n} was skipped. Turn back and capture it.", { n: ev.pages }))}</b> <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`);
+      if (!muted()) warnSound();
+    }
   });
   es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => {
@@ -33,7 +37,7 @@ function connect() {
 // ---------------------------------------------------------------- early findings: "please retake"
 const muted = () => !!((S.info || {}).settings || {}).mute;
 async function refreshAdvice() {
-  if (S.view === "scan") refreshGaps();
+  if (S.view === "scan") { refreshGaps(); refreshRefused(); }
   if (!S.project || S.view !== "scan") return;
   try { S.advice = await api(P("advice")); } catch { return; }
   paintAdvice(); speakAdvice();
@@ -129,3 +133,15 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "m" || e.key === "M") setMode(S.scan.mode === "auto" ? "manual" : "auto");
   else if (e.key === "u" || e.key === "U") api("scan/undo", "POST");
 });
+
+/** Three short low tones: unlike every other sound of the program. */
+function warnSound() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22, 0.44].forEach((at) => {
+      const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 330; g.gain.value = 0.18;
+      o.connect(g).connect(a.destination); o.start(a.currentTime + at); o.stop(a.currentTime + at + 0.14);
+    });
+    setTimeout(() => a.close(), 1000);
+  } catch {}
+}

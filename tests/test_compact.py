@@ -34,7 +34,8 @@ try:
     Image.fromarray(bw).convert("1").save(bp)
     r = {"color": str(cp), "bw": str(bp), "dpi_color": 300.0}
     check("plain text page is usable", compact.usable({"ptype": "text", "image_boxes": []}, r))
-    check("page with a picture is not", not compact.usable({"ptype": "text", "image_boxes": [[0, 0, 1, 1]]}, r))
+    check("a text page with a picture is split too (the picture stays whole on top)", compact.usable({"ptype": "mixed", "image_boxes": [[0, 0, 1, 1]]}, r))
+    check("a map or plate stays one image", not compact.usable({"ptype": "mixed", "mode": "fullbleed"}, r))
     check("image page is not", not compact.usable({"ptype": "image"}, r))
     pdf = pikepdf.new()
     compact.page(pdf, r, 300.0)

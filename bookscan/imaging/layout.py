@@ -165,6 +165,137 @@ def _rolling_median(vals: list, idx: int, radius: int = 6):
     return float(np.median(w)) if w else None
 
 
+def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
+    """Scale and shift of every page of one side (left, right or single), so that the text blocks lie on one another."""
+    place: dict = {}
+    n = len(plist)
+    scale, tx, ty, ty2 = [], [], [], []
+    for p in plist:
+        m = feats[p.key]["measure"]
+        edges = feats[p.key]["model"]["edges"]
+        sc = 1.0
+        if edges.get("top") and edges.get("bottom"):
+            sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
+        # both halves of a double page are set with the same line spacing: a smaller one was dewarped too small
+        other = feats.get(p.key[:-1] + {"L": "R", "R": "L"}.get(p.part, "?"), {}).get("measure", {})
+        if m["ptype"] == "text" and other.get("ptype") == "text" and m.get("pitch") and other.get("pitch"):
+            ratio = other["pitch"] / m["pitch"]
+            if 1.05 < ratio < 1.25:
+                sc *= ratio
+        scale.append(sc)
+        tb = m.get("text_box")
+        if tb and m["ptype"] in ("text", "mixed"):
+            tx.append(tb[0] * sc)
+            ty.append(tb[1] * sc)
+            ty2.append(tb[3] * sc)
+        else:
+            tx.append(None)
+            ty.append(None)
+            ty2.append(None)
+    # target = rolling median (slow trends allowed, outliers ignored)
+    gx = [v for v in tx if v is not None]
+    gy = [v for v in ty if v is not None]
+    if gx:
+        medx, medy = float(np.median(gx)), float(np.median(gy))
+        madx = float(np.median(np.abs(np.array(gx) - medx))) + 1
+        mady = float(np.median(np.abs(np.array(gy) - medy))) + 1
+    offs_x, offs_y, kinds = [None] * n, [None] * n, [None] * n
+    # pass 1: text pages (anchor = top-left of the text box)
+    for i, p in enumerate(plist):
+        if tx[i] is None:
+            continue
+        # do not use outliers (e.g. a short page, an indented block) as anchor
+        if abs(tx[i] - medx) > 6 * madx + 0.03 * cw:
+            continue
+        Tx = _rolling_median([v if v is None or abs(v - medx) < 6 * madx + 0.03 * cw else None for v in tx], i)
+        Ty = _rolling_median([v if v is None or abs(v - medy) < 6 * mady + 0.03 * ch else None for v in ty], i)
+        target_x = float(np.median(gx)) if Tx is None else 0.5 * (Tx + medx)
+        target_y = float(np.median(gy)) if Ty is None else 0.5 * (Ty + medy)
+        offs_x[i] = target_x - tx[i]
+        if abs(ty[i] - medy) < 6 * mady + 0.03 * ch:
+            offs_y[i] = target_y - ty[i]
+        kinds[i] = "text"
+    # pass 2: all others take over the offset of their neighbours (page-edge anchor)
+    for i, p in enumerate(plist):
+        m = feats[p.key]["measure"]
+        sc = scale[i]
+        if offs_x[i] is None:
+            offs_x[i] = _rolling_median(offs_x, i, 8)
+            kinds[i] = kinds[i] or "neighbors"
+        if offs_y[i] is None:
+            if m["ptype"] == "chapter" and m.get("folio") and False:
+                pass
+            offs_y[i] = _rolling_median(offs_y, i, 8)
+        if offs_x[i] is None:
+            offs_x[i] = (cw - m["W"] * sc) / 2
+            kinds[i] = "center"
+        if offs_y[i] is None:
+            offs_y[i] = (ch - m["H"] * sc) / 2
+        # clamp
+        offs_x[i] = float(np.clip(offs_x[i], -0.15 * cw, 0.15 * cw))
+        offs_y[i] = float(np.clip(offs_y[i], -0.15 * ch, 0.15 * ch))
+        place[p.key] = {"scale": sc, "dx": offs_x[i], "dy": offs_y[i], "anchor": kinds[i]}
+    return place
+
+
+def _fit_canvas(ok: list[Page], feats: dict, place: dict, cw: int, ch: int) -> tuple[int, int]:
+    """The common page size: large enough for the text of nearly every page, never wider than a page of this type area."""
+    # choose the canvas large enough that no text is cut off (pages with a wider crop)
+    ext = []
+    for p in ok:
+        tb = feats[p.key]["measure"].get("text_box")
+        pl = place.get(p.key)
+        if tb and pl:
+            sc = pl["scale"]
+            ext.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+    if ext:
+        E = np.array(ext)
+        mx, my = 0.06 * cw, 0.04 * ch
+        sx = max(0.0, mx - float(np.percentile(E[:, 0], 2)))
+        sy = max(0.0, my - float(np.percentile(E[:, 1], 2)))
+        for pl in place.values():
+            pl["dx"] += sx
+            pl["dy"] += sy
+        cw = int(max(cw, np.percentile(E[:, 2], 98) + sx + mx))
+        ch = int(max(ch, np.percentile(E[:, 3], 98) + sy + my))
+    # a few odd pages (a finger or the page stack taken for print) must not widen the whole book: the width of a book
+    # page follows from its type area, which leaves about an eighth of its width as margin on either side
+    widths = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * place[p.key]["scale"]
+              for p in ok if feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"]["ptype"] == "text"]
+    if len(widths) >= MIN_TEXT_PAGES:
+        cw = min(cw, int(np.median(widths) * PAGE_TO_TEXT))
+    return cw, ch
+
+
+def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch: int) -> None:
+    """Puts the type area in the middle of the sheet and keeps every text block on it."""
+    # centre the common text block on the sheet: one shift per side for all its pages, so their relation stays
+    for plist in groups.values():
+        boxes = []
+        for p in plist:
+            m = feats[p.key]["measure"]
+            tb, pl = m.get("text_box"), place[p.key]
+            if tb and m["ptype"] == "text":
+                sc = pl["scale"]
+                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+        if not boxes:
+            continue
+        B = np.array(boxes)
+        sx = cw / 2 - (float(np.median(B[:, 0])) + float(np.percentile(B[:, 2], 80))) / 2
+        sy = ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2
+        for p in plist:
+            place[p.key]["dx"] += sx
+            place[p.key]["dy"] += sy
+    # no page loses print to the common width: a text block that would reach over an edge is moved inwards
+    for p in ok:
+        tb, pl = feats[p.key]["measure"].get("text_box"), place.get(p.key)
+        if tb and pl and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
+            lo, hi = pl["dx"] + tb[0] * pl["scale"], pl["dx"] + tb[2] * pl["scale"]
+            edge = 0.02 * cw
+            if hi - lo <= cw - 2 * edge:
+                pl["dx"] += max(0.0, edge - lo) - max(0.0, hi - (cw - edge))
+
+
 def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None, crop_to: str = "text") -> dict:
     """Compute target size and placement (scale, offset) of all pages so that nothing jumps.
     crop_to "text": the text blocks lie on the same place on every page (the type area stays put - the default).
@@ -194,128 +325,15 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         groups.setdefault(p.part, []).append(p)
     if crop_to == "paper":
         return _paper_layout(ok, special, feats, cw, ch, dpi, frozen)
-    for part, plist in groups.items():
-        n = len(plist)
-        scale, tx, ty, ty2 = [], [], [], []
-        for p in plist:
-            m = feats[p.key]["measure"]
-            edges = feats[p.key]["model"]["edges"]
-            sc = 1.0
-            if edges.get("top") and edges.get("bottom"):
-                sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
-            # both halves of a double page are set with the same line spacing: a smaller one was dewarped too small
-            other = feats.get(p.key[:-1] + {"L": "R", "R": "L"}.get(p.part, "?"), {}).get("measure", {})
-            if m["ptype"] == "text" and other.get("ptype") == "text" and m.get("pitch") and other.get("pitch"):
-                ratio = other["pitch"] / m["pitch"]
-                if 1.05 < ratio < 1.25:
-                    sc *= ratio
-            scale.append(sc)
-            tb = m.get("text_box")
-            if tb and m["ptype"] in ("text", "mixed"):
-                tx.append(tb[0] * sc)
-                ty.append(tb[1] * sc)
-                ty2.append(tb[3] * sc)
-            else:
-                tx.append(None)
-                ty.append(None)
-                ty2.append(None)
-        # target = rolling median (slow trends allowed, outliers ignored)
-        gx = [v for v in tx if v is not None]
-        gy = [v for v in ty if v is not None]
-        if gx:
-            medx, medy = float(np.median(gx)), float(np.median(gy))
-            madx = float(np.median(np.abs(np.array(gx) - medx))) + 1
-            mady = float(np.median(np.abs(np.array(gy) - medy))) + 1
-        offs_x, offs_y, kinds = [None] * n, [None] * n, [None] * n
-        # pass 1: text pages (anchor = top-left of the text box)
-        for i, p in enumerate(plist):
-            if tx[i] is None:
-                continue
-            # do not use outliers (e.g. a short page, an indented block) as anchor
-            if abs(tx[i] - medx) > 6 * madx + 0.03 * cw:
-                continue
-            Tx = _rolling_median([v if v is None or abs(v - medx) < 6 * madx + 0.03 * cw else None for v in tx], i)
-            Ty = _rolling_median([v if v is None or abs(v - medy) < 6 * mady + 0.03 * ch else None for v in ty], i)
-            target_x = float(np.median(gx)) if Tx is None else 0.5 * (Tx + medx)
-            target_y = float(np.median(gy)) if Ty is None else 0.5 * (Ty + medy)
-            offs_x[i] = target_x - tx[i]
-            if abs(ty[i] - medy) < 6 * mady + 0.03 * ch:
-                offs_y[i] = target_y - ty[i]
-            kinds[i] = "text"
-        # pass 2: all others take over the offset of their neighbours (page-edge anchor)
-        for i, p in enumerate(plist):
-            m = feats[p.key]["measure"]
-            sc = scale[i]
-            if offs_x[i] is None:
-                offs_x[i] = _rolling_median(offs_x, i, 8)
-                kinds[i] = kinds[i] or "neighbors"
-            if offs_y[i] is None:
-                if m["ptype"] == "chapter" and m.get("folio") and False:
-                    pass
-                offs_y[i] = _rolling_median(offs_y, i, 8)
-            if offs_x[i] is None:
-                offs_x[i] = (cw - m["W"] * sc) / 2
-                kinds[i] = "center"
-            if offs_y[i] is None:
-                offs_y[i] = (ch - m["H"] * sc) / 2
-            # clamp
-            offs_x[i] = float(np.clip(offs_x[i], -0.15 * cw, 0.15 * cw))
-            offs_y[i] = float(np.clip(offs_y[i], -0.15 * ch, 0.15 * ch))
-            place[p.key] = {"scale": sc, "dx": offs_x[i], "dy": offs_y[i], "anchor": kinds[i]}
-    # choose the canvas large enough that no text is cut off (pages with a wider crop)
-    ext = []
-    for p in ok:
-        tb = feats[p.key]["measure"].get("text_box")
-        pl = place.get(p.key)
-        if tb and pl:
-            sc = pl["scale"]
-            ext.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
-    if ext:
-        E = np.array(ext)
-        mx, my = 0.06 * cw, 0.04 * ch
-        sx = max(0.0, mx - float(np.percentile(E[:, 0], 2)))
-        sy = max(0.0, my - float(np.percentile(E[:, 1], 2)))
-        for pl in place.values():
-            pl["dx"] += sx
-            pl["dy"] += sy
-        cw = int(max(cw, np.percentile(E[:, 2], 98) + sx + mx))
-        ch = int(max(ch, np.percentile(E[:, 3], 98) + sy + my))
-    # a few odd pages (a finger or the page stack taken for print) must not widen the whole book: the width of a book
-    # page follows from its type area, which leaves about an eighth of its width as margin on either side
-    widths = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * place[p.key]["scale"]
-              for p in ok if feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"]["ptype"] == "text"]
-    if len(widths) >= MIN_TEXT_PAGES:
-        cw = min(cw, int(np.median(widths) * PAGE_TO_TEXT))
+    for plist in groups.values():
+        place.update(_anchor_side(plist, feats, cw, ch))
+    cw, ch = _fit_canvas(ok, feats, place, cw, ch)
     frozen_used = False
     if frozen:           # a canvas fixed earlier (while scanning) keeps the renders valid, as long as everything fits
         fw, fh = int(frozen[0]), int(frozen[1])
         if cw <= fw <= 1.02 * cw and ch <= fh <= 1.02 * ch:
             cw, ch, frozen_used = fw, fh, True
-    # centre the common text block on the sheet: one shift per side for all its pages, so their relation stays
-    for plist in groups.values():
-        boxes = []
-        for p in plist:
-            m = feats[p.key]["measure"]
-            tb, pl = m.get("text_box"), place[p.key]
-            if tb and m["ptype"] == "text":
-                sc = pl["scale"]
-                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
-        if not boxes:
-            continue
-        B = np.array(boxes)
-        sx = cw / 2 - (float(np.median(B[:, 0])) + float(np.percentile(B[:, 2], 80))) / 2
-        sy = ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2
-        for p in plist:
-            place[p.key]["dx"] += sx
-            place[p.key]["dy"] += sy
-    # no page loses print to the common width: a text block that would reach over an edge is moved inwards
-    for p in ok:
-        tb, pl = feats[p.key]["measure"].get("text_box"), place.get(p.key)
-        if tb and pl and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
-            lo, hi = pl["dx"] + tb[0] * pl["scale"], pl["dx"] + tb[2] * pl["scale"]
-            edge = 0.02 * cw
-            if hi - lo <= cw - 2 * edge:
-                pl["dx"] += max(0.0, edge - lo) - max(0.0, hi - (cw - edge))
+    _centre(ok, groups, feats, place, cw, ch)
     # jitter (deviation of the text box from the group median, in mm)
     px_mm = dpi / 25.4
     jit = []

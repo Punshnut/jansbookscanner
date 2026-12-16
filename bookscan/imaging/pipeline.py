@@ -18,6 +18,9 @@ from . import light as Lt
 from . import objects as O
 from ..core import progress as PG
 from .closed import mark_covers
+from . import redact
+from .upright import upright
+from ..output.figures_out import boxes_of
 from .composite import merge_spreads, stitch_groups
 from .figures import figure_mask, print_mask
 from ..capture.presence import _skin_from_outside
@@ -211,6 +214,42 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
     return best[:5], attempts
 
 
+PLATE_PAPER = 0.35        # share of blank paper from which a coloured page counts as a plate with margins (a map has none)
+
+
+def clear_plate_margin(flat: np.ndarray, part: str) -> np.ndarray:
+    """A colour plate has white margins. What lies in the outer one beyond the pictures and their captions (a hand holding
+    the page, the block of pages, the table) becomes paper. Maps and full-bleed pages are left as they are."""
+    if part not in ("L", "R"):
+        return flat
+    gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    if float((gray > 180).mean()) < PLATE_PAPER:
+        return flat
+    mirrored = part == "L"                                     # from here on the outer edge is on the right
+    page = np.ascontiguousarray(flat[:, ::-1] if mirrored else flat)
+    H, W = gray.shape
+    skin = _skin_from_outside(page, reach=0.82)
+    reached = np.nonzero(skin.sum(axis=0) > 0.02 * skin.shape[0])[0]
+    reached = reached[reached > 0.55 * skin.shape[1]]
+    stop = int(reached[0] / skin.shape[1] * W) if len(reached) else W
+    # a hand can look like a picture: only what stands mostly inward of it counts
+    boxes = [b for b in boxes_of(page) if (b[0] + b[2]) / 2 < stop]
+    if not boxes:
+        return flat
+    edge = max(min(x1, stop) for _x0, _y0, x1, _y1 in boxes)
+    columns = np.nonzero((print_mask(page) > 0).mean(axis=0) > 0.03)[0]
+    columns = columns[columns < stop]
+    if len(columns):
+        edge = max(edge, int(columns[-1]))
+    cut = int(edge + 0.025 * W)
+    if cut >= W - 2:
+        return flat
+    out = page.copy()
+    paper = np.median(page[gray[:, ::-1 if mirrored else 1] > 180].reshape(-1, 3), axis=0)
+    out[:, cut:] = paper.astype(np.uint8)
+    return out[:, ::-1].copy() if mirrored else out
+
+
 def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout: str, ovm: str | None) -> list:
     """A page whose content is not paper (map, photo, full-bleed): no illumination or object correction.
 
@@ -233,6 +272,7 @@ def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout:
         flat_s = trim_paper_strip(flat_s, "right" if m.part == "L" else "left")
     flat_s, nrem = remove_edge_clamps(flat_s)
     flat_s = brighten_print(flat_s)
+    flat_s = clear_plate_margin(flat_s, m.part)
     lst["edge_objects_removed"] = nrem
     imask = np.zeros(flat_s.shape[:2], np.uint8)
     return [m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew]
@@ -299,6 +339,17 @@ def outside_type_area(fill: np.ndarray, words: np.ndarray, part: str) -> np.ndar
     return out
 
 
+def print_lost(before: np.ndarray, after: np.ndarray, skin: np.ndarray) -> float:
+    """Share of the printed marks of the dewarped page that are gone (painted over) on the finished one: the guard against
+    a filling or cropping step that eats text. Skin is left out: a finger filled away is no lost print."""
+    marks = (print_mask(before) > 0) & (cv2.dilate(skin, np.ones((31, 31), np.uint8)) == 0)
+    marks &= cv2.cvtColor(before, cv2.COLOR_BGR2GRAY) < 120                  # ink, not the grain of the paper
+    n = int(marks.sum())
+    if n < 2000 or before.shape != after.shape:
+        return 0.0
+    return float((cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)[marks] > 225).mean())
+
+
 def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     """An ordinary page on paper: take out objects and remnants, even the light.
 
@@ -339,13 +390,16 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     hands = outside_type_area(hands, words & (skin == 0), m.part)          # hyphens and full stops are print too
     hh, ww = obj.shape[:2]
     core = (obj > 0) & (hands == 0) & (words == 0)
+    lst["print_lost"] = round(print_lost(flat, corr, skin), 4)
     lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
+    hands = np.where(figure_mask(flat) > 0, 0, hands).astype(np.uint8)       # skin tones in a painting are no hand
     obj = np.maximum(obj, hands)                                            # a finger is never "left as photographed"
     words &= skin == 0                                                      # nail, plaster and creases are no letters
     obj = np.where(words, 0, obj).astype(np.uint8)
     clean = corr.copy()
     corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
     corr[words] = clean[words]                                  # the fill may grow; letters stay
+    corr = clear_plate_margin(corr, m.part)                     # pictures with wide margins: a hand or the page block there goes
     return [m, flat, obj, imask, lst, corr, skew]
 
 
@@ -354,7 +408,11 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
     m, flat, obj, skew, pm = stage
     fcol = G.flat_colorfulness(flat)
     m.pose["flat_colorful"] = round(fcol, 3)
-    if fcol > 0.30:
+    # a colour plate has wide white margins: less colour already counts where a large picture stands (text pages: under 0.01)
+    inner = flat[int(flat.shape[0] * 0.08): int(flat.shape[0] * 0.92), int(flat.shape[1] * 0.12): int(flat.shape[1] * 0.88)]
+    hsv = cv2.cvtColor(cv2.resize(inner, (300, max(1, int(inner.shape[0] * 300 / inner.shape[1])))), cv2.COLOR_BGR2HSV)
+    colour_area = float(((hsv[..., 1] > 80) & (hsv[..., 2] > 50)).mean())     # colour pictures inside the margins
+    if fcol > 0.12 or colour_area > 0.12 or (fcol > 0.06 and float((figure_mask(flat) > 0).mean()) > 0.2):
         m.pose["colorful"] = True
     special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
     if special:
@@ -404,6 +462,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
     lst["glare"] = Lt.glare_fraction(flat)
     fp = od / f"{key}_flat.jpg"
     cv2.imwrite(str(fp), corr, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    cv2.imwrite(str(od / f"{key}_omask.png"), (obj > 0).astype(np.uint8)[::2, ::2] * 255)      # what was filled, for "Changes"
     mp = od / f"{key}_imask.png"
     cv2.imwrite(str(mp), cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
     return {"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
@@ -435,6 +494,8 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     img = cv2.imread(raw_path, cv2.IMREAD_COLOR)
     if img is None:
         raise RuntimeError(f"Raw image not readable: {raw_path}")
+    if settings.get("auto_turn", True):
+        img = upright(img, sideways=layout != "double")
     more = next((o.get("glare_with") for o in overrides.values() if o and o.get("glare_with")), [])
     more = [more] if isinstance(more, str) else more
     others = [x for x in (cv2.imread(str(Path(raw_path).parents[2] / f), cv2.IMREAD_COLOR) for f in more) if x is not None]
@@ -712,11 +773,14 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
+        zones = {k: p.overrides[k] for k in ("erase", "picture", "crop") if p.overrides.get(k)}
+        if zones:
+            pl = dict(pl, **zones)
         canvas_p = pl.get("canvas") or lay["canvas"]
         bp = page_black.get(p.key, black)
         h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
         fixed = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, s["keep_paper_tone"], qp,
-                            pl.get("anchor") in ("fullbleed", "spread"))
+                            pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"))
         ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": bp}
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
@@ -763,6 +827,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     if not pages:
         raise RuntimeError("The project has no pages yet.")
     feats = _dewarp(project, s, pages, only_new, progress, nworkers)
+    redact.apply(pages, feats)
     if upto == "geometry":
         return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
 
@@ -770,6 +835,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     dpi = _book_dpi(s, feats)
     pages = merge_spreads(project, pages, feats, proc_dir)
     pages = stitch_groups(project, pages, feats, proc_dir, lamp_profile(project))
+    redact.apply(pages, feats)                    # before anything is made from the pages: pictures and text
     lay, dpi, black, page_black, page_tone = _layout_and_tones(project, s, pages, feats, dpi, freeze)
 
     # pass 4: render (target resolution, post-processing)

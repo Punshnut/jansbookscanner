@@ -72,6 +72,7 @@ function viewScan() {
     <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still - the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
   <div class="card hidden" style="margin-top:14px" id="gapCard"></div>
+  <div class="card hidden" style="margin-top:14px" id="refCard"></div>
   <div id="advice" style="margin-top:14px"></div>
   <div class="card" style="margin-top:14px" id="whereCard">
     <b>${esc(t("Where does it continue?"))}</b>
@@ -91,7 +92,7 @@ function viewScan() {
   v.querySelectorAll("[data-ov]").forEach((c) => (c.onchange = () => api("camera/overlay", "POST", { [c.dataset.ov]: c.checked })));
   $("#bStart").onclick = startScan;
   $("#bTest").onclick = testSetup;
-  refreshAdvice(); refreshGaps();
+  refreshAdvice(); refreshGaps(); refreshRefused();
   $("#bgPause").onclick = async () => { S.bg = await api("background", "POST", { paused: !(S.bg && S.bg.user_paused) }); paintScan(); };
   $("#bMute").onclick = async () => { await api(P(), "PATCH", { settings: { mute: !muted() } }); await refreshInfo(); };
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
@@ -227,7 +228,10 @@ function paintScan() {
   const d = $("#doneCard");
   if (!run && S.doneSummary) {
     d.classList.remove("hidden");
-    d.innerHTML = `${t("<b>Scan finished</b> - {n} captures.", { n: S.doneSummary.captures })}<div class="row" style="margin-top:8px"><button class="b pri" id="dChk">${esc(t("Check now"))}</button><button class="b" id="dPg">${esc(t("View pages"))}</button><button class="b" id="dEx">${esc(t("To the export"))}</button></div>`;
+    const m = S.doneSummary.minutes, open_ = (S.advice || []).length, missing = GAP.data.gaps.reduce((n, g) => n + g.numbers.length, 0);
+    const facts = [m >= 0.5 ? t("{m} min, {r} captures per minute", { m: Math.round(m), r: (S.doneSummary.captures / m).toFixed(1) }) : "",
+      missing ? t("{n} pages are missing", { n: missing }) : t("No gaps in the page numbers"), open_ ? t("{n} findings to look at", { n: open_ }) : t("No findings")];
+    d.innerHTML = `${t("<b>Scan finished</b> - {n} captures.", { n: S.doneSummary.captures })}<ul class="steps">${facts.filter(Boolean).map((f) => `<li>${esc(f)}</li>`).join("")}</ul><div class="row" style="margin-top:8px"><button class="b pri" id="dChk">${esc(t("Check now"))}</button><button class="b" id="dPg">${esc(t("View pages"))}</button><button class="b" id="dEx">${esc(t("To the export"))}</button></div>`;
     $("#dChk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); go("issues"); };
     $("#dPg").onclick = () => go("pages"); $("#dEx").onclick = () => go("export");
   } else d.classList.add("hidden");

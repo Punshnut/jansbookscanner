@@ -53,10 +53,10 @@ function setHash(change = {}) {
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
-const VIEWS = () => ({ home: viewHome, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, issues: viewIssues, export: viewExport, library: viewLibrary, settings: viewSettings });
+const VIEWS = () => ({ home: viewHome, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
-const GROUPS = [["Start", ["home", "projects", "library"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "issues", "export"]], ["Settings", ["settings"]]];
-const VIEWNAME = { home: "Start", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", issues: "Check", export: "Export", settings: "Settings" };
+const GROUPS = [["Start", ["home", "projects", "library"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings"]]];
+const VIEWNAME = { home: "Start", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : "");

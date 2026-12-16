@@ -21,12 +21,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import cv2
+import numpy as np
 
 from .. import __version__
 from ..capture import importer
 from ..capture import quality as Q
 from ..capture import fill as FILL
+from ..output import acceptance as ACC
+from ..text import toc_edit as TE
+from ..output.export import book_order
+from ..output.cite import bibtex, citation
 from ..core import archive as ARCH
+from ..core import refused as REF
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
 from ..core import flight as FR
@@ -141,6 +147,11 @@ class Jobs:
                         shutil.rmtree(p.root / "cache" / "import_tmp", ignore_errors=True)
                         job["result"] = {"imported": res["imported"], "same_page": len(res["same_page"]), "failed": len(res["failed"]),
                                          "left_out": res["same_page"], "errors": res["failed"]}
+                    elif job["kind"] == "backup":            # the folder is not made: a disk that is unplugged stays unplugged
+                        folder = Path(prm["folder"]).expanduser()
+                        if not folder.is_dir():
+                            raise ValueError(f"Backup folder not found: {folder}")
+                        job["result"] = {"file": str(ARCH.pack(p, folder / f"{p.name}.jbs"))}
                     else:
                         raise ValueError("Unknown task")
                 finally:
@@ -331,6 +342,19 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
         h = int(img.shape[0] * width / img.shape[1])
         cv2.imwrite(str(f), cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
     return f.read_bytes()
+
+
+def after_scan(name: str):
+    """What follows a scan by itself: the copy to a second place (if one is set), then the check (if wanted)."""
+    p = open_project(name)
+    try:
+        folder, check = str(p.setting("backup_dir") or "").strip(), p.setting("auto_check_after_scan")
+    finally:
+        p.db.close()
+    if folder:
+        JOBS.create(name, "backup", {"folder": folder})
+    if check:
+        JOBS.create(name, "check", {})
 
 
 def resized_jpeg(path: Path, width: int | None) -> bytes:
@@ -659,9 +683,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":
-        "_p_import", "jobs": "_p_jobs", "images": "_p_images", "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":
-        "_p_preflight", "fsck": "_p_fsck", "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files"}
+    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "acceptance": "_p_acceptance", "refused": "_p_refused",
+                "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
+                "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":         "_p_preflight", "fsck": "_p_fsck",
+                "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files"}
 
     def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
         """Routes below /api/projects/<name>: project settings, page actions, trash/restore, findings, advice and more.
@@ -725,6 +750,19 @@ class Handler(BaseHTTPRequestHandler):
             ov = dict(pg.overrides)
             ov.pop("mark", None) if v == "none" else ov.__setitem__("mark", v)
             p.update_page(pg.id, overrides=ov)
+        elif act in ("erase", "picture", "crop", "redact"):    # zones set by hand (redact: on the dewarped page); no rect takes them back
+            ov = dict(pg.overrides)
+            if b.get("rect") is None:
+                ov.pop(act, None)
+            else:
+                rect = [min(1.0, max(0.0, float(v))) for v in b["rect"]]
+                if len(rect) != 4 or rect[2] <= rect[0] or rect[3] <= rect[1]:
+                    raise ValueError("Not an area")
+                ov[act] = rect if act == "crop" else (ov.get(act) or []) + [rect]
+                if act == "redact":                  # the text read before is forgotten at once, not only at the next export
+                    for f in (p.root / "cache" / "ocr").glob(f"{pg.key}[._]*"):
+                        f.unlink(missing_ok=True)
+            p.update_page(pg.id, overrides=ov)
         elif act == "mode":
             p.set_page_mode(pos, str(b.get("mode", "auto")))
         elif act == "apply":                         # "apply to ...": take this page's mode and/or type over to others
@@ -787,6 +825,34 @@ class Handler(BaseHTTPRequestHandler):
         out = ARCH.pack(p)
         return self._json({"file": out.name})
 
+    def _p_read(self, p: Project, method: str, seg: list[str], q: dict):
+        """The book in reading order for the reader view, and the citation with {p} standing for the page number."""
+        pages = p.pages()
+        pos = {pg.id: i for i, pg in enumerate(pages, 1)}
+        ordered, _ = book_order(pages)
+        return self._json({"pages": [{"pos": pos[pg.id], "key": pg.key, "label": pg.label} for pg in ordered],
+                           "cite": citation(p.metadata(), "{p}"), "bibtex": bibtex(p.metadata(), p.name), "lang": {"de": "de-DE", "es": "es-ES", "fr": "fr-FR", "ga": "ga-IE"}.get(
+                               str(p.metadata().get("language") or "de")[:2].lower(), "en-US")})
+
+    def _p_acceptance(self, p: Project, method: str, seg: list[str], q: dict):
+        if method != "POST":
+            raise KeyError("Unknown endpoint")
+        b = self._body()
+        return self._json({"file": ACC.write(p, str(b.get("name", "")), str(b.get("note", ""))).name})
+
+    def _p_refused(self, p: Project, method: str, seg: list[str], q: dict):
+        """GET: the refused pictures; GET <file>: the picture; POST {file, action: take | drop}."""
+        if method == "GET" and len(seg) >= 2:
+            return self._send(200, resized_jpeg(REF.path(p.root, seg[1]), int((q.get("w") or ["1400"])[0])), "image/jpeg")
+        if method == "POST":
+            b = self._body()
+            if b.get("action") == "take":
+                REF.take(p, str(b.get("file", "")))
+                BG.watch(p.name)
+            else:
+                REF.drop(p.root, str(b.get("file", "")))
+        return self._json(REF.listed(p.root))
+
     def _p_advice(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss" and seg[1] != "scan":
             BG.dismiss(p, advice_id=int(seg[1]))
@@ -795,9 +861,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(BG.advice(p))
 
     def _p_toc(self, p: Project, method: str, seg: list[str], q: dict):
-        if method == "GET":
-            f = p.root / "cache" / "toc.json"
-            return self._json(json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""})
+        f = p.root / "cache" / "toc.json"
+        found = json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""}
+        if method == "POST":                        # {"text": lines} keeps a list made by hand, {"text": null} drops it
+            text = self._body().get("text")
+            TE.save(p.root, None if text is None else TE.parse(str(text)))
+        if method in ("GET", "POST"):
+            edits = TE.load(p.root)
+            if edits is not None:                   # targets are settled again at the next export
+                known = {e["title"]: e.get("target") for e in found["entries"]}
+                found["entries"] = [dict(e, target=known.get(e["title"])) for e in edits]
+            return self._json(dict(found, edited=edits is not None))
         raise KeyError("Unknown endpoint")
 
     def _p_import(self, p: Project, method: str, seg: list[str], q: dict):
@@ -855,6 +929,16 @@ class Handler(BaseHTTPRequestHandler):
             if not row:
                 raise KeyError("Scan not found")
             return self._send(200, resized_jpeg(p.root / row["file"], w or 1600), "image/jpeg")
+        if kind == "changes":                        # the page with everything that was filled in tinted
+            flat = cv2.imread(str(p.root / "cache" / "processed" / f"{key}_flat.jpg")) if (p.root / "cache" / "processed" / f"{key}_omask.png").exists() else None
+            mask = cv2.imread(str(p.root / "cache" / "processed" / f"{key}_omask.png"), cv2.IMREAD_GRAYSCALE) if flat is not None else None
+            if mask is None:
+                raise KeyError("Image not found")
+            mask = cv2.resize(mask, (flat.shape[1], flat.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+            flat[mask] = (flat[mask] * 0.45 + np.array((200, 60, 230)) * 0.55).astype(np.uint8)
+            if w and flat.shape[1] > w:
+                flat = cv2.resize(flat, (w, int(flat.shape[0] * w / flat.shape[1])), interpolation=cv2.INTER_AREA)
+            return self._send(200, cv2.imencode(".jpg", flat, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes(), "image/jpeg")
         if kind == "page":
             f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
             return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
@@ -1041,7 +1125,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl, fill=bool(b.get("fill")))
                 BG.watch(p.name)
-                ENGINE.on_finished = lambda name: JOBS.create(name, "check", {})
+                ENGINE.on_finished = after_scan
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
             if not eng or not eng.running:

@@ -1221,13 +1221,17 @@ def trim_beyond_paper(flat: np.ndarray, part: str, extra: list, hidden: np.ndarr
     rows = slice(int(g.shape[0] * 0.1), int(g.shape[0] * 0.9))
     seen = np.ones_like(g[rows], bool) if hidden is None else hidden[rows] == 0
     dark = ((g[rows] < 90) & seen).sum(axis=0) > 0.6 * np.maximum(seen.sum(axis=0), 0.2 * seen.shape[0])
+    paper = ((g[rows] > 165) & seen).sum(axis=0) > 0.6 * np.maximum(seen.sum(axis=0), 0.2 * seen.shape[0])
+    paper = np.convolve(paper.astype(np.float32), np.ones(max(9, W // 50)) / max(9, W // 50), "same") > 0.9   # a broad stretch of it
     if part == "L":
-        dark = dark[::-1]
+        dark, paper = dark[::-1], paper[::-1]
     start = int(W * 0.55)
     hits = np.nonzero(dark[start:])[0]
     for h in hits:
         x = start + h
-        if dark[x:x + max(8, W // 100)].all():          # a solid band, not a rule or a letter stroke
+        band = max(8, W // 100)
+        # paper showing again further out means this was something printed (a dark photo), not the end of the page
+        if dark[x:x + band].all() and not paper[x + band:].any():      # a solid band, not a rule or a letter stroke
             def cut(a, x=x):
                 return a[:, :x] if part != "L" else a[:, W - x:]
 

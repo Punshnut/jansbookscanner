@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from . import quality as Q
+from .folio_watch import FolioWatch, read_pair
 from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, other_view
 from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_blocks, same_page
 import os
@@ -19,6 +20,7 @@ from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_s
 from .camera import Camera, FakeCamera, encode_jpeg
 from ..core import flight as FR
 from ..core import hooks as HK
+from ..core import refused
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
 from ..core.log import swallowed
@@ -204,6 +206,8 @@ class ScanEngine:
         self.refocus = False
         self.last_capture_img: np.ndarray | None = None
         self.last_coverage = None
+        self.folios = FolioWatch()
+        self._folio_lock = threading.Lock()
         self.initial = False                        # auto mode: capture the page that lies there when the scan starts
         self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
@@ -381,6 +385,8 @@ class ScanEngine:
         self.times.append(time.time())
         self.last_capture_small = Q.small_gray(img)
         self.last_capture_img, self.last_coverage = img, rep.coverage if rep else None
+        if kind == "page" and self.layout == "double" and rep_pos is None and not self.fill and self.after is None:
+            threading.Thread(target=self._watch_folios, args=(img,), daemon=True).start()      # never holds up the capture
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
         score = rep.score if rep else 90.0
@@ -699,6 +705,7 @@ class ScanEngine:
                 clear.append(t)
                 break
         if not clear:
+            self._keep_refused(frames[-1][1], "a hand covers the text or lies far on the page in every frame")
             self._why("refused", "a hand covers the text or lies far on the page in every frame", on_page=[round(m[1], 4) for m in measured],
                       on_text=[round(m[2], 4) for m in measured], limit_page=HAND_ON_PAGE, limit_text=HAND_ON_TEXT)
             self.state, self.status = "moving", "Please take your hand off the text"
@@ -709,6 +716,7 @@ class ScanEngine:
         if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None and self.s.get("page_identity", True)):
             same = same_page(self.last_capture_img, best)
             if same > SAME_PAGE and not other_view(self.last_coverage, rep.coverage):
+                self._keep_refused(best, "same page as the last capture (nothing was turned)")
                 self._why("refused", "same page as the last capture (nothing was turned)", same_page=same, limit=SAME_PAGE)
                 self.state, self.status = "wait_turn", "This page is already saved in good quality - please turn the page"
                 self.rejected += 1
@@ -718,11 +726,13 @@ class ScanEngine:
         if self.last_capture_small is not None and not self.shift_pending and same == UNJUDGED:
             diff = Q.motion(Q.small_gray(best), self.last_capture_small)
             if diff < self.s["duplicate_thresh"]:
+                self._keep_refused(best, "the picture hardly differs from the last capture")
                 self._why("refused", "the picture hardly differs from the last capture", difference=diff, limit=self.s["duplicate_thresh"])
                 self.state, self.status = "wait_turn", "This page is already saved in good quality - please turn the page"
                 self.rejected += 1
                 return
         if len(rep.touches) >= 3 and self.kind == "page" and not self.shift_pending:
+            self._keep_refused(best, "the book touches three picture borders (lifted or too close)")
             self._why("refused", "the book touches three picture borders (lifted or too close)", touches=rep.touches, coverage=rep.coverage)
             self.state, self.status = "wait_turn", "Book fills the frame - maybe too large / too close"
             self.rejected += 1
@@ -735,6 +745,25 @@ class ScanEngine:
         self._save(best, rep, {"burst": [round(t[0], 2) for t in frames]})
         self._remember(best)
         self.burst_saved = True
+
+    def _watch_folios(self, img: np.ndarray):
+        """Reads the page numbers off the picture just saved and says at once when pages were turned past."""
+        try:
+            with self._folio_lock:
+                skipped = self.folios.seen(read_pair(img))
+            if skipped:
+                name = f"{skipped[0]}-{skipped[-1]}" if len(skipped) > 1 else str(skipped[0])
+                self._why("skipped", "page numbers were passed over", pages=skipped)
+                self.event("pages_skipped", {"pages": name})
+        except Exception:  # noqa: BLE001
+            swallowed("engine._watch_folios")
+
+    def _keep_refused(self, img: np.ndarray, reason: str):
+        """A refused picture can be looked at and taken over after all (core/refused.py)."""
+        try:
+            refused.keep(self.p.root, encode_jpeg(img, self.s["jpeg_quality"]), reason, self.last_scan_id)
+        except Exception:  # noqa: BLE001
+            swallowed("engine._keep_refused")
 
     def _remember(self, img: np.ndarray):
         """Fingerprint of what was just saved (the capture id is the latest one)."""
@@ -771,6 +800,7 @@ class ScanEngine:
                       same_as_scan=cid, position=pos, match=score, new_score=rep.score, old_score=old)
             self.replace = pos
             return True
+        self._keep_refused(img, "the page is already in the book and the new shot is not better")
         self._why("refused", "the page is already in the book and the new shot is not better", same_as_scan=cid, position=pos, match=score,
                   new_score=rep.score, old_score=old)
         self.state, self.status = "wait_turn", f"Page {pos} is already saved in good quality - please turn to a new page"
@@ -934,7 +964,7 @@ class ScanEngine:
             self.running = False
             self.status = "Stopped"
             self.event("stopped", {"captures": len(self.captured)})
-            if self.on_finished and self.captured and self.s.get("auto_check_after_scan", True):
+            if self.on_finished and self.captured:
                 try:
                     self.on_finished(self.p.name)
                 except Exception as e:  # noqa: BLE001

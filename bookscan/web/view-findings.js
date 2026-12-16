@@ -152,11 +152,25 @@ async function paintChapters() {
 async function paintToc() {
   const box = $("#tocBox"); if (!box) return;
   const d = await api(P("toc")).catch(() => null);
-  if (!d || !d.entries.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No table of contents found yet (needs an export with OCR)."))}</span>`; return; }
+  if (!d) return;
+  if (!d.entries.length) { box.innerHTML = `<span style="color:var(--dim)">${esc(t("No table of contents found yet (needs an export with OCR)."))}</span> <button class="b" id="tocEdit">${esc(t("Write one by hand"))}</button>`; $("#tocEdit").onclick = () => editToc(d); return; }
   const ok = d.entries.filter((e) => e.target !== null).length;
   box.innerHTML = `<div class="hint">${esc(t("{n} entries on {p} page(s), {k} linked", { n: d.entries.length, p: d.pages.length, k: ok }))}</div>` + d.entries.map((e) =>
     `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} ${e.number ? `<span style="color:var(--dim)">… ${esc(e.number)}</span>` : ""}</div>`).join("");
+  box.insertAdjacentHTML("beforeend", `<div class="row" style="margin-top:8px"><button class="b" id="tocEdit">${esc(t("Edit the list"))}</button>${d.edited ? `<button class="b" id="tocReset">${esc(t("Back to the recognised one"))}</button>` : ""}</div>`);
+  $("#tocEdit").onclick = () => editToc(d);
+  if ($("#tocReset")) $("#tocReset").onclick = async () => { await api(P("toc"), "POST", { text: null }); paintToc(); };
   box.onclick = async (ev) => { const a = ev.target.closest("[data-tp]"); if (!a) return; ev.preventDefault(); const pages = await api(P("pages")); S.pages = pages; S.issues = S.issues || []; const pg = pages[Number(a.dataset.tp) - 1]; if (pg) pageDetail(pg); };
+}
+/** The list as plain text: one entry per line, indented by level. */
+function editToc(d) {
+  const box = $("#tocBox");
+  box.innerHTML = `<div class="hint">${esc(t("One entry per line: title | printed page. Two spaces in front make it a sub-entry."))}</div>
+    <textarea id="tocText" rows="16" style="width:100%;font-family:monospace"></textarea><div class="row"><button class="b pri" id="tocSave">${esc(t("Save"))}</button><button class="b" id="tocBack">${esc(t("Back"))}</button></div>`;
+  $("#tocText").value = d.entries.map((e) => `${"  ".repeat(e.level)}${e.title} | ${e.number}`).join("\n");
+  box.onclick = null;
+  $("#tocBack").onclick = paintToc;
+  $("#tocSave").onclick = async () => { await api(P("toc"), "POST", { text: $("#tocText").value }); toast(t("Saved - the next processing or export applies it"), "ok"); paintToc(); };
 }
 const STAGES = {};                        // job id -> where its current step stood when first seen: { stage, at, done }
 /** " - about N min left" for the current step of a job, from its own speed; empty until there is enough to judge. */
@@ -173,7 +187,8 @@ function paintJobs() {
   j.innerHTML = S.jobs.filter((x) => !S.project || x.project === S.project).map((x) => {
     const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
     const said = x.result && x.kind === "import" ? " - " + t("{n} imported, {m} already in the book", { n: x.result.imported, m: x.result.same_page })
-      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
+      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) : x.result && x.kind === "backup" ? " - " + x.result.file
+      : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
     const state = x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x);
     return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
@@ -182,7 +197,8 @@ function paintJobs() {
 // ---------------------------------------------------------------- library (search over all projects)
 async function viewLibrary() {
   const v = $("#v-library");
-  v.innerHTML = `<h2>${esc(t("Library"))}</h2><div class="card"><div class="row"><input id="qBox" placeholder="${esc(t("Search the full text of all exported books …"))}" size="46"><button class="b pri" id="qGo">${esc(t("Search"))}</button></div></div><div id="qRes" style="margin-top:14px"></div>`;
+  v.innerHTML = `<h2>${esc(t("Library"))}</h2><div id="shelf"></div><div class="card"><div class="row"><input id="qBox" placeholder="${esc(t("Search the full text of all exported books …"))}" size="46"><button class="b pri" id="qGo">${esc(t("Search"))}</button></div></div><div id="qRes" style="margin-top:14px"></div>`;
+  paintShelf();
   const run = async () => {
     const q = $("#qBox").value.trim(); if (q.length < 2) return toast(t("Please enter at least 2 characters"), "bad");
     const hits = await api("search?q=" + encodeURIComponent(q));
@@ -196,7 +212,7 @@ async function viewLibrary() {
 const SETDEF = () => [
   [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["pdfa", t("Also archive copies (PDF/A)"), "bool"], ["backup_dir", t("Save a copy after every scan into this folder"), "text"], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"]]],
   [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
 /**
@@ -214,6 +230,7 @@ async function viewSettings() {
     const val = st[k];
     const inp = Array.isArray(ty) ? `<select data-k="${k}">${ty.map((o) => `<option ${o === val ? "selected" : ""}>${o}</option>`).join("")}</select>` :
       ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
+      ty === "text" ? `<input data-k="${k}" type="text" value="${esc(val)}" size="34">` :
       `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
     const std = (S.info.defaults || {})[k];
     return `<label data-row="${k}" class="${std !== undefined && std !== val ? "changed" : ""}">${esc(label)}${inp}<button type="button" class="reset" data-std="${k}" title="${esc(t("Back to the default"))}">↺</button></label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
@@ -261,4 +278,36 @@ async function viewSettings() {
     const s = {}; v.querySelectorAll("[data-k]").forEach((x) => { s[x.dataset.k] = x.dataset.b ? x.value === "true" : x.type === "number" ? Number(x.value) : x.value; });
     await api(P(), "PATCH", { settings: s }); toast(t("Saved"), "ok"); refreshInfo();
   };
+}
+
+// the shelf: every book with its cover; series, tags and whether it has been read
+const STATUS = () => [["", t("Not set")], ["unread", t("To read")], ["reading", t("Reading")], ["read", t("Finished")]];
+async function paintShelf() {
+  const box = $("#shelf"); if (!box) return;
+  const books = await api("projects").catch(() => []);
+  if (!books.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="shFind" type="search" size="30" placeholder="${esc(t("Title, author, series or tag"))}">
+      <select id="shStatus"><option value="all">${esc(t("Everything"))}</option>${STATUS().slice(1).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join("")}</select></div>
+    <div class="shelf"></div>`;
+  const draw = () => {
+    const q = $("#shFind").value.trim().toLowerCase(), st = $("#shStatus").value;
+    const shown = books.filter((b) => (st === "all" || b.status === st) && (!q || [b.title, b.name, b.author, b.series, b.keywords].join(" ").toLowerCase().includes(q)))
+      .sort((a, b) => (a.series || a.title || a.name).localeCompare(b.series || b.title || b.name) || (a.title || "").localeCompare(b.title || ""));
+    box.querySelector(".shelf").replaceChildren(...shown.map((b) => {
+      const card = el(`<figure class="book">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
+        <figcaption><b>${esc(b.title || b.name)}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}
+        <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
+        <button class="b" data-a="edit">${esc(t("Series and tags"))}</button></figcaption></figure>`);
+      const save = (metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata });
+      card.querySelector("select").onchange = async (e) => { b.status = e.target.value; await save({ status: b.status }); };
+      card.querySelector("[data-a=edit]").onclick = async () => {
+        const series = prompt(t("Series"), b.series); if (series === null) return;
+        const tags = prompt(t("Tags, separated by commas"), b.keywords); if (tags === null) return;
+        b.series = series.trim(); b.keywords = tags.trim(); await save({ series: b.series, keywords: b.keywords }); draw();
+      };
+      card.querySelector("img, .nocover").onclick = async () => { setProject(b.name); await refreshInfo(); go("read"); };
+      return card;
+    }));
+  };
+  $("#shFind").oninput = draw; $("#shStatus").onchange = draw; draw();
 }

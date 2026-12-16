@@ -121,3 +121,9 @@ session, front/back ordering and very long originals. The accuracy on A4 sheets 
 | script it | [API](api.md) |
 | help with code or translations | [Development](development.md) |
 | **The project as one file** | `jbs pack` / Export > Save project as one file: raw pictures, corrections and notes with checksums; `jbs unpack` restores without overwriting. | [Export](export.md) |
+| **The pictures of the book** | Every export also writes the pictures as files of their own, with their captions (`<name>_figures.md`). | [Export](export.md) |
+| **Read and cite** | Book > Read: the pages as they are, text can be selected and copied with its source and page number. | [Web UI](web-ui.md) |
+| **Black out** | Areas are overwritten in the page itself, before text recognition: nothing of them is in any export. Raw pictures stay with you. | [Export](export.md) |
+| **Skipped pages at once** | While scanning, the page numbers are read from the camera picture; a jump is announced with a tone. | [Scanning](scanning.md) |
+| **Nothing lost by a refusal** | Pictures the automatic mode did not take are kept and can be taken over at their place. | [Scanning](scanning.md) |
+| **Risky pages only** | Pages > Check risky pages: raw picture beside the result, fine or retake with one key. | [Web UI](web-ui.md) |

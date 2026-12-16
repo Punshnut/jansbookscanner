@@ -13,6 +13,8 @@ async function viewPages() {
   if (!pages.length) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(t("Scan the first pages - they appear here."))}<br><br><button class="b pri" onclick="go('scan')">${esc(t("To scanning"))}</button></div>`; return; }
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
     <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
+    <button class="b" id="riskBtn" title="${esc(t("Only the pages where something was done or may be wrong, raw picture beside the result"))}">${esc(t("Check risky pages"))} (${riskyPages(pages, issues).length})</button>
+    <button class="b" id="signBtn" title="${esc(t("Writes down who checked the book, when, and what is still open"))}">${esc(t("Sign off"))} (${pages.filter((p) => p.overrides.mark === "keep").length}/${pages.length})</button>
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
     <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
     <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Find in this book"))}<input id="findQ" size="18" placeholder="${esc(t("word or phrase"))}"></label>
@@ -21,6 +23,12 @@ async function viewPages() {
     <div id="findRes"></div>
     <div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))}</div>
     <div class="grid pages" id="pgrid" style="margin-top:10px"></div>`;
+  $("#riskBtn").onclick = () => reviewRisks(riskyPages(pages, issues), issues, 0);
+  $("#signBtn").onclick = async () => {
+    const name = prompt(t("Your name for the sign-off"), localStorage.getItem("signName") || ""); if (!name || !name.trim()) return;
+    localStorage.setItem("signName", name.trim());
+    try { const r = await api(P("acceptance"), "POST", { name }); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); }
+  };
   $("#findQ").onkeydown = async (e) => {
     if (e.key !== "Enter") return;
     const q = e.target.value.trim(); S.hl = q.length >= 2 ? q : null;
@@ -151,7 +159,7 @@ function pageDetail(p, view) {
   const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
   openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
   <div class="dstrip" id="dStrip"></div>
-  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
+  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="changes">${esc(t("Changes"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
   <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
   ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}${iss.some((i) => i.code === "duplicate_image" && i.params && i.params.other) ? `<div style="margin-top:8px"><button class="b pri" id="dDup">${esc(t("Compare with the duplicate"))}</button></div>` : ""}` : ""}
   <h3>${esc(t("Actions"))}</h3><div class="row">
@@ -165,7 +173,7 @@ function pageDetail(p, view) {
     ${headPos ? `<button class="b" id="dUnstitch">${esc(t("Undo stitching"))}</button>` : ""}
     <button class="b pri" id="dRescan">${esc(t("Rescan"))}</button><button class="b bad" id="dDel">${esc(t("Delete"))}</button></div>
     <h3>${esc(t("Notes"))}</h3><div id="dNotes"></div>
-    <div class="row" style="margin-bottom:6px;gap:6px"><button class="b" id="dMark">${esc(t("Mark an area"))}</button><span class="hint">${esc(t("Drag over the output picture; the text below goes with the marking."))}</span></div>
+    <div class="row" style="margin-bottom:6px;gap:6px"><button class="b" id="dMark">${esc(t("Mark an area"))}</button><button class="b" id="dErase" title="${esc(t("Drag over what should not be in the finished page; the raw picture stays"))}">${esc(t("Erase an area"))}</button><button class="b" id="dPicture" title="${esc(t("This area is a picture: it keeps its tones in black and white"))}">${esc(t("Picture area"))}</button><button class="b" id="dCrop" title="${esc(t("Everything outside this area becomes plain paper"))}">${esc(t("Keep only this"))}</button><button class="b" id="dUnerase">${esc(t("Remove the zones"))}</button><button class="b bad" id="dRedact" title="${esc(t("Black, and gone from every export: picture and text"))}">${esc(t("Black out"))}</button><button class="b" id="dUnredact">${esc(t("Remove blackouts"))}</button><span class="hint">${esc(t("Drag over the output picture; the text below goes with the marking."))}</span></div>
     <div class="row" style="gap:6px;align-items:flex-start"><textarea id="dNoteQ" rows="2" placeholder="${esc(t("Quote from the page (optional)"))}" style="flex:1"></textarea><textarea id="dNoteT" rows="2" placeholder="${esc(t("Your note"))}" style="flex:1"></textarea><button class="b pri" id="dNoteAdd">${esc(t("Add note"))}</button></div>
     <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
       <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
@@ -185,6 +193,20 @@ function pageDetail(p, view) {
       $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Marking saved - it goes into the next export"), "ok");
     });
   };
+  const zone = async (kind, rect) => { await api(P(`pages/${p.pos}/${kind}`), "POST", { rect }); };
+  const saved = () => toast(t("Saved - the next processing or export applies it"), "ok");
+  [["#dErase", "erase"], ["#dPicture", "picture"], ["#dCrop", "crop"]].forEach(([id, kind]) => ($(id).onclick = () => {
+    const out = document.querySelector('#dSeg [data-k="render"]'); if (!out.classList.contains("on")) out.click();
+    markArea(async (rect) => { await zone(kind, rect); saved(); });
+  }));
+  // drawn on the dewarped page: it is blacked out there, so that pictures and text of every export are made without it
+  const remake = () => api(P("jobs"), "POST", { kind: "process" }).catch(() => {});
+  $("#dRedact").onclick = () => {
+    const flat = document.querySelector('#dSeg [data-k="page"]'); if (!flat.classList.contains("on")) flat.click();
+    markArea(async (rect) => { await zone("redact", rect); remake(); toast(t("Blacked out - export again: earlier export files are replaced; the raw picture stays in the project"), "ok"); });
+  };
+  $("#dUnredact").onclick = async () => { await zone("redact", null); remake(); saved(); };
+  $("#dUnerase").onclick = async () => { for (const kind of ["erase", "picture", "crop"]) await zone(kind, null); saved(); };
   $("#dNoteAdd").onclick = async () => {
     const text = $("#dNoteT").value.trim(); if (!text) return toast(t("Write a note first"), "bad");
     await api(P("notes"), "POST", { key: p.key, text, quote: $("#dNoteQ").value.trim() });
@@ -201,6 +223,10 @@ function pageDetail(p, view) {
     if (k === "text") return textView(p);
     const id = k === "raw" || k === "analysis" ? p.scan : p.key;
     $("#dView").innerHTML = `<img class="big" id="dImg" src="/api/${P("images/" + k + "/" + id)}?w=1400">`;
+    if (k === "changes") {
+      $("#dView").insertAdjacentHTML("beforeend", `<div class="hint">${esc(t("Tinted: what was filled in by imitating the paper. Everything else is the camera picture."))}</div>`);
+      $("#dImg").onerror = () => { $("#dView").innerHTML = `<div class="hint">${esc(t("Process the page again to see what was changed."))}</div>`; };
+    }
     if (k === "render") { showHits(p); paintMarks(); }
   };
   if (view === "render") { const b = document.querySelector('#dSeg [data-k="render"]'); if (b) b.click(); }
@@ -279,3 +305,33 @@ function compareView(p) {
   $("#cmpR").oninput = upd; upd();
 }
 window.closeModal = closeModal; window.go = go; window.banner = banner;
+
+// the few pages worth a second look: print gone, much filled in or cut, or the split doubtful - raw picture beside the result
+const RISKY = new Set(["print_removed", "large_removal", "object_on_text", "cropped", "gutter_wrong", "gutter_tight", "text_lost_at_fold", "few_lines", "size_deviates", "hand_in_picture", "no_page"]);
+/** Worst first: errors before warnings, lost print before everything; pages already ticked off are left out. */
+const riskyPages = (pages, issues) => {
+  const weight = new Map();
+  issues.filter((i) => RISKY.has(i.code) && !isDone(i)).forEach((i) => {
+    const w = i.code === "print_removed" ? 3 : i.severity === "error" ? 2 : 1;
+    weight.set(i.pos, Math.max(weight.get(i.pos) || 0, w));
+  });
+  return pages.filter((p) => weight.has(p.pos) && !p.overrides.mark).sort((a, b) => weight.get(b.pos) - weight.get(a.pos) || a.pos - b.pos);
+};
+function reviewRisks(list, issues, at) {
+  const p = list[at];
+  if (!p) { closeModal(); toast(t("All risky pages are checked"), "ok"); return viewPages(); }
+  const why = issues.filter((i) => i.pos === p.pos && RISKY.has(i.code)).map((i) => `<div><span class="sev ${i.severity}"></span> ${esc(issueText(i).message)}</div>`).join("");
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))} <span class="hint">${at + 1}/${list.length}</span></h2><span class="sp"></span><button class="b" id="rkClose">${esc(t("Close"))}</button></div>${why}
+    <div class="pair"><figure><img alt="" src="/api/${P("images/raw/" + p.scan)}?w=1200"><figcaption>${esc(t("Raw image"))}</figcaption></figure>
+      <figure><img alt="" src="/api/${P("images/page/" + p.key)}?w=900"><figcaption>${esc(t("Result"))}</figcaption></figure></div>
+    <div class="row"><button class="b pri" id="rkOk">${esc(t("Fine"))} <kbd>J</kbd></button><button class="b" id="rkRetake">${esc(t("Retake"))} <kbd>N</kbd></button><button class="b" id="rkSkip">${esc(t("Skip"))}</button></div>`);
+  const judge = async (value) => { await api(P(`pages/${p.pos}/mark`), "POST", { value }); reviewRisks(list, issues, at + 1); };
+  $("#rkOk").onclick = () => judge("keep"); $("#rkRetake").onclick = () => judge("retake"); $("#rkSkip").onclick = () => reviewRisks(list, issues, at + 1);
+  $("#rkClose").onclick = () => { closeModal(); viewPages(); };
+}
+document.addEventListener("keydown", (e) => {
+  if (!$("#rkOk") || $("#modal").classList.contains("hidden") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "j" || k === "y") $("#rkOk").click(); else if (k === "n") $("#rkRetake").click(); else return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);

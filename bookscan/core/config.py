@@ -46,6 +46,9 @@ DEFAULTS: dict = {
     "focal_factor": 0.85,       # focal length in pixels = focal_factor * image width
     "keep_paper_tone": False,
     "volume_pages": 0,          # also write the PDFs in parts of this many pages (0 = only the whole book)
+    "auto_turn": True,          # a capture that stands on its head (single pages: also sideways) is turned before processing
+    "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
+    "backup_dir": "",           # after every scan, also save the project as <name>.jbs into this folder (second disk ...)
     "own_page_sizes": True,     # fold-outs, maps and other odd pages keep their size in the PDF (off = fitted onto the book page)
     "match_pages": True,        # book-wide evenness: a stretch scanned in other light gets its own black point (E2)
     # output quality
@@ -70,8 +73,8 @@ DEFAULTS: dict = {
 }
 
 VARIANTS = ("color", "gray", "bw")
-ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof")       # compact: text as 1-bit mask over a small background (much smaller PDF); not in the default set
-META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights")     # project metadata fields
+ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof", "master")       # master: every capture untouched, one page each; compact: text as 1-bit mask over a small background (much smaller PDF); not in the default set
+META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights", "series", "status")     # project metadata fields
 
 
 # Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default
@@ -105,6 +108,9 @@ def validate_setting(key: str, value):
         lo, hi = RANGES.get(key, (float("-inf"), float("inf")))
         if not lo <= value <= hi:
             raise ValueError(f"{key}: must be between {lo} and {hi}")
+    elif key == "backup_dir":                             # empty switches it off
+        if not isinstance(value, str) or len(value) > 500:
+            raise ValueError(f"{key}: must be a folder path")
     elif isinstance(default, str):
         if not isinstance(value, str) or not value.strip() or len(value) > 100:
             raise ValueError(f"{key}: must be a non-empty text")
