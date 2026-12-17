@@ -49,6 +49,7 @@ DEFAULTS: dict = {
     "volume_pages": 0,          # also write the PDFs in parts of this many pages (0 = only the whole book)
     "auto_turn": True,          # a capture that stands on its head (single pages: also sideways) is turned before processing
     "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
+    "export_dir": "",           # after every export, also put the finished files into <this folder>/<project> (external disk, network drive)
     "backup_dir": "",           # after every scan, also save the project as <name>.jbs into this folder (second disk ...)
     "sheet_format": "off",      # single sheets: straighten by the four corners to a true format (auto, a4, a5, a6, letter)
     "own_page_sizes": True,     # fold-outs, maps and other odd pages keep their size in the PDF (off = fitted onto the book page)
@@ -76,7 +77,7 @@ DEFAULTS: dict = {
 
 VARIANTS = ("color", "gray", "bw")
 # compact: text as 1-bit mask over a small background; master: every capture untouched; alto, protocol, timelapse: see output/extras.py
-ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")
+ALL_VARIANTS = VARIANTS + ("clean", "compact", "cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")
 META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights", "series", "status")     # project metadata fields
 
 
@@ -112,7 +113,7 @@ def validate_setting(key: str, value):
         lo, hi = RANGES.get(key, (float("-inf"), float("inf")))
         if not lo <= value <= hi:
             raise ValueError(f"{key}: must be between {lo} and {hi}")
-    elif key == "backup_dir":                             # empty switches it off
+    elif key in ("backup_dir", "export_dir"):                             # empty switches it off
         if not isinstance(value, str) or len(value) > 500:
             raise ValueError(f"{key}: must be a folder path")
     elif isinstance(default, str):

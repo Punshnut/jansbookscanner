@@ -19,6 +19,14 @@ def silent():
         _local.off -= 1
 
 
+class Cancelled(BaseException):
+    """Raised by the listener to stop a task. A BaseException: the "a failing listener never breaks the task" rule and the
+    per-page error handling must not swallow it."""
+
+
+stopped = lambda: False          # set by the web UI while a job runs
+
+
 def report(stage: str, done: int, total: int) -> None:
     """Forward progress to the callback; a failing listener never breaks the task."""
     cb = callback

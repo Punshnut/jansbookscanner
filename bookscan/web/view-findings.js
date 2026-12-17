@@ -38,7 +38,7 @@ const doneSet = () => new Set(JSON.parse(localStorage.getItem("issues_done:" + S
 const isDone = (i) => doneSet().has(issueId(i));
 function markDone(list, on = true) { const d = doneSet(); list.forEach((i) => (on ? d.add(issueId(i)) : d.delete(issueId(i)))); localStorage.setItem("issues_done:" + S.project, JSON.stringify([...d])); }
 // findings that may have cost something of the book: listed first, and no kind of them can ever be hidden
-const LOSS = new Set(["no_page", "gutter_wrong", "object_on_text", "page_missing", "hand_in_picture", "text_lost_at_fold", "text_at_gutter", "cropped", "print_removed", "number_gap", "number_covered", "stitch_failed", "pages_swapped"]);
+const LOSS = new Set(["no_page", "gutter_wrong", "object_on_text", "page_missing", "hand_in_picture", "text_lost_at_fold", "text_at_gutter", "cropped", "print_removed", "number_gap", "number_covered", "stitch_failed", "pages_swapped", "edge_print"]);
 // kinds the reader has hidden by hand (kept in this browser, for all books)
 const quietCodes = () => new Set(JSON.parse(localStorage.getItem("quiet_codes") || "[]"));
 function setQuiet(code, on) { const q = quietCodes(); if (on) q.add(code); else q.delete(code); localStorage.setItem("quiet_codes", JSON.stringify([...q])); }
@@ -142,7 +142,7 @@ async function viewExport() {
   await refreshInfo(); const i = S.info, md = i.metadata || {};
   if (!i.pages) return emptyBook(v, t("There is nothing to export before the first pages are scanned or imported."));
   const issues = await api(P("issues")).catch(() => []); S.issues = issues;
-  const MB = { color: 1.5, gray: 1.2, bw: 0.3, compact: 0.15, cbz: 1.5, proof: 1.3 };
+  const MB = { color: 2.9, gray: 2.8, bw: 0.6, clean: 1, compact: 0.15, cbz: 1.5, proof: 1.3 };
   const vars_ = (i.settings.variants || ["color", "gray", "bw"]); const est = i.pages * vars_.reduce((s_, k) => s_ + (MB[k] || 1), 0);
   const open_ = issues.filter(needsAttention).length, fc = i.forecast || {};
   const preview = `<div class="card" style="margin-bottom:14px"><b>${esc(t("Before you start"))}</b><ul class="steps" style="margin-top:8px">
@@ -150,11 +150,12 @@ async function viewExport() {
     <li class="yes">${esc(t("About {s} of files, {g} GB free", { s: est >= 1024 ? (est / 1024).toFixed(1) + " GB" : Math.round(est) + " MB", g: fc.free_gb != null ? fc.free_gb : "?" }))}</li>
     <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li></ul></div>`;
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
-  v.innerHTML = cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
-   <div class="card"><div class="row">
+  v.innerHTML = staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
+   <div class="card"><div class="row" id="xPdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}" ${vars_.includes(id) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>
+   <div class="row" style="margin-top:8px">
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
-     <button class="b pri" data-job="export">${esc(t("Create PDFs (color · gray · b/w)"))}</button>
+     <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
      <label style="flex-direction:row;align-items:center;gap:6px" title="${esc(t("Off: they are shrunk onto the page size of the book"))}"><input type="checkbox" id="xOwn" ${i.settings.own_page_sizes === false ? "" : "checked"}> ${esc(t("Fold-outs and maps keep their own size"))}</label>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
@@ -168,15 +169,16 @@ async function viewExport() {
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
    <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
-  const more = () => { const ids = [...v.querySelectorAll("#xMore input:checked")].map((x) => x.value); return ids.length ? (i.settings.variants || ["color", "gray", "bw"]).concat(ids) : undefined; };
+  const chosen = () => [...v.querySelectorAll("#xPdf input:checked, #xMore input:checked")].map((x) => x.value);
+  $("#xPdf").onchange = () => { const ids = [...v.querySelectorAll("#xPdf input:checked")].map((x) => x.value); if (ids.length) api(P(), "PATCH", { settings: { variants: ids } }); };
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");
-  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { await api(P("jobs"), "POST", { variants: more(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(t("Started"), "ok"); }));
+  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
   $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
   $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
   const f = $("#files"); const names = Object.keys(i.files || {});
-  f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a><span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
+  f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a>${(i.stale || []).length && /\.(pdf|epub|cbz|txt|md)$/.test(n) ? `<span class="redo" title="${esc(t("These changes are not in the files yet:") + " " + changeLines(i.stale).join(" · "))}">↻</span>` : ""}<span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
   paintJobs();
   paintToc(); paintChapters(); paintPassages();
 }
@@ -246,13 +248,19 @@ function timeLeft(x) {
   return " - " + t("about {m} min left", { m: Math.max(1, Math.round((secs / made) * (x.total - x.done) / 60)) });
 }
 function paintJobs() {
+  const running = S.jobs.some((x) => x.project === S.project && x.kind === "export" && (x.state === "running" || x.state === "queued"));
+  const go_ = document.querySelector('[data-job="export"]');
+  if (go_) { go_.disabled = running; go_.classList.toggle("working", running); go_.textContent = running ? t("Export is running …") : t("Create PDFs"); }
   const j = $("#jobs"); if (!j) return;
   j.innerHTML = S.jobs.filter((x) => !S.project || x.project === S.project).map((x) => {
     const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
     const said = x.result && x.kind === "import" ? " - " + t("{n} imported, {m} already in the book", { n: x.result.imported, m: x.result.same_page })
-      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) : x.result && x.kind === "backup" ? " - " + x.result.file
-      : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
-    const state = x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x);
+      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) + (x.result.doubles ? " · " + t("{n} pages were captured twice: the better picture was kept, the other is in the trash", { n: x.result.doubles }) : "") : x.result && x.kind === "backup" ? " - " + x.result.file
+      : x.result && x.kind === "export" && x.result.left_out ? " - " + t("Not in the files, could not be processed: positions {n}", { n: x.result.left_out })
+      : x.result && x.kind === "export" && x.result.copy_failed ? " - " + t("could not copy to the second folder: {e}", { e: x.result.copy_failed })
+      : x.result && x.kind === "export" && x.result.copied_to ? " - " + t("copied to {p}", { p: x.result.copied_to })
+      : x.result && x.kind === "move" ? " - " + x.result.folder : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
+    const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x);
     return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
@@ -276,7 +284,7 @@ async function viewLibrary() {
 const SETDEF = () => [
   [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["sheet_format", t("Single sheets: straighten to format"), ["off", "auto", "a4", "a5", "a6", "letter"]], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["pdfa", t("Also archive copies (PDF/A)"), "bool"], ["backup_dir", t("Save a copy after every scan into this folder"), "text"], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"], ["keep_original", t("True to the original: keep stamps, notes and stickers"), "bool"]]],
+  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["sheet_format", t("Single sheets: straighten to format"), ["off", "auto", "a4", "a5", "a6", "letter"]], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["pdfa", t("Also archive copies (PDF/A)"), "bool"], ["backup_dir", t("Save a copy after every scan into this folder"), "text"], ["export_dir", t("Also put finished exports into this folder"), "text"], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"], ["keep_original", t("True to the original: keep stamps, notes and stickers"), "bool"]]],
   [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
 ];
 /**
@@ -358,7 +366,7 @@ async function paintShelf() {
     const shown = books.filter((b) => (st === "all" || b.status === st) && (!q || [b.title, b.name, b.author, b.series, b.keywords].join(" ").toLowerCase().includes(q)))
       .sort((a, b) => (a.series || a.title || a.name).localeCompare(b.series || b.title || b.name) || (a.title || "").localeCompare(b.title || ""));
     box.querySelector(".shelf").replaceChildren(...shown.map((b) => {
-      const card = el(`<figure class="book">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
+      const card = el(`<figure class="book" data-proj="${esc(b.name)}">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
         <figcaption><b>${esc(b.title || b.name)}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}
         <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
         <button class="b" data-a="edit">${esc(t("Series and tags"))}</button></figcaption></figure>`);

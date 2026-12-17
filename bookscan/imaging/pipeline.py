@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +25,7 @@ from ..output.figures_out import boxes_of
 from .composite import merge_spreads, stitch_groups
 from .figures import figure_mask, print_mask
 from ..capture.presence import _skin_from_outside
-from .gloss import clear_cones, combine_glare, flatten_cover
+from .gloss import clear_cones, combine_glare, crop_to_colour, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
 from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
@@ -32,7 +33,7 @@ from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, det
 from ..core.project import Page, Project
 from .render import quality_params, render_page
 from ..core.system import available_gb, keeps_awake, worker_init
-from ..core.utils import PARAMS_VERSION, stable_hash, workers
+from ..core.utils import GEOMETRY_VERSION, MEASURE_VERSION, MEASURED, PARAMS_VERSION, stable_hash, workers
 from ..core.log import swallowed
 
 console = Console()
@@ -52,19 +53,26 @@ def rolling(ex, items, nmax: int):
     def limit() -> int:
         free = available_gb()
         return 1 if (free is not None and free < LOW_MEMORY_GB) else nmax
-    while pending or not exhausted:
-        while not exhausted and len(pending) < limit():
-            try:
-                key, fn, args = next(it)
-            except StopIteration:
-                exhausted = True
+    try:
+        while pending or not exhausted:
+            while not exhausted and len(pending) < limit():
+                try:
+                    key, fn, args = next(it)
+                except StopIteration:
+                    exhausted = True
+                    break
+                pending[ex.submit(fn, *args)] = key
+            if not pending:
                 break
-            pending[ex.submit(fn, *args)] = key
-        if not pending:
-            break
-        done, _ = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
-        for f in done:
-            yield pending.pop(f), f
+            done, _ = wait(pending, timeout=2, return_when=FIRST_COMPLETED)
+            if PG.stopped():
+                raise PG.Cancelled()
+            for f in done:
+                yield pending.pop(f), f
+    except BaseException:                  # cancelled (or closed): what has not started yet is not computed any more
+        for f in pending:
+            f.cancel()
+        raise
 
 
 def black_points(pages, per_page: dict[str, float], book: float, window: int = 12, step: float = 2.5) -> dict[str, float]:
@@ -554,7 +562,7 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     others = [x for x in (cv2.imread(str(Path(raw_path).parents[2] / f), cv2.IMREAD_COLOR) for f in more) if x is not None]
     cover = any((o or {}).get("mode") == "cover" for o in overrides.values()) and layout != "double"
     if layout != "double" and any((o or {}).get("mode") == "spine" for o in overrides.values()):
-        return [cover_page(stitch_spine([img, *others]), Path(out_dir), keys[0], flat_already=True, reason="spine")]
+        return [cover_page(crop_to_colour(stitch_spine([img, *others])), Path(out_dir), keys[0], flat_already=True, reason="spine")]
     if others and (cover or any((o or {}).get("mode") in ("glossy", "spine") for o in overrides.values())):
         img, _ = combine_glare([img, *others], cover=cover)         # a cover comes back straightened
     elif others:
@@ -615,27 +623,58 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
     ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start")} for p in plist}      # these sort and cut documents, they change no picture
-    h = stable_hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
+    h = stable_hash(GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
                     s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")))
-    return (str(raw), str(project.root / "cache" / "processed"), keys_all, layout_c, s, priors, lamp, ov), h
+    out = project.root / "cache" / "processed"
+    if priors is not None:                  # the second pass keeps its pictures apart: neither pass overwrites the other's
+        out = out / "prior"
+        out.mkdir(parents=True, exist_ok=True)
+    return (str(raw), str(out), keys_all, layout_c, s, priors, lamp, ov), h
 
 
 def read_geometry(project: Project, cid: int, h: str, suffix: str = "") -> list | None:
-    """Cached result of one capture if it is valid for hash h."""
+    """Cached result of one capture if it is valid for hash h. Where only the measuring of pages has changed since, the
+    straightened pages are measured again (a fraction of a second each) instead of straightened again."""
     gp = project.root / "cache" / "geometry" / f"s{cid:06d}{suffix}.json"
     try:
         d = json.loads(gp.read_text())
     except (OSError, ValueError):
         return None
-    if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
-        return d["pages"]
-    return None
+    if d.get("hash") != h or not d.get("pages") or not all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
+        return None
+    if d.get("measure") != MEASURE_VERSION:
+        for x in d["pages"]:
+            if not x.get("ok") or x["measure"].get("mode") in ("fullbleed", "spread"):
+                continue
+            img = cv2.imread(x["flat"])
+            if img is None:
+                return None
+            fresh = measure_page(img)
+            x["measure"].update({k: fresh[k] for k in MEASURED if k in fresh})
+        write_geometry(project, cid, h, d["pages"], suffix)
+    return d["pages"]
+
+
+def _publish(project: Project, res: list) -> list:
+    """Pictures of the second pass to their usual place (the pages view, the search and the export read them there)."""
+    home = project.root / "cache" / "processed"
+    out = []
+    for x in res:
+        flat = Path(x.get("flat") or "")
+        if x.get("ok") and flat.parent.name == "prior":
+            for f in flat.parent.glob(f"{x['key']}_*"):
+                to = home / f.name
+                if not to.exists() or to.stat().st_mtime_ns != f.stat().st_mtime_ns:
+                    shutil.copy2(f, to)                  # the same time stamp: nothing rendered from it is redone
+            x = {**x, "flat": str(home / flat.name)}
+        out.append(x)
+    return out
 
 
 def write_geometry(project: Project, cid: int, h: str, res: list, suffix: str = ""):
     gp = project.root / "cache" / "geometry" / f"s{cid:06d}{suffix}.json"
     tmp = gp.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"hash": h, "pages": res}, default=float))
+    tmp.write_text(json.dumps({"hash": h, "measure": MEASURE_VERSION, "pages": res}, default=float))
     os.replace(tmp, gp)               # a reader never sees half a file (the background worker and the export share it)
 
 
@@ -676,10 +715,16 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
                 res = fu.result()
             except Exception as e:  # noqa: BLE001
                 console.print(f"[red]Scan s{cid:06d}: {e}")
-                res = []
-            for x in res:
+                try:                                    # a worker that died (memory) says nothing about the picture:
+                    res = process_capture(*todo[cid][0])   # once more, here
+                except Exception as again:  # noqa: BLE001
+                    console.print(f"[red]Scan s{cid:06d} again: {again}")
+                    swallowed("pipeline.run_jobs")
+                    res = []
+            if res:                                     # a failure is never kept: the next run tries again
+                write_geometry(project, cid, h, res, suffix)
+            for x in _publish(project, res) if suffix else res:
                 feats[x["key"]] = x
-            write_geometry(project, cid, h, res, suffix)
             prog.advance(t)
             done_n += 1
             PG.report(label, done_n, len(todo))
@@ -872,6 +917,34 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
     return renders
 
 
+def has_barcode(img: np.ndarray) -> bool:
+    """A barcode anywhere on the picture (the back of a book, a price label)."""
+    if not hasattr(cv2, "barcode"):
+        return False
+    small = cv2.resize(img, (1200, int(img.shape[0] * 1200 / img.shape[1])), interpolation=cv2.INTER_AREA)
+    try:
+        ok, points = cv2.barcode.BarcodeDetector().detect(small)
+    except cv2.error:
+        return False
+    return bool(ok) and points is not None
+
+
+def _cover_sides(project: Project, pages: list, feats: dict):
+    """Two covers were captured: the one with the barcode is the back, whichever was scanned first. Set by hand it stays."""
+    covers = [p for p in pages if (p.overrides or {}).get("mode") == "cover" and feats.get(p.key, {}).get("ok")]
+    if len(covers) < 2 or any((p.overrides or {}).get("cover_side") for p in covers):
+        return
+    coded = []
+    for p in covers:
+        img = cv2.imread(feats[p.key]["flat"])
+        coded.append(img is not None and has_barcode(img))
+    if sum(coded) != 1:
+        return
+    for p, barcode in zip(covers, coded):
+        p.overrides = {**(p.overrides or {}), "cover_side": "back" if barcode else "front"}
+        project.update_page(p.id, overrides=p.overrides)
+
+
 def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
         freeze: bool = False) -> ProcessResult:
     """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
@@ -887,6 +960,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         raise RuntimeError("The project has no pages yet.")
     feats = _dewarp(project, s, pages, only_new, progress, nworkers)
     redact.apply(pages, feats)
+    _cover_sides(project, pages, feats)
     if upto == "geometry":
         return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
 

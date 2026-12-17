@@ -4,6 +4,7 @@ A text page shrinks to a fraction of its size and the letters stay as sharp as i
 Pages with pictures keep their normal colour image: nothing that matters is thinned out."""
 from __future__ import annotations
 
+from pathlib import Path
 import io
 
 import cv2
@@ -89,3 +90,22 @@ def page(pdf: pikepdf.Pdf, renders: dict, dpi_color: float, factor: int = 4, qua
     pg = pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, w, h], Contents=pdf.make_stream(("\n".join(content) + "\n").encode()),
                             Resources=pikepdf.Dictionary(XObject=images))
     pdf.pages.append(pikepdf.Page(pg))
+
+
+CLEAN_DPI = 300
+
+
+def clean_jpeg(path: str, measure: dict, dpi: float = CLEAN_DPI) -> bytes:
+    """The colour page without the structure of the paper: everything near paper white becomes plain white, which is what
+    makes a camera scan big. A page without colour is stored in grey. Pictures and full-bleed pages stay as they are."""
+    img = cv2.imread(str(path))
+    k = min(1.0, CLEAN_DPI / dpi)
+    if k < 0.99:
+        img = cv2.resize(img, (round(img.shape[1] * k), round(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
+    if measure.get("ptype") == "image" or measure.get("mode") in ("fullbleed", "spread"):
+        return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88, cv2.IMWRITE_JPEG_OPTIMIZE, 1])[1].tobytes()
+    img = cv2.LUT(img, np.clip((np.arange(256) - 12) * (243 / 216) + 12, 0, 255).astype(np.uint8))        # 228 and up: white
+    small = cv2.cvtColor(cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
+    if float(np.mean((small[..., 1] > 60) & (small[..., 2] > 60))) < 0.002:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80, cv2.IMWRITE_JPEG_OPTIMIZE, 1])[1].tobytes()

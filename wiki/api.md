@@ -16,6 +16,10 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/projects/{p}/issues` · `GET …/toc` | findings · table of contents |
 | `POST /api/projects/{p}/jobs` `{kind: process\|check\|export, force, ocr, variants}` | background job |
 | `GET /api/jobs[/{id}]` | job progress |
+| `GET/POST /api/places` | folders the books are stored in; POST `{action: add\|remove\|default, path}` |
+| `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
+| `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
+| `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
 | `GET /api/search?q=&limit=` | full-text search |
 | `POST /api/scan/start` `{project, mode, after, replace, layout}` · `GET /api/scan` | start · state |

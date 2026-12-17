@@ -137,6 +137,9 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
 
             futs = {ex.submit(job, key, img, base): (key, base, hp, h) for key, img, base, hp, h in todo}
             for fu in as_completed(futs):
+                if PG.stopped():
+                    ex.shutdown(wait=True, cancel_futures=True)
+                    raise PG.Cancelled()
                 key, base, hp, h = futs[fu]
                 try:
                     fu.result()
@@ -349,7 +352,8 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
         cheapest = min(best, key=best.get)
         for o in offsets:
             stay = min(((best[k], k) for k in ((o, False), (o, True)) if k in best), default=(1e9, None))
-            jump = (best[cheapest] + change, cheapest)
+            halves = parts[i - 1] == "L" and parts[i] == "R" and idx[i] == idx[i - 1] + 1
+            jump = (best[cheapest] + change + (2.0 if halves else 0.0), cheapest)
             val, prev = min(stay, jump, key=lambda t: t[0])
             cur[(o, False)], ptr[(o, False)] = val + cost(i, o), prev
             if unpaged[i] and not reads[i]:

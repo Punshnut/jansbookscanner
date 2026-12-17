@@ -7,6 +7,45 @@ import numpy as np
 from ..core.project import Page
 
 
+def _with_head_and_foot(text: np.ndarray, segs: list, tb: list) -> list:
+    """The column, widened by the page number and running head where they hang out of it. They must stay on the page,
+    but they do not say where the column is."""
+    h, w = text.shape
+    out = list(tb)
+    for a, b in segs[:2] + segs[-2:]:
+        if not (b < h * 0.15 or a > h * 0.85):
+            continue
+        cols = np.nonzero(text[a:b].sum(axis=0))[0]
+        cols = cols[(cols > tb[0] - 0.12 * w) & (cols < tb[2] + 0.12 * w)]
+        if len(cols) > 12:
+            out = [min(out[0], int(cols[0])), min(out[1], a), max(out[2], int(cols[-1])), max(out[3], b)]
+    return out
+
+
+def _line_sides(text: np.ndarray, segs: list, tb: list) -> tuple[int, int] | None:
+    """Left and right edge of the column as the lines of print show it. A speck, a sliver of the page stack or a rest of a
+    finger in one corner must not count: it would move the whole text on the finished page, far enough to cut it off.
+    Per line only the stretches of print count that carry a fair share of its ink; the edges are those most lines reach."""
+    w = text.shape[1]
+    lefts, rights = [], []
+    for a, b in segs:
+        if b <= tb[1] or a >= tb[3]:
+            continue
+        cols = text[a:b].sum(axis=0)
+        on = np.nonzero(cols)[0]
+        if not len(on):
+            continue
+        runs = np.split(on, np.nonzero(np.diff(on) > 0.06 * w)[0] + 1)
+        ink = [int(cols[r].sum()) for r in runs]
+        keep = [r for r, n in zip(runs, ink) if n >= 0.06 * sum(ink) and r[-1] - r[0] > 0.01 * w]
+        if keep and keep[-1][-1] - keep[0][0] > 0.25 * w:
+            lefts.append(int(keep[0][0]))
+            rights.append(int(keep[-1][-1]))
+    if len(lefts) < 8:                    # too few full lines (a title, a list): the outline of all print says it
+        return None
+    return int(np.percentile(lefts, 8)), int(np.percentile(rights, 94))
+
+
 def measure_page(flat: np.ndarray) -> dict:
     """Text box, header/footer, folio area and page type of a flat, corrected page.
 
@@ -115,10 +154,14 @@ def measure_page(flat: np.ndarray) -> dict:
         res["ptype"] = "blank" if img_frac < 0.2 else "image"
         return res
     tb = [min(b[0] for b in body), min(b[1] for b in body), max(b[2] for b in body), max(b[3] for b in body)]
+    sides = _line_sides(text, segs, tb)
+    if sides:
+        tb[0], tb[2] = sides
     if res["header"]:
         # the running head belongs to the text box (stable anchor, whether or not it was detected as its own block)
         tb[1] = min(tb[1], res["header"][1] // f)
     res["text_box"] = [v * f for v in tb]
+    res["print_box"] = [v * f for v in _with_head_and_foot(text, segs, tb)]
     # width of the main lines (robust): median of the right edges of wide lines
     if img_frac > 0.35:
         res["ptype"] = "image"
@@ -200,20 +243,28 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
         madx = float(np.median(np.abs(np.array(gx) - medx))) + 1
         mady = float(np.median(np.abs(np.array(gy) - medy))) + 1
     offs_x, offs_y, kinds = [None] * n, [None] * n, [None] * n
+    widths = [(tb[2] - tb[0]) * scale[i] for i, tb in enumerate(feats[p.key]["measure"].get("text_box") for p in plist) if tb and tx[i] is not None]
+    medw = float(np.median(widths)) if widths else 0.0
+    by = [v for v in ty2 if v is not None]
+    medy2 = float(np.median(by)) if by else 0.0
     # pass 1: text pages (anchor = top-left of the text box)
     for i, p in enumerate(plist):
         if tx[i] is None:
             continue
-        # do not use outliers (e.g. a short page, an indented block) as anchor
-        if abs(tx[i] - medx) > 6 * madx + 0.03 * cw:
+        box = feats[p.key]["measure"]["text_box"]
+        full = medw and abs((box[2] - box[0]) * scale[i] - medw) < 0.06 * medw
+        # do not use outliers (e.g. a short page, an indented block) as anchor; a column of the usual width is none
+        if not full and abs(tx[i] - medx) > 6 * madx + 0.03 * cw:
             continue
-        Tx = _rolling_median([v if v is None or abs(v - medx) < 6 * madx + 0.03 * cw else None for v in tx], i)
         Ty = _rolling_median([v if v is None or abs(v - medy) < 6 * mady + 0.03 * ch else None for v in ty], i)
-        target_x = float(np.median(gx)) if Tx is None else 0.5 * (Tx + medx)
+        target_x = medx        # one place for the column: how much margin the crop left beside it is chance, not a trend
         target_y = float(np.median(gy)) if Ty is None else 0.5 * (Ty + medy)
         offs_x[i] = target_x - tx[i]
-        if abs(ty[i] - medy) < 6 * mady + 0.03 * ch:
+        line = feats[p.key]["measure"].get("pitch") or 0.02 * ch
+        if abs(ty[i] - medy) < max(0.8 * line, 0.01 * ch):
             offs_y[i] = target_y - ty[i]
+        elif abs(ty2[i] - medy2) < max(0.8 * line, 0.01 * ch):    # the top line is off (head line missed, a heading) but the
+            offs_y[i] = target_y + (medy2 - medy) - ty2[i]        # foot is where it always is: hold the page by its foot
         kinds[i] = "text"
     # pass 2: all others take over the offset of their neighbours (page-edge anchor)
     for i, p in enumerate(plist):
@@ -232,7 +283,8 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
         if offs_y[i] is None:
             offs_y[i] = (ch - m["H"] * sc) / 2
         # clamp
-        offs_x[i] = float(np.clip(offs_x[i], -0.15 * cw, 0.15 * cw))
+        limit = 0.45 * cw if kinds[i] == "text" else 0.15 * cw
+        offs_x[i] = float(np.clip(offs_x[i], -limit, limit))
         offs_y[i] = float(np.clip(offs_y[i], -0.15 * ch, 0.15 * ch))
         place[p.key] = {"scale": sc, "dx": offs_x[i], "dy": offs_y[i], "anchor": kinds[i]}
     return place
@@ -281,14 +333,16 @@ def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch:
         if not boxes:
             continue
         B = np.array(boxes)
-        sx = cw / 2 - (float(np.median(B[:, 0])) + float(np.percentile(B[:, 2], 80))) / 2
+        # the usual width, not the right edges: a few boxes widened by a page stack or a thumb must not push a whole side over
+        sx = cw / 2 - float(np.median(B[:, 0])) - float(np.median(B[:, 2] - B[:, 0])) / 2
         sy = ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2
         for p in plist:
             place[p.key]["dx"] += sx
             place[p.key]["dy"] += sy
     # no page loses print to the common width: a text block that would reach over an edge is moved inwards
     for p in ok:
-        tb, pl = feats[p.key]["measure"].get("text_box"), place.get(p.key)
+        m = feats[p.key]["measure"]
+        tb, pl = m.get("print_box") or m.get("text_box"), place.get(p.key)
         if tb and pl and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
             lo, hi = pl["dx"] + tb[0] * pl["scale"], pl["dx"] + tb[2] * pl["scale"]
             edge = 0.02 * cw
@@ -354,6 +408,10 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     for p in special:   # full-bleed/double page: own size, no shift, not part of the text-box statistics
         place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                         "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
+    for p in ok:                 # outside this area a page of print holds only margin: rests of the mat or a hand go there
+        m = feats[p.key]["measure"]
+        if m.get("text_box") and m["ptype"] in ("text", "chapter"):
+            place[p.key]["keep"] = m.get("print_box") or m["text_box"]
     return {"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
             "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}

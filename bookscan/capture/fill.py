@@ -5,9 +5,27 @@ from __future__ import annotations
 
 import json
 
+import cv2
+import os
+import threading
+from functools import wraps
+
 from ..text import ocr as O
+from .identity import SURE, FingerprintStore, fingerprint, match
 
 MAX_GAP = 60          # a longer jump is a misread number or a new numbering, not a stretch of lost pages
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    """The web request and the background worker may both look at the gaps at the same moment."""
+    @wraps(fn)
+    def run(*a, **k):
+        with _LOCK:
+            return fn(*a, **k)
+    return run
+
+
 NEAR = 8              # pages before and after a jump that are searched for its numbers
 
 
@@ -25,13 +43,26 @@ def _infos(p) -> dict[int, dict]:
 def _numbers(p, pages, infos) -> list[int | None]:
     """The printed number of every page: what was settled for a filled-in capture, else the label, else the live reading."""
     live = p.root / "cache" / "live_labels.json"
-    live = json.loads(live.read_text()) if live.exists() else {}
+    try:
+        live = json.loads(live.read_text()) if live.exists() else {}
+    except (OSError, ValueError):            # half written: the next look has it
+        live = {}
     out, checked = [], {pg.capture_id for pg in pages if pg.label}
-    for pg in pages:
+    # up to the last page the book-wide numbering has seen, a live reading is stale (and often only extrapolated)
+    last = max((i for i, pg in enumerate(pages) if pg.label), default=-1)
+    for i, pg in enumerate(pages):
         fixed = infos.get(pg.capture_id, {}).get("fill_numbers") or {}
         # a live reading only counts where the book-wide numbering has not been done yet: it is the better of the two
-        lab = fixed.get(pg.part) or pg.label or (None if pg.capture_id in checked else live.get(pg.key))
+        lab = fixed.get(pg.part) or pg.label or (None if pg.capture_id in checked or i <= last else live.get(pg.key))
         out.append(int(lab) if str(lab or "").isdigit() else None)
+    # the halves of one double page follow each other; where they do not, one was guessed: keep the one that fits its neighbour
+    for i in range(len(pages) - 1):
+        a, b = out[i], out[i + 1]
+        if pages[i].capture_id == pages[i + 1].capture_id and a is not None and b is not None and b != a + 1:
+            if i and out[i - 1] == a - 1 or not (i + 2 < len(out) and out[i + 2] == b + 1):
+                out[i + 1] = a + 1
+            else:
+                out[i] = b - 1
     return out
 
 
@@ -59,7 +90,107 @@ def gaps(p) -> list[dict]:
                     out.append({"numbers": missing, "after": pages[j].id, "before": pages[j + 1].id,
                                 "after_key": pages[j].key, "before_key": pages[i].key, "after_number": a, "before_number": n})
         prev = (i, n)
-    return out
+    return _add_wanted(p, out, pages, nums)
+
+
+def wanted_pages(p) -> list[int]:
+    f = p.root / "fill_wanted.json"
+    try:
+        return json.loads(f.read_text()) if f.exists() else []
+    except (OSError, ValueError):
+        return []
+
+
+def parse_numbers(text: str) -> list[int]:
+    """"84-85, 156" -> [84, 85, 156]"""
+    out: list[int] = []
+    for part in text.replace(";", ",").split(","):
+        if not part.strip():
+            continue
+        a, _, b = part.strip().partition("-")
+        if not a.strip().isdigit() or (b and not b.strip().isdigit()):
+            raise ValueError("Give page numbers like 84-85, 156")
+        a, b = int(a), int(b or a)
+        if not 0 <= b - a <= MAX_GAP:
+            raise ValueError("Give page numbers like 84-85, 156")
+        out += range(a, b + 1)
+    return sorted(set(out))
+
+
+@_locked
+def set_wanted(p, text: str):
+    """Pages said by hand to be missing, beside those the numbering shows."""
+    tmp = p.root / "fill_wanted.tmp"
+    tmp.write_text(json.dumps(parse_numbers(text)))
+    os.replace(tmp, p.root / "fill_wanted.json")
+
+
+def _spot(pages, nums, number: int) -> int | None:
+    """Index of the last page whose number is smaller: the new page goes right behind it."""
+    return max((i for i, n in enumerate(nums) if n is not None and n < number), key=lambda i: (nums[i], i), default=None)
+
+
+def _add_wanted(p, out: list[dict], pages, nums) -> list[dict]:
+    have = set(nums) | {x for g in out for x in g["numbers"]}
+    for n in wanted_pages(p):
+        i = None if n in have else _spot(pages, nums, n)
+        if i is None:
+            continue
+        nxt = pages[i + 1] if i + 1 < len(pages) else pages[i]
+        same = next((g for g in out if g["after"] == pages[i].id), None)
+        if same:
+            same["numbers"] = sorted(same["numbers"] + [n])
+        else:
+            out.append({"numbers": [n], "after": pages[i].id, "before": nxt.id, "after_key": pages[i].key, "before_key": nxt.key,
+                        "after_number": nums[i], "before_number": nums[i + 1] if i + 1 < len(nums) else None})
+    return sorted(out, key=lambda g: g["numbers"])
+
+
+@_locked
+def place_by_number(p, capture_id: int, text: str):
+    """Said by hand which printed pages a capture shows: it goes behind the page with the next smaller number."""
+    numbers = parse_numbers(text)
+    mine = [pg for pg in p.pages() if pg.capture_id == capture_id]
+    if not numbers or not mine:
+        raise ValueError("Give page numbers like 84-85, 156")
+    infos = _infos(p)
+    skip = _waiting(infos) | {capture_id}
+    pages = [pg for pg in p.pages() if pg.capture_id not in skip]
+    i = _spot(pages, _numbers(p, pages, infos), numbers[0])
+    if i is None:
+        raise ValueError("No page with a smaller number is in the book yet")
+    place(p, capture_id, {"after": pages[i].id, "numbers": numbers},
+          {pg.part: numbers[0] + n for n, pg in enumerate(mine)})
+
+
+@_locked
+def settle_doubles(p) -> list[dict]:
+    """Two captures that read as the same page numbers and show the same print: the better one stays in the earlier one's
+    place, the other goes to the trash. Only numbers read on the page itself count, never ones filled in from the sequence."""
+    seen: dict[tuple, int] = {}
+    done = []
+    for cid in dict.fromkeys(pg.capture_id for pg in p.pages()):
+        numbers = read_numbers(p, cid)
+        if not numbers:
+            continue
+        key = tuple(sorted(numbers.values()))
+        if key not in seen:
+            seen[key] = cid
+            continue
+        kept = _settle_duplicate(p, cid, numbers, other=seen[key])
+        if kept:
+            seen[key] = kept[0]
+            done.append({"kept": kept[0], "dropped": kept[1], "numbers": list(key)})
+    return done
+
+
+def summary(data: dict) -> dict:
+    """Counts for the one message after a filling round."""
+    by = {s: [c for c in data["captures"] if c["state"] == s] for s in ("placed", "unsure", "duplicate", "reading")}
+    missing = [n for g in data["gaps"] for n in g["numbers"]]
+    return {"placed": len(by["placed"]), "unsure": len(by["unsure"]), "duplicate": len(by["duplicate"]), "reading": len(by["reading"]),
+            "doubles": len(data.get("replaced", [])),
+            "missing": missing, "stamp": f"{[c['capture'] for c in by['placed']]}{[c['capture'] for c in by['unsure'] + by['duplicate']]}{missing}"}
 
 
 def _wanted_in_margin(hocr, part: str, wanted: set[int]) -> str | None:
@@ -81,8 +212,11 @@ def read_numbers(p, capture_id: int, wanted: set[int] | None = None) -> dict[str
         f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
         if not f.exists():
             continue
+        try:
+            hocr = O.parse_hocr(f)
+        except Exception:  # noqa: BLE001
+            continue                                  # not complete yet
         read += 1
-        hocr = O.parse_hocr(f)
         # what is being looked for is known: one of those numbers in the head or foot line settles it
         label, conf = _wanted_in_margin(hocr, pg.part, wanted or set()), 1.0
         if label is None:
@@ -108,6 +242,7 @@ def _set_info(p, capture_id: int, **values):
     p.db.execute("UPDATE captures SET info=? WHERE id=?", (json.dumps(info), capture_id))
 
 
+@_locked
 def place(p, capture_id: int, gap: dict | None, numbers: dict[str, int] | None = None):
     """Moves the pages of a waiting capture into the gap (None: they stay where they are, at the end)."""
     mine = [pg for pg in p.pages() if pg.capture_id == capture_id]
@@ -127,17 +262,69 @@ def place(p, capture_id: int, gap: dict | None, numbers: dict[str, int] | None =
     _set_info(p, capture_id, fill="placed", fill_numbers=numbers)
 
 
+DEFECTS = ("hand_in_picture", "object_on_text", "glare", "cropped", "text_at_gutter", "number_covered", "gutter_tight", "wavy_lines")
+
+
+def _quality(p, capture_id: int) -> float:
+    """Sharpness score of the shot less what was found wrong with its pages."""
+    row = p.db.execute("SELECT info FROM captures WHERE id=?", (capture_id,)).fetchone()
+    score = float((_info(row[0]).get("report") or {}).get("score") or 0) if row else 0.0
+    found = p.db.execute(f"SELECT COUNT(*) FROM advice WHERE capture_id=? AND kind IN ('page','text') AND code IN ({','.join('?' * len(DEFECTS))})",
+                         (capture_id, *DEFECTS)).fetchone()[0]
+    return score - 8.0 * found
+
+
+def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | None = None) -> tuple[int, int] | None:
+    """The same pages twice: the better shot stays at the pages' place, the other goes to the trash (from where it can be
+    taken back). Only when the pictures themselves agree as well - a misread number alone removes nothing.
+    Returns (kept, dropped) capture ids."""
+    pages = p.pages()
+    infos = _infos(p)
+    others = [pg for pg in pages if pg.capture_id != capture_id and pg.capture_id not in _waiting(infos)]
+    nums = _numbers(p, others, infos)
+    old = {other} if other else {pg.capture_id for pg, n in zip(others, nums) if n in numbers.values()}
+    if len(old) != 1:
+        return None
+    old = old.pop()
+    store = FingerprintStore(p.root)
+    for cid in (capture_id, old):
+        if store.get(cid) is None:
+            file = next(pg.file for pg in pages if pg.capture_id == cid)
+            img = cv2.imread(str(p.root / file))
+            if img is None:
+                return None
+            store.put(cid, fingerprint(img))
+    if match(store.get(capture_id), store.get(old)) < SURE:
+        return None
+    if _quality(p, capture_id) > _quality(p, old) + 1.0:
+        mine = [pg for pg in pages if pg.capture_id == capture_id]
+        theirs = [pg for pg in pages if pg.capture_id == old]
+        if [x.part for x in mine] != [x.part for x in theirs]:
+            return None
+        for new, gone in zip(mine, theirs):               # the better shot takes over place and what was set by hand
+            p.db.execute("UPDATE pages SET sort_key=?, overrides=?, label=? WHERE id=?", (gone.sort_key, json.dumps(gone.overrides), gone.label, new.id))
+        p.trash_capture(old)
+        _set_info(p, capture_id, fill="placed", fill_numbers=numbers)
+        return capture_id, old
+    p.trash_capture(capture_id)
+    return old, capture_id
+
+
+@_locked
 def settle(p) -> dict:
     """One look at the state of the gap filling: captures whose number is read and fits a gap are moved there.
 
     Returns {gaps, captures}; a capture is "reading" (text not read yet), "placed" or "unsure" (no number, or one that
     is in no gap: somebody has to say where it belongs)."""
-    captures = []
+    captures, replaced = [], []
     for cid, info in sorted(_infos(p).items()):
         state = info.get("fill")
         if state not in ("waiting", "placed"):
             continue
         numbers = info.get("fill_numbers")
+        if state == "waiting" and all((pg.overrides or {}).get("mode") in ("cover", "spine") for pg in p.pages() if pg.capture_id == cid):
+            _set_info(p, cid, fill="end")                 # a cover or the spine: it has no page number and its place is known
+            continue
         if state == "waiting":
             open_gaps = gaps(p)
             numbers = read_numbers(p, cid, {n for g in open_gaps for n in g["numbers"]})
@@ -145,9 +332,18 @@ def settle(p) -> dict:
             if gap:
                 place(p, cid, gap, numbers)
                 state = "placed"
+            elif numbers is None:
+                state = "reading"
             else:
-                state = "reading" if numbers is None else "unsure"
-        key = next((pg.key for pg in p.pages() if pg.capture_id == cid), None)
+                others = [pg for pg in p.pages() if pg.capture_id not in _waiting(_infos(p))]
+                have = set(_numbers(p, others, _infos(p)))
+                state = "duplicate" if numbers and set(numbers.values()) <= have else "unsure"
+                if state == "duplicate":
+                    kept = _settle_duplicate(p, cid, numbers)
+                    if kept:
+                        replaced.append({"kept": kept[0], "dropped": kept[1], "numbers": sorted(numbers.values())})
+                        continue
+        pos, key = next(((i, pg.key) for i, pg in enumerate(p.pages(), 1) if pg.capture_id == cid), (None, None))
         if key:
-            captures.append({"capture": cid, "key": key, "state": state, "numbers": sorted((numbers or {}).values())})
-    return {"gaps": gaps(p), "captures": captures}
+            captures.append({"capture": cid, "key": key, "pos": pos, "state": state, "numbers": sorted((numbers or {}).values())})
+    return {"gaps": gaps(p), "captures": captures, "wanted": wanted_pages(p), "replaced": replaced}

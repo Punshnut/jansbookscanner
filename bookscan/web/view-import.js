@@ -85,7 +85,7 @@ async function viewHome() {
       <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || cur.name }))}</button>` : ""}
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
     <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
-      ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}">${thumb(p)}<div><b>${esc(p.title || p.name)}</b>
+      ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}" data-proj="${esc(p.name)}">${thumb(p)}<div><b>${esc(p.title || p.name)}</b>
         <div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}</div></div></div>`).join("")}</div>
         ${list.length > 6 ? `<p><a href="#" id="hAll">${esc(t("All projects"))}</a></p>` : ""}` : `<div class="card empty">${esc(t("Nothing scanned yet - create your first book"))}</div>`}</div>
       <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
@@ -121,16 +121,20 @@ async function viewProjects() {
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
     <label class="hidden"><select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
-    <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button></div></div>`;
+    <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
+  <div class="card" id="places" style="margin-top:14px"></div>`;
+  paintPlaces($("#places", v));
+  $("#npGuide", v).onclick = () => guidedStart();
+  if (!list.length && !localStorage.getItem("guided")) guidedStart();
   const pick = (name) => { $("#npProf", v).value = name; v.querySelectorAll("#npTiles .tile").forEach((b) => { b.classList.toggle("on", b.dataset.k === name); b.setAttribute("aria-pressed", b.dataset.k === name); }); };
   pick("book");
   $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
   const pl = $("#plist", v);
   (list || []).forEach((p) => {
-    const c = el(`<div class="card proj"><div class="pcard">${p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}">` : '<img alt="">'}
+    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}">` : '<img alt="">'}
       <div><b>${esc(p.title || p.name)}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}</div>
-      <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button></div></div></div></div>`);
-    c.onclick = async (e) => { const a = e.target.closest("[data-a]"); setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
+      <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b" data-a="move" title="${esc(p.folder || "")}">${esc(t("Move…"))}</button></div></div></div></div>`);
+    c.onclick = async (e) => { const a = e.target.closest("[data-a]"); if (a && a.dataset.a === "move") return moveBook(p.name, p.folder); setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
     if (p.name === S.project) c.style.borderColor = "var(--acc)";
     pl.append(c);
   });

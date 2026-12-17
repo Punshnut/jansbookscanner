@@ -30,6 +30,7 @@ from ..capture import quality as Q
 from ..capture import fill as FILL
 from ..output import acceptance as ACC
 from ..output import labels as LAB
+from ..text import toc as T
 from ..text import toc_edit as TE
 from ..output.export import book_order
 from ..output.cite import bibtex, citation
@@ -40,6 +41,7 @@ from ..core import clean as CL
 from ..core import flight as FR
 from ..core import coach as COACH
 from ..core import fsck as FS
+from ..core import places as PL
 from ..core import preflight as PF
 from ..core import profiles as PR
 from ..core import report as RP
@@ -50,6 +52,8 @@ from ..imaging import pipeline
 from ..output import chapters as CH
 from ..output import health as HL
 from ..output import notes as NT
+from ..output import stale as STALE
+from ..output import todos as TODO
 from ..output import verify as V
 from ..output.export import RUNNING, export
 from ..output.library import cite_hits, hit_picture, search
@@ -77,6 +81,51 @@ ENGINE_LOCK = threading.Lock()
 
 # ---------------------------------------------------------------- jobs (process / check / export)
 
+def copy_exports(files: dict, folder: Path, name: str) -> Path:
+    """Finished files into <folder>/<name>. The folder itself is not made: a disk that is unplugged stays unplugged."""
+    if not folder.is_dir():
+        raise OSError("the folder is not there")
+    target = folder / name
+    target.mkdir(exist_ok=True)
+    done = [Path(v) for v in files.values() if Path(str(v)).is_file()]
+    for i, f in enumerate(done):
+        PG.report("Copying", i + 1, len(done))
+        shutil.copyfile(f, target / (f.name + ".part"))
+        os.replace(target / (f.name + ".part"), target / f.name)
+    return target
+
+
+TOC_SEEN: dict[str, tuple] = {}       # project folder -> (what the answer depends on, the list)
+
+
+def current_toc(p: Project, cached: dict) -> dict:
+    """The stored contents list with today's page order (cached: reading the text of a whole book takes a moment)."""
+    pages = p.pages()
+    sign = (json.dumps(cached, sort_keys=True), tuple((pg.key, pg.label) for pg in pages))
+    seen = TOC_SEEN.get(str(p.root))
+    if seen and seen[0] == sign:
+        return dict(seen[1])
+    ordered, _ = book_order(pages)
+    hocrs = []
+    for pg in ordered:
+        f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+        try:
+            hocrs.append(O.parse_hocr(f) if f.exists() else None)
+        except Exception:  # noqa: BLE001
+            hocrs.append(None)
+    found = T.refresh(cached, hocrs, [pg.label for pg in ordered])
+    place = {pg.id: i for i, pg in enumerate(pages)}          # the web UI counts positions in the order of the pages list
+    for e in found["entries"]:
+        if e.get("target") is not None and 0 <= e["target"] < len(ordered):
+            e["target"] = place[ordered[e["target"]].id]
+    TOC_SEEN[str(p.root)] = (sign, found)
+    return dict(found)
+
+
+VIEWERS: dict[str, float] = {}        # preview streams on screen -> last sign of life
+VIEWER_GONE_S = 8.0
+
+
 class Jobs:
     """Minimal in-memory job queue for long-running work (process, check, export, import).
 
@@ -91,6 +140,9 @@ class Jobs:
 
     def create(self, project: str, kind: str, params: dict) -> dict:
         with self.lock:
+            for other in self.items.values():       # a second click must not start the same work twice
+                if other["project"] == project and other["kind"] == kind and other["state"] in ("queued", "running") and not other.get("cancel"):
+                    return {**other, "already": True}
             self.counter += 1
             jid = f"j{self.counter:04d}"
             job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "queued",
@@ -106,13 +158,22 @@ class Jobs:
         so the UI never waits on a dead job.
         """
         with self.run_lock:
+            if job.get("cancel"):
+                job.update(state="cancelled", ended=time.time())
+                return
             job["state"], job["stage"] = "running", "starting …"
 
             def cb(stage, done, total):
+                if job.get("cancel"):
+                    raise PG.Cancelled()
                 job.update(stage=stage, done=done, total=total)
 
-            PG.callback = cb
+            PG.callback, PG.stopped = cb, lambda: bool(job.get("cancel"))
             try:
+                if job["kind"] == "move":                # the database must be closed while its folder moves
+                    job["result"] = {"folder": str(PL.move(job["project"], job["params"]["to"]))}
+                    job["state"] = "done"
+                    return
                 p = Project.open(job["project"])
                 try:
                     kind, prm = job["kind"], job["params"]
@@ -121,8 +182,11 @@ class Jobs:
                         job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
                     elif kind == "check":
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
+                        doubles = FILL.settle_doubles(p)
+                        if doubles:
+                            res = pipeline.run(p, only_new=True, progress=False)
                         issues = V.collect(p, res)
-                        job["result"] = {"issues": len(issues)}
+                        job["result"] = {"issues": len(issues), "doubles": len(doubles)}
                     elif kind == "export":
                         if prm.get("force"):
                             for sub in ("cache/geometry", "cache/render"):
@@ -136,6 +200,12 @@ class Jobs:
                             rng = (int(a), int(b or a))
                         out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")))
                         job["result"] = {k: str(v) for k, v in out.items()}
+                        target = str(p.setting("export_dir") or "").strip()
+                        if target:
+                            try:
+                                job["result"]["copied_to"] = str(copy_exports(out, Path(target).expanduser(), p.name))
+                            except OSError as e:           # the export itself is fine and stays in the project
+                                job["result"]["copy_failed"] = f"{target}: {e}"
                         if p.setting("auto_clean"):                       # temporary files go; PDF blocks only when the disk is getting full
                             try:
                                 job["result"]["cleaned_mb"] = str(CL.auto_after_export(p.root))
@@ -159,11 +229,13 @@ class Jobs:
                 finally:
                     p.db.close()
                 job["state"] = "done"
+            except PG.Cancelled:
+                job["state"] = "cancelled"
             except Exception as e:  # noqa: BLE001
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
             finally:
-                PG.callback = None
+                PG.callback, PG.stopped = None, lambda: False
                 job["ended"] = time.time()
 
 
@@ -185,8 +257,8 @@ def open_project(name: str) -> Project:
     """Open a project by folder name inside SCANS_ROOT only (no paths, no leading dots)."""
     if not re.fullmatch(r"[\w\-][\w\-. ]{0,119}", name):
         raise KeyError("Invalid project name")
-    root = SCANS_ROOT.expanduser() / name
-    if not (root / "project.db").exists():
+    root = PL.find(name)
+    if root is None:
         raise KeyError(f"No project found: {name}")
     return Project(root)
 
@@ -216,6 +288,7 @@ def camera_test() -> dict:
 def project_info(p: Project) -> dict:
     """Project summary for the web UI: metadata, settings, exported files, lock state, last scan and forecast."""
     s = p.summary()
+    s["folder"] = str(p.root.parent)
     s["metadata"] = p.metadata()
     s["settings"] = p.settings()
     s["defaults"] = DEFAULTS
@@ -226,6 +299,8 @@ def project_info(p: Project) -> dict:
             if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv", ".jbs", ".mp4"):
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
+    s["stale"] = STALE.changes(p)
+    s["todo"] = TODO.of_project(p)
     s["locked"] = (p.root / ".lock").exists()
     busy = any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
     s["export_interrupted"] = not busy and (p.root / "cache" / RUNNING).is_file()
@@ -528,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- API
     G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
-                "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
+                "places": "_g_places", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
 
     def _api(self, method: str, seg: list[str], q: dict):
@@ -562,6 +637,18 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             return self._json({"free_gb": round(free_gb(SCANS_ROOT.expanduser()), 1), "projects": CL.all_projects()})
         raise KeyError("Unknown endpoint")
+
+    def _g_todos(self, method: str, seg: list[str], q: dict):
+        return self._json(TODO.everything())
+
+    def _g_places(self, method: str, seg: list[str], q: dict):
+        if method == "POST":
+            b = self._body()
+            action, path = b.get("action"), str(b.get("path", "")).strip()
+            if action not in ("add", "remove", "default"):
+                raise ValueError("action: add | remove | default")
+            {"add": PL.add, "remove": PL.remove, "default": PL.set_default}[action](path)
+        return self._json(PL.table())
 
     def _g_sample(self, method: str, seg: list[str], q: dict):
         if method == "POST":
@@ -607,7 +694,7 @@ class Handler(BaseHTTPRequestHandler):
                 for path in Project.list_all():
                     p = Project(path)
                     try:
-                        out.append(p.summary())
+                        out.append({**p.summary(), "folder": str(p.root.parent)})
                     finally:
                         p.db.close()
                 return self._json(out)
@@ -672,9 +759,16 @@ class Handler(BaseHTTPRequestHandler):
         if seg[1] == "test" and method == "POST":
             return self._json(camera_test())
         if seg[1] == "stream":
-            return self._mjpeg()
+            return self._mjpeg((q.get("v") or [""])[0])
         if seg[1] == "status":
             return self._json({"active": HUB.active, "error": HUB.error})
+        if seg[1] == "overlay":
+            viewer = (q.get("v") or [""])[0]
+            if viewer in VIEWERS:
+                VIEWERS[viewer] = time.time()
+        if seg[1] == "rest" and method == "POST":       # the page no longer shows the preview
+            VIEWERS.pop(str(self._body().get("v", "")), None)
+            return self._json({"active": HUB.active})
         if seg[1] == "overlay":
             if method == "POST":
                 b = self._body()
@@ -689,6 +783,13 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     def _g_jobs(self, method: str, seg: list[str], q: dict):
+        if method == "POST" and len(seg) == 3 and seg[2] == "cancel":
+            job = JOBS.items[seg[1]]
+            if job["state"] in ("queued", "running"):
+                job["cancel"] = True
+                if job["state"] == "queued":                # it has not begun: nothing to wait for
+                    job.update(state="cancelled", ended=time.time())
+            return self._json(job)
         if len(seg) == 1:
             return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
         return self._json(JOBS.items[seg[1]])
@@ -842,8 +943,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _p_gaps(self, p: Project, method: str, seg: list[str], q: dict):
         """Missing pages and the captures taken for them. POST {capture, after: page id of the gap, or null = leave at the end}."""
-        if method == "POST":
-            b = self._body()
+        body = self._body() if method == "POST" else {}
+        if method == "POST" and len(seg) > 1 and seg[1] == "wanted":
+            FILL.set_wanted(p, str(body.get("pages", "")))
+        elif method == "POST" and body.get("numbers") is not None:
+            b = body
+            FILL.place_by_number(p, int(b["capture"]), str(b["numbers"]))
+        elif method == "POST":
+            b = body
             after = b.get("after")
             gap = None
             if after is not None:
@@ -851,7 +958,10 @@ class Handler(BaseHTTPRequestHandler):
                 if gap is None:
                     raise ValueError("This gap is already closed")
             FILL.place(p, int(b["capture"]), gap)
-        return self._json(FILL.settle(p))
+        data = FILL.settle(p)
+        if any(c["state"] == "reading" for c in data["captures"]):
+            BG.watch(p.name)                               # the text of the new captures is still to be read
+        return self._json(data)
 
     def _p_pack(self, p: Project, method: str, seg: list[str], q: dict):
         if method != "POST":
@@ -898,7 +1008,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _p_toc(self, p: Project, method: str, seg: list[str], q: dict):
         f = p.root / "cache" / "toc.json"
-        found = json.loads(f.read_text()) if f.exists() else {"pages": [], "entries": [], "heading": ""}
+        found = current_toc(p, json.loads(f.read_text())) if f.exists() else {"pages": [], "entries": [], "heading": ""}
         if method == "POST":                        # {"text": lines} keeps a list made by hand, {"text": null} drops it
             text = self._body().get("text")
             TE.save(p.root, None if text is None else TE.parse(str(text)))
@@ -948,9 +1058,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST":
             b = self._body()
             kind = b.get("kind")
-            if kind not in ("process", "check", "export", "import"):
+            if kind == "move" and ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name:
+                raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
+            if kind not in ("process", "check", "export", "import", "move"):
                 raise ValueError("kind: process | check | export | import")
-            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine")}), 202)
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to")}), 202)
         raise KeyError("Unknown endpoint")
 
     def _p_images(self, p: Project, method: str, seg: list[str], q: dict):
@@ -1202,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(eng.snapshot())
 
     # ---- streams
-    def _mjpeg(self):
+    def _mjpeg(self, viewer: str = ""):
         """Live preview as a multipart MJPEG stream (960 px wide, about 15 fps at most) with the overlay drawn on the server."""
         try:
             cam = HUB.acquire()
@@ -1215,8 +1327,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         last_seq = -1
         smooth = Smooth()
+        if viewer:
+            VIEWERS[viewer] = time.time()
         try:
             while True:
+                # a browser does not always close a picture stream it no longer shows: without a sign of life it ends here
+                if viewer and time.time() - VIEWERS.get(viewer, 0) > VIEWER_GONE_S:
+                    break
                 f, seq, _ = cam.wait_new(last_seq, timeout=2.0)
                 HUB.touch()
                 if f is None or seq == last_seq:
@@ -1234,6 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            VIEWERS.pop(viewer, None)
             HUB.release()
 
     def _sse(self):

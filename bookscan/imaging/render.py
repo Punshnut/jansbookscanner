@@ -7,6 +7,43 @@ from PIL import Image
 
 
 
+def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
+    """Black rests in the margin (the mat's grid and lettering pulled in by the straightening, a sliver of the page stack,
+    a shadow of a clamp) become paper. Only solid or long dark shapes outside the column of print are taken: letters,
+    page numbers and pencil notes are small and stay."""
+    H, W = flat.shape[:2]
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    paper = np.median(g[g > 150]) if (g > 150).any() else 235.0
+    dark = (g < 0.55 * paper).astype(np.uint8)
+    pad_x, pad_y = int(0.02 * W), int(0.015 * H)
+    x0, y0, x1, y1 = box
+    inside = dark.copy()
+    dark[max(0, y0 - pad_y): y1 + pad_y, max(0, x0 - pad_x): x1 + pad_x] = 0
+    # solid black bars in the head or foot band are never print, even where the column of text was measured to include them
+    band = np.zeros_like(inside)
+    band[: int(0.07 * H)] = band[int(0.86 * H):] = 1
+    m, blab, bst, _ = cv2.connectedComponentsWithStats(cv2.dilate(inside & band, np.ones((3, 3), np.uint8)), connectivity=8)
+    solid = (bst[:, cv2.CC_STAT_WIDTH] > 0.08 * W) & (bst[:, cv2.CC_STAT_HEIGHT] > 0.007 * H) & \
+            (bst[:, cv2.CC_STAT_AREA] > 0.2 * bst[:, cv2.CC_STAT_WIDTH] * bst[:, cv2.CC_STAT_HEIGHT])
+    solid[0] = False
+    if solid.any():                             # the loose pieces beside such a bar belong to the same rest
+        near = cv2.dilate(solid[blab].astype(np.uint8), np.ones((int(0.02 * H) | 1, int(0.12 * W) | 1), np.uint8)) > 0
+        solid[np.unique(blab[near & (inside & band > 0)])] = True
+        solid[0] = False
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(dark, np.ones((3, 3), np.uint8)), connectivity=8)
+    w, h, area = st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_AREA]
+    junk = (h > 0.05 * H) | (w > 0.12 * W) | ((area > 0.0006 * H * W) & (area > 0.45 * w * h))
+    junk[0] = False
+    if not junk.any() and not solid.any():
+        return flat
+    mask = cv2.dilate(junk[lab].astype(np.uint8), np.ones((9, 9), np.uint8))
+    mask[max(0, y0 - pad_y): y1 + pad_y, max(0, x0 - pad_x): x1 + pad_x] = 0
+    tone = np.median(flat[g > 0.9 * paper].reshape(-1, 3), axis=0) if (g > 0.9 * paper).any() else (245, 245, 245)
+    out = flat.copy()
+    out[(mask > 0) | (cv2.dilate(solid[blab].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)] = tone
+    return out
+
+
 def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: dict, out_base: str,
                 black: float, keep_tone: bool, q: dict, tone_gain=None) -> dict:
     """Render one flattened page onto the common book canvas.
@@ -19,6 +56,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     if tone_gain:                                  # book-wide evening out of the natural paper tone (keep_paper_tone)
         flat = np.clip(flat.astype(np.float32) * np.array(tone_gain, np.float32)[None, None, :], 0, 255).astype(np.uint8)
     cw, ch = canvas
+    if pl.get("keep") and not q.get("keep_original"):
+        flat = wipe_margin_fragments(flat, pl["keep"])
     sc = pl["scale"]
     if abs(sc - 1.0) > 1e-3:
         flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sc))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)
@@ -190,4 +229,5 @@ def quality_params(s: dict, dpi: float) -> dict:
     return {"dpi": dpi, "up_color": max(1.0, out_dpi / dpi), "up_bw": max(1.0, bw_dpi / dpi),
             "dpi_bw": max(dpi, bw_dpi), "denoise": int(s.get("denoise", 3)), "sharpen": float(s.get("sharpen", 0.6)),
             "jpeg": int(s.get("jpeg_out", 90)),
+            **({"keep_original": True} if s.get("keep_original") else {}),
             **({"bw_method": s["bw_method"]} if s.get("bw_method", "adaptive") != "adaptive" else {})}

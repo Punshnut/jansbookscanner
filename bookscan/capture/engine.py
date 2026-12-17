@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import threading
+import sqlite3
 import time
+from pathlib import Path
 from collections import deque
 
 import cv2
@@ -21,6 +23,7 @@ from .camera import Camera, FakeCamera, encode_jpeg
 from ..core import flight as FR
 from ..core import hooks as HK
 from ..core import refused
+from ..core import places
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
 from ..core.log import swallowed
@@ -34,7 +37,7 @@ DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thre
 class CameraHub:
     """Share one camera between preview and scan. Released again when idle."""
 
-    def __init__(self, idle_s: float = 25.0):
+    def __init__(self, idle_s: float = 4.0):
         self.cam: Camera | None = None
         self.lock = threading.Lock()
         self.users = 0
@@ -165,6 +168,7 @@ class ScanEngine:
         """Set up the state for one scan run. `after` inserts behind that page, `replace` retakes that page,
         `fill` takes missing pages: they wait at the end until their page number puts them in place (capture/fill.py)."""
         self.fill = fill
+        self.sid: int | None = None      # events may be logged before the session exists
         self.hub = hub
         self.p = project
         self.s = project.settings()
@@ -197,7 +201,6 @@ class ScanEngine:
         self._stop = threading.Event()
         self._undo = threading.Event()
         self._thread: threading.Thread | None = None
-        self.sid: int | None = None
         self.last_capture_small: np.ndarray | None = None
         self.last_scan_id: int | None = None
         self.last_keys: list[str] = []              # pages of the latest capture and the position of the first one
@@ -377,8 +380,13 @@ class ScanEngine:
         self.replace = None
         before = self.p.pages() if rep_pos else []
         old_file = before[rep_pos - 1].file if rep_pos and rep_pos <= len(before) else None
-        cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
-                                       after_position=self.after, replace_position=rep_pos)
+        try:
+            cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
+                                           after_position=self.after, replace_position=rep_pos)
+        except (OSError, sqlite3.Error) as e:
+            kept = self._rescue(data)
+            raise RuntimeError(f"The picture could not be saved into the project ({e}). It is kept in {kept} - "
+                               "check the disk, then take it in with Import.") from e
         if self.doc_next and rep_pos is None:
             self.doc_next = False
             first = next(pg for pg in self.p.pages() if pg.capture_id == cid)
@@ -409,7 +417,7 @@ class ScanEngine:
         score = rep.score if rep else 90.0
         grade = "good" if score >= 88 else "fair" if score >= 75 else "low"
         a, b = first, self.pages_total
-        span = f"pages {a}-{b}" if len(pids) > 1 else f"page {b}"
+        span = f"positions {a}-{b}" if len(pids) > 1 else f"position {b}"      # place in the book, not the printed number
         self.status = {"good": f"Saved {span} in good quality - please turn the page",
                        "fair": f"Saved {span} - quality is fair, please turn the page",
                        "low": f"Saved {span} - quality is low, please check the light and retake if you can"}[grade]
@@ -824,6 +832,14 @@ class ScanEngine:
         self.rejected += 1
         self.last_capture_small = Q.small_gray(img)
         return False
+
+    def _rescue(self, data: bytes) -> Path:
+        """A picture the project cannot take (disk gone or full) goes to the local Scans folder: nothing is lost."""
+        folder = places.main() / "_rescue" / self.p.name
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.jpg"
+        path.write_bytes(data)
+        return path
 
     def _run(self):
         """Body of the capture thread.

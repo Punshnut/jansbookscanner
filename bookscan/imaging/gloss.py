@@ -55,7 +55,32 @@ def glare_share(img: np.ndarray, layout: str = "double") -> dict:
     return out
 
 
-def blend_patches(a: np.ndarray, wb: np.ndarray, covered: np.ndarray, width: int | None = None) -> tuple[np.ndarray, float]:
+def same_print(a: np.ndarray, wb: np.ndarray, covered: np.ndarray) -> np.ndarray | None:
+    """Where the aligned second shot shows the same print as the first (share 0..1 per place), None if it does not at all.
+    A turned page or a page that bulged differently would otherwise come through as a second, faint text."""
+    k = 1600 / a.shape[1]
+    ga, gb = (cv2.resize(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), None, fx=k, fy=k, interpolation=cv2.INTER_AREA) for x in (a, wb))
+    seen = cv2.resize((covered > 0).astype(np.uint8), (ga.shape[1], ga.shape[0]), interpolation=cv2.INTER_NEAREST)
+    # where light has washed the print out of one shot, the two cannot be compared: that is what gets repaired
+    lum_a, lum_b = (cv2.GaussianBlur(x, (0, 0), 9).astype(np.float32) for x in (ga, gb))
+    washed = (np.abs(lum_a - lum_b - np.median((lum_a - lum_b)[seen > 0])) > 18).astype(np.uint8)
+    seen = seen & (1 - cv2.dilate(washed, np.ones((21, 21), np.uint8)))
+    ia, ib = (cv2.adaptiveThreshold(x, 1, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 18) & seen for x in (ga, gb))
+    near_a, near_b = (cv2.dilate(x, np.ones((5, 5), np.uint8)) for x in (ia, ib))
+    found = (ia & near_b).astype(np.float32) + (ib & near_a)          # print of one that the other has too
+    total = ia.astype(np.float32) + ib
+    if total.sum() < 200:
+        return np.ones(a.shape[:2], np.float32)
+    # reflections wipe out print in one of the shots, so the whole-page figure is judged generously
+    if found.sum() / total.sum() < 0.45:
+        return None
+    f, t = (cv2.boxFilter(x, -1, (101, 101), normalize=False) for x in (found, total))
+    share = np.where(t > 40, f / np.maximum(t, 1), 1.0)
+    good = np.clip((share - 0.4) / 0.2, 0, 1).astype(np.float32)
+    return cv2.resize(good, (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
+def blend_patches(a: np.ndarray, wb: np.ndarray, covered: np.ndarray, width: int | None = None, same: bool = False) -> tuple[np.ndarray, float]:
     """Fill the reflections of `a` with what the aligned picture `wb` shows there, the tone carried in smoothly.
     `covered` marks where `wb` has content, `width` the scale of the spots. Returns (picture, share replaced).
 
@@ -91,6 +116,11 @@ def blend_patches(a: np.ndarray, wb: np.ndarray, covered: np.ndarray, width: int
     wb = np.clip(wb.astype(np.float32) + cv2.resize(smooth, (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR), 0, 255)
     w = cv2.GaussianBlur(use.astype(np.float32), (k, k), 0)[..., None]
     w[covered == 0] = 0
+    if same:                                    # two shots of one page (not the next stretch of a spine)
+        agree = same_print(a, wb.astype(np.uint8), covered)
+        if agree is None:
+            return a, 0.0
+        w *= agree[..., None]
     out = a.astype(np.float32) * (1 - w) + wb * w
     return np.clip(out, 0, 255).astype(np.uint8), float((use & (glare > 0)).sum() / max(1, (glare > 0).sum()))
 
@@ -125,7 +155,7 @@ def merge_glare(a: np.ndarray, b: np.ndarray, on_book: bool = True) -> tuple[np.
     size = (a.shape[1], a.shape[0])
     wb = cv2.warpPerspective(b, H, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
     covered = cv2.warpPerspective(np.full(b.shape[:2], 255, np.uint8), H, size, flags=cv2.INTER_NEAREST)
-    return blend_patches(a, wb, covered)
+    return blend_patches(a, wb, covered, same=True)
 
 
 
@@ -167,6 +197,50 @@ def _quad_of(mask: np.ndarray) -> tuple[float, np.ndarray] | None:
     return 1.0 - abs(1.0 - fill) - 2.0 * skew, q
 
 
+def _colour_mask(small: np.ndarray) -> np.ndarray | None:
+    """What differs in colour from the surroundings (the ring along the picture's border): the closed book on the mat.
+    Grid lines are thinner than the opening and go; clamps and hands that touch the book are cut off by it too."""
+    lab = cv2.cvtColor(cv2.morphologyEx(cv2.medianBlur(small, 5), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)), cv2.COLOR_BGR2LAB).astype(np.float32)
+    H, W = lab.shape[:2]
+    ring = np.ones((H, W), bool)
+    ring[H // 12: -H // 12, W // 12: -W // 12] = False
+    around = np.median(lab[ring], axis=0)
+    # colour counts more than brightness: a lamp makes the mat lighter, not bluer
+    dist = np.sqrt((0.1 * (lab[..., 0] - around[0])) ** 2 + (lab[..., 1] - around[1]) ** 2 + (lab[..., 2] - around[2]) ** 2)
+    mask = (dist > 18).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
+    n, lab_, st, _ = cv2.connectedComponentsWithStats(mask)
+    if n < 2:
+        return None
+    best = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    part = (lab_ == best).astype(np.uint8) * 255
+    cnt = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    cv2.drawContours(part, cnt, -1, 255, -1)          # print of another colour inside the cover belongs to it
+    return part
+
+
+def crop_to_colour(img: np.ndarray) -> np.ndarray:
+    """A standing spine cut out of its surroundings: what differs in colour from the mat, without the hands that hold it."""
+    sc = 640 / img.shape[1]
+    small = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+    mask = _colour_mask(small)
+    if mask is None:
+        return img
+    ycc = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
+    skin = ((ycc[..., 1] > 138) & (ycc[..., 1] < 180) & (ycc[..., 2] > 80) & (ycc[..., 2] < 135) & (ycc[..., 0] > 60)).astype(np.uint8) * 255
+    mask[cv2.dilate(skin, np.ones((7, 7), np.uint8)) > 0] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mask)
+    if n < 2:
+        return img
+    x, y, w, h = st[1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA])), :4]
+    # only a clear find counts: tall and narrow, a good part of the picture's height
+    if h < 0.45 * small.shape[0] or w > 0.5 * h:
+        return img
+    return img[int(y / sc): int((y + h) / sc), int(x / sc): int((x + w) / sc)]
+
+
 def cover_quad(img: np.ndarray, quick: bool = False) -> np.ndarray | None:
     """The four corners of a closed book (any colour) on the mat: top-left, top-right, bottom-right, bottom-left.
 
@@ -184,6 +258,10 @@ def cover_quad(img: np.ndarray, quick: bool = False) -> np.ndarray | None:
     edges = np.max([cv2.Canny(soft[..., k], 30, 90) for k in range(3)], axis=0)
     edges = cv2.dilate(edges, np.ones((5, 5), np.uint8))
     tries = ((7, 0.08), (11, 0.15), (15, 0.22), (5, 0.18), (9, 0.25))
+    plain = _colour_mask(small)                         # a cover that differs in colour from the mat is found by that alone
+    got = _quad_of(plain) if plain is not None else None
+    if got and got[0] > 0.75:
+        return got[1] / sc
     for thin, mx in tries[:1] if quick else tries:        # quick: an approximation for live decisions
         # an opening removes everything thin and bright: the grid lines and print of a cutting mat
         clean = cv2.morphologyEx(small, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (thin, thin)))
@@ -296,6 +374,15 @@ def clear_cones(a: np.ndarray, b: np.ndarray, moved: list | None = None) -> np.n
         return a
     offset = float(np.median((la - lb)[covered]))                        # overall exposure difference
     w = np.clip((la - lb - offset - 8) / 18.0, 0, 1) * covered
-    w = cv2.GaussianBlur(cv2.erode(w.astype(np.float32), np.ones((3, 3), np.uint8)), (0, 0), k / 2)[..., None]
+    w = cv2.GaussianBlur(cv2.erode(w.astype(np.float32), np.ones((3, 3), np.uint8)), (0, 0), k / 2)
+    agree = same_print(a, wb, covered)
+    if agree is None:
+        return a
+    # lamp cones matter on printed pictures only; on plain text every difference is movement, not reflection
+    k_small = 1600 / a.shape[1]
+    pictures = figure_mask(cv2.resize(a, None, fx=k_small, fy=k_small, interpolation=cv2.INTER_AREA))
+    pictures = cv2.dilate((pictures > 0).astype(np.uint8), np.ones((25, 25), np.uint8))
+    pictures = cv2.resize(pictures.astype(np.float32), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR)
+    w = (w * agree * pictures)[..., None]
     out = a.astype(np.float32) * (1 - w) + np.clip(wb.astype(np.float32) + offset, 0, 255) * w
     return np.clip(out, 0, 255).astype(np.uint8)

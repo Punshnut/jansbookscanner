@@ -17,6 +17,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 from rich.console import Console
 from rich.table import Table
@@ -63,14 +64,16 @@ TEXT: dict[str, tuple[str, str]] = {
                        "Lay the book with the gutter in the middle of the picture and retake"),
     "text_compressed": ("The letters at the gutter are squeezed to {pct:.0f} % of their width (the book is opened very wide or steeply).",
                         "Open the book less or put it in a cradle, so that the page does not drop steeply into the gutter; retake"),
+    "edge_print": ("Something dark reaches the edge of the finished page ({side}): print may be cut off, or a rest of the background is left.",
+                   "Look at the page; if print is missing, take it again - a rest of the background can be erased by hand."),
     "duplicate_image": ("This capture shows the same page as scan {other} (compared by content).",
                         "Keep the sharper one and delete the other in the Pages view"),
     "book_small": ("The book fills only {pct:.0f} % of the picture (a closed book or a spine taken as a normal double page?).",
                    "Cover or spine: set the capture kind in the Pages view; otherwise retake with the open book filling the picture"),
     "soft_shot": ("This capture is much softer than the ones around it (sharpness {pct:.0f} % of theirs).",
                   "Retake it: the focus was off or the book moved"),
-    "number_covered": ("An object covers the place of the page number ({pct:.0f} % of the strip).",
-                       "Put clamps further out, retake; the number is added from the sequence"),
+    "number_covered": ("No page number could be read here and the neighbouring pages do not tell it; something lies near the usual place ({pct:.0f} % of the strip).",
+                       "Look at the page. If it has no printed number, mark this as done."),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
                       "Set the lamp as before if you can; the pages are evened out, but check them"),
     "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Move the pages into place in the Pages view"),
@@ -400,6 +403,18 @@ def fold_findings(h, part: str) -> list[tuple[str, str, dict]]:
     return [("warn", "text_lost_at_fold", {"pct": got[0] * 100})]
 
 
+def edge_print(render_path: str) -> str | None:
+    """The side of a finished page of print on which something dark touches the edge ("left", "right"), None if clean."""
+    img = cv2.imread(render_path, cv2.IMREAD_REDUCED_GRAYSCALE_4)
+    if img is None:
+        return None
+    h, w = img.shape
+    dark = img[int(0.05 * h): int(0.95 * h)] < 140
+    e = max(2, int(0.008 * w))
+    sides = [name for name, part in (("left", dark[:, :e]), ("right", dark[:, -e:])) if part.mean() > 0.02]
+    return ", ".join(sides) or None
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
@@ -429,12 +444,23 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         if f and f.get("flat"):
             files["page"] = f["flat"]
         for sev, code, params in page_issues(f, raw, ref):
+            # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
+            # do not tell the number either
+            if code == "number_covered" and p.label and (p.label_conf or 0) >= 0.7:
+                continue
             if code == "cropped":
                 if p.capture_id in cropped_seen:
                     continue
                 cropped_seen.add(p.capture_id)
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
+        done = (getattr(res, "renders", None) or {}).get(p.key)
+        if done and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter") and f["measure"].get("mode", "normal") == "normal":
+            side = edge_print(done["color"])
+            if side:
+                params = {"side": side}
+                msg, act = describe("edge_print", params)
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", "edge_print", msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"].get("mode") == "normal":
             for sev, code, params in fold_findings(hocrs[p.key], p.part):
                 msg, act = describe(code, params)

@@ -9,6 +9,7 @@ import shutil
 import time
 from pathlib import Path
 
+from . import places
 from .config import SCANS_ROOT
 from .system import free_gb
 
@@ -76,9 +77,9 @@ def run(root: Path, level: str = "light") -> float:
 
 def all_projects(base: Path | None = None) -> list[dict]:
     """Regenerable size of every project: [{name, path, light, medium, all, raw_mb, last}]"""
-    base = Path(base or SCANS_ROOT).expanduser()
+    bases = [Path(base).expanduser()] if base else places.roots()
     out = []
-    for d in sorted(p for p in base.iterdir() if (p / "project.db").is_file()) if base.is_dir() else []:
+    for d in sorted(p for b in bases if b.is_dir() for p in b.iterdir() if not p.name.startswith(".") and (p / "project.db").is_file()):
         s = summary(d)
         last = max((f.stat().st_mtime for f in (d / "project.db",) if f.exists()), default=0)
         out.append({"name": d.name, "path": str(d), "light": s["light"], "medium": s["medium"], "all": s["all"], "last": last,
@@ -118,7 +119,7 @@ def monthly_sweep(base: Path | None = None, days: int = 30, idle_days: int = 14)
     if marker.exists() and now - marker.stat().st_mtime < days * 86400:
         return 0.0
     freed = 0.0
-    for p in all_projects(base):
+    for p in all_projects(None if base == SCANS_ROOT.expanduser() else base):
         if now - p["last"] > idle_days * 86400:
             freed += run(Path(p["path"]), "light")
     marker.write_text(time.strftime("%Y-%m-%d"))

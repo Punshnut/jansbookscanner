@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import system
+from . import places, system
 
 # metadata language -> Tesseract language (the common ones; anything else is passed through as written)
 MIN_DPI = 250          # below this the letters of small print lose their shape
@@ -146,7 +146,13 @@ def run(project, deep: bool = True) -> list[dict]:
             have = False
     lamp = any((project.root / "calibration").glob("lamp_*.npz")) if (project.root / "calibration").is_dir() else False
     scripts = script_sample(project) if (deep and have and s.get("ocr", True)) else None
-    return evaluate(s, meta, tess, system.list_cameras(), project.forecast(), lamp, len(project.pages()), have, scripts, page_dpi(project, s))
+    items = evaluate(s, meta, tess, system.list_cameras(), project.forecast(), lamp, len(project.pages()), have, scripts, page_dpi(project, s))
+    kind = places.filesystem(project.root)
+    if kind in places.NETWORK:
+        items.append({"key": "place", "level": "warn", "text": "The book is on a network drive: a lost connection can damage its database", "fix": "Scan onto a local disk and move the book afterwards"})
+    elif kind in places.SMALL_FILES:
+        items.append({"key": "place", "level": "warn", "text": "The book is on a FAT disk: files over 4 GB do not fit", "fix": "Use exFAT, APFS or another disk"})
+    return items
 
 
 def worst(items: list[dict]) -> str:

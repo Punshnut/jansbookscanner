@@ -16,24 +16,25 @@ function connect() {
     paintChip();
     if (!was && s.running) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
     if (was && !s.running) { S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
-    paintScan();
+    paintScan(); paintActivity();
   });
   es.addEventListener("scan", (e) => {
     const ev = JSON.parse(e.data);
-    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · ")); }
+    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · "), "warn"); }
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
-    if (ev.kind === "light") toast(tsrv(ev.text));
+    if (ev.kind === "light") toast(tsrv(ev.text), "warn");
     if (ev.kind === "pages_skipped") {                  // stays until dismissed: turning back is easy now, not later
       banner(`<b>${esc(t("Page {n} was skipped. Turn back and capture it.", { n: ev.pages }))}</b> <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`);
       if (!muted()) warnSound();
     }
   });
-  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); if (S.view === "scan") paintScan(); });
+  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => {
-    const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = JSON.parse(e.data); paintJobs();
-    S.jobs.filter((j) => j.state === "done" || j.state === "error").forEach((j) => {
-      if (!prev.includes(j.id + j.state)) { toast(j.state === "done" ? t("{k} finished", { k: t(j.kind) }) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? "ok" : "bad"); refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); }
+    const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = JSON.parse(e.data); paintJobs(); paintWork();
+    S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
+      if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? t("{k} finished", { k: t(j.kind) }) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? "ok" : "bad"); if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
+      refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); }
     });
   });
   es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
@@ -55,12 +56,12 @@ function adviceGroups() {
 function paintAdvice() {
   const box = $("#advice"); if (!box) return;
   const gs = adviceGroups().slice(0, 3);
-  box.innerHTML = gs.length ? `${repeatedTip()}<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
+  setHtml(box, gs.length ? `${repeatedTip()}<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
     <img src="/api/${P("images/thumb/" + g.scan)}" alt="">
-    <div class="sp"><b>${esc(t("Page {n}", { n: g.pos }))}${g.label ? ` <span class="hint">${esc(t("(probably page {l})", { l: g.label }))}</span>` : ""}</b>
+    <div class="sp"><b>${g.label ? `${esc(t("Page {n}", { n: g.label }))} <span class="hint">${esc(t("position {n}", { n: g.pos }))}</span>` : esc(t("Position {n}", { n: g.pos }))}</b>
       ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 2).map((i) => { const x = issueText(i); return `<div>${esc(x.message)} <span class="hint">${esc(x.action)}</span></div>`; }).join("")}</div>
     <div class="acts">${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
-    ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "";
+    ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "");
   box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
   box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter()));
   box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));

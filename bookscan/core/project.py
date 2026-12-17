@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .system import pid_alive
+from . import places
 from .config import DEFAULTS, SCANS_ROOT
 
 SCHEMA = """
@@ -120,7 +121,8 @@ class Project:
     # ---------- create / open ----------
     @classmethod
     def create(cls, name: str, base: Path | None = None, layout: str | None = None) -> "Project":
-        root = (base or SCANS_ROOT).expanduser() / slugify(name)
+        name_ = slugify(name)
+        root = (base.expanduser() / name_) if base else (places.find(name_) or places.new_books() / name_)
         p = cls(root)
         if layout:
             p.set_setting("layout", layout)
@@ -133,7 +135,7 @@ class Project:
     def open(cls, name_or_path: str, base: Path | None = None) -> "Project":
         path = Path(name_or_path).expanduser()
         if not (path / "project.db").exists():
-            path = (base or SCANS_ROOT).expanduser() / slugify(name_or_path)
+            path = base.expanduser() / slugify(name_or_path) if base else places.find(slugify(name_or_path)) or SCANS_ROOT.expanduser() / slugify(name_or_path)
         if not (path / "project.db").exists():
             raise FileNotFoundError(f"No project found: {name_or_path}")
         try:
@@ -149,10 +151,12 @@ class Project:
 
     @staticmethod
     def list_all(base: Path | None = None) -> list[Path]:
-        b = (base or SCANS_ROOT).expanduser()
-        if not b.exists():
-            return []
-        return sorted((p for p in b.iterdir() if (p / "project.db").exists()),
+        if base:
+            b = base.expanduser()
+            found = [p for p in b.iterdir() if (p / "project.db").exists()] if b.exists() else []
+        else:
+            found = places.projects()
+        return sorted(found,
                       key=lambda p: (p / "project.db").stat().st_mtime, reverse=True)
 
     # ---------- lock ----------

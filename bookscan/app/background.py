@@ -15,8 +15,10 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
+from ..capture import fill as FILL
 from ..core import progress as PG
 from ..core.project import Project
+from ..core.system import on_battery
 from ..core.system import worker_init
 from ..core.utils import background_workers, stable_hash
 from ..imaging import pipeline as P
@@ -88,7 +90,9 @@ class Background:
             busy = False
             try:
                 busy = self._tick()
+                self.stat.pop("error", None)
             except Exception as e:  # noqa: BLE001
+                swallowed("background._loop")
                 self.stat["error"] = f"{type(e).__name__}: {e}"
             self._stop.wait(0.3 if busy else 1.5)
 
@@ -102,6 +106,8 @@ class Background:
         if running and proj:
             self.watch(proj)
         if not self.name:
+            return False
+        if self.run_lock.locked():                     # an export, check or move has the machine (and maybe the folder)
             return False
         try:
             p = Project.open(self.name)
@@ -135,6 +141,7 @@ class Background:
             try:
                 self._run_batch(p, s, todo)
             finally:
+                self._busy(None, [])
                 self._last_work = time.time()
                 self.run_lock.release()
             return True
@@ -198,8 +205,27 @@ class Background:
             raise
         c = {r[0]: r[1] for r in p.db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state")}
         total = sum(c.values())
+        queued = [r[0] for r in p.db.execute("SELECT DISTINCT capture_id FROM tasks WHERE state='wait' AND kind!='render'")]
+        self.stat["queued"] = queued
+        if not queued:
+            self._fill(p)
         self.stat.update(project=p.name, waiting=c.get("wait", 0), running=c.get("run", 0), done=c.get("done", 0),
                          errors=c.get("error", 0), total=total)
+
+    def _fill(self, p: Project):
+        """Captures taken for missing pages are sorted in without anybody looking; the outcome goes to the web UI."""
+        if not any(json.loads(r[0] or "{}").get("fill") == "waiting" for r in p.db.execute("SELECT info FROM captures WHERE status='ok'")):
+            return
+        try:
+            data = FILL.settle(p)
+            self.stat["fill"] = {"project": p.name, **FILL.summary(data)}
+            if any(c["state"] == "placed" for c in data["captures"]):
+                self._advice_book(p, p.settings())              # the order changed: numbers and gap findings follow
+        except Exception:  # noqa: BLE001
+            swallowed("background._fill")
+
+    def _busy(self, stage: str | None, cids: list):
+        self.stat.update(stage=stage, active=cids, battery=on_battery())
 
     def _set(self, p, kind, cid, state, h, keep_error=None):
         if keep_error is not None and keep_error["state"] == "error" and keep_error["hash"] == h:
@@ -244,6 +270,7 @@ class Background:
         lamp = P.lamp_profile(p)
         n = background_workers(s)
         if geo:
+            self._busy("geo", [r["capture_id"] for r in geo])
             pool = self._get_pool(n)
             futs = {}
             for r in geo:
@@ -268,6 +295,7 @@ class Background:
             return                       # the next pass does the text of what was just dewarped
         if ren and not ocr:
             r = ren[0]
+            self._busy("render", [])
             p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
             try:
                 with PG.silent():
@@ -278,6 +306,7 @@ class Background:
             self._last_sync = 0.0
             return
         done_any = False
+        self._busy("ocr", [r["capture_id"] for r in ocr])
         with ThreadPoolExecutor(n) as ex:
             futs = {}
             for r in ocr:
@@ -464,7 +493,18 @@ class Background:
                                                       "action": act, "params": {"other": other}, "label": guess.get(pg.capture_id)})
         for cid in {pg.capture_id for pg in pages}:
             self._store(p, cid, "book", per.get(cid, []))
-        (p.root / "cache" / "live_labels.json").write_text(json.dumps({pg.key: lab for pg, (lab, _) in zip(pages, labels) if lab}))
+        tmp = p.root / "cache" / "live_labels.tmp"
+        tmp.write_text(json.dumps({pg.key: lab for pg, (lab, _) in zip(pages, labels) if lab}))
+        tmp.replace(p.root / "cache" / "live_labels.json")
+        self._keep_labels(p, pages, labels)
+
+    @staticmethod
+    def _keep_labels(p: Project, pages: list, labels: list):
+        """A stored number that no longer fits (pages moved or added since it was read) is replaced where the book is sure;
+        what was typed by hand stays. An export reads the numbers once more, with its closer look at the margins."""
+        for pg, (lab, conf) in zip(pages, labels):
+            if lab and conf >= 0.9 and lab != pg.label and not (pg.overrides or {}).get("label"):
+                p.db.execute("UPDATE pages SET label=?, label_conf=?, label_src='ocr' WHERE id=?", (lab, conf, pg.id))
 
     # ---------- for the API ----------
     @staticmethod

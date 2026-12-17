@@ -12,13 +12,15 @@
 <header>
   <small id="motto" data-i18n="Keep the book whole. Find every word.">Keep the book whole. Find every word.</small>
   <div class="brand" title="jansbookscanner"><div><b>jbs</b></div></div>
+  <div id="work" class="hidden" role="status" aria-live="polite"></div>
   <div class="navs"><nav id="nav"></nav>
   <nav id="subnav"></nav></div>
-  <div class="status"><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span><button id="menuBtn" class="chip menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="Menu" title="Menu"><i></i><i></i><i></i></button><div id="menuPop" class="hidden" role="menu"></div></div>
+  <div class="status"><span id="act" class="chip act" aria-live="off"><i aria-hidden="true"></i><span></span></span><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><select id="projSel" class="chip" data-i18n-title="Switch project" title="Switch project"></select><div id="langBox"><button id="langBtn" class="chip" data-i18n-title="Language" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip dim">Scan off</span><span id="sys" class="chip dim">…</span><button id="bellBtn" class="chip bell" aria-expanded="false" data-i18n-title="Messages" title="Messages"><i aria-hidden="true"></i><b></b></button><button id="menuBtn" class="chip menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="Menu" title="Menu"><i></i><i></i><i></i></button><div id="menuPop" class="hidden" role="menu"></div></div>
 </header>
 <div id="banner" class="errbar hidden" role="alert"></div>
 <main>
   <section id="v-home" class="view"></section>
+  <section id="v-todo" class="view"></section>
   <section id="v-projects" class="view"></section>
   <section id="v-scan" class="view"></section>
   <section id="v-import" class="view"></section>
@@ -30,7 +32,8 @@
   <section id="v-settings" class="view"></section>
 </main>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-body" id="modalBody"></div></div>
-<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<div id="toast" class="stack" aria-live="polite"></div>
+<aside id="drawer" class="drawer hidden" aria-label="Messages"><div class="row"><b data-i18n="Messages">Messages</b><span class="sp"></span><button class="b" id="drawerClear" data-i18n="Clear">Clear</button><button class="b" id="drawerClose" data-i18n="Close">Close</button></div><ul id="drawerList"></ul></aside>
 <footer id="links">
   <span class="sig"><b>jansbookscanner</b> <span id="ver"></span> - AGPL-3.0</span>
   <a href="#" id="chkUpd" data-i18n="Check for updates">Check for updates</a>
@@ -41,13 +44,17 @@
 </footer>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
+<script src="notices.js"></script>
 <script src="view-import.js"></script>
 <script src="view-scan.js"></script>
 <script src="view-pages.js"></script>
 <script src="view-findings.js"></script>
 <script src="gaps.js"></script>
+<script src="places.js"></script>
+<script src="todo.js"></script>
 <script src="reader.js"></script>
 <script src="live.js"></script>
+<script src="work.js"></script>
 <script src="main.js"></script>
 <script src="flight.js"></script>
 <script src="palette.js"></script>

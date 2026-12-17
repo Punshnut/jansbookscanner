@@ -2,7 +2,7 @@
 // Reading the finished book: the page pictures with an invisible layer of the recognised words on top, so that text can be
 // selected like in any document and copied together with its source.
 
-const READ = { pages: [], cite: "", at: 0, single: localStorage.getItem("readSingle") === "1" };
+const READ = { pages: [], cite: "", at: 0, follow: new URLSearchParams(location.hash.slice(1)).get("follow") === "1", timer: 0, single: localStorage.getItem("readSingle") === "1" };
 
 async function viewRead() {
   const v = $("#v-read"); if (!need()) { v.innerHTML = ""; return; }
@@ -11,6 +11,7 @@ async function viewRead() {
   READ.pages = d.pages; READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.at = Math.min(READ.at, d.pages.length - 1);
   v.innerHTML = `<div class="row readbar"><button class="b" id="rPrev" aria-label="${esc(t("Previous page"))}">‹</button><button class="b" id="rNext" aria-label="${esc(t("Next page"))}">›</button>
       <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span><span class="sp"></span>
+      <label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label>
       <button class="b" id="rView"></button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
     <div class="spread" id="rPages"></div>`;
   $("#rPrev").onclick = () => turn(-1); $("#rNext").onclick = () => turn(1);
@@ -26,7 +27,23 @@ async function viewRead() {
     if (i < 0) return toast(t("No page with this number"), "bad");
     READ.at = i; paintRead();
   };
-  paintRead();
+  $("#rFollow").onclick = (e) => { READ.follow = e.target.checked; readOn(); };
+  paintRead(); readOn();
+}
+/** New pages appear while the book is still being scanned: look again every few seconds, without losing the place. */
+function readOn() {
+  clearTimeout(READ.timer);
+  if (S.view !== "read") return;
+  READ.timer = setTimeout(async () => {
+    const d = S.view === "read" && !document.hidden ? await api(P("read")).catch(() => null) : null;
+    if (d && d.pages.length && d.pages.map((p) => p.key).join() !== READ.pages.map((p) => p.key).join()) {
+      const here = READ.pages[READ.at] && READ.pages[READ.at].key;
+      READ.pages = d.pages;
+      READ.at = READ.follow ? d.pages.length - 1 : Math.max(0, d.pages.findIndex((p) => p.key === here));
+      if (!String(window.getSelection())) paintRead();              // never pull the page away under a selection
+    }
+    readOn();
+  }, 5000);
 }
 /** The pages on screen: one, or the two that face each other (the first page, a cover, stands alone). */
 function shown() {

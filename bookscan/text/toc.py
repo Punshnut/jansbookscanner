@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 MAX_TOC_PAGES = 16
 HEADING_WORDS = {"inhalt", "inhaltsverzeichnis", "inhaltsübersicht", "inhaltsubersicht", "contents", "content", "table of contents",
                  "sommaire", "índice", "indice", "inhoud", "innehåll", "obsah", "spis treści", "tartalom"}
-ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.IGNORECASE)
+ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.IGNORECASE | re.ASCII)
 MARKER = re.compile(r"^(?:\d+\.|[IVXLivxlrT|]{1,4}\.?)$")          # numbering token at the start of an entry (3. / IV / r. as an old-style 1.)
 LEADERS = re.compile(r"^[.·•…_\-\u2013\u2014\s]{2,}$")
 STOPWORDS = {"der", "die", "das", "und", "ein", "eine", "von", "vom", "zum", "zur", "mit", "für", "im", "in", "den", "dem", "des", "the", "and",
@@ -409,7 +409,12 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
             if pending and r["bbox"][1] - pending[-1]["bbox"][3] > 2.4 * lh:
                 pending = []                                    # too far apart: the lines above had no number (section heading)
             if pending and MARKER.match(r["words"][0][0]) and MARKER.match(pending[0]["words"][0][0]):
-                pending = []                                    # a new numbered line starts a new entry, the lines above lost their number
+                title = _clean_title([w[0] for ln in pending for w in ln["words"]])     # the lines above lost their number:
+                if len(_words(title)) >= 1:                     # still an entry, found by its title later
+                    entries.append(Entry(title=title, number="", page_index=pi, bbox=(min(ln["bbox"][0] for ln in pending),
+                                   pending[0]["bbox"][1], max(ln["bbox"][2] for ln in pending), pending[-1]["bbox"][3])))
+                    firsts.append((len(entries) - 1, pending[0]["bbox"][0] / PW))
+                pending = []
             if is_num_line:
                 body = [w for w in r["words"][:-1]]
                 lines = pending + ([{"bbox": r["bbox"], "words": body}] if body else [])
@@ -452,12 +457,41 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
         entries[ei].level = min(lvl, 3)
     for e in entries:
         e.title = _repair_numbering(e.title, e.level)
+    entries = in_reading_order(drop_misread_numbers(entries))
     # the levels must start at 0 for the first entry of the list
     if entries and min(e.level for e in entries) > 0:
         base = min(e.level for e in entries)
         for e in entries:
             e.level -= base
     return entries
+
+
+def drop_misread_numbers(entries: list) -> list:
+    """One single letter "i", "l" or "v" among arabic page numbers is a misread digit ("9" read as "i"), not front matter:
+    without its number the entry is found by its title instead."""
+    single = [e for e in entries if len(e.number) == 1 and not e.number.isdigit()]
+    if len(single) == 1 and sum(e.number.isdigit() for e in entries) >= 4:
+        single[0].number = ""
+    return entries
+
+
+def in_reading_order(entries: list) -> list:
+    """The pages of a contents list in the order of the page numbers they list, whatever order they lie in (a list over two
+    double pages, a page captured again later). Within one page nothing moves. Takes Entry objects or their dicts."""
+    def get(e, key):
+        return e[key] if isinstance(e, dict) else getattr(e, key)
+    groups: dict[int, list] = {}
+    for e in entries:
+        groups.setdefault(get(e, "page_index"), []).append(e)
+    if len(groups) < 2:
+        return list(entries)
+    typical = {}
+    for page, group in groups.items():
+        values = sorted(float(get(e, "number")) for e in group if str(get(e, "number")).isdigit())
+        if not values:
+            return list(entries)                     # a page without numbers says nothing: keep the order of the book
+        typical[page] = values[len(values) // 2]
+    return [e for page in sorted(groups, key=typical.get) for e in groups[page]]
 
 
 # ---------------------------------------------------------------- stage 3: printed page number -> book position
@@ -564,7 +598,10 @@ def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> No
         return
     cache: dict[int, set[str]] = {}
     pos = max([i for i in toc_pages], default=-1)             # the chapters come after the contents pages
-    for e in plain:
+    for e in entries:
+        if e.number:                                          # a numbered neighbour says where to go on looking
+            pos = max(pos, (e.target - 1) if e.target is not None else pos)
+            continue
         words = _words(e.title)
         e.target, e.confidence = None, 0.0
         if not words:
@@ -581,6 +618,23 @@ def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> No
                 break
         else:
             e.note = "title not found after the previous entry"
+
+
+def refresh(cached: dict, hocrs: list, labels: list[str | None]) -> dict:
+    """A list stored by an earlier export, brought up to the book as it is now: pages may have been moved or added since,
+    which makes the stored positions point elsewhere. The entries themselves (read with a closer look than here) stay."""
+    fresh = detect_pages(hocrs)
+    if not cached.get("entries") or not fresh.pages:
+        return dict(cached, entries=in_reading_order(cached.get("entries", [])))
+    words = {i: _words(" ".join(w[0] for w in hocrs[i].words)) for i in fresh.pages}
+    stored: dict[int, list] = {}
+    for e in cached["entries"]:
+        stored.setdefault(e["page_index"], []).append(e)
+    moved = {old: max(words, key=lambda i: len(words[i] & _words(" ".join(e["title"] for e in group)))) for old, group in stored.items()}
+    keys = ("title", "number", "level", "bbox")
+    entries = [Entry(**{k: e[k] for k in keys}, page_index=moved[e["page_index"]]) for e in in_reading_order(cached["entries"])]
+    resolve_targets(drop_misread_numbers(entries), labels, hocrs, set(fresh.pages))
+    return dict(cached, pages=fresh.pages, entries=[asdict(e) for e in entries])
 
 
 # ---------------------------------------------------------------- everything in one call

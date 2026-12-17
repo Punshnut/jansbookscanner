@@ -8,6 +8,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from ..core import places
 from ..core.config import SCANS_ROOT
 
 PAGE_MARK = re.compile(r"^<!-- (?:Page|Seite) (.*?) -->$")
@@ -34,12 +35,12 @@ def search(query: str, base: Path | None = None, limit: int = 200, context: int 
     q = query.strip()
     if len(q) < 2:
         raise ValueError("query too short (minimum 2 characters)")
-    root = (base or SCANS_ROOT).expanduser()
+    roots = [base.expanduser()] if base else places.roots()
     rx = re.compile(re.escape(q), re.IGNORECASE)
-    hits: list[dict] = _note_hits(root, rx, limit)
+    hits: list[dict] = [h for root in roots for h in _note_hits(root, rx, limit)][:limit]
     if len(hits) >= limit:
         return hits
-    for proj in sorted(root.glob("*/pdf/*_fulltext.md")):
+    for proj in sorted(f for root in roots for f in root.glob("*/pdf/*_fulltext.md")):
         name = proj.parent.parent.name
         for number, (label, text) in enumerate(_pages_of_markdown(proj.read_text(errors="replace"))):
             for m in rx.finditer(text):
@@ -55,11 +56,12 @@ def cite_hits(hits: list[dict], base: Path | None = None) -> list[dict]:
     from . import cite
     from ..core.project import Project
     root, metas = (base or SCANS_ROOT).expanduser(), {}
+    where = (lambda n: root / n) if base else (lambda n: places.find(n) or root / n)
     for h in hits:
         if h["page"] == "note":
             continue
         if h["project"] not in metas:
-            p = Project(root / h["project"])
+            p = Project(where(h["project"]))
             try:
                 metas[h["project"]] = p.metadata()
             finally:

@@ -24,6 +24,7 @@ from rich.progress import Progress
 from ..text import clean_read
 from ..text import figures_text
 from ..text import toc_edit as TE
+from . import stale
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
@@ -164,9 +165,14 @@ def _build_chunk(entries: list[dict], variant: str, canvas, dpi: float, out: Pat
             if done:
                 _overlay_text(pdf, e, canvas, dpi)
                 continue
-        img_path = e["renders"]["color" if variant == "compact" else variant]
-        vdpi = float(e["renders"].get("dpi_color" if variant == "compact" else f"dpi_{variant}", dpi))
-        data = img2pdf.convert(img_path, layout_fun=img2pdf.get_fixed_dpi_layout_fun((vdpi, vdpi)))
+        source = "color" if variant in ("compact", "clean") else variant
+        image = e["renders"][source]
+        vdpi = float(e["renders"].get(f"dpi_{source}", dpi))
+        if variant == "clean":
+            from . import compact
+            image = compact.clean_jpeg(image, e.get("measure") or {}, vdpi)
+            vdpi = min(vdpi, compact.CLEAN_DPI)
+        data = img2pdf.convert(image, layout_fun=img2pdf.get_fixed_dpi_layout_fun((vdpi, vdpi)))
         src = pikepdf.open(io.BytesIO(data))
         pdf.pages.append(src.pages[0])
         _overlay_text(pdf, e, canvas, dpi)
@@ -187,7 +193,7 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
     """What a PDF block depends on: the page images, the text layers (by content) and the placement."""
     h = hashlib.sha1(json.dumps([variant, list(canvas), dpi, PDF_PART_VERSION]).encode())
     for e in entries:
-        img = Path(e["renders"]["color" if variant == "compact" else variant])
+        img = Path(e["renders"]["color" if variant in ("compact", "clean") else variant])
         st = img.stat()
         h.update(json.dumps([e["key"], str(img), st.st_size, st.st_mtime_ns, e["renders"].get(f"dpi_{variant}"), e["place"],
                              e["flat_size"]], default=str).encode())
@@ -240,7 +246,10 @@ def book_order(pages: list) -> tuple[list, dict[str, str]]:
     a further one the back; the spine sits just before the back, whatever the order of scanning."""
     covers = [p for p in pages if outside_role(p) == "cover"]
     spines = [p for p in pages if outside_role(p) == "spine"]
-    front, back = covers[:1], covers[1:][-1:]
+    # the back of a book carries its barcode (seen while processing); without that, the order of scanning says it
+    side = lambda p: (p.overrides or {}).get("cover_side")          # noqa: E731
+    front = [p for p in covers if side(p) == "front"][:1] or [p for p in covers if side(p) != "back"][:1]
+    back = [p for p in covers if p not in front][-1:]
     outer = {p.key for p in front + spines + back}
     names = {p.key: n for group, n in ((front, "Cover"), (spines, "Spine"), (back, "Back")) for p in group}
     return front + [p for p in pages if p.key not in outer] + spines + back, names
@@ -656,6 +665,9 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
     canvas = res.layout["canvas"]
     dpi = res.dpi
+    left_out = [i for i, p in enumerate(res.pages, 1) if p.key not in res.renders]
+    if left_out:                                  # a book with pages missing must never look complete
+        console.print(f"[red]Not in the export (could not be processed): position {', '.join(map(str, left_out))}")
     pages, outer = book_order([p for p in res.pages if p.key in res.renders])
     if not pages:
         raise RuntimeError("No processable pages.")
@@ -774,6 +786,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     outputs["report"] = rep
     project.write_json_mirror()
+    if left_out:
+        outputs["left_out"] = ", ".join(map(str, left_out))
+    if not page_range:
+        stale.record(project)
     marker.unlink(missing_ok=True)
     return outputs
 

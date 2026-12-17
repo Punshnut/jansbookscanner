@@ -15,7 +15,7 @@ const PATTERNS = [
   ["stitch_pair", /^Second capture - pages (\d+) \+ (\d+) will be stitched$/],
   ["move_book", /^Move the book slightly to the (.+)$/],
   ["straighten", /^Straighten the book \((.+)\)$/],
-  ["pdf", /^PDF (color|gray|bw)$/],
+  ["pdf", /^PDF (color|gray|bw|clean|compact)$/],
   ["ocr_langs", /^OCR \((.+)\)$/],
   ["scan_running", /^A scan is already running \(project: (.+)\)\. Stop it first\.$/],
   ["insert_after", /^Cannot insert after page (\d+) - the project has (\d+) pages \(0 = at the very front\)\.$/],
@@ -24,12 +24,12 @@ const PATTERNS = [
   ["camera_error", /^Camera not available: (.+)$/],
   ["no_project", /^No project found: (.+)$/],
   ["two_pages", /^Give at least two different pages\.$/],
-  ["saved_range_good", /^Saved pages (\d+)-(\d+) in good quality - please turn the page$/],
-  ["saved_one_good", /^Saved page (\d+) in good quality - please turn the page$/],
-  ["saved_range_fair", /^Saved pages (\d+)-(\d+) - quality is fair, please turn the page$/],
-  ["saved_one_fair", /^Saved page (\d+) - quality is fair, please turn the page$/],
-  ["saved_range_low", /^Saved pages (\d+)-(\d+) - quality is low, please check the light and retake if you can$/],
-  ["saved_one_low", /^Saved page (\d+) - quality is low, please check the light and retake if you can$/],
+  ["saved_range_good", /^Saved positions (\d+)-(\d+) in good quality - please turn the page$/],
+  ["saved_one_good", /^Saved position (\d+) in good quality - please turn the page$/],
+  ["saved_range_fair", /^Saved positions (\d+)-(\d+) - quality is fair, please turn the page$/],
+  ["saved_one_fair", /^Saved position (\d+) - quality is fair, please turn the page$/],
+  ["saved_range_low", /^Saved positions (\d+)-(\d+) - quality is low, please check the light and retake if you can$/],
+  ["saved_one_low", /^Saved position (\d+) - quality is low, please check the light and retake if you can$/],
   ["already_saved_pos", /^Page (\d+) is already saved in good quality - please turn to a new page$/],
   ["retake_page", /^Retake page (\d+): lay it as before and capture$/]
 ];
@@ -63,6 +63,7 @@ function issueText(i) {
   p.tried = p.tried > 1 ? fmt(parts.tried || "", i.params) : "";
   p.better = i.params && i.params.better_txt ? fmt(parts.better || "", i.params) : "";
   if (p.reason) p.reason = (L.reasons || {})[p.reason] || p.reason;
+  if (p.side) p.side = p.side.split(", ").map(word).join(", ");
   if (p.sides) p.sides = p.sides.split(", ").map(word).join(", ");
   const [m, a] = L.issues[i.code];
   return { message: fmt(m, p), action: fmt(a, p) };

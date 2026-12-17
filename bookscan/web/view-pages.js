@@ -1,6 +1,13 @@
 "use strict";
 // View: page overview and the page dialog.
 // ---------------------------------------------------------------- pages
+/** Three kinds of page number: printed and read, counted from the neighbours (none on the page), or none at all. */
+function numberTag(p) {
+  if (!p.label) return `<span class="num none">${esc(t("no number"))}</span>`;
+  const counted = /^\d+$/.test(p.label) && p.label_conf != null && p.label_conf < 0.95;
+  return counted ? `<span class="num counted" title="${esc(t("Not printed on the page: counted from the pages around it"))}">(${esc(t("p. {l}", { l: p.label }))}${p.label_conf < 0.6 ? "?" : ""})</span>`
+    : `<b class="num" title="${esc(t("Printed page number"))}">${esc(t("p. {l}", { l: p.label }))}</b>`;
+}
 const SEV_RANK = { error: 3, warn: 2, info: 1 };
 /**
  * Page overview: thumbnails with findings, filters and selection mode for stitching fold-outs.
@@ -18,7 +25,7 @@ async function viewPages() {
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
     <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
     <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Find in this book"))}<input id="findQ" size="18" placeholder="${esc(t("word or phrase"))}"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to page"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to position"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
     <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
     <div id="findRes"></div>
     <div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))}</div>
@@ -50,7 +57,7 @@ async function viewPages() {
     S.shown.slice(rendered, upto).forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=320`;
       const mark = p.overrides.mark === "retake" ? t("retake") : p.overrides.mark === "keep" ? t("keep") : p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
-      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t"><b>${p.pos}</b><span>${p.label ? esc(t("p. {l}", { l: p.label })) + (p.label_conf < 0.6 ? "?" : "") : "-"}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
+      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" data-scan="${p.scan}" data-pos="${p.pos}" draggable="${S.selecting ? "false" : "true"}"><img loading="lazy" src="${src}" onerror="this.style.opacity=.2"><div class="t">${numberTag(p)}<span class="pos" title="${esc(t("Position in this book (not the printed number)"))}">#${p.pos}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
       c.ondragover = (e) => { e.preventDefault(); c.classList.add("drop"); };
@@ -76,7 +83,7 @@ async function viewPages() {
   $("#goPg").onchange = () => {
     const n = Number($("#goPg").value); if (!n || n < 1) return;
     flt = "all"; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); draw(n + CHUNK);
-    const at = [...$("#pgrid").children].find((c) => c.querySelector && c.querySelector("b") && Number(c.querySelector("b").textContent) === n);
+    const at = [...$("#pgrid").children].find((c) => c.querySelector && Number(c.dataset && c.dataset.pos) === n);
     if (at) { at.scrollIntoView({ block: "center" }); at.classList.add("flash"); }
   };
   $("#selBtn").onclick = () => { S.selecting = !S.selecting; S.sel.clear(); viewPages(); };

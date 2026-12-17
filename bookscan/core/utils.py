@@ -6,11 +6,20 @@ import json
 import os
 from pathlib import Path
 
-from .system import available_gb, memory_gb
+from .system import available_gb, memory_gb, on_battery
 
 # Cache version: changes automatically whenever the processing code changes
 _FILES = sorted((Path(__file__).parent.parent / "imaging").glob("*.py"))
-PARAMS_VERSION = hashlib.sha1(b"".join(f.read_bytes() for f in _FILES)).hexdigest()[:10]
+def _version(files) -> str:
+    return hashlib.sha1(b"".join(f.read_bytes() for f in files)).hexdigest()[:10]
+
+
+PARAMS_VERSION = _version(_FILES)
+# Straightening is the expensive stage, so it has a version of its own: a change to placing, rendering or joining pages must
+# not straighten every book again. Changes to the measuring (layout.py) only measure the straightened pages again.
+GEOMETRY_VERSION = _version([f for f in _FILES if f.name not in ("layout.py", "render.py", "composite.py")])
+MEASURE_VERSION = _version([f for f in _FILES if f.name == "layout.py"])
+MEASURED = ("text_box", "print_box", "pitch", "folio", "header")        # what a new measuring may replace
 
 
 def workers(settings: dict) -> int:
@@ -30,7 +39,7 @@ def workers(settings: dict) -> int:
 
 def background_workers(settings: dict) -> int:
     """Workers for the work done while scanning: they must leave room for the camera and the browser (cores - 4)."""
-    if settings.get("power_save"):
+    if settings.get("power_save") or on_battery():      # quiet fans and a battery that lasts: one at a time
         return 1
     return max(1, min(workers(settings), (os.cpu_count() or 4) - 4))
 

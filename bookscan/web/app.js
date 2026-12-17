@@ -8,24 +8,24 @@ const S = { project: localStorage.getItem("project") || null, view: "home", scan
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
 
 // ---------------------------------------------------------------- core helpers
+let pressed = null;                                      // the button whose click is being handled right now
+document.addEventListener("click", (e) => { pressed = e.target.closest ? e.target.closest("button") : null; setTimeout(() => (pressed = null), 0); }, true);
 async function api(path, method = "GET", body) {
-  const r = await fetch("/api/" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const button = method === "GET" ? null : pressed;
+  if (button) button.classList.add("loading");
+  let r;
+  try {
+    r = await fetch("/api/" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch (e) {
+    if (method !== "GET") toast(t("Connection lost …"), "bad");
+    throw e;
+  } finally { if (button) button.classList.remove("loading"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { toast(tsrv(j.error || r.statusText), "bad"); throw new Error(j.error || r.statusText); }
   return j;
 }
-/**
- * Transient notification. With `action` it gets a button and is pushed onto the undo stack (Ctrl/Cmd+Z).
- */
-function toast(msg, kind = "", action = null) {
-  const n = $("#toast"); n.textContent = msg; n.className = "toast " + kind;
-  if (action) {
-    const entry = { msg, fn: action.fn }; (S.undo = S.undo || []).push(entry); if (S.undo.length > 20) S.undo.shift();       // Ctrl/Cmd+Z runs the latest
-    const b = document.createElement("button"); b.className = "tact"; b.textContent = action.label;
-    b.onclick = async () => { n.classList.add("hidden"); S.undo = (S.undo || []).filter((x) => x !== entry); await action.fn(); }; n.append(b);
-  }
-  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.add("hidden"), action ? 9000 : kind === "bad" ? 7000 : 3500);
-}
+/** Writes markup only when it differs: repainting the same thing must not reload pictures, lose the focus or scroll. */
+function setHtml(box, html) { if (box && box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; return true; } return false; }
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };
@@ -36,7 +36,7 @@ async function fillProjSel() {
   sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" || S.view === "home" ? "scan" : S.view); } };
 }
 function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
-async function refreshInfo() { if (!S.project) return; try { S.info = await api(P()); } catch { S.info = null; } paintScan(); }
+async function refreshInfo() { if (!S.project) return; try { S.info = await api(P()); } catch { S.info = null; } paintScan(); tellOpen(); }
 function badge() { const n = S.issues.filter(needsAttention).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); setHash({ page: null }); }
@@ -53,25 +53,26 @@ function setHash(change = {}) {
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
-const VIEWS = () => ({ home: viewHome, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, settings: viewSettings });
+const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
-const GROUPS = [["Start", ["home", "projects", "library"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings"]]];
-const VIEWNAME = { home: "Start", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", settings: "Settings" };
+const GROUPS = [["Start", ["home", "todo", "projects", "library"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings"]]];
+const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
-  const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : "");
+  const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge todoBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
   $("#nav").setAttribute("aria-label", t("Main navigation")); $("#subnav").setAttribute("aria-label", t("Sections"));
   $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : ""}</button>`).join("");
   $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
-  badge();
+  badge(); tellOpen(); countOpen();
 }
 function go(v) {
   S.view = v;
+  document.body.classList.toggle("v-scan", v === "scan");
   setHash({ page: null });
   paintNav(v);
   document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
-  VIEWS()[v]();
   if (v !== "scan") stopPreview();
+  VIEWS()[v]();
 }
 for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });

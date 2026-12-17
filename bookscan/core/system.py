@@ -7,6 +7,7 @@ import threading
 import os
 import re
 import shutil
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -292,6 +293,27 @@ def end_orphaned_workers() -> int:
         except OSError:
             swallowed("system.end_orphaned_workers")
     return ended
+
+
+_POWER: list = [0.0, False]
+
+
+def on_battery() -> bool:
+    """A laptop away from the mains (asked at most once a minute). False where it cannot be told."""
+    if time.time() - _POWER[0] < 60:
+        return _POWER[1]
+    found = False
+    try:
+        if sys.platform == "darwin":
+            found = "Battery Power" in subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout
+        elif sys.platform == "linux":
+            supplies = list(Path("/sys/class/power_supply").glob("*"))
+            mains = [s / "online" for s in supplies if (s / "type").is_file() and (s / "type").read_text().strip() == "Mains"]
+            found = bool(mains) and all(m.read_text().strip() == "0" for m in mains)
+    except (OSError, subprocess.SubprocessError):
+        found = False
+    _POWER[0], _POWER[1] = time.time(), found
+    return found
 
 
 def free_gb(path) -> float:
