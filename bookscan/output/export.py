@@ -27,7 +27,7 @@ from ..text import toc_edit as TE
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
-from . import figures_out
+from . import extras, figures_out
 from . import pdfa, tagging
 from . import chapters as CH
 from . import notes as NT
@@ -333,7 +333,7 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         for i, p in enumerate(pages):
             if p.key in hocrs and i not in toc.pages:
                 feat = res.feats[p.key]
-                whole = feat["measure"]["ptype"] == "image" or feat["measure"].get("mode") in ("fullbleed", "spread")
+                whole = feat["measure"]["ptype"] == "image" or (feat["measure"].get("mode") in ("fullbleed", "spread") and not feat["measure"].get("sheet"))
                 mask = None if whole else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]))
                 litter += clean_read.clean(hocrs[p.key], mask, whole)
         if litter:
@@ -541,7 +541,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     for p, (lab, c) in zip(pages, labels):
         if p.key in hocrs:
             found = getattr(project, "figures", {}).get(p.key, [])
-            paras = O.page_paragraphs(figures_text.without(hocrs[p.key], found))
+            paras = O.reorder(O.page_paragraphs(figures_text.without(hocrs[p.key], found)), (p.overrides or {}).get("order"))
             pg.append((lab, figures_text.insert(paras, found, meta.get("language"))))
             whole.append(False)
     pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
@@ -692,8 +692,15 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         outline = [(t, i - (a - 1)) for t, i in outline if a - 1 <= i < b]
         suffix = f"_p{a}-{b}"
     want_cbz, want_proof, want_master = "cbz" in variants, "proof" in variants, "master" in variants
-    variants = [v for v in variants if v not in ("cbz", "proof", "master")]
+    wanted = set(variants) & {"alto", "protocol", "timelapse", "marks"}
+    variants = [v for v in variants if v not in ("cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")]
     outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
+    if not page_range:
+        from . import documents
+        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], [documents.is_separator(res.feats[p.key]["flat"]) for p in pages])
+        pdfs = {v: outputs[v] for v in ("color", "gray", "bw", "compact") if v in outputs}
+        for n, part in enumerate(documents.split(pdf_dir / f"{name}_documents", name, pdfs, docs), 1):
+            outputs[f"document{n}"] = part
     if page_range:                                  # only the PDFs: no full text, EPUB or report
         marker.unlink(missing_ok=True)
         return outputs
@@ -702,6 +709,26 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             console.print("[yellow]Master copy skipped: it shows the untouched captures, and this book has blacked-out pages")
         else:
             outputs["master"] = write_master(pdf_dir / f"{name}_master.pdf", project, pages)
+    for kind in sorted(wanted):
+        try:
+            if kind == "alto":
+                outputs["alto"] = extras.write_alto(pdf_dir / f"{name}_alto.zip", pages, hocrs, labels, meta.get("title") or name)
+            elif kind == "marks":
+                from . import marks
+                quotes = marks.harvest([(labels[n][0] or str(n + 1), Path(res.feats[p.key]["flat"])) for n, p in enumerate(pages)
+                                        if not (p.overrides or {}).get("redact") and res.feats[p.key]["measure"].get("mode") == "normal"], project.setting("ocr_langs"))   # maps and full pictures are not read for marks
+                (pdf_dir / f"{name}_marks.md").write_text(marks.markdown(meta.get("title") or name, quotes), encoding="utf-8")
+                (pdf_dir / f"{name}_marks.tsv").write_text(marks.anki(meta.get("title") or name, quotes), encoding="utf-8")
+                (pdf_dir / f"{name}_marks.json").write_text(json.dumps(quotes, ensure_ascii=False), encoding="utf-8")
+                outputs["marks"] = pdf_dir / f"{name}_marks.md"
+            elif kind == "protocol":
+                outputs["protocol"] = extras.write_protocol(pdf_dir / f"{name}_protocol.json", project, pages, res, labels)
+            elif any((p.overrides or {}).get("redact") for p in pages):
+                console.print("[yellow]Time-lapse skipped: it shows the untouched captures, and this book has blacked-out pages")
+            else:
+                outputs["timelapse"] = extras.write_timelapse(pdf_dir / f"{name}_timelapse.mp4", list(dict.fromkeys(project.root / p.file for p in pages)))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]{kind} skipped: {e}")
     if want_cbz:
         try:
             from . import cbz
@@ -775,6 +802,93 @@ def _flipbook(root: Path, pages, renders) -> dict:
     return out
 
 
+def _geometry_lines(pages: list, res) -> list[str]:
+    """How straight the lines came out."""
+    md: list[str] = []
+    try:
+        rms = [float(res.feats[p.key]["measure"]["rms"]) for p in pages
+               if res.feats[p.key].get("ok") and res.feats[p.key]["measure"].get("rms") is not None]
+        if rms:
+            md.append(f"- Geometry: lines straight to a median of {np.median(rms):.2f} px (95 % of the pages within {np.percentile(rms, 95):.2f} px; "
+                      f"{sum(1 for r in rms if r > 2.8)} above 2.8 px)")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Geometry figures skipped: {e}")
+    return md
+
+
+def _retouch_lines(project: Project, pages: list, res) -> list[str]:
+    """Where areas were filled in by imitating the paper."""
+    md: list[str] = []
+    try:
+        occ = [(float(res.feats[p.key]["light"].get("occluded") or 0), i) for i, p in enumerate(pages, 1) if res.feats[p.key].get("ok")]
+        touched = [(o, i) for o, i in occ if o > 0.002]
+        if touched:
+            md.append(f"- Retouching: on {len(touched)} of {len(occ)} pages areas were filled in (objects such as clamps, fingers or weights, or residue at the edge) by imitating the paper; "
+                      f"most on page {max(touched)[1]} ({max(touched)[0] * 100:.1f} % of the picture). Everything else is the camera picture, straightened and evened out; "
+                      "the raw pictures are untouched" + (" (paper texture off: plain paper)" if not project.settings().get("paper_texture", True) else ""))
+        else:
+            md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Retouching figures skipped: {e}")
+    return md
+
+
+def _list_lines(project: Project) -> list[str]:
+    """The registers and lists that became links."""
+    md: list[str] = []
+    try:
+        rp = getattr(project, "reg_plan", None)
+        if rp is not None and rp.sections:
+            from ..text import register as RG
+            md.append(f"- Lists made interactive: {RG.summary(rp)}")
+    except Exception:  # noqa: BLE001
+        swallowed("export._report")
+    return md
+
+
+def _pdfa_lines(outputs: dict) -> list[str]:
+    """Whether the PDFs are fit for an archive."""
+    md: list[str] = []
+    try:
+        from . import pdfa as PA
+        for k_, f_ in outputs.items():
+            if k_ in ("color", "gray", "bw", "compact") and Path(f_).is_file():
+                md.append(f"- PDF/A ({k_}): {PA.summary(PA.check(Path(f_)))}" + ("" if PA.check(Path(f_))["ok"] else "; `jbs pdfa <project> --convert` writes archive copies"))
+                break                                           # the PDFs share their construction: one line is enough
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]PDF/A check skipped: {e}")
+    return md
+
+
+def _ocr_lines(pages: list, res, hocrs: dict) -> tuple[list[str], list]:
+    """How sure the text recognition was; also returns (confidence, page) of the text pages."""
+    md: list[str] = []
+    confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
+             if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
+    if confs:
+        low = sorted(confs)[:5]
+        md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
+                  + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
+    return md, confs
+
+
+def _evenness_lines(project: Project) -> tuple[list[str], dict | None]:
+    """Whether the book looks alike from the first page to the last."""
+    from . import verify as V
+    md: list[str] = []
+    ev = None
+    try:
+        rows = [json.loads(r[0] or "{}").get("report") for r in project.db.execute("SELECT info FROM captures WHERE status='ok'")]
+        ev = V.evenness(rows)
+        if ev:
+            md.append(f"- Evenness: paper brightness {ev['brightness']} (spread {ev['brightness_spread']}), colour cast spread {ev['cast_spread']}, "
+                      f"sharpness spread {ev['sharpness_spread_pct']} %, {ev['outliers']} of {ev['n']} captures differ clearly in brightness")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Evenness skipped: {e}")
+        ev = None
+    return md, ev
+
+
 def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     """Write the Markdown quality report.
 
@@ -799,56 +913,14 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
           f"- Check: **{n_err} errors, {n_warn} warnings**"]
-    try:
-        rms = [float(res.feats[p.key]["measure"]["rms"]) for p in pages
-               if res.feats[p.key].get("ok") and res.feats[p.key]["measure"].get("rms") is not None]
-        if rms:
-            md.append(f"- Geometry: lines straight to a median of {np.median(rms):.2f} px (95 % of the pages within {np.percentile(rms, 95):.2f} px; "
-                      f"{sum(1 for r in rms if r > 2.8)} above 2.8 px)")
-    except Exception as e:  # noqa: BLE001
-        console.print(f"[yellow]Geometry figures skipped: {e}")
-    try:
-        occ = [(float(res.feats[p.key]["light"].get("occluded") or 0), i) for i, p in enumerate(pages, 1) if res.feats[p.key].get("ok")]
-        touched = [(o, i) for o, i in occ if o > 0.002]
-        if touched:
-            md.append(f"- Retouching: on {len(touched)} of {len(occ)} pages areas were filled in (objects such as clamps, fingers or weights, or residue at the edge) by imitating the paper; "
-                      f"most on page {max(touched)[1]} ({max(touched)[0] * 100:.1f} % of the picture). Everything else is the camera picture, straightened and evened out; "
-                      "the raw pictures are untouched" + (" (paper texture off: plain paper)" if not project.settings().get("paper_texture", True) else ""))
-        else:
-            md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
-    except Exception as e:  # noqa: BLE001
-        console.print(f"[yellow]Retouching figures skipped: {e}")
-    try:
-        rp = getattr(project, "reg_plan", None)
-        if rp is not None and rp.sections:
-            from ..text import register as RG
-            md.append(f"- Lists made interactive: {RG.summary(rp)}")
-    except Exception:  # noqa: BLE001
-        swallowed("export._report")
-    try:
-        from . import pdfa as PA
-        for k_, f_ in outputs.items():
-            if k_ in ("color", "gray", "bw", "compact") and Path(f_).is_file():
-                md.append(f"- PDF/A ({k_}): {PA.summary(PA.check(Path(f_)))}" + ("" if PA.check(Path(f_))["ok"] else "; `jbs pdfa <project> --convert` writes archive copies"))
-                break                                           # the PDFs share their construction: one line is enough
-    except Exception as e:  # noqa: BLE001
-        console.print(f"[yellow]PDF/A check skipped: {e}")
-    confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
-             if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
-    if confs:
-        low = sorted(confs)[:5]
-        md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
-                  + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
-    ev = None
-    try:
-        rows = [json.loads(r[0] or "{}").get("report") for r in project.db.execute("SELECT info FROM captures WHERE status='ok'")]
-        ev = V.evenness(rows)
-        if ev:
-            md.append(f"- Evenness: paper brightness {ev['brightness']} (spread {ev['brightness_spread']}), colour cast spread {ev['cast_spread']}, "
-                      f"sharpness spread {ev['sharpness_spread_pct']} %, {ev['outliers']} of {ev['n']} captures differ clearly in brightness")
-    except Exception as e:  # noqa: BLE001
-        console.print(f"[yellow]Evenness skipped: {e}")
-        ev = None
+    md += _geometry_lines(pages, res)
+    md += _retouch_lines(project, pages, res)
+    md += _list_lines(project)
+    md += _pdfa_lines(outputs)
+    lines, confs = _ocr_lines(pages, res, hocrs)
+    md += lines
+    lines, ev = _evenness_lines(project)
+    md += lines
     try:
         from . import health
         conf = sum(c for c, _ in confs) / len(confs) if confs else None

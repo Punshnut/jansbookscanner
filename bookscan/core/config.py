@@ -45,10 +45,12 @@ DEFAULTS: dict = {
     "field_width_mm": 460.0,    # fallback: width of the camera image at table height (for the DPI estimate)
     "focal_factor": 0.85,       # focal length in pixels = focal_factor * image width
     "keep_paper_tone": False,
+    "keep_original": False,     # stamps, notes, stickers and everything else stay: nothing is taken out or filled in
     "volume_pages": 0,          # also write the PDFs in parts of this many pages (0 = only the whole book)
     "auto_turn": True,          # a capture that stands on its head (single pages: also sideways) is turned before processing
     "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
     "backup_dir": "",           # after every scan, also save the project as <name>.jbs into this folder (second disk ...)
+    "sheet_format": "off",      # single sheets: straighten by the four corners to a true format (auto, a4, a5, a6, letter)
     "own_page_sizes": True,     # fold-outs, maps and other odd pages keep their size in the PDF (off = fitted onto the book page)
     "match_pages": True,        # book-wide evenness: a stretch scanned in other light gets its own black point (E2)
     # output quality
@@ -73,7 +75,8 @@ DEFAULTS: dict = {
 }
 
 VARIANTS = ("color", "gray", "bw")
-ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof", "master")       # master: every capture untouched, one page each; compact: text as 1-bit mask over a small background (much smaller PDF); not in the default set
+# compact: text as 1-bit mask over a small background; master: every capture untouched; alto, protocol, timelapse: see output/extras.py
+ALL_VARIANTS = VARIANTS + ("compact", "cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")
 META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights", "series", "status")     # project metadata fields
 
 
@@ -84,7 +87,8 @@ RANGES: dict[str, tuple[float, float]] = {
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
-CHOICES = {"crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
+CHOICES = {"sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
+           "crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
 
 
 def validate_setting(key: str, value):

@@ -102,6 +102,12 @@ async function viewHome() {
 }
 
 // ---------------------------------------------------------------- projects
+// small line drawings for the material tiles
+function tileIcon(name) {
+  const d = { book: "M4 8q10-4 20 0q10-4 20 0v30q-10-4-20 0q-10-4-20 0zM24 8v30", magazine: "M10 6h28v36H10zM15 12h18v10H15zM15 27h8M15 32h8M27 27h6M27 32h6", notebook: "M12 6h26v36H12zM8 12h8M8 20h8M8 28h8M8 36h8M20 16h12M20 24h12",
+    sheet: "M12 4h18l8 8v32H12zM30 4v8h8M18 22h14M18 29h14M18 36h9", album: "M6 9h36v30H6zM11 14h11v9H11zM26 24h11v10H26z", comic: "M9 6h30v36H9zM9 20h30M24 20v22M9 31h15", oldprint: "M10 8h28v34H10zM16 8v34M22 17h10M22 24h10M22 31h6", document: "M10 6h28v36H10zM16 15h16M16 22h16M16 29h10M28 36h6" }[name] || "M10 8h28v32H10z";
+  return `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="${d}"/></svg>`;
+}
 async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
@@ -109,21 +115,16 @@ async function viewProjects() {
   v.innerHTML = `<h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2>
   ${list.length ? `<div class="grid cols3" id="plist"></div><h3>${esc(t("New project"))}</h3>` : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
   <div class="card">
-    <div class="row" style="margin-bottom:10px"><b>${esc(t("What are you scanning?"))}</b><div class="seg" id="npKind"><button data-k="book" class="on">${esc(t("Book"))}</button><button data-k="document">${esc(t("Document"))}</button></div><span class="hint" id="npKindHint"></span></div>
+    <b>${esc(t("What do you put under the camera?"))}</b>
+    <div class="tiles" id="npTiles">${mats.map((x) => `<button type="button" class="tile" data-k="${esc(x.name)}">${tileIcon(x.name)}<b>${esc(x.title)}</b><span>${esc(x.description)}</span></button>`).join("")}</div>
     <div class="row">
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
-    <label>${esc(t("Material"))}<select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
+    <label class="hidden"><select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button></div></div>`;
-  // "Book or document" is the plain question; the list below stays for the finer choice and follows the answer
-  const pick = (name) => {
-    const doc = name === "document" || name === "sheet";
-    document.querySelectorAll("#npKind button").forEach((b) => b.classList.toggle("on", (b.dataset.k === "document") === doc));
-    const m = mats.find((x) => x.name === name); $("#npKindHint", v).textContent = m ? m.description : "";
-  };
-  $("#npProf", v).value = "book"; pick("book");
-  $("#npProf", v).onchange = (e) => pick(e.target.value);
-  $("#npKind", v).onclick = (e) => { const b = e.target.closest("button"); if (b) { $("#npProf", v).value = b.dataset.k; pick(b.dataset.k); } };
+  const pick = (name) => { $("#npProf", v).value = name; v.querySelectorAll("#npTiles .tile").forEach((b) => { b.classList.toggle("on", b.dataset.k === name); b.setAttribute("aria-pressed", b.dataset.k === name); }); };
+  pick("book");
+  $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
   const pl = $("#plist", v);
   (list || []).forEach((p) => {
     const c = el(`<div class="card proj"><div class="pcard">${p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}">` : '<img alt="">'}

@@ -172,6 +172,8 @@ class ScanEngine:
         self.layout = self.s["layout"]
         self.after = after
         self.replace = replace
+        self.retaken = None           # how the latest retake compares with what it replaced
+        self.doc_next = False         # the next capture begins a new document
         self.paused = False
         self.running = False
         self.state = "wait_turn"
@@ -226,6 +228,10 @@ class ScanEngine:
 
     def undo(self):
         self._undo.set()
+
+    def new_document(self):
+        """The next new capture is the first page of another document (pressed again: not after all)."""
+        self.doc_next = not self.doc_next
 
     def retake(self):
         """Take the latest capture again, now: the new shot replaces it (the old one stays in the archive)."""
@@ -308,7 +314,7 @@ class ScanEngine:
             "running": self.running, "project": self.p.name, "mode": self.mode, "kind": self.kind, "paused": self.paused,
             "state": self.state, "status": self.status, "pages": self.pages_total,
             "captures": len(self.captured), "rejected": self.rejected, "motion": round(self.motion, 2),
-            "layout": self.layout, "insert_after": self.after, "replace": self.replace,
+            "layout": self.layout, "insert_after": self.after, "replace": self.replace, "retake": self.retaken, "new_document": self.doc_next,
             "light": ({"level": r.light_level, "code": r.light, "text": Q.LIGHT_TEXT[r.light], "hints": r.hints,
                        "brightness": round(r.brightness), "coverage": round(r.coverage, 2), "angle": round(r.angle, 1)}
                       if r else None),
@@ -369,10 +375,21 @@ class ScanEngine:
         layout = "single" if kind in ("cover", "spine") else self.layout
         rep_pos = self.replace
         self.replace = None
+        before = self.p.pages() if rep_pos else []
+        old_file = before[rep_pos - 1].file if rep_pos and rep_pos <= len(before) else None
         cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
                                        after_position=self.after, replace_position=rep_pos)
+        if self.doc_next and rep_pos is None:
+            self.doc_next = False
+            first = next(pg for pg in self.p.pages() if pg.capture_id == cid)
+            self.p.update_page(first.id, overrides={**first.overrides, "doc_start": True})
         row = self.p.db.execute("SELECT file FROM captures WHERE id=?", (cid,)).fetchone()
         self._hooks("after_capture", {"JBS_CAPTURE": cid, "JBS_PICTURE": self.p.root / row["file"], "JBS_PAGES": len(self.p.pages())})
+        if old_file:
+            old = cv2.imread(str(self.p.root / old_file))
+            if old is not None:
+                self.retaken = {"position": rep_pos, "capture": cid, "verdict": Q.compare(old, img)}
+                self.event("retake", self.retaken)
         if self.after is not None:
             self.after += len(pids)
         if rep_pos is None:

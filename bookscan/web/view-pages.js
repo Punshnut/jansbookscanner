@@ -159,7 +159,7 @@ function pageDetail(p, view) {
   const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
   openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
   <div class="dstrip" id="dStrip"></div>
-  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="changes">${esc(t("Changes"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
+  <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="changes">${esc(t("Changes"))}</button><button data-k="regions">${esc(t("Regions"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
   <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
   ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}${iss.some((i) => i.code === "duplicate_image" && i.params && i.params.other) ? `<div style="margin-top:8px"><button class="b pri" id="dDup">${esc(t("Compare with the duplicate"))}</button></div>` : ""}` : ""}
   <h3>${esc(t("Actions"))}</h3><div class="row">
@@ -175,10 +175,12 @@ function pageDetail(p, view) {
     <h3>${esc(t("Notes"))}</h3><div id="dNotes"></div>
     <div class="row" style="margin-bottom:6px;gap:6px"><button class="b" id="dMark">${esc(t("Mark an area"))}</button><button class="b" id="dErase" title="${esc(t("Drag over what should not be in the finished page; the raw picture stays"))}">${esc(t("Erase an area"))}</button><button class="b" id="dPicture" title="${esc(t("This area is a picture: it keeps its tones in black and white"))}">${esc(t("Picture area"))}</button><button class="b" id="dCrop" title="${esc(t("Everything outside this area becomes plain paper"))}">${esc(t("Keep only this"))}</button><button class="b" id="dUnerase">${esc(t("Remove the zones"))}</button><button class="b bad" id="dRedact" title="${esc(t("Black, and gone from every export: picture and text"))}">${esc(t("Black out"))}</button><button class="b" id="dUnredact">${esc(t("Remove blackouts"))}</button><span class="hint">${esc(t("Drag over the output picture; the text below goes with the marking."))}</span></div>
     <div class="row" style="gap:6px;align-items:flex-start"><textarea id="dNoteQ" rows="2" placeholder="${esc(t("Quote from the page (optional)"))}" style="flex:1"></textarea><textarea id="dNoteT" rows="2" placeholder="${esc(t("Your note"))}" style="flex:1"></textarea><button class="b pri" id="dNoteAdd">${esc(t("Add note"))}</button></div>
+    <div class="row" style="margin-top:8px"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="dDoc" ${p.overrides.doc_start ? "checked" : ""}> ${esc(t("A new document begins with this page"))}</label></div>
     <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
       <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
   if ($("#dDup")) $("#dDup").onclick = () => duplicateCompare(p, iss.find((i) => i.code === "duplicate_image").params.other);
   document.querySelectorAll("#modalBody [data-mk]").forEach((b) => (b.onclick = () => markPage(p, b.dataset.mk)));
+  $("#dDoc").onchange = async () => { await api(P(`pages/${p.pos}/docstart`), "POST", { value: $("#dDoc").checked }); p.overrides.doc_start = $("#dDoc").checked; toast(t("Saved - takes effect on the next export"), "ok"); };
   const paintNotes = async () => {
     const all = await api(P("notes")).catch(() => []); const mine = all.filter((n) => n.key === p.key);
     $("#dNotes").innerHTML = mine.map((n) => `<div class="card" style="margin-bottom:6px">${n.quote ? `<i>“${esc(n.quote)}”</i><br>` : ""}${esc(n.text || t("marked area"))} <span class="hint">${esc(n.time)}</span> <button class="b" data-nd="${n.id}">${esc(t("Delete"))}</button></div>`).join("");
@@ -221,6 +223,7 @@ function pageDetail(p, view) {
     const k = b.dataset.k;
     if (k === "compare") return compareView(p);
     if (k === "text") return textView(p);
+    if (k === "regions") return regionsView(p);
     const id = k === "raw" || k === "analysis" ? p.scan : p.key;
     $("#dView").innerHTML = `<img class="big" id="dImg" src="/api/${P("images/" + k + "/" + id)}?w=1400">`;
     if (k === "changes") {
@@ -335,3 +338,28 @@ document.addEventListener("keydown", (e) => {
   if (k === "j" || k === "y") $("#rkOk").click(); else if (k === "n") $("#rkRetake").click(); else return;
   e.preventDefault(); e.stopImmediatePropagation();
 }, true);
+
+// the parts of a page as the text is put together from them: paragraphs with their reading order, heads, footnotes
+async function regionsView(p) {
+  const view = $("#dView");
+  const d = await api(P(`text/${p.pos}/regions`)).catch(() => null);
+  if (!d || !d.ready) { view.innerHTML = `<div class="hint">${esc(t("This page has no recognised text yet (export with OCR first)."))}</div>`; return; }
+  const body = d.regions.filter((r) => r.kind === "body").length;
+  let order = d.order.length ? d.order.filter((i) => i < body) : [...Array(body).keys()], picking = null;
+  const names = { running: t("Head or foot line"), footnote: t("Footnote") };
+  const draw = () => {
+    const nr = (r) => (r.kind !== "body" ? names[r.kind] : String((picking || order).indexOf(r.n) + 1 || "?"));
+    view.innerHTML = `<div class="row" style="margin-bottom:6px"><button class="b" id="rgSet">${esc(picking ? t("Click the paragraphs in reading order") : t("Set the reading order"))}</button>${d.order.length ? `<button class="b" id="rgReset">${esc(t("Back to the recognised one"))}</button>` : ""}</div>
+      <div class="regions"><img class="big" alt="" src="/api/${P("images/page/" + p.key)}?w=1400">${d.regions.map((r) => `<i class="rg ${r.kind}" data-n="${r.n ?? ""}" title="${esc(r.text)}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${(r.box[2] - r.box[0]) * 100}%;height:${(r.box[3] - r.box[1]) * 100}%"><b>${esc(nr(r))}</b></i>`).join("")}</div>`;
+    $("#rgSet").onclick = () => { picking = picking ? null : []; draw(); };
+    if ($("#rgReset")) $("#rgReset").onclick = async () => { await api(P(`pages/${p.pos}/order`), "POST", { order: [] }); regionsView(p); };
+    view.querySelectorAll(".rg.body").forEach((box) => (box.onclick = async () => {
+      const n = Number(box.dataset.n);
+      if (!picking || picking.includes(n)) return;
+      picking.push(n);
+      if (picking.length === body) { order = picking; picking = null; await api(P(`pages/${p.pos}/order`), "POST", { order }); toast(t("Saved - the next processing or export applies it"), "ok"); return regionsView(p); }
+      draw();
+    }));
+  };
+  draw();
+}

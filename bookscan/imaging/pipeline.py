@@ -18,7 +18,7 @@ from . import light as Lt
 from . import objects as O
 from ..core import progress as PG
 from .closed import mark_covers
-from . import redact
+from . import redact, sheets
 from .upright import upright
 from ..output.figures_out import boxes_of
 from .composite import merge_spreads, stitch_groups
@@ -250,7 +250,7 @@ def clear_plate_margin(flat: np.ndarray, part: str) -> np.ndarray:
     return out[:, ::-1].copy() if mirrored else out
 
 
-def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout: str, ovm: str | None) -> list:
+def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout: str, ovm: str | None, faithful: bool = False) -> list:
     """A page whose content is not paper (map, photo, full-bleed): no illumination or object correction.
 
     Returns [model, flat, object mask, picture mask, light figures, corrected, skew].
@@ -270,9 +270,12 @@ def _special_page(img: np.ndarray, m, flat, pm, skew, objmask, pagemask, layout:
     flat_s, pm_s = crop_to_pagemask(flat_s, pm_s)
     if layout == "double" and m.part in ("L", "R") and ovm != "spread":
         flat_s = trim_paper_strip(flat_s, "right" if m.part == "L" else "left")
-    flat_s, nrem = remove_edge_clamps(flat_s)
+    nrem = 0
+    if not faithful:
+        flat_s, nrem = remove_edge_clamps(flat_s)
     flat_s = brighten_print(flat_s)
-    flat_s = clear_plate_margin(flat_s, m.part)
+    if not faithful:
+        flat_s = clear_plate_margin(flat_s, m.part)
     lst["edge_objects_removed"] = nrem
     imask = np.zeros(flat_s.shape[:2], np.uint8)
     return [m, flat_s, np.zeros(flat_s.shape[:2], np.uint8), imask, lst, flat_s.copy(), skew]
@@ -323,12 +326,31 @@ def hands_to_the_edge(flat: np.ndarray, part: str) -> tuple[np.ndarray, np.ndarr
     return full(keep), full(fill)
 
 
+def pictures_without_hands(figures: np.ndarray, skin: np.ndarray, hands: np.ndarray) -> np.ndarray:
+    """A hand reaching in looks like a picture (large, textured, coloured) and must not be protected as one: drop every
+    "picture" that lies nearly all inside the hand's fill and is skin to a good part. A painting with skin tones is far
+    larger than any hand fill on it and stays."""
+    n, lab, _, _ = cv2.connectedComponentsWithStats((figures > 0).astype(np.uint8), 8)
+    out = figures.copy()
+    for i in range(1, n):
+        part = lab == i
+        if (hands[part] > 0).mean() > 0.7 and (skin[part] > 0).mean() > 0.2:
+            out[part] = 0
+    return out
+
+
 def outside_type_area(fill: np.ndarray, words: np.ndarray, part: str) -> np.ndarray:
     """The hand fill without the lines of print: a column where print stands in many rows belongs to the text, and so
     does everything on the inner side of the outermost such column (with room for a hyphen or a full stop)."""
     if part not in ("L", "R"):
         return fill
     columns = np.nonzero((words > 0).mean(axis=0) > 0.03)[0]
+    if len(columns):
+        # a narrow stripe far from everything else is the edge of the page stack or of a finger, not a column of text
+        W = fill.shape[1]
+        blocks = np.split(columns, np.nonzero(np.diff(columns) > 0.08 * W)[0] + 1)
+        wide = [b for b in blocks if b[-1] - b[0] >= 0.05 * W]
+        columns = np.concatenate(wide) if wide else columns
     if not len(columns):
         return fill
     out, room = fill.copy(), int(0.02 * fill.shape[1])
@@ -350,11 +372,24 @@ def print_lost(before: np.ndarray, after: np.ndarray, skin: np.ndarray) -> float
     return float((cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)[marks] > 225).mean())
 
 
+def _faithful_page(m, flat, pm, skew, settings: dict) -> list:
+    """A paper page with everything left on it: only the light is evened out, nothing is removed, filled or cleared."""
+    illum, imask, lst = Lt.estimate_illumination(flat)
+    corr = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+    if settings.get("keep_paper_tone", False):
+        tn = np.median(illum.reshape(-1, 3), axis=0)
+        lst["tone"] = [round(float(x), 4) for x in tn / tn.max()]
+    lst.update({"faithful": True, "kept_back": False, "print_lost": 0.0, "core_without_hands": 0.0})
+    return [m, flat, np.zeros(flat.shape[:2], np.uint8), imask, lst, corr, skew]
+
+
 def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     """An ordinary page on paper: take out objects and remnants, even the light.
 
     Returns [model, flat, object mask, picture mask, light figures, corrected, skew].
     """
+    if settings.get("keep_original"):
+        return _faithful_page(m, flat, pm, skew, settings)
     attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
     flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached], hidden=hands_to_the_edge(flat, m.part)[0])
     obj, n_int = prune_interior(obj)
@@ -373,8 +408,9 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
         obj = np.maximum(obj, out_page)
     obj = intruding_only(obj)
     obj = np.maximum(obj, attached)
-    obj = np.where(figure_mask(flat) > 0, 0, obj).astype(np.uint8)          # never paint over a picture
     skin, hands = hands_to_the_edge(flat, m.part)
+    figures = pictures_without_hands(figure_mask(flat), skin, hands)
+    obj = np.where(figures > 0, 0, obj).astype(np.uint8)                    # never paint over a picture
     # a hand beside the text is filled away, but it is no "object on the page": the findings look at everything else
     illum, imask, lst = Lt.estimate_illumination(flat, exclude=np.maximum(obj, hands))
     lst_net = limit_removal(obj)[1]
@@ -392,7 +428,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     core = (obj > 0) & (hands == 0) & (words == 0)
     lst["print_lost"] = round(print_lost(flat, corr, skin), 4)
     lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
-    hands = np.where(figure_mask(flat) > 0, 0, hands).astype(np.uint8)       # skin tones in a painting are no hand
+    hands = np.where(figures > 0, 0, hands).astype(np.uint8)                 # skin tones in a painting are no hand
     obj = np.maximum(obj, hands)                                            # a finger is never "left as photographed"
     words &= skin == 0                                                      # nail, plaster and creases are no letters
     obj = np.where(words, 0, obj).astype(np.uint8)
@@ -416,7 +452,7 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
         m.pose["colorful"] = True
     special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
     if special:
-        return _special_page(img, m, flat, pm, skew, objmask, pagemask, layout, ovm)
+        return _special_page(img, m, flat, pm, skew, objmask, pagemask, layout, ovm, bool(settings.get("keep_original")))
     return _paper_page(m, flat, obj, pm, skew, settings)
 
 
@@ -448,7 +484,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
     meas.update({"mode": mode, "mode_auto": auto_mode, "mode_reason": why, "edge_ink": ei,
                  "mode_manual": bool(ov.get("mode"))})
     frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
-    if mode == "normal":
+    if mode == "normal" and not lst.get("faithful"):
         pictures, before = figure_mask(corr) > 0, corr.copy()
         corr = clean_outer_edge(corr, meas, m.part)
         corr, frag = clean_fragments(corr, meas)
@@ -487,6 +523,23 @@ def _add_spread(img: np.ndarray, out: list, models: list, keys: list[str], layou
                 swallowed("pipeline.process_capture")
 
 
+def sheet_page(flat: np.ndarray, info: dict, od: Path, key: str, settings: dict) -> dict:
+    """A straightened single sheet: the light evened out, nothing else moved or removed; its own size in the PDF."""
+    illum, _imask, lst = Lt.estimate_illumination(flat)
+    out = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
+    fp = od / f"{key}_flat.jpg"
+    cv2.imwrite(str(fp), out, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    cv2.imwrite(str(od / f"{key}_imask.png"), np.zeros((out.shape[0] // 4, out.shape[1] // 4), np.uint8))
+    meas = measure_page(out)
+    meas.update({"mode": "fullbleed", "mode_auto": "fullbleed", "mode_reason": "single sheet", "mode_manual": False, "edge_ink": {},
+                 "sheet": info["mm"], "sheet_dpi": sheets.DPI, "margin_slope": 0.0})
+    if meas.get("ptype") == "image" and meas.get("ink", 0) < 0.2:
+        meas["ptype"] = "text"
+    model = G.PageModel(part="F", ok=True, scale=1.0, source="sheet", edges={})
+    lst.update({"occluded": 0.0, "occluded_core": 0.0, "glare": Lt.glare_fraction(flat), "special": False})
+    return {"key": key, "ok": True, "model": model.to_dict(), "skew": 0.0, "shear": 0.0, "measure": meas, "light": lst, "flat": str(fp)}
+
+
 def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, settings: dict,
                     priors: dict | None, lamp_profile_path: str | None, overrides: dict) -> list[dict]:
     """Runs in a worker process. Produces a flat, corrected image plus measurements for every page."""
@@ -509,6 +562,10 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
             img = clear_cones(img, other)
     if cover:
         return [cover_page(img, Path(out_dir), keys[0], flat_already=bool(others))]
+    if layout != "double" and settings.get("sheet_format", "off") != "off":
+        found = sheets.straighten(img, settings["width"] / settings["field_width_mm"], settings["sheet_format"])
+        if found:                                          # no sheet found: the usual way, which keeps everything
+            return [sheet_page(found[0], found[1], Path(out_dir), keys[0], settings)]
     if lamp_profile_path:
         d = np.load(lamp_profile_path)
         img = Lt.apply_profile(img, d["profile"])
@@ -557,9 +614,9 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k != "mark"} for p in plist}      # a mark only sorts, it changes no picture
+    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start")} for p in plist}      # these sort and cut documents, they change no picture
     h = stable_hash(PARAMS_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
-                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True))
+                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")))
     return (str(raw), str(project.root / "cache" / "processed"), keys_all, layout_c, s, priors, lamp, ov), h
 
 
@@ -683,6 +740,8 @@ def _book_dpi(s: dict, feats: dict) -> float:
     """Resolution of the book: the setting, else the grid of the cutting mat, else the field width of the camera."""
     # scale: cutting mat (1 cm grid) next to the book -> real DPI; otherwise setting/estimate
     # the grid found on the mat may be its half or double lines: the field width of the camera says which is meant
+    if any((f.get("measure") or {}).get("sheet") for f in feats.values() if f.get("ok")):
+        return float(sheets.DPI)                              # sheets are made at this resolution, in their true size
     expected = s["width"] / s["field_width_mm"] * 25.4
     mats = [min((v * k for k in (0.5, 1.0, 2.0)), key=lambda x: abs(math.log(x / expected)))
             for v in (f["model"]["pose"].get("mat_dpi") for f in feats.values() if f.get("ok")) if v]

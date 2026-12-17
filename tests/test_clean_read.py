@@ -42,5 +42,7 @@ paras = [p for p in O.page_paragraphs(hocr(wrap)) if p["kind"] == "body"]
 check("lines set beside a picture are not each a paragraph of their own", len(paras) <= 2, len(paras))
 md = O.fulltext_markdown("t", [("1", [{"text": t, "kind": "body", "lines": 1, "indent": False} for t in ("One 9", "Two 15", "Three 27")])])
 check("entries of a list stand line under line", "One 9  \nTwo 15  \nThree 27" in md, repr(md))
+paras = [{"kind": "running", "text": "head"}, {"kind": "body", "text": "second"}, {"kind": "body", "text": "first"}, {"kind": "footnote", "text": "1"}]
+check("a reading order set by hand moves only the paragraphs", [p["text"] for p in O.reorder(paras, [1, 0])] == ["head", "first", "second", "1"])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

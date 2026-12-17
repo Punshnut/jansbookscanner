@@ -488,11 +488,13 @@ def footnote_paragraphs(notes: list[dict]) -> list[dict]:
     for l in notes:
         text = " ".join(l["words"])
         if FOOTNOTE_START.match(text) or not out:
-            out.append({"text": _norm(text), "kind": "footnote", "lines": 1, "indent": False, "y": l["bbox"][1]})
+            out.append({"text": _norm(text), "kind": "footnote", "lines": 1, "indent": False, "y": l["bbox"][1], "box": tuple(l["bbox"])})
         else:
             last = out[-1]["text"]
             joined = last[:-1] + text if re.search(r"[A-Za-zÄÖÜäöüß]{2,}-$", last) and text[:1].islower() else last + " " + text
-            out[-1].update(text=_norm(joined), lines=out[-1]["lines"] + 1)
+            bx, lb = out[-1]["box"], l["bbox"]
+            out[-1].update(text=_norm(joined), lines=out[-1]["lines"] + 1,
+                           box=(min(bx[0], lb[0]), min(bx[1], lb[1]), max(bx[2], lb[2]), max(bx[3], lb[3])))
     return out
 
 
@@ -536,7 +538,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
         running = strip_running and ((y1 < PH * 0.085 and len(l["words"]) <= 9) or (y0 > PH * 0.915 and len(l["words"]) <= 4))
         if running:
             flush()
-            out.append({"text": _norm(txt), "kind": "running", "lines": 1, "indent": False})
+            out.append({"text": _norm(txt), "kind": "running", "lines": 1, "indent": False, "box": tuple(l["bbox"])})
             continue
         # indented against its neighbour, not against the page: text set beside a picture is shifted as a whole
         indent = x0 - min(left, beside(k)) > 0.9 * lh and x0 - beside(k) > 0.9 * lh
@@ -553,7 +555,7 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
                 new_par = True
         if new_par:
             flush()
-            cur = {"text": txt, "kind": "body", "lines": 1, "indent": indent, "y": y0}
+            cur = {"text": txt, "kind": "body", "lines": 1, "indent": indent, "y": y0, "box": (x0, y0, x1, y1)}
         else:
             t = cur["text"]
             if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", t) and txt[:1].islower():
@@ -563,6 +565,8 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
             else:
                 cur["text"] = t + " " + txt
             cur["lines"] += 1
+            bx = cur["box"]
+            cur["box"] = (min(bx[0], x0), min(bx[1], y0), max(bx[2], x1), max(bx[3], y1))
     flush()
     for p in out:
         p["text"] = _norm(p["text"])
@@ -589,6 +593,18 @@ def tidy_pages(pg: list, whole: list[bool], contents: dict, keys: list, all_keys
             paras = running + ([{"text": text, "kind": "body", "lines": 2, "indent": True}] if text else [])
         out.append((label, paras))
     return out
+
+
+def reorder(paragraphs: list[dict], order: list | None) -> list[dict]:
+    """The body paragraphs in the reading order set by hand (their numbers as recognised); what is not named follows in
+    its own order. Heads and footnotes stay where they are."""
+    if not order:
+        return paragraphs
+    body = [p for p in paragraphs if p["kind"] == "body"]
+    named = [body[i] for i in dict.fromkeys(order) if isinstance(i, int) and 0 <= i < len(body)]
+    ids = {id(p) for p in named}
+    queue = iter(named + [p for p in body if id(p) not in ids])
+    return [next(queue) if p["kind"] == "body" else p for p in paragraphs]
 
 
 def assemble_fulltext(pages: list[tuple[str | None, list[dict]]]) -> list[dict]:

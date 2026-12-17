@@ -126,3 +126,8 @@ is only what was read surely; small or decorative lettering is left out.
 The variant `master` writes `<name>_master.pdf`: every capture whole, as the camera took it, beside the finished copies (not
 for books with blacked-out pages). In the Pages view, ticking pages off with **P** and then **Sign off** writes a short record
 into `pdf/`: who checked, when, which pages are still open, and a checksum of the raw pictures.
+
+## Further forms
+
+Variants `alto` (ALTO per page with a METS file, for libraries and archives), `protocol` (every processing step of every
+page with its values, as JSON), `timelapse` (the captures as a short video, needs ffmpeg) - checkboxes in the Export view.

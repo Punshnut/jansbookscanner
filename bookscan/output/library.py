@@ -41,13 +41,56 @@ def search(query: str, base: Path | None = None, limit: int = 200, context: int 
         return hits
     for proj in sorted(root.glob("*/pdf/*_fulltext.md")):
         name = proj.parent.parent.name
-        for label, text in _pages_of_markdown(proj.read_text(errors="replace")):
+        for number, (label, text) in enumerate(_pages_of_markdown(proj.read_text(errors="replace"))):
             for m in rx.finditer(text):
                 a, b = max(0, m.start() - context), min(len(text), m.end() + context)
-                hits.append({"project": name, "page": label, "snippet": text[a:b].replace("\n", " ")})
+                hits.append({"project": name, "page": label, "index": number, "snippet": text[a:b].replace("\n", " ")})
                 if len(hits) >= limit:
                     return hits
     return hits
+
+
+def cite_hits(hits: list[dict], base: Path | None = None) -> list[dict]:
+    """Add to every full-text hit the position of its page in the export and a ready citation of the book."""
+    from . import cite
+    from ..core.project import Project
+    root, metas = (base or SCANS_ROOT).expanduser(), {}
+    for h in hits:
+        if h["page"] == "note":
+            continue
+        if h["project"] not in metas:
+            p = Project(root / h["project"])
+            try:
+                metas[h["project"]] = p.metadata()
+            finally:
+                p.db.close()
+        m = metas[h["project"]]
+        h["cite"] = cite.citation(m, None if h["page"] == "?" else h["page"]) if m.get("title") else ""
+    return hits
+
+
+def hit_picture(root: Path, key: str, query: str) -> bytes | None:
+    """The lines around the first place of `query` on the page `key`, cut from the picture the text was read from."""
+    import cv2
+    from ..text.ocr import parse_hocr
+    hocr = root / "cache" / "ocr" / f"{key}.hocr"
+    img = cv2.imread(str(root / "cache" / "processed" / f"{key}_flat.jpg"))       # what the text was read from, at its own size
+    if img is None or not hocr.exists():
+        return None
+    read = parse_hocr(hocr)
+    scale = img.shape[1] / read.page[2]
+    lines = [ln for ln in read.lines if ln["words"]]
+    q = query.strip().lower()
+    for needle in (q, q.split(" ")[0]):
+        for ln in lines:
+            if needle and needle in " ".join(ln["words"]).lower():
+                x0, y0, x1, y1 = (int(round(v * scale)) for v in ln["bbox"])
+                h = max(1, y1 - y0)
+                crop = img[max(0, y0 - 2 * h):y1 + 2 * h, max(0, x0 - h):x1 + h].copy()
+                cv2.rectangle(crop, (min(h, x0), y0 - max(0, y0 - 2 * h)), (min(h, x0) + x1 - x0, y1 - max(0, y0 - 2 * h)), (40, 150, 230), 2)
+                ok, jpg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                return jpg.tobytes() if ok else None
+    return None
 
 
 def _note_hits(root: Path, rx: re.Pattern, limit: int) -> list[dict]:
@@ -68,7 +111,7 @@ def _note_hits(root: Path, rx: re.Pattern, limit: int) -> list[dict]:
 
 def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> list[str]:
     """XHTML of page `n` of the full text: the page break anchor and its paragraphs."""
-    out = [f'<span epub:type="pagebreak" id="p{n}" title="{html.escape(label)}"></span>']
+    out = [f'<span epub:type="pagebreak" role="doc-pagebreak" id="p{n}" title="{html.escape(label)}" aria-label="{html.escape(label)}"></span>']
     if n in blocks:                                            # a register or bibliography page: page numbers and entries as links
         return out + list(blocks[n])
     for para in (t.strip() for t in text.split("\n\n")):
@@ -92,6 +135,11 @@ def _relink(body: str, here: str, where: dict[str, str]) -> str:
         written = m.group(1) or here                           # a bare "#id" means the file it stands in
         return m.group(0) if target == written else f'href="{target}#{m.group(2)}"'
     return re.sub(r'href="([\w.]*)#([\w-]+)"', fix, body)
+
+
+ACCESSIBILITY = (("accessMode", "textual"), ("accessModeSufficient", "textual"), ("accessibilityFeature", "pageBreakMarkers"), ("accessibilityFeature", "pageNavigation"),
+                 ("accessibilityFeature", "tableOfContents"), ("accessibilityFeature", "readingOrder"), ("accessibilityHazard", "none"),
+                 ("accessibilitySummary", "Text from optical character recognition, not proofread. Page numbers follow the printed edition."))
 
 
 def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None,
@@ -152,6 +200,10 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
            f'<dc:title>{html.escape(title)}</dc:title><dc:language>{lang}</dc:language>'
            + (f'<dc:creator>{html.escape(meta["author"])}</dc:creator>' if meta.get("author") else "")
            + ('<meta name="cover" content="cover-image"/>' if has_cover else "")         # for readers that predate EPUB 3
+           # the printed edition the page numbers come from, and what a reading system may rely on (EPUB Accessibility 1.1)
+           + f'<dc:source id="src">{html.escape("urn:isbn:" + meta["isbn"] if meta.get("isbn") else title + " (print edition)")}</dc:source>'
+           + '<meta property="source-of" refines="#src">pagination</meta>'
+           + "".join(f'<meta property="schema:{k}">{v}</meta>' for k, v in ACCESSIBILITY)
            + '<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>'
            + f'<manifest>{"".join(items)}</manifest>'
            + ('<spine page-progression-direction="rtl">' if rtl else "<spine>") + "".join(spine) + "</spine></package>")

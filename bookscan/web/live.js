@@ -8,6 +8,11 @@ function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("state", (e) => {
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
+    if (s.retake && s.retake.capture !== S.retakeSeen) {
+      S.retakeSeen = s.retake.capture;
+      const n = s.retake.position, v = s.retake.verdict;
+      toast(v === "sharper" ? t("Retake of page {n}: sharper than before", { n }) : v === "softer" ? t("Retake of page {n}: softer than the old one - better take it again", { n }) : t("Retake of page {n}: about as sharp as before", { n }), v === "softer" ? "bad" : "ok");
+    }
     paintChip();
     if (!was && s.running) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
     if (was && !s.running) { S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }

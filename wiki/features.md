@@ -127,3 +127,8 @@ session, front/back ordering and very long originals. The accuracy on A4 sheets 
 | **Skipped pages at once** | While scanning, the page numbers are read from the camera picture; a jump is announced with a tone. | [Scanning](scanning.md) |
 | **Nothing lost by a refusal** | Pictures the automatic mode did not take are kept and can be taken over at their place. | [Scanning](scanning.md) |
 | **Risky pages only** | Pages > Check risky pages: raw picture beside the result, fine or retake with one key. | [Web UI](web-ui.md) |
+| **Shelf labels** | Library > Print shelf labels: a QR code per book, opening it in the reader on this computer. | [Web UI](web-ui.md) |
+| **Marked passages** | Export > Marked passages: highlighter strokes and coloured underlines as quotes with page numbers. Pencil is not found. | [Export](export.md) |
+| **What matters first** | Check shows findings that may have cost something of the book first; other kinds can be folded away or hidden. Retakes run one after another. | [Checks](checks.md) |
+| **Several documents at once** | Press **New document** while scanning, tick it on a page, or lay a printed separator sheet (`jbs separator`) between them: one PDF per document. | [Command line](command-line.md) |
+| **True to the original** | Settings: stamps, notes and stickers stay; nothing is removed or filled in. The page layout may still trim the outer margin. | [Settings](settings.md) |

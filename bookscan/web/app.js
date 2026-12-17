@@ -37,7 +37,7 @@ async function fillProjSel() {
 }
 function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
 async function refreshInfo() { if (!S.project) return; try { S.info = await api(P()); } catch { S.info = null; } paintScan(); }
-function badge() { const n = S.issues.filter((i) => i.severity !== "info" && !isDone(i)).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
+function badge() { const n = S.issues.filter(needsAttention).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
 function closeModal() { $("#modal").classList.add("hidden"); setHash({ page: null }); }
 // the address always says where you are (project, view, page): copy it, bookmark it, or follow a link from a report

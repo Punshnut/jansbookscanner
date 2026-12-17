@@ -129,7 +129,7 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
         H, W = img.shape[:2]
         _, _, PW, PH = h.page
         part = (outer or {}).get(p.key, "")
-        whole = bool(part) or f["measure"].get("mode") in ("fullbleed", "spread")          # a cover, map or plate: the page is the picture
+        whole = bool(part) or (f["measure"].get("mode") in ("fullbleed", "spread") and not f["measure"].get("sheet"))          # a cover, map or plate: the page is the picture
         if whole:
             boxes = [(0, 0, W, H)]
         else:

@@ -121,9 +121,9 @@ async function main() {
   await ev("S.scan={running:false};paintScan()");
   // new project: the plain choice between book and document drives the profile
   await ev("go('projects')"); await sleep(900);
-  await ev("document.querySelector('#npKind [data-k=document]').click()");
+  await ev("document.querySelector('#npTiles [data-k=document]').click()");
   check("choosing Document selects the document profile", (await ev("document.querySelector('#npProf').value")) === "document");
-  await ev("document.querySelector('#npKind [data-k=book]').click()");
+  await ev("document.querySelector('#npTiles [data-k=book]').click()");
   check("choosing Book selects the book profile", (await ev("document.querySelector('#npProf').value")) === "book");
   // page window: strip of neighbours; test picture of the set-up
   await ev("go('pages')"); await sleep(1200);

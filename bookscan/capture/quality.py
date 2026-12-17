@@ -103,6 +103,14 @@ LIGHT_TEXT = {
 }
 
 
+def compare(old: np.ndarray, new: np.ndarray) -> str:
+    """"sharper", "softer" or "same": a retake against the picture it replaces (same page in the same place)."""
+    a, b = analyze(old).sharpness, analyze(new).sharpness
+    if a <= 0 or b <= 0:
+        return "same"
+    return "sharper" if b > 1.15 * a else "softer" if b < 0.8 * a else "same"
+
+
 def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
     """Fast quality assessment of one frame.
 

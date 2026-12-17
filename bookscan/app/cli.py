@@ -115,6 +115,24 @@ def cmd_unpack(a):
     return 0
 
 
+def cmd_separator(a):
+    """`jbs separator`: a sheet to lay between two documents."""
+    from ..output import documents
+    console.print(f"Saved: {documents.separator_sheet(Path(a.out).expanduser())}")
+    return 0
+
+
+def cmd_labels(a):
+    from ..output import labels
+    books = []
+    for path in Project.list_all():
+        p = Project(path)
+        books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "year", "isbn")}})
+        p.db.close()
+    console.print(f"Saved: {labels.sheet(books, Path(a.out).expanduser())} ({len(books)} labels)")
+    return 0
+
+
 def cmd_fsck(a):
     from ..core import fsck
     p = _open(a.project)
@@ -907,6 +925,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("--limit", {"type": int, "default": 50}))
     cmd("pack", cmd_pack, "save a whole project as one file (.jbs) with checksums", project, ("--out", {"help": "target file (default: in the project's pdf folder)"}))
     cmd("unpack", cmd_unpack, "restore a project from a .jbs file (nothing is overwritten)", ("archive", {}), ("--name", {}))
+    cmd("separator", cmd_separator, "a printable sheet that starts a new document when scanned (A4)", ("--out", {"default": "separator.pdf"}))
+    cmd("labels", cmd_labels, "a sheet of shelf labels with QR codes for all books (A4)", ("--out", {"default": "labels.pdf"}))
     cmd("fsck", cmd_fsck, "check a project: database, raw pictures, PDFs (--seal records checksums of the raw pictures)", project,
         ("--deep", {"action": "store_true", "help": "also decode every raw picture and open every PDF"}),
         ("--seal", {"action": "store_true", "help": "record the checksums of the raw pictures; later runs notice changes"}))

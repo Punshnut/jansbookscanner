@@ -67,16 +67,18 @@ function viewScan() {
       <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))}</button>
+      <button class="b" id="bDoc" disabled title="${esc(t("The next capture is the first page of a new document; each document gets its own PDF"))}">${esc(t("New document"))}</button>
     </div>
     <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div></div>
     <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still - the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
   </div>
+  <div class="card hidden" style="margin-top:14px" id="retakeCard"></div>
   <div class="card hidden" style="margin-top:14px" id="gapCard"></div>
   <div class="card hidden" style="margin-top:14px" id="refCard"></div>
   <div id="advice" style="margin-top:14px"></div>
   <div class="card" style="margin-top:14px" id="whereCard">
     <b>${esc(t("Where does it continue?"))}</b>
-    <div class="pcard" style="margin-top:8px"><img id="lastImg" alt=""><div><div id="lastTxt" class="hint"></div>
+    <div class="pcard" style="margin-top:8px"><img id="lastImg" alt="" title="${esc(t("Show larger"))}" style="cursor:zoom-in"><div><div id="lastTxt" class="hint"></div>
       <div class="seg" id="placeSeg" style="margin-top:8px"><button data-p="append">${esc(t("Append at the end"))}</button><button data-p="after">${esc(t("Insert after …"))}</button><button data-p="replace">${esc(t("Replace page"))}</button></div>
       <div class="row" style="margin-top:8px"><label id="placeWrap" class="hidden">${esc(t("Page (position)"))}<input id="placeN" size="6" type="number" min="0"></label></div></div></div>
   </div>
@@ -93,11 +95,13 @@ function viewScan() {
   $("#bStart").onclick = startScan;
   $("#bTest").onclick = testSetup;
   refreshAdvice(); refreshGaps(); refreshRefused();
+  $("#lastImg").onclick = async () => { S.pages = await api(P("pages")); const pg = S.pages[S.pages.length - 1]; if (pg) pageDetail(pg); };
   $("#bgPause").onclick = async () => { S.bg = await api("background", "POST", { paused: !(S.bg && S.bg.user_paused) }); paintScan(); };
   $("#bMute").onclick = async () => { await api(P(), "PATCH", { settings: { mute: !muted() } }); await refreshInfo(); };
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
   $("#bPause").onclick = () => api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   $("#bShot").onclick = () => api("scan/trigger", "POST");
+  $("#bDoc").onclick = () => api("scan/newdoc", "POST");
   $("#bUndo").onclick = () => api("scan/undo", "POST");
   $("#bMonitor").onclick = () => { S.monitor = true; paintMonitor(); };
   $("#kindSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) { if (!S.scan.running) toast(t("Start the scan first")); else api("scan/kind", "POST", { kind: b.dataset.kd }); } };
@@ -186,6 +190,21 @@ function paintSuggest() {                  // the program thinks the last captur
 /**
  * Re-render the live parts of the scan view from S.scan. Called on every state event of the engine.
  */
+// the retakes chosen in the Check view, one after another: name the next page and set the scan up for it
+function paintRetakeCard(run) {
+  const box = $("#retakeCard"); if (!box) return;
+  const key = "retakes:" + S.project, list = JSON.parse(localStorage.getItem(key) || "[]");
+  box.classList.toggle("hidden", !list.length || run);
+  if (!list.length || run || box.dataset.list === key + list.join()) return;
+  box.dataset.list = key + list.join();
+  box.innerHTML = `<b>${esc(t("Next retake: page {n}", { n: list[0] }))}</b> <span class="hint">${esc(t("{n} left", { n: list.length }))}</span><div class="row" style="margin-top:8px"><button class="b pri" data-a="go">${esc(t("Set up this retake"))}</button><button class="b" data-a="skip">${esc(t("Skip"))}</button><button class="b" data-a="end">${esc(t("Stop retaking"))}</button></div>`;
+  box.onclick = (e) => {
+    const a = e.target.closest("[data-a]"); if (!a) return;
+    if (a.dataset.a === "go") { S.place = "replace"; $("#placeN").value = list[0]; toast(t("Replacing page {n}: start the scan", { n: list[0] })); }
+    localStorage.setItem(key, JSON.stringify(a.dataset.a === "end" ? [] : list.slice(1)));
+    paintScan();
+  };
+}
 function paintScan() {
   sayInstruction();
   paintMonitor();
@@ -213,7 +232,7 @@ function paintScan() {
   document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : "page")));
   $("#bTest").classList.toggle("hidden", run);
   $("#bStart").classList.toggle("hidden", run); $("#bStop").classList.toggle("hidden", !run); $("#bPause").classList.toggle("hidden", !run);
-  $("#bPause").textContent = s.paused ? "" + t("Resume") : "" + t("Pause"); $("#bShot").disabled = !run; $("#bUndo").disabled = !run;
+  $("#bPause").textContent = s.paused ? "" + t("Resume") : "" + t("Pause"); $("#bShot").disabled = !run; $("#bUndo").disabled = !run; $("#bDoc").disabled = !run; $("#bDoc").classList.toggle("pri", !!(run && s.new_document));
   const L = s.light;
   $("#lamp").className = "lamp " + (L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "");
   $("#lightTxt").textContent = L ? tsrv(L.text) + "  " + t("(brightness {b})", { b: L.brightness }) : t("Light: measured as soon as the camera runs");
@@ -224,7 +243,8 @@ function paintScan() {
   const i = S.info;
   if (i && i.last_scan) { $("#lastImg").src = `/api/${P("images/thumb/" + i.last_scan)}`; $("#lastImg").style.visibility = "visible"; } else if ($("#lastImg")) $("#lastImg").style.visibility = "hidden";
   const where = S.place === "fill" ? t("Turn to the missing pages, in any order.") : S.place === "append" ? t("Turn to the spot in the book that comes next.") : S.place === "after" ? t("New pages go after the given position.") : t("The capture of the given page is retaken (the old one stays in the archive).");
-  $("#lastTxt").innerHTML = i && i.pages ? `${t("Last scanned: <b>page {n}</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
+  paintRetakeCard(run);
+  $("#lastTxt").innerHTML = i && i.pages ? `${!run && S.place === "append" && i.last_label ? `<b>${esc(t("Lay the book open after printed page {l}.", { l: i.last_label }))}</b><br>` : ""}${t("Last scanned: <b>page {n}</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
   const d = $("#doneCard");
   if (!run && S.doneSummary) {
     d.classList.remove("hidden");

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -28,6 +29,7 @@ from ..capture import importer
 from ..capture import quality as Q
 from ..capture import fill as FILL
 from ..output import acceptance as ACC
+from ..output import labels as LAB
 from ..text import toc_edit as TE
 from ..output.export import book_order
 from ..output.cite import bibtex, citation
@@ -50,7 +52,7 @@ from ..output import health as HL
 from ..output import notes as NT
 from ..output import verify as V
 from ..output.export import RUNNING, export
-from ..output.library import search
+from ..output.library import cite_hits, hit_picture, search
 from ..text import corrections as CO
 from ..text import ocr as O
 from ..text import second as SC
@@ -221,7 +223,7 @@ def project_info(p: Project) -> dict:
     d = p.root / "pdf"
     if d.exists():
         for f in sorted(d.iterdir()):
-            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv", ".jbs"):
+            if f.suffix in (".pdf", ".md", ".txt", ".bib", ".json", ".epub", ".zip", ".cbz", ".tsv", ".jbs", ".mp4"):
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["locked"] = (p.root / ".lock").exists()
@@ -525,9 +527,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
 
     # ---- API
-    G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report", "profiles": "_g_profiles", "health": "_g_health",
-        "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":
-        "_g_events"}
+    G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
+                "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
+                "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
 
     def _api(self, method: str, seg: list[str], q: dict):
         """Top level of the /api routing: global endpoints and project list/create; per-project and scan routes are delegated."""
@@ -585,6 +587,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(system_check())
         raise KeyError("Unknown endpoint")
 
+    def _g_labels(self, method: str, seg: list[str], q: dict):
+        """The sheet of shelf labels for all books."""
+        books = []
+        for path in Project.list_all():
+            p = Project(path)
+            try:
+                books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "year", "isbn")}})
+            finally:
+                p.db.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            data = LAB.sheet(books, Path(tmp) / "labels.pdf").read_bytes()
+        return self._send(200, data, "application/pdf")
+
     def _g_projects(self, method: str, seg: list[str], q: dict):
         if len(seg) == 1:
             if method == "GET":
@@ -629,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _g_search(self, method: str, seg: list[str], q: dict):
         if method == "GET":
-            return self._json(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))
+            return self._json(cite_hits(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0]))))
         raise KeyError("Unknown endpoint")
 
     def _g_scan(self, method: str, seg: list[str], q: dict):
@@ -686,7 +701,19 @@ class Handler(BaseHTTPRequestHandler):
     P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "acceptance": "_p_acceptance", "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":         "_p_preflight", "fsck": "_p_fsck",
-                "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files"}
+                "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
+
+    def _p_hit(self, p: Project, method: str, seg: list[str], q: dict):
+        """GET hit?n=<page of the export, from 0>&q=<words>: a picture of the place."""
+        pages, n = p.pages(), int((q.get("n") or ["0"])[0])
+        data = hit_picture(p.root, pages[n].key, (q.get("q") or [""])[0]) if method == "GET" and 0 <= n < len(pages) else None
+        if data is None:
+            raise KeyError("no picture")
+        return self._send(200, data, "image/jpeg")
+
+    def _p_marks(self, p: Project, method: str, seg: list[str], q: dict):
+        f = p.root / "pdf" / f"{p.name}_marks.json"
+        return self._json(json.loads(f.read_text(encoding="utf-8")) if f.is_file() else [])
 
     def _project_api(self, p: Project, method: str, seg: list[str], q: dict):
         """Routes below /api/projects/<name>: project settings, page actions, trash/restore, findings, advice and more.
@@ -743,6 +770,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid type")
             ov.pop("ptype", None) if t == "auto" else ov.__setitem__("ptype", t)
             p.update_page(pg.id, overrides=ov)
+        elif act == "order":                         # the reading order of the paragraphs, set in the Regions view
+            ov = dict(pg.overrides)
+            order = [int(x) for x in (b.get("order") or [])][:500]
+            ov.pop("order", None) if not order else ov.__setitem__("order", order)
+            p.update_page(pg.id, overrides=ov)
         elif act == "mark":                          # sorting through the pages: keep / retake / none (does not touch the processing)
             v = str(b.get("value", "none"))
             if v not in ("keep", "retake", "none"):
@@ -762,6 +794,10 @@ class Handler(BaseHTTPRequestHandler):
                 if act == "redact":                  # the text read before is forgotten at once, not only at the next export
                     for f in (p.root / "cache" / "ocr").glob(f"{pg.key}[._]*"):
                         f.unlink(missing_ok=True)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "docstart":                      # a new document begins with this page (one PDF each on export)
+            ov = dict(pg.overrides)
+            ov.__setitem__("doc_start", True) if b.get("value") else ov.pop("doc_start", None)
             p.update_page(pg.id, overrides=ov)
         elif act == "mode":
             p.set_page_mode(pos, str(b.get("mode", "auto")))
@@ -978,6 +1014,20 @@ class Handler(BaseHTTPRequestHandler):
                 ok = fx and fx[0] == w[0]
                 words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
             return self._json({"page": [pw, ph], "words": words, "ready": True})
+        if method == "GET" and len(seg) >= 3 and seg[2] == "regions":
+            pg = p.pages()[int(seg[1]) - 1]
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            if not f.is_file():
+                return self._json({"ready": False, "regions": []})
+            h = O.parse_hocr(f)
+            _, _, pw, ph = h.page
+            regions, body = [], 0
+            for para in O.page_paragraphs(h):
+                box = para["box"]
+                regions.append({"kind": para["kind"], "n": body if para["kind"] == "body" else None, "text": para["text"][:160],
+                                "box": [box[0] / pw, box[1] / ph, box[2] / pw, box[3] / ph]})
+                body += para["kind"] == "body"
+            return self._json({"ready": True, "regions": regions, "order": (pg.overrides or {}).get("order") or []})
         if method == "GET" and len(seg) >= 3 and seg[2] == "second":
             d = SC.diff_for_page(p, p.pages()[int(seg[1]) - 1])
             return self._json({"ready": d is not None, "diff": d or []})
@@ -1142,6 +1192,7 @@ class Handler(BaseHTTPRequestHandler):
                 "skip_shift": eng.skip_shift,
                 "undo": eng.undo,
                 "retake": eng.retake,
+                "newdoc": eng.new_document,
                 "suggest": lambda: eng.answer_suggestion(bool(self._body().get("accept"))),
                 "replace": lambda: eng.set_replace(int(self._body()["position"])),
             }
