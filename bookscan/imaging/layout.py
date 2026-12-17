@@ -408,6 +408,12 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     for p in special:   # full-bleed/double page: own size, no shift, not part of the text-box statistics
         place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                         "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
+    for p in special:
+        if feats[p.key]["measure"].get("mode_reason") == "cover":
+            place[p.key]["cover"] = True
+    for p in special:            # picture pages (not the covers and the spine) are cleared around their print
+        if feats[p.key]["measure"].get("mode_reason") not in ("cover", "spine") and (p.overrides or {}).get("mode") is None:
+            place[p.key]["plate"] = True
     for p in ok:                 # outside this area a page of print holds only margin: rests of the mat or a hand go there
         m = feats[p.key]["measure"]
         if m.get("text_box") and m["ptype"] in ("text", "chapter"):

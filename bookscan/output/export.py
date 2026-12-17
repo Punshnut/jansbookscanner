@@ -24,7 +24,7 @@ from rich.progress import Progress
 from ..text import clean_read
 from ..text import figures_text
 from ..text import toc_edit as TE
-from . import stale
+from . import covers, stale
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
@@ -246,10 +246,14 @@ def book_order(pages: list) -> tuple[list, dict[str, str]]:
     a further one the back; the spine sits just before the back, whatever the order of scanning."""
     covers = [p for p in pages if outside_role(p) == "cover"]
     spines = [p for p in pages if outside_role(p) == "spine"]
-    # the back of a book carries its barcode (seen while processing); without that, the order of scanning says it
+    # which side a cover is was found out by its content (output/covers.py); without that, the order of scanning says it
     side = lambda p: (p.overrides or {}).get("cover_side")          # noqa: E731
-    front = [p for p in covers if side(p) == "front"][:1] or [p for p in covers if side(p) != "back"][:1]
-    back = [p for p in covers if p not in front][-1:]
+    front = [p for p in covers if side(p) == "front"]
+    back = [p for p in covers if side(p) == "back"]
+    unknown = [p for p in covers if p not in front and p not in back]
+    if not front and unknown:
+        front = [unknown.pop(0)]
+    back += unknown
     outer = {p.key for p in front + spines + back}
     names = {p.key: n for group, n in ((front, "Cover"), (spines, "Spine"), (back, "Back")) for p in group}
     return front + [p for p in pages if p.key not in outer] + spines + back, names
@@ -656,6 +660,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if free_gb(project.root) < need_gb:
         raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
     res = P.run(project)
+    if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
+        res = P.run(project)
     root = project.root
     if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
         gone = redact.clear_outputs(root, project.name)

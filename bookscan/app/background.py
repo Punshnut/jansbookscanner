@@ -22,6 +22,7 @@ from ..core.system import on_battery
 from ..core.system import worker_init
 from ..core.utils import background_workers, stable_hash
 from ..imaging import pipeline as P
+from ..output import covers
 from ..output import verify as V
 from ..text import ocr as O
 from ..core.log import swallowed
@@ -67,6 +68,11 @@ class Background:
             return
         self._thread = threading.Thread(target=self._loop, daemon=True, name="background")
         self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        """A batch is still being worked on (or the worker thread has not ended yet)."""
+        return bool(self._thread and self._thread.is_alive())
 
     def stop(self):
         self._stop.set()
@@ -128,6 +134,8 @@ class Background:
             if time.time() - self._last_sync > 2.0:
                 self._sync(p, s)
                 self._last_sync = time.time()
+                if not running and not self.stat.get("waiting"):     # covers to their places, never under a running scan
+                    covers.arrange(p)
             todo = p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, "
                                 "CASE WHEN kind='geo' THEN -capture_id ELSE capture_id END LIMIT ?",
                                 (background_workers(s),)).fetchall()

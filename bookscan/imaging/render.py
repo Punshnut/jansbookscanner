@@ -34,13 +34,102 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     w, h, area = st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_AREA]
     junk = (h > 0.05 * H) | (w > 0.12 * W) | ((area > 0.0006 * H * W) & (area > 0.45 * w * h))
     junk[0] = False
-    if not junk.any() and not solid.any():
-        return flat
-    mask = cv2.dilate(junk[lab].astype(np.uint8), np.ones((9, 9), np.uint8))
+    # the margin is blank paper: patches left by whitened hands, streaks of the page stack and tints even out. Dark
+    # marks (page numbers, pencil notes) stay
+    blank = (g > 0.8 * paper).astype(np.uint8)
+    blank[max(0, y0 - pad_y): y1 + pad_y, max(0, x0 - pad_x): x1 + pad_x] = 0
+    mask = cv2.dilate(junk[lab].astype(np.uint8), np.ones((9, 9), np.uint8)) | blank
     mask[max(0, y0 - pad_y): y1 + pad_y, max(0, x0 - pad_x): x1 + pad_x] = 0
     tone = np.median(flat[g > 0.9 * paper].reshape(-1, 3), axis=0) if (g > 0.9 * paper).any() else (245, 245, 245)
     out = flat.copy()
     out[(mask > 0) | (cv2.dilate(solid[blab].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)] = tone
+    return out
+
+
+def clear_around_plate(flat: np.ndarray) -> np.ndarray:
+    """A plate (picture page) with fingers and mat at its sides: they become paper.
+
+    Hands and the mat come in from the left or right edge. What is skin or nearly black, reaches such an edge and is not
+    part of the picture itself is painted as paper. Only on pages that show a white sheet around their print: a map or a
+    flap printed to the edge stays exactly as it is."""
+    H, W = flat.shape[:2]
+    k = 800 / max(H, W)
+    small = cv2.resize(flat, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    paper = np.percentile(g, 92)
+    white = (g > 0.82 * paper) & (hsv[..., 1] < 35)
+    if paper < 150 or white.mean() < 0.3:                      # no sheet around the print: nothing to tell apart
+        return flat
+    # the picture: large areas of print that stay away from the sides
+    ink = (~white).astype(np.uint8)
+    core = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(core, connectivity=8)
+    edge = max(3, int(0.02 * w))
+    free = (st[:, 0] > edge) & (st[:, 0] + st[:, 2] < w - edge) & (st[:, cv2.CC_STAT_AREA] > 0.01 * w * h)
+    free[0] = False
+    picture = np.zeros_like(ink)
+    for i in np.nonzero(free)[0]:
+        x, y, bw, bh = st[i, :4]
+        picture[y: y + bh, x: x + bw] = 1
+    ycc = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
+    skin = (ycc[..., 1] > 137) & (ycc[..., 1] < 180) & (ycc[..., 2] > 80) & (ycc[..., 2] < 135) & (g > 50)
+    foreign = cv2.morphologyEx(((skin | (g < 45)) & (picture == 0)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(foreign, connectivity=8)
+    at_side = (st[:, 0] <= edge) | (st[:, 0] + st[:, 2] >= w - edge)
+    take = at_side & (st[:, cv2.CC_STAT_AREA] > 0.003 * w * h) & (st[:, 2] < 0.3 * w)
+    take[0] = False
+    if not take.any() or not white.any():
+        return flat
+    # with the shaded rim of the fingers and what they wear (a plaster is white, not skin)
+    mask = cv2.dilate(take[lab].astype(np.uint8), np.ones((31, 31), np.uint8))
+    mask[picture > 0] = 0
+    mask = cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST) > 0
+    out = flat.copy()
+    out[mask] = np.median(small[white].reshape(-1, 3), axis=0)
+    return out
+
+
+def remove_clamps(cover: np.ndarray) -> np.ndarray:
+    """A clamp that holds a closed book down: black and red, sticking in from a side. It is filled from the cover around
+    it - but only where that is one even surface, so that nothing of a picture or lettering is ever painted over."""
+    H, W = cover.shape[:2]
+    k = 900 / max(H, W)
+    small = cv2.resize(cover, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    red = ((hsv[..., 0] < 8) | (hsv[..., 0] > 170)) & (hsv[..., 1] > 150) & (hsv[..., 2] > 70)
+    black = (hsv[..., 2] < 80) & (hsv[..., 1] < 140)                 # the arm of the clamp; the cover itself is coloured
+    found = cv2.morphologyEx((red | black).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(found, connectivity=8)
+    mask = np.zeros((h, w), np.uint8)
+    for i in range(1, n):
+        x, y, bw, bh, area = st[i]
+        at_side = x <= 0.08 * w or x + bw >= 0.92 * w
+        if not at_side or not 0.0008 * w * h < area < 0.02 * w * h or bw > 0.2 * w or bh > 0.12 * h:
+            continue
+        part = (lab == i).astype(np.uint8)
+        if not (red & (part > 0)).any():                        # the red jaws tell a clamp from print
+            continue
+        ring = cv2.dilate(part, np.ones((41, 41), np.uint8)) - cv2.dilate(part, np.ones((15, 15), np.uint8))
+        around = small[ring > 0].astype(np.float32)
+        # one even surface: few pixels far from its middle colour (lettering and pictures have many)
+        if len(around) < 50 or float((np.abs(around - np.median(around, axis=0)).max(axis=1) > 45).mean()) > 0.2:
+            continue                                            # a picture or lettering there: leave it
+        mask |= cv2.dilate(part, np.ones((15, 15), np.uint8))
+        # and what is left of it towards the edge of the book
+        ys = np.nonzero(part.sum(axis=1))[0]
+        if x <= 0.08 * w:
+            mask[max(0, ys[0] - 7): ys[-1] + 8, :x] = 1
+        else:
+            mask[max(0, ys[0] - 7): ys[-1] + 8, x + bw:] = 1
+    if not mask.any():
+        return cover
+    big = cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST)
+    fill = cv2.resize(cv2.inpaint(small, mask, 7, cv2.INPAINT_TELEA), (W, H), interpolation=cv2.INTER_CUBIC)
+    out = cover.copy()
+    out[big > 0] = fill[big > 0]
     return out
 
 
@@ -58,6 +147,10 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     cw, ch = canvas
     if pl.get("keep") and not q.get("keep_original"):
         flat = wipe_margin_fragments(flat, pl["keep"])
+    elif pl.get("cover") and not q.get("keep_original"):
+        flat = remove_clamps(flat)
+    elif pl.get("plate") and not q.get("keep_original"):
+        flat = clear_around_plate(flat)
     sc = pl["scale"]
     if abs(sc - 1.0) > 1e-3:
         flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sc))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)

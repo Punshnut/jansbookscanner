@@ -360,3 +360,16 @@ body.v-scan #banner{left:30px;right:auto;max-width:560px;bottom:calc(84px + var(
 .todo{margin-top:8px;align-items:center!important;flex-wrap:nowrap!important}.todo.bad .nicon{background:var(--bad);color:#fff}.todo.bad .nicon::before{content:"!"}.todo.warn .nicon{background:var(--warn)}.todo.warn .nicon::before{content:"!"}
 .num{white-space:nowrap}.num.counted,.num.none{color:var(--dim);font-style:italic}
 button.b.working::before{content:"";display:inline-block;width:11px;height:11px;margin-inline-end:8px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:turn .9s linear infinite;vertical-align:-1px}
+#setupCard:empty{display:none}.todo.ok .nicon{background:var(--ok);color:#fff}.todo.ok .nicon::before{content:"\2713"}
+.badc{color:var(--bad)}.modal .todo{padding:4px 0}
+.set label{position:relative}.set .from{font-size:11px;color:var(--dim)}.set .from.book{color:var(--acc);font-weight:600}.set .from.all{color:var(--ok)}
+.set button.reset:disabled{opacity:.25;cursor:default}#setScope button:disabled{opacity:.4}
+.set .reset{display:block}
+.closing{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;animation:tin .25s var(--ease)}
+.closing .card{width:min(420px,calc(100vw - 40px));text-align:center;box-shadow:var(--shadow)}.closing .bar{height:8px;margin:16px 0 10px}
+button kbd{margin-inline-start:6px;background:none;border:1px solid currentColor;opacity:.55;font-size:11px;padding:0 5px}
+#menuPop kbd{float:right;margin-inline-start:14px;opacity:.6}
+button.bad kbd,button.pri kbd{opacity:.85}
+.finding{display:flex;gap:12px;align-items:center;margin-top:8px;padding:8px;border-radius:var(--r);background:var(--panel2);flex-wrap:wrap}
+.finding img{width:96px;height:72px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.finding .acts{display:flex;gap:6px;flex-wrap:wrap}
+.finding.kf{outline:2px solid var(--acc);outline-offset:1px}.finding:focus-visible{outline:2px solid var(--acc)}

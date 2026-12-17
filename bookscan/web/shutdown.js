@@ -1,0 +1,43 @@
+"use strict";
+// Closing jbs from the menu: one question, then a bar that follows what is being closed.
+
+const CLOSE_STEP = () => ({ scan: t("Ending the scan"), jobs: t("Stopping running tasks"), background: t("Finishing the background work"), camera: t("Letting the camera go"), server: t("Closing") });
+
+async function askShutdown() {
+  const now = await api("shutdown").catch(() => ({}));
+  openModal(`<h2 style="margin-top:0">${esc(t("Really shut down jbs?"))}</h2>
+    <p>${esc(now.scan ? t("A scan is running: it is ended first, nothing that was captured is lost.") : now.job ? t("A task is running: it is stopped; what is finished is kept for the next start.") : t("Everything is closed properly, as with Ctrl+C in the terminal."))}</p>
+    <div class="row"><button class="b bad" id="sdYes">${esc(t("Shut down"))} <kbd>Enter</kbd></button><button class="b" id="sdNo">${esc(t("Keep running"))} <kbd>Esc</kbd></button></div>`);
+  $("#sdNo").onclick = closeModal;
+  $("#sdYes").onclick = shutDown;
+  $("#sdYes").focus();                                    // Enter confirms, Esc keeps it running: no mouse needed
+}
+
+async function shutDown() {
+  closeModal(); stopPreview();
+  const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="card"><div class="big" id="sdTitle">${esc(t("Shutting down"))}</div>
+    <div class="bar"><i id="sdBar"></i></div><div class="hint" id="sdStep"></div></div></div>`);
+  document.body.append(cover);
+  const show = (pct, text) => { $("#sdBar").style.width = pct + "%"; $("#sdStep").textContent = text; };
+  const done = () => {
+    show(100, t("You can close this window now."));
+    $("#sdTitle").textContent = t("jbs is closed");
+    if (window.liveEvents) window.liveEvents.close();               // no "connection lost": it was wanted
+  };
+  let state = await api("shutdown", "POST", {}).catch(() => null);
+  if (!state) return cover.remove();
+  while (state) {
+    show(Math.max(6, Math.round((100 * state.done) / Math.max(1, state.total))), (CLOSE_STEP()[state.step] || state.step) + " …");
+    if (state.done >= state.total) break;
+    await new Promise((r) => setTimeout(r, 300));
+    state = await fetch("/api/shutdown").then((r) => r.json()).catch(() => null);      // gone: closed
+  }
+  done();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "q" && e.key !== "Q") return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !$("#modal").classList.contains("hidden")) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes((document.activeElement || {}).tagName)) return;
+  e.preventDefault(); askShutdown();
+});

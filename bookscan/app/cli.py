@@ -14,6 +14,7 @@ from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
 
 from ..core.system import end_orphaned_workers, exit_cleanly_on_signals
+from ..core import prefs
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.project import Project
 
@@ -447,7 +448,17 @@ def cmd_meta(a):
 
 
 def cmd_set(a):
-    p = _open(a.project)
+    every = a.project in ("--all", "all") or a.everywhere
+    if every and a.value is None:                      # `jbs set --all <key>` with --reset
+        a.project, a.key = None, a.key
+    p = None if every else _open(a.project)
+    if a.reset:
+        prefs.change(reset=[a.key]) if every else p.reset_settings([a.key])
+        console.print(f"{a.key}: back to the default")
+        return
+    if a.value is None:
+        console.print("[red]A value is needed (or --reset)[/]")
+        return 1
     try:
         value = json.loads(a.value)
     except json.JSONDecodeError:
@@ -457,8 +468,8 @@ def cmd_set(a):
     except ValueError as e:
         console.print(f"[red]{e}[/]  Possible settings: {', '.join(DEFAULTS)}")
         return 1
-    p.set_setting(a.key, value)
-    console.print(f"{a.key} = {value!r}")
+    prefs.change({a.key: value}) if every else p.set_setting(a.key, value)
+    console.print(f"{a.key} = {value!r}" + (" (all books)" if every else ""))
 
 
 # ---------------------------------------------------------------- scanning, processing, export
@@ -968,7 +979,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("pdfa", cmd_pdfa, "check the PDFs for PDF/A-2b (archive PDF) and, with --convert, write PDF/A copies with Ghostscript", project, ("--convert", {"action": "store_true"}))
     cmd("pages", cmd_pages, "list pages", project)
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
-    cmd("set", cmd_set, "change a setting (JSON value)", project, ("key", {}), ("value", {}))
+    cmd("set", cmd_set, "change a setting (JSON value); --all for all books, --reset to take it back", project, ("key", {}), ("value", {"nargs": "?"}), ("--all", {"action": "store_true", "dest": "everywhere"}), ("--reset", {"action": "store_true"}))
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
     cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|toc|auto (toc = page belongs to the table of contents)", project, pos,
         ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))

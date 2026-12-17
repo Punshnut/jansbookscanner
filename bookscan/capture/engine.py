@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from . import quality as Q
+from . import setup_check
 from .folio_watch import FolioWatch, read_pair
 from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, other_view
 from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_blocks, same_page
@@ -27,11 +28,19 @@ from ..core import places
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
 from ..core.log import swallowed
+from .shrink import shrink
 
 
 PENDING_SECONDS = 45.0     # how long a second-capture procedure may wait for the next shot before the program goes on
 SPINE_MAX_COVER = 0.45      # a picture this full of paper is an open book, not another shot of the standing spine
 DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thresholds; typical size of a capture with its cache
+
+
+CALM_MOTION = 1.2          # mean grey difference below which the picture counts as unchanged for the live outline
+CALM_REFRESH_S = 6.0
+
+
+CAMERA_SILENT_S = 6.0      # no new picture for this long while scanning: the camera is gone
 
 
 class CameraHub:
@@ -55,6 +64,12 @@ class CameraHub:
                 self.settings.update({k: settings[k] for k in ("camera_name", "width", "height", "warmup_s") if k in settings})
             self.users += 1
             self.last_use = time.time()
+            if self.cam is not None and self._silent(self.cam):     # unplugged and plugged in again: open it anew
+                try:
+                    self.cam.release()
+                except Exception:  # noqa: BLE001
+                    swallowed("engine.acquire")
+                self.cam = None
             if self.cam is None:
                 try:
                     fake = os.environ.get("JBS_FAKE_CAMERA")
@@ -67,6 +82,16 @@ class CameraHub:
                     self.error = str(e)
                     raise
             return self.cam
+
+    @staticmethod
+    def _silent(cam) -> bool:
+        ts = cam.latest()[2]
+        return bool(ts) and time.time() - ts > CAMERA_SILENT_S
+
+    @property
+    def gone(self) -> bool:
+        """The camera is open but sends nothing any more."""
+        return self.cam is not None and self._silent(self.cam)
 
     def release(self):
         with self.lock:
@@ -85,6 +110,15 @@ class CameraHub:
                         self.cam.release()
                     finally:
                         self.cam = None
+
+    def close(self):
+        """Let the camera go now, whoever still holds it (the program is closing)."""
+        with self.lock:
+            if self.cam is not None:
+                try:
+                    self.cam.release()
+                finally:
+                    self.cam, self.users = None, 0
 
     @property
     def active(self) -> bool:
@@ -117,17 +151,27 @@ class OverlayWorker:
         while True:
             time.sleep(0.4)
             cam = self.hub.cam
-            if cam is None or time.time() - self.demand > 3.0 or not any(self.cfg[k] for k in ("book", "objects", "spine")):
+            if cam is None or time.time() - self.demand > 3.0:
                 continue
             f, _, _ = cam.latest()
             if f is None:
                 continue
+            seen = Q.small_gray(f)
+            look = tuple(sorted(self.cfg.items()))
+            last = getattr(self, "_looked", None)
+            # a book that lies still has the same outline: look again only when something moved (and now and then anyway)
+            if last and last[1] == look and time.time() - last[2] < CALM_REFRESH_S and Q.motion(seen, last[0]) < CALM_MOTION:
+                self.data = {**self.data, "t": time.time()}
+                continue
+            self._looked = (seen, look, time.time())
             t0 = time.time()
             try:
                 W = 960
-                sm = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
+                sm = shrink(f, W)
                 H = sm.shape[0]
-                out: dict = {"t": time.time()}
+                r = Q.analyze(f, full_sharpness=False)          # the lamp can be set right before the scan starts
+                out: dict = {"t": time.time(), "light": {"light": r.light, "level": r.light_level, "text": Q.LIGHT_TEXT[r.light],
+                                                         "hints": r.hints, "brightness": round(r.brightness)}}
                 paper = G.paper_mask(sm)
                 if paper.mean() > 255 * 0.04:
                     cs, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -164,15 +208,16 @@ class ScanEngine:
     (glare, lamp cones, standing spine, fold-out maps).
     """
     def __init__(self, hub: CameraHub, project: Project, mode: str | None = None,
-                 after: int | None = None, replace: int | None = None, fill: bool = False):
+                 after: int | None = None, replace: int | None = None, fill: bool = False, once: bool = False):
         """Set up the state for one scan run. `after` inserts behind that page, `replace` retakes that page,
         `fill` takes missing pages: they wait at the end until their page number puts them in place (capture/fill.py)."""
         self.fill = fill
+        self.once = once              # one picture by hand, then stop: no page-turn detection, nothing follows by itself
         self.sid: int | None = None      # events may be logged before the session exists
         self.hub = hub
         self.p = project
         self.s = project.settings()
-        self.mode = mode or self.s["mode"]
+        self.mode = "manual" if once else mode or self.s["mode"]
         self.layout = self.s["layout"]
         self.after = after
         self.replace = replace
@@ -206,6 +251,7 @@ class ScanEngine:
         self.last_keys: list[str] = []              # pages of the latest capture and the position of the first one
         self.last_pos: int | None = None
         self.error: str | None = None
+        self.setup: list[dict] = []                 # the look at the set-up when the scan started
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
         self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
         self.refocus = False
@@ -317,7 +363,7 @@ class ScanEngine:
             "running": self.running, "project": self.p.name, "mode": self.mode, "kind": self.kind, "paused": self.paused,
             "state": self.state, "status": self.status, "pages": self.pages_total,
             "captures": len(self.captured), "rejected": self.rejected, "motion": round(self.motion, 2),
-            "layout": self.layout, "insert_after": self.after, "replace": self.replace, "retake": self.retaken, "new_document": self.doc_next,
+            "layout": self.layout, "insert_after": self.after, "replace": self.replace, "retake": self.retaken, "new_document": self.doc_next, "once": self.once, "setup": self.setup,
             "light": ({"level": r.light_level, "code": r.light, "text": Q.LIGHT_TEXT[r.light], "hints": r.hints,
                        "brightness": round(r.brightness), "coverage": round(r.coverage, 2), "angle": round(r.angle, 1)}
                       if r else None),
@@ -384,7 +430,11 @@ class ScanEngine:
             cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
                                            after_position=self.after, replace_position=rep_pos)
         except (OSError, sqlite3.Error) as e:
-            kept = self._rescue(data)
+            try:
+                kept = self._rescue(data)
+            except OSError as full:
+                raise RuntimeError(f"The picture could not be saved ({e}), and not beside it either ({full}): "
+                                   "free some space, then take this page again") from e
             raise RuntimeError(f"The picture could not be saved into the project ({e}). It is kept in {kept} - "
                                "check the disk, then take it in with Import.") from e
         if self.doc_next and rep_pos is None:
@@ -841,6 +891,18 @@ class ScanEngine:
         path.write_bytes(data)
         return path
 
+    def _check_setup(self, cam):
+        """Look at the set-up once before pages are saved; what is wrong can be put right while nothing is lost."""
+        try:
+            frame, _, _ = cam.latest()
+            if frame is None:
+                return
+            report = Q.analyze(frame)
+            self.setup = setup_check.evaluate(report, glare_share(frame, self.layout), setup_check.earlier(self.p))
+            self.event("setup", {"items": self.setup})
+        except Exception:  # noqa: BLE001
+            swallowed("engine._check_setup")          # advice only: a scan never fails over it
+
     def _run(self):
         """Body of the capture thread.
 
@@ -884,8 +946,13 @@ class ScanEngine:
                     swallowed("engine._run")
             self.status = "Ready - turn the page" if self.mode == "auto" else "Ready - space bar / key"
             self.event("started", {})
+            if self.once:
+                self.status = "Capturing …"
+                self._trigger.set()
+            elif self.s.get("setup_check", True):
+                self._check_setup(cam)
             self.knock = None
-            if self.s.get("knock_trigger"):
+            if self.s.get("knock_trigger") and not self.once:
                 from .audio import KnockListener
                 self.knock = KnockListener(self.trigger, ratio=float(self.s.get("knock_ratio", 6.0)))
             prev_small, last_motion_t, last_seq, rep_t, light_warned, last_tick = None, time.time(), -1, 0.0, None, 0.0
@@ -893,7 +960,9 @@ class ScanEngine:
                 self.hub.touch()
                 self._run_actions()
                 self._check_deadline()
-                frame, seq, _ = cam.latest()
+                frame, seq, frame_ts = cam.latest()
+                if frame_ts and time.time() - frame_ts > CAMERA_SILENT_S:      # unplugged or hung: say so, do not wait forever
+                    raise RuntimeError("The camera delivers no more pictures - check the cable, then start the scan again")
                 if frame is not None and seq != last_seq:
                     last_seq = seq
                     sg = Q.small_gray(frame)
@@ -964,6 +1033,9 @@ class ScanEngine:
                             self._fp_now = None
                             self._save(f, self.report, {"trigger": "manual"})
                             self._remember(f)
+                    # a single picture: done, unless it asks for a second one (reflections, a map to shift)
+                    if self.once and not self.shift_pending:
+                        break
                 if self._undo.is_set():
                     self._undo.clear()
                     if self.captured:

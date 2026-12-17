@@ -153,6 +153,7 @@ async function viewExport() {
   v.innerHTML = staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
    <div class="card"><div class="row" id="xPdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}" ${vars_.includes(id) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>
    <div class="row" style="margin-top:8px">
+     <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button>
@@ -174,6 +175,7 @@ async function viewExport() {
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");
   v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
+  $("#xHand").onclick = () => showHandover(S.project);
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
   $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
   $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
@@ -278,78 +280,6 @@ async function viewLibrary() {
     $("#qRes").onclick = (e) => { const b = e.target.closest("[data-cite]"); if (b) { const h = hits[Number(b.dataset.cite)]; navigator.clipboard.writeText(`"…${h.snippet.trim()}…" ${h.cite}`).then(() => toast(t("Copied"), "ok")); } };
   };
   $("#qGo").onclick = run; $("#qBox").onkeydown = (e) => { if (e.key === "Enter") run(); };
-}
-
-// ---------------------------------------------------------------- settings
-const SETDEF = () => [
-  [t("Capture"), [["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"], ["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
-  [t("Computer"), [["background", t("Work while scanning (check = geometry, text and early findings)"), ["check", "off"]], ["power_save", t("Power saving mode (fewer worker processes, for slow computers and batteries)"), "bool"], ["workers", t("Worker processes (0 = automatic)"), 1]]],
-  [t("Output"), [["out_dpi", t("Color/gray dpi"), 50], ["bw_dpi", t("B/w dpi"), 50], ["denoise", t("Denoising (0 = off)"), 1], ["sharpen", t("Sharpening"), 0.1], ["sheet_format", t("Single sheets: straighten to format"), ["off", "auto", "a4", "a5", "a6", "letter"]], ["crop_to", t("Page edges: text = type area stays put, paper = follow the paper"), ["text", "paper"]], ["bw_method", t("Black and white: method"), ["adaptive", "sauvola", "wolf", "otsu"]], ["jpeg_out", t("JPEG quality in PDF"), 1], ["volume_pages", t("Also in parts of this many pages (0 = off)"), 50], ["pdfa", t("Also archive copies (PDF/A)"), "bool"], ["backup_dir", t("Save a copy after every scan into this folder"), "text"], ["export_dir", t("Also put finished exports into this folder"), "text"], ["paper_texture", t("Imitate paper texture"), "bool"], ["keep_paper_tone", t("Keep paper tone"), "bool"], ["keep_original", t("True to the original: keep stamps, notes and stickers"), "bool"]]],
-  [t("Text"), [["notes_in_pdf", t("Notes and markings in the PDFs"), "bool"], ["ocr", t("Read the text on export (OCR)"), "bool"], ["reading_direction", t("Reading direction (ltr = left to right)"), ["ltr", "rtl"]], ["ocr_langs", t("OCR languages"), ["deu+eng", "deu", "eng", "eng+deu"]], ["pdf_chunk", t("PDF block size (pages)"), 10]]],
-];
-/**
- * Settings view, generated from the SETDEF() table, plus profile selection.
- */
-async function viewSettings() {
-  const v = $("#v-settings"); if (!need()) { v.innerHTML = ""; return; }
-  await refreshInfo(); const st = S.info.settings;
-  const profs = await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
-  const profCard = profs.length ? `<h3>${esc(t("Profile"))}</h3><div class="card"><div class="row"><select id="profSel">${["material", "quality"].map((g) => `<optgroup label="${esc(t(g === "material" ? "Material" : "Quality"))}">${profs.filter((x) => x.group === g).map((x) => `<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select><button class="b" id="profGo">${esc(t("Apply"))}</button></div><div class="hint" id="profHint"></div></div>` : "";
-  const lv = localStorage.getItem("setLevel") || "basic";
-  const tools = `<div class="row" style="margin-bottom:10px"><div class="seg" id="setLevel">${[["basic", t("Basic")], ["more", t("Advanced")], ["all", t("Everything")]].map(([id, label]) => `<button data-lv="${id}" class="${id === lv ? "on" : ""}">${esc(label)}</button>`).join("")}</div>
-    <input id="setFind" type="search" placeholder="${esc(t("Search"))}" size="24"></div>`;
-  v.innerHTML = `<h2>${esc(t("Settings"))} · ${esc(S.project)}</h2>` + tools + profCard + SETDEF().map(([g, items]) => `<h3>${esc(g)}</h3><div class="card"><div class="set">${items.map(([k, label, ty]) => {
-    const val = st[k];
-    const inp = Array.isArray(ty) ? `<select data-k="${k}">${ty.map((o) => `<option ${o === val ? "selected" : ""}>${o}</option>`).join("")}</select>` :
-      ty === "bool" ? `<select data-k="${k}" data-b="1"><option value="true" ${val ? "selected" : ""}>${esc(t("on"))}</option><option value="false" ${!val ? "selected" : ""}>${esc(t("off"))}</option></select>` :
-      ty === "text" ? `<input data-k="${k}" type="text" value="${esc(val)}" size="34">` :
-      `<input data-k="${k}" type="number" step="${ty}" value="${val}">`;
-    const std = (S.info.defaults || {})[k];
-    return `<label data-row="${k}" class="${std !== undefined && std !== val ? "changed" : ""}">${esc(label)}${inp}<button type="button" class="reset" data-std="${k}" title="${esc(t("Back to the default"))}">↺</button></label>`; }).join("")}</div></div>`).join("") + `<div class="row" style="margin-top:14px"><button class="b pri" id="sSave">${esc(t("Save"))}</button><span style="color:var(--dim)">${esc(t("Changes to the output take effect on the next export."))}</span></div>`;
-  // which settings show: the everyday ones, those one may tune, or all; a search looks through all of them
-  const BASIC = ["mode", "layout", "sound", "speech", "mute", "page_identity", "ocr", "ocr_langs", "variants", "keep_paper_tone", "crop_to", "own_page_sizes"];
-  const EXPERT = ["motion_on", "motion_off", "settle_s", "auto_shots", "knock_ratio", "jpeg_quality", "jpeg_out", "denoise", "sharpen", "bw_method", "bw_dpi"];
-  const sift = () => {
-    const level = localStorage.getItem("setLevel") || "basic", q = $("#setFind").value.trim().toLowerCase();
-    v.querySelectorAll("[data-row]").forEach((row) => {
-      const k = row.dataset.row, changed = row.classList.contains("changed");
-      const shown = q ? (row.textContent + " " + k).toLowerCase().includes(q) : level === "all" || changed || BASIC.includes(k) || (level === "more" && !EXPERT.includes(k));
-      row.classList.toggle("hidden", !shown);
-    });
-    v.querySelectorAll(".card .set").forEach((set) => {
-      if (!set.querySelector("[data-row]")) return;
-      const none = !set.querySelector("[data-row]:not(.hidden)");
-      set.closest(".card").classList.toggle("hidden", none); set.closest(".card").previousElementSibling.classList.toggle("hidden", none);
-    });
-  };
-  $("#setFind").oninput = sift;
-  $("#setLevel").onclick = (e) => { const b = e.target.closest("[data-lv]"); if (!b) return; localStorage.setItem("setLevel", b.dataset.lv); $("#setLevel").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); sift(); };
-  v.querySelectorAll("[data-std]").forEach((b) => (b.onclick = (e) => {
-    e.preventDefault();
-    const k = b.dataset.std, field = v.querySelector(`[data-k="${k}"]`);
-    field.value = String(S.info.defaults[k]); b.closest("label").classList.remove("changed");
-    toast(t("Set to the default - Save keeps it"));
-  }));
-  sift();
-  if (profs.length) {
-    const hint = () => { const x = profs.find((q) => q.name === $("#profSel").value); $("#profHint").textContent = x ? x.description : ""; };
-    $("#profSel").onchange = hint; hint();
-    $("#profGo").onclick = async () => { const r = await api(P("profile"), "POST", { name: $("#profSel").value }); toast(r.changed._skipped ? t("Profile applied; the page layout stays, the book is already scanned") : t("Profile applied"), "ok"); viewSettings(); };
-  }
-  // camera: the devices the computer offers (the name is what the project remembers)
-  api("cameras").then((names) => {
-    const box = v.querySelector('[data-k="mode"]'); if (!box || !names.length) return;
-    const cur = st.camera_name, all = names.includes(cur) ? names : [cur, ...names];
-    const card = box.closest(".card");
-    card.insertAdjacentHTML("beforeend", `<div class="set" style="margin-top:12px"><label>${esc(t("Camera"))}<select data-k="camera_name">${all.map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
-      <label>${esc(t("Camera resolution (width, 0 = the largest the camera offers)"))}<input data-k="width" type="number" step="1" value="${st.width}"></label>
-      <label>${esc(t("Camera resolution (height, 0 = the largest the camera offers)"))}<input data-k="height" type="number" step="1" value="${st.height}"></label></div>
-      <div class="hint">${esc(t("A changed camera is used from the next scan start."))}</div>`);
-  }).catch(() => {});
-  $("#sSave").onclick = async () => {
-    const s = {}; v.querySelectorAll("[data-k]").forEach((x) => { s[x.dataset.k] = x.dataset.b ? x.value === "true" : x.type === "number" ? Number(x.value) : x.value; });
-    await api(P(), "PATCH", { settings: s }); toast(t("Saved"), "ok"); refreshInfo();
-  };
 }
 
 // the shelf: every book with its cover; series, tags and whether it has been read

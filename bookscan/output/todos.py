@@ -9,6 +9,37 @@ from ..core.project import Project
 from . import stale
 
 
+def _loose(p: Project, pages: list) -> int:
+    """Captures taken for a gap that have no place yet; a cover or the spine needs none."""
+    outer = {x.capture_id for x in pages if (x.overrides or {}).get("mode") in ("cover", "spine")}
+    return sum(1 for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok'")
+               if r[0] not in outer and json.loads(r[1] or "{}").get("fill") == "waiting")
+
+
+def findings(p: Project, limit: int = 8) -> list[dict]:
+    """The serious findings one by one, each with its picture and place, so that they can be settled from the list."""
+    place: dict[int, tuple[int, str | None]] = {}
+    for i, page in enumerate(p.pages(), 1):
+        place.setdefault(page.capture_id, (i, page.label))
+    out, seen = [], set()
+    missing = {n for g in FILL.gaps(p) for n in g["numbers"]}
+    for r in p.db.execute("SELECT id, capture_id, code, message, action, params FROM advice WHERE dismissed=0 AND severity='error' ORDER BY capture_id"):
+        cid = r["capture_id"]
+        if cid not in place or cid in seen:
+            continue
+        params = json.loads(r["params"] or "{}")
+        # "pages missing between a and b" written before they were scanned: the numbering of today decides
+        if r["code"] == "page_missing" and str(params.get("a", "")).isdigit() and str(params.get("b", "")).isdigit() \
+                and not missing & set(range(int(params["a"]) + 1, int(params["b"]))):
+            continue
+        seen.add(cid)
+        out.append({"id": r["id"], "scan": cid, "pos": place[cid][0], "label": place[cid][1], "code": r["code"], "message": r["message"],
+                    "action": r["action"], "params": params})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def of_project(p: Project) -> list[dict]:
     pages = p.pages()
     out = []
@@ -19,12 +50,12 @@ def of_project(p: Project) -> list[dict]:
     last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
     if expected and last and last < expected - 4:        # the end of the book is not there yet
         out.append({"kind": "unfinished", "level": "warn", "last": last, "of": expected})
-    loose = sum(1 for r in p.db.execute("SELECT info FROM captures WHERE status='ok'") if json.loads(r[0] or "{}").get("fill") == "waiting")
+    loose = _loose(p, pages)
     if loose:
         out.append({"kind": "unplaced", "level": "warn", "count": loose})
-    heavy = p.db.execute("SELECT COUNT(DISTINCT capture_id) FROM advice WHERE dismissed=0 AND severity='error' AND capture_id IN (SELECT id FROM captures WHERE status='ok')").fetchone()[0]
-    if heavy:
-        out.append({"kind": "quality", "level": "warn", "count": heavy})
+    serious = findings(p, 1000)
+    if serious:
+        out.append({"kind": "quality", "level": "warn", "count": len(serious), "findings": serious[:8]})
     retake = sum(1 for x in pages if (x.overrides or {}).get("mark") == "retake")
     if retake:
         out.append({"kind": "retake", "level": "warn", "count": retake})
@@ -32,6 +63,47 @@ def of_project(p: Project) -> list[dict]:
     if changed:
         out.append({"kind": "export", "level": "info", "changes": changed})
     return out
+
+
+def handover(p: Project) -> list[dict]:
+    """The check before the book goes back: everything that can only be done while it is here. [{key, ok, ...}], what is
+    not yet done first. "must" items are lost with the book; the others can be caught up on any time."""
+    pages = p.pages()
+    out = []
+
+    def add(key, ok, must=True, **extra):
+        out.append({"key": key, "ok": bool(ok), "must": must, **extra})
+    missing = [n for g in FILL.gaps(p) for n in g["numbers"]]
+    add("complete", not missing, numbers=missing)
+    expected = int(p.setting("expected_pages") or 0)
+    last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
+    add("end", not expected or last >= expected - 4, last=last, of=expected)
+    covers = [x for x in pages if (x.overrides or {}).get("mode") == "cover"]
+    add("front_cover", covers)
+    add("back_cover", len({x.capture_id for x in covers}) >= 2)
+    add("spine", any((x.overrides or {}).get("mode") == "spine" for x in pages))
+    add("imprint", _has_imprint(p, pages), must=False)
+    loose = _loose(p, pages)
+    add("placed", not loose, count=loose)
+    retake = sum(1 for x in pages if (x.overrides or {}).get("mark") == "retake")
+    add("retakes", not retake, count=retake)
+    heavy = len(findings(p, 1000))
+    add("findings", not heavy, count=heavy)
+    add("exported", list((p.root / "pdf").glob("*.pdf")) and not stale.changes(p), must=False)
+    return sorted(out, key=lambda x: (x["ok"], not x["must"]))
+
+
+def _has_imprint(p: Project, pages: list) -> bool:
+    """The page with the ISBN or the copyright line, among the first and last pages of the book (from the text read so far)."""
+    for page in pages[:14] + pages[-6:]:
+        f = p.root / "cache" / "ocr" / f"{page.key}.hocr"
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+        except OSError:
+            continue
+        if "ISBN" in text or "©" in text:
+            return True
+    return False
 
 
 def everything() -> list[dict]:

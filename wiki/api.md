@@ -16,6 +16,8 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/projects/{p}/issues` · `GET …/toc` | findings · table of contents |
 | `POST /api/projects/{p}/jobs` `{kind: process\|check\|export, force, ocr, variants}` | background job |
 | `GET /api/jobs[/{id}]` | job progress |
+| `GET/POST /api/shutdown` | POST closes the program like Ctrl+C, GET says how far that is |
+| `GET/PATCH /api/settings` | settings for all books; `{settings: {...}, reset: [keys] or "all"}` (a project takes the same `reset`) |
 | `GET/POST /api/places` | folders the books are stored in; POST `{action: add\|remove\|default, path}` |
 | `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |

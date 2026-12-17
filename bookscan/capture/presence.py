@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from ..imaging.geometry import paper_mask
+from .shrink import shrink
 
 HAND_SHARE = 0.006        # skin reaching in from the picture border, share of the frame
 UNJUDGED = -1.0           # too little print on one of the two to compare them (blank pages)
@@ -15,7 +16,7 @@ def _skin_from_outside(img: np.ndarray, reach: float | None = None) -> np.ndarra
     """Mask (small picture) of skin that reaches in from the picture border; skin tones in printed pictures do not.
     reach: also skin that only gets as far right as this share of the width (on a flat page the mat can show between a
     finger and the cut edge)."""
-    small = cv2.resize(img, (320, int(img.shape[0] * 320 / img.shape[1])), interpolation=cv2.INTER_AREA)
+    small = shrink(img, 320)
     cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -50,7 +51,7 @@ def _hull_and_skin(img: np.ndarray):
     skin = _skin_from_outside(img)
     if not skin.any():
         return None, skin, None
-    small = cv2.resize(img, (320, skin.shape[0]), interpolation=cv2.INTER_AREA)
+    small = shrink(img, 320, skin.shape[0])
     paper = paper_mask(small)
     if paper.shape != skin.shape:
         paper = cv2.resize(paper, (skin.shape[1], skin.shape[0]), interpolation=cv2.INTER_NEAREST)

@@ -68,7 +68,7 @@ document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.tar
 setInterval(() => { paintWork(); paintActivity(); }, 500);
 
 // ---------------------------------------------------------------- the camera rests
-const IDLE_PREVIEW_MS = 5 * 60000;
+const restMs = () => { const m = ((S.info || {}).settings || {}).preview_rest_min; return (m === undefined ? 5 : m) * 60000; };
 let lastTouch = Date.now();
 ["pointerdown", "keydown"].forEach((k) => document.addEventListener(k, () => (lastTouch = Date.now()), true));
 document.addEventListener("visibilitychange", () => {
@@ -76,6 +76,6 @@ document.addEventListener("visibilitychange", () => {
   else if (S.view === "scan") { lastTouch = Date.now(); startPreview(); }
 });
 setInterval(() => {                                   // nobody scans and nobody touched the page for a while: let the camera go
-  if (S.view !== "scan" || S.scan.running || Date.now() - lastTouch < IDLE_PREVIEW_MS || !$("#pv") || !$("#pv").dataset.on) return;
+  if (S.view !== "scan" || S.scan.running || !restMs() || Date.now() - lastTouch < restMs() || !$("#pv") || !$("#pv").dataset.on) return;
   stopPreview(); $("#pvph").textContent = t("Preview paused to rest the camera - \"Preview on/off\" brings it back");
 }, 10000);

@@ -7,11 +7,12 @@ import cv2
 import numpy as np
 
 from .presence import _skin_from_outside
+from .shrink import shrink
 
 
 def small_gray(img: np.ndarray, width: int = 160) -> np.ndarray:
     h, w = img.shape[:2]
-    s = cv2.resize(img, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
+    s = shrink(img, width, int(h * width / w))
     g = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY) if s.ndim == 3 else s
     return cv2.GaussianBlur(g, (3, 3), 0).astype(np.float32)
 
@@ -25,7 +26,7 @@ def book_mask(img: np.ndarray, width: int = 640) -> tuple[np.ndarray, float]:
     """Coarse book mask (bright paper on a darker background). Returns (mask, scale)."""
     h, w = img.shape[:2]
     scale = width / w
-    s = cv2.resize(img, (width, int(h * scale)), interpolation=cv2.INTER_AREA)
+    s = shrink(img, width, int(h * scale))
     g = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
     g = cv2.GaussianBlur(g, (7, 7), 0)
     _, m = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -41,7 +42,7 @@ def book_mask(img: np.ndarray, width: int = 640) -> tuple[np.ndarray, float]:
 def special_parts(img: np.ndarray, layout: str = "double") -> dict:
     """Detect colour-printed pages while capturing (map, poster, photo): share of strongly coloured pixels per half."""
     m, sc = book_mask(img, 640)
-    s = cv2.resize(img, (m.shape[1], m.shape[0]), interpolation=cv2.INTER_AREA)
+    s = shrink(img, m.shape[1], m.shape[0])
     lab = cv2.cvtColor(s, cv2.COLOR_BGR2LAB).astype(np.float32)
     ch = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128) > 22
     ys, xs = np.where(m > 0)
@@ -126,7 +127,7 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
     area = mask.mean() / 255.0
     r.coverage = float(area)
     h, w = mask.shape
-    s = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+    s = shrink(img, w, h)
     g = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
     sel = mask > 0 if area > 0.05 else np.ones_like(mask, bool)
     vals = g[sel]

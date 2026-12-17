@@ -28,11 +28,51 @@ async function viewTodo() {
   const v = $("#v-todo");
   if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
   const books = await api("todos").catch(() => []);
-  setHtml(v, `<h2>${esc(t("To do"))}</h2>` + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><b>${esc(b.title)}</b>
-    ${b.items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(todoText(i))}</span><button class="b" data-book="${esc(b.project)}" data-go="${TODO_VIEW[i.kind]}">${esc(t("Show"))}</button></div>`).join("")}</div>`).join("")
+  setHtml(v, `<h2>${esc(t("To do"))}</h2>` + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
+    ${b.items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(todoText(i))}</span><button class="b" data-book="${esc(b.project)}" data-go="${TODO_VIEW[i.kind]}">${esc(t("Show"))}</button></div>${(i.findings || []).map((x) => findingRow(b.project, x)).join("")}`).join("")}</div>`).join("")
     : `<div class="card empty">${esc(t("Nothing is open: every book is complete and its files are up to date."))}</div>`));
-  v.onclick = async (e) => { const b = e.target.closest("[data-go]"); if (!b) return; setProject(b.dataset.book); await refreshInfo(); go(b.dataset.go); };
+  v.onclick = async (e) => {
+    const act = e.target.closest("[data-fix]"); if (act) return settle(act.closest(".finding"), act.dataset.fix);
+    const h = e.target.closest("[data-hand]"); if (h) return showHandover(h.dataset.hand); const b = e.target.closest("[data-go]"); if (!b) return; setProject(b.dataset.book); await refreshInfo(); go(b.dataset.go); };
+  pickFinding(v.querySelector(".finding.kf") || v.querySelector(".finding"));
 }
+
+// ---------------------------------------------------------------- settle a finding right in the list
+function findingRow(book, x) {
+  const msg = issueText(x), where = x.label ? t("Page {n}", { n: x.label }) : t("Position {n}", { n: x.pos });
+  return `<div class="finding" tabindex="0" data-book="${esc(book)}" data-pos="${x.pos}" data-scan="${x.scan}">
+    <img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(book)}/images/thumb/${x.scan}">
+    <div class="sp"><b>${esc(where)}</b><div>${esc(msg.message)}</div><div class="hint">${esc(msg.action)}</div></div>
+    <div class="acts"><button class="b" data-fix="look">${esc(t("Look"))} <kbd>Enter</kbd></button><button class="b" data-fix="retake">${esc(t("Retake"))} <kbd>R</kbd></button><button class="b" data-fix="fine">${esc(t("It is fine"))} <kbd>O</kbd></button></div></div>`;
+}
+function pickFinding(row) {
+  if (!row) return;
+  document.querySelectorAll(".finding.kf").forEach((x) => x.classList.remove("kf"));
+  row.classList.add("kf"); row.focus({ preventScroll: true }); row.scrollIntoView({ block: "nearest" });
+}
+/** look: the page window (erase, crop, compare); retake: the scan view set up to replace it; fine: put away. */
+async function settle(row, what) {
+  const book = row.dataset.book, pos = Number(row.dataset.pos), scan = Number(row.dataset.scan);
+  if (what === "fine") {
+    const next = row.nextElementSibling && row.nextElementSibling.classList.contains("finding") ? row.nextElementSibling : row.previousElementSibling;
+    await api(`projects/${encodeURIComponent(book)}/advice/scan/dismiss`, "POST", { scan });
+    row.remove(); countOpen.at = 0; countOpen();
+    if (next && next.classList.contains("finding")) pickFinding(next); else viewTodo();
+    return;
+  }
+  setProject(book); await refreshInfo();
+  if (what === "retake") { go("scan"); setTimeout(() => retake(pos), 200); return; }
+  S.pages = await api(P("pages")); S.issues = S.issues || [];
+  const pg = S.pages[pos - 1]; if (pg) pageDetail(pg);
+}
+document.addEventListener("keydown", (e) => {
+  if (S.view !== "todo" || !$("#modal").classList.contains("hidden") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const rows = [...document.querySelectorAll(".finding")], at = rows.findIndex((x) => x.classList.contains("kf"));
+  if (!rows.length || (e.target.closest && e.target.closest("button") && e.key === "Enter")) return;
+  const k = e.key.toLowerCase();
+  if (k === "arrowdown" || k === "arrowup") { e.preventDefault(); pickFinding(rows[Math.max(0, Math.min(rows.length - 1, at + (k === "arrowdown" ? 1 : -1)))]); }
+  else if (at >= 0 && (k === "enter" || k === "r" || k === "o")) { e.preventDefault(); settle(rows[at], k === "enter" ? "look" : k === "r" ? "retake" : "fine"); }
+});
 
 /** The number beside "To do": books with something that cannot wait (asked at most every half minute). */
 async function countOpen() {
@@ -62,4 +102,23 @@ function staleCard(info) {
   if (!c.length) return "";
   return `<div class="card stale" role="status"><span class="redo" aria-hidden="true">↻</span><div><b>${esc(t("A new export is needed"))}</b>
     <div class="hint">${esc(t("These changes are not in the files yet:"))}</div><ul>${changeLines(c).map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div></div>`;
+}
+
+// ---------------------------------------------------------------- before the book goes back
+const HANDOVER = () => ({
+  complete: (i) => (i.ok ? t("No pages are missing") : t("Pages missing: {n}", { n: ranges(i.numbers) })),
+  end: (i) => (i.ok ? t("The end of the book is there") : t("The end is missing: page {a} of {b}", { a: i.last, b: i.of })),
+  front_cover: () => t("Front cover"), back_cover: () => t("Back cover"), spine: () => t("Spine"),
+  imprint: () => t("Page with ISBN or copyright line"),
+  placed: (i) => (i.ok ? t("Every capture has its place") : t("{n} captures wait for their place", { n: i.count })),
+  retakes: (i) => (i.ok ? t("No retakes left") : t("{n} pages are marked for a retake", { n: i.count })),
+  findings: (i) => (i.ok ? t("No serious findings left") : t("{n} captures have serious findings", { n: i.count })),
+  exported: (i) => (i.ok ? t("The exported files are current") : t("Not exported yet, or changed since")),
+});
+async function showHandover(name) {
+  const list = await api(`projects/${encodeURIComponent(name)}/handover`);
+  const open_ = list.filter((i) => !i.ok && i.must).length;
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Before the book goes back"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    <p class="big ${open_ ? "badc" : "okc"}">${esc(open_ ? t("Not yet: {n} things need the book", { n: open_ }) : t("You can give the book back"))}</p>
+    ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}</div>`).join("")}`);
 }

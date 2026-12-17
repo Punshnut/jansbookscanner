@@ -49,5 +49,21 @@ lone = [T.Entry("EINFÜHRUNG", "i", 0)] + [T.Entry(str(n), str(n), 0) for n in (
 check("a lone roman digit among page numbers is dropped", T.drop_misread_numbers(lone)[0].number == "")
 front = [T.Entry("Vorwort", "v", 0), T.Entry("Dank", "x", 0)] + [T.Entry(str(n), str(n), 0) for n in (1, 5, 9, 12)]
 check("real front matter numbers stay", T.drop_misread_numbers(front)[0].number == "v")
+plate = np.full((900, 700, 3), 235, np.uint8)
+cv2.rectangle(plate, (200, 200), (500, 600), (60, 120, 40), -1)          # the picture
+cv2.rectangle(plate, (0, 500), (120, 640), (110, 140, 200), -1)          # a finger from the left, skin coloured
+out = R.clear_around_plate(plate)
+check("a finger at the side of a plate becomes paper", out[570, 40].min() > 200 and bool((out[200:600, 200:500] == plate[200:600, 200:500]).all()))
+edge_map = np.full((900, 700, 3), (200, 190, 140), np.uint8)
+check("a map printed to the edge stays as it is", bool((R.clear_around_plate(edge_map) == edge_map).all()))
+cover = np.full((900, 600, 3), (140, 70, 30), np.uint8)
+cv2.rectangle(cover, (0, 500), (70, 540), (25, 25, 25), -1)              # the arm of a clamp
+cv2.rectangle(cover, (40, 495), (80, 545), (20, 20, 220), -1)            # its red jaws
+check("a clamp on a plain cover is filled", R.remove_clamps(cover)[520, 40].tolist()[2] < 90)
+art = cover.copy()
+for y in range(440, 620, 12):
+    cv2.line(art, (0, y), (200, y + 40), (255, 255, 255), 4)             # lettering around it
+cv2.rectangle(art, (40, 495), (80, 545), (20, 20, 220), -1)
+check("on a picture nothing is painted over", bool((R.remove_clamps(art) == art).all()))
 print("Result:", "all ok" if not bad else f"{bad} failures")
 sys.exit(1 if bad else 0)

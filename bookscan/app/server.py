@@ -11,7 +11,9 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -42,6 +44,7 @@ from ..core import flight as FR
 from ..core import coach as COACH
 from ..core import fsck as FS
 from ..core import places as PL
+from ..core import prefs as PREFS
 from ..core import preflight as PF
 from ..core import profiles as PR
 from ..core import report as RP
@@ -50,6 +53,7 @@ from ..core import update as UP
 from ..core.system import end_orphaned_workers, exit_cleanly_on_signals, free_gb
 from ..imaging import pipeline
 from ..output import chapters as CH
+from ..output import covers as COVERS
 from ..output import health as HL
 from ..output import notes as NT
 from ..output import stale as STALE
@@ -65,12 +69,14 @@ from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates, paper_mask
 from ..imaging.objects import mat_grid_period
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
+from .shutdown import Shutdown
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.system import have, tool
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project
 from ..core.log import swallowed
+from ..capture.shrink import shrink
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PORT = 8765
@@ -126,6 +132,29 @@ VIEWERS: dict[str, float] = {}        # preview streams on screen -> last sign o
 VIEWER_GONE_S = 8.0
 
 
+CLOSE = Shutdown()
+
+
+def shutdown_steps() -> list[tuple]:
+    """What has to end before the server may: [(name, start, still busy)]."""
+    def stop_scan():
+        eng = ENGINE
+        if eng and eng.running:
+            eng.on_finished = None                      # no new check or backup while closing
+            eng.stop()
+
+    def cancel_jobs():
+        for job in list(JOBS.items.values()):
+            if job["state"] in ("queued", "running"):
+                job["cancel"] = True
+
+    def jobs_busy():
+        return any(j["state"] == "running" for j in list(JOBS.items.values()))
+
+    return [("scan", stop_scan, lambda: bool(ENGINE and ENGINE.running)), ("jobs", cancel_jobs, jobs_busy),
+            ("background", BG.stop, lambda: BG.busy), ("camera", HUB.close, lambda: HUB.active)]
+
+
 class Jobs:
     """Minimal in-memory job queue for long-running work (process, check, export, import).
 
@@ -139,6 +168,8 @@ class Jobs:
         self.counter = 0
 
     def create(self, project: str, kind: str, params: dict) -> dict:
+        if CLOSE.closing:
+            raise ValueError("jbs is closing")
         with self.lock:
             for other in self.items.values():       # a second click must not start the same work twice
                 if other["project"] == project and other["kind"] == kind and other["state"] in ("queued", "running") and not other.get("cancel"):
@@ -183,7 +214,8 @@ class Jobs:
                     elif kind == "check":
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
                         doubles = FILL.settle_doubles(p)
-                        if doubles:
+                        moved = COVERS.arrange(p)
+                        if doubles or moved["changed"] or moved["superseded"]:
                             res = pipeline.run(p, only_new=True, progress=False)
                         issues = V.collect(p, res)
                         job["result"] = {"issues": len(issues), "doubles": len(doubles)}
@@ -292,6 +324,8 @@ def project_info(p: Project) -> dict:
     s["metadata"] = p.metadata()
     s["settings"] = p.settings()
     s["defaults"] = DEFAULTS
+    s["own"] = p.own_settings()
+    s["global"] = PREFS.load()
     pdfs = {}
     d = p.root / "pdf"
     if d.exists():
@@ -352,7 +386,9 @@ def evenness_rows(p: Project) -> list[dict]:
 def pages_json(p: Project) -> list[dict]:
     out = []
     for i, pg in enumerate(p.pages(), 1):
-        out.append({"pos": i, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
+        ov = pg.overrides or {}
+        outer = "spine" if ov.get("mode") == "spine" else ov.get("cover_side", "front") if ov.get("mode") == "cover" else None
+        out.append({"pos": i, "outer": outer, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
                     "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides,
                     "mode": (pg.overrides or {}).get("mode", "auto")})
     return out
@@ -422,9 +458,10 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
 
 
 def after_scan(name: str):
-    """What follows a scan by itself: the copy to a second place (if one is set), then the check (if wanted)."""
+    """What follows a scan by itself: covers to their places, the copy to a second place (if one is set), then the check."""
     p = open_project(name)
     try:
+        COVERS.arrange(p)
         folder, check = str(p.setting("backup_dir") or "").strip(), p.setting("auto_check_after_scan")
     finally:
         p.db.close()
@@ -439,7 +476,7 @@ def resized_jpeg(path: Path, width: int | None) -> bytes:
     if img is None:
         raise KeyError("Image not found")
     if width and img.shape[1] > width:
-        img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
+        img = shrink(img, width)
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return buf.tobytes()
 
@@ -480,7 +517,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -603,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- API
     G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
-                "places": "_g_places", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
+                "places": "_g_places", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
 
     def _api(self, method: str, seg: list[str], q: dict):
@@ -640,6 +678,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def _g_todos(self, method: str, seg: list[str], q: dict):
         return self._json(TODO.everything())
+
+    def _g_settings(self, method: str, seg: list[str], q: dict):
+        """Settings for all books. PATCH {settings: {...}, reset: [keys] | "all"}."""
+        if method == "PATCH":
+            b = self._body()
+            reset = b.get("reset") or []
+            if not isinstance(b.get("settings") or {}, dict) or not (reset == "all" or isinstance(reset, list)):
+                raise ValueError("settings and metadata must be objects")
+            PREFS.change(b.get("settings") or {}, reset)
+        return self._json({"defaults": DEFAULTS, "global": PREFS.load()})
+
+    def _g_shutdown(self, method: str, seg: list[str], q: dict):
+        """POST closes the program (like Ctrl+C), GET says how far that is."""
+        if method == "POST":
+            return self._json(CLOSE.begin(shutdown_steps(), self.server.shutdown), 202)
+        running = any(j["state"] == "running" for j in list(JOBS.items.values()))
+        return self._json({**CLOSE.state, "scan": bool(ENGINE and ENGINE.running), "job": running})
 
     def _g_places(self, method: str, seg: list[str], q: dict):
         if method == "POST":
@@ -778,7 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get("style") in STYLES:
                     HUB.overlay.cfg["style"] = b["style"]
             ov = HUB.overlay.data
-            return self._json({"config": HUB.overlay.cfg, "objects": len(ov.get("objects") or []),
+            fresh = time.time() - ov.get("t", 0) < 10
+            return self._json({"config": HUB.overlay.cfg, "light": ov.get("light") if fresh else None, "objects": len(ov.get("objects") or []),
                                "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
         raise KeyError("Unknown endpoint")
 
@@ -799,7 +855,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "acceptance": "_p_acceptance", "refused": "_p_refused",
+    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance", "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":         "_p_preflight", "fsck": "_p_fsck",
                 "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
@@ -827,9 +883,13 @@ class Handler(BaseHTTPRequestHandler):
             if method == "PATCH":
                 b = self._body()
                 settings, meta = b.get("settings") or {}, b.get("metadata") or {}
+                reset = b.get("reset") or []
+                if reset != "all" and not (isinstance(reset, list) and all(isinstance(k, str) for k in reset)):
+                    raise ValueError("reset: a list of settings, or all")
                 if not isinstance(settings, dict) or not isinstance(meta, dict):
                     raise ValueError("settings and metadata must be objects")
                 checked = {k: validate_setting(k, v) for k, v in settings.items()}      # validate everything before saving anything
+                p.reset_settings(reset)
                 for k, v in checked.items():
                     p.set_setting(k, v)
                 for k, v in meta.items():
@@ -896,12 +956,20 @@ class Handler(BaseHTTPRequestHandler):
                     for f in (p.root / "cache" / "ocr").glob(f"{pg.key}[._]*"):
                         f.unlink(missing_ok=True)
             p.update_page(pg.id, overrides=ov)
+        elif act == "side":                          # front or back cover, said by hand: it stays
+            v = str(b.get("value", ""))
+            if v not in ("front", "back"):
+                raise ValueError("Invalid type")
+            p.update_page(pg.id, overrides={**pg.overrides, "cover_side": v, "cover_side_by": "hand"})
+            COVERS.arrange(p)
+            return self._json({"ok": True, "pages": pages_json(p)})
         elif act == "docstart":                      # a new document begins with this page (one PDF each on export)
             ov = dict(pg.overrides)
             ov.__setitem__("doc_start", True) if b.get("value") else ov.pop("doc_start", None)
             p.update_page(pg.id, overrides=ov)
         elif act == "mode":
             p.set_page_mode(pos, str(b.get("mode", "auto")))
+            COVERS.arrange(p)
         elif act == "apply":                         # "apply to ...": take this page's mode and/or type over to others
             changed = p.apply_overrides(pos, str(b.get("scope", "following")), list(b.get("fields") or ["mode", "type"]), [int(x) for x in b.get("positions", [])])
             p.rebuild_pages_dir()
@@ -999,6 +1067,9 @@ class Handler(BaseHTTPRequestHandler):
                 REF.drop(p.root, str(b.get("file", "")))
         return self._json(REF.listed(p.root))
 
+    def _p_handover(self, p: Project, method: str, seg: list[str], q: dict):
+        return self._json(TODO.handover(p))
+
     def _p_advice(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "POST" and len(seg) >= 3 and seg[2] == "dismiss" and seg[1] != "scan":
             BG.dismiss(p, advice_id=int(seg[1]))
@@ -1071,7 +1142,8 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "thumb":
             scan, _, part = key.lstrip("s").partition("_")
             data = side_thumb(p, int(scan), part) if part in ("L", "R") else thumb_for(p, int(scan))
-            return self._send(200, data, "image/jpeg")
+            # the picture of a capture never changes (a retake gets a new number): the pages view need not fetch it again
+            return self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=3600"})
         if kind == "raw":
             row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
             if not row:
@@ -1259,6 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(eng.snapshot() if eng else {"running": False})
             act = seg[0]
             if act == "start" and method == "POST":
+                if CLOSE.closing:
+                    raise ValueError("jbs is closing")
                 if eng and eng.running:
                     if eng._stop.is_set():                  # currently stopping -> wait briefly
                         for _ in range(60):
@@ -1285,9 +1359,11 @@ class Handler(BaseHTTPRequestHandler):
                 if repl is not None and not 1 <= repl <= n_pages:
                     p.db.close()
                     raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
-                ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl, fill=bool(b.get("fill")))
+                ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl, fill=bool(b.get("fill")), once=bool(b.get("once")))
+                if b.get("kind") in ("glossy", "cover", "spine"):
+                    ENGINE.kind, ENGINE.refocus = b["kind"], True
                 BG.watch(p.name)
-                ENGINE.on_finished = after_scan
+                ENGINE.on_finished = None if ENGINE.once else after_scan      # one picture: no check, no backup run after it
                 ENGINE.start()
                 return self._json(ENGINE.snapshot(), 202)
             if not eng or not eng.running:
@@ -1332,15 +1408,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             while True:
                 # a browser does not always close a picture stream it no longer shows: without a sign of life it ends here
-                if viewer and time.time() - VIEWERS.get(viewer, 0) > VIEWER_GONE_S:
+                if CLOSE.closing or (viewer and time.time() - VIEWERS.get(viewer, 0) > VIEWER_GONE_S):
                     break
                 f, seq, _ = cam.wait_new(last_seq, timeout=2.0)
+                if HUB.gone:                  # end the stream: the page then says that the camera is not reachable
+                    break
                 HUB.touch()
                 if f is None or seq == last_seq:
                     continue
                 last_seq = seq
                 W = 960
-                v = cv2.resize(f, (W, int(f.shape[0] * W / f.shape[1])), interpolation=cv2.INTER_AREA)
+                v = shrink(f, W)
                 HUB.overlay.want()
                 ov, cfg = HUB.overlay.data, HUB.overlay.cfg
                 v = draw_overlay(v, ov, cfg, smooth)
@@ -1386,6 +1464,11 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128       # the default backlog of 5 resets connections when the UI fires many requests at once
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        """A browser that closes a tab mid-request is not an error worth a page of text."""
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            super().handle_error(request, client_address)
+
 
 def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     """Start the web UI on localhost and block until it is stopped.
@@ -1411,8 +1494,22 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
             CL.monthly_sweep()
         except Exception:  # noqa: BLE001
             swallowed("server.sweep")
-    threading.Timer(45, sweep).start()
+    later = threading.Timer(45, sweep)
+    later.daemon = True                                # must not keep a closing program alive
+    later.start()
     url = f"http://127.0.0.1:{port}"
+
+    def interrupted(signum, frame):
+        """Ctrl+C (or a closed terminal): the same step by step closing as from the menu; a second one ends at once."""
+        if CLOSE.closing:
+            os._exit(130)
+        print("\nClosing - press Ctrl+C again to end at once")
+        CLOSE.begin(shutdown_steps(), srv.shutdown)
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            if number is not None and signal.getsignal(number) != signal.SIG_IGN:
+                signal.signal(number, interrupted)
     print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -1421,6 +1518,8 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     except KeyboardInterrupt:
         pass
     finally:
+        if CLOSE.thread:
+            CLOSE.thread.join(timeout=10)
         BG.stop()
         if ENGINE and ENGINE.running:
             ENGINE.stop()

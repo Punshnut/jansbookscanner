@@ -1,6 +1,6 @@
 # Settings
 
-Per project; defaults in `bookscan/core/config.py`. `jbs set <p> <key> <value>` or the **Settings** view. Invalid values
+Two levels: for **all books** (`<Scans>/settings.json`) and for **one book**. A book's own value goes before the one for all books, that goes before the default in `bookscan/core/config.py`. In the **Settings** view each setting shows where its value comes from and has a reset arrow. On the command line: `jbs set <p> <key> <value>`, `--all` for all books, `--reset` to take a value back. Invalid values
 are rejected.
 
 | Key | Default | Effect |

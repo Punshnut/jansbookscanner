@@ -86,7 +86,7 @@
   }
 
   function help() {
-    const rows = [["Ctrl/Cmd + K", t("Command palette")], ["?", t("Keyboard shortcuts")], ["Space", t("Scan: capture now")], ["P", t("Scan: pause or continue")],
+    const rows = [["Ctrl/Cmd + K", t("Command palette")], ["?", t("Keyboard shortcuts")], ["Space", t("Scan: capture now")], ["S", t("Scan: start or stop")], ["Q", t("Shut down jbs …")], ["↑ ↓ Enter R O", t("To do: choose a finding, look, retake, it is fine")], ["P", t("Scan: pause or continue")],
       ["M", t("Scan: automatic or manual")], ["U", t("Scan: undo the last capture")], ["← →", t("Pages: previous or next page")], ["↑ ↓ ← → Enter", t("Page grid: move and open")], ["E R C T A", t("Page window: page, raw, compare, text, analysis")],
       ["P X U", t("Page window: keep, retake, clear")], ["N D", t("Next problem, mark done")], ["Ctrl/Cmd + Z", t("Undo the last move or delete")], ["L", t("Calm view: hide or show the bars")], ["Esc", t("Close")]];
     openModal(`<h2>${esc(t("Keyboard shortcuts"))}</h2><table class="keys">${rows.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table>`);

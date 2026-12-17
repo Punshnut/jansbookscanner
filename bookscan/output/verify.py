@@ -89,7 +89,7 @@ TEXT: dict[str, tuple[str, str]] = {
                       "Compare with the raw picture (Changes view); set the page to normal or scan it again"),
     "number_gap": ("The numbering of the captions jumps: {kind} {missing} is not found (between {a} and {b}).",
                    "Check whether a page or a fold-out is missing there"),
-    "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing page: scan --after {pos}"),
+    "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing pages (Scan view, or: scan --after {pos})"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
     "folio_backwards": ("Folio jumps backwards ({a} -> {b}).", "Check the order"),
 }

@@ -71,6 +71,13 @@ DEFAULTS: dict = {
     "interactive_lists": True,  # make indexes, bibliography, lists of figures and timelines clickable in the PDFs
     "auto_clean": True,         # after an export: remove diagnostics and temporary files (PDF blocks only if the disk is getting full)
     "crop_to": "text",          # text: the type area stays in the same place on every page; paper: pages follow their paper edges
+    "setup_check": True,        # when a scan starts: one look at light, reflections, focus and position
+    "preview_rest_min": 5,      # the preview rests after this many minutes without a scan or a touch (0 = never)
+    "battery_slow": True,       # on battery the background work uses one worker
+    "overlay_style": "calm",    # the lines drawn over the live picture: calm, hud or minimal
+    "overlay_book": True,
+    "overlay_objects": True,
+    "overlay_spine": True,
     "ocr": True,                # read the text on export (off for handwriting, photo albums, comics)
     "variants": ["color", "gray", "bw"],      # which PDFs an export writes (profiles set this)
 }
@@ -86,9 +93,9 @@ RANGES: dict[str, tuple[float, float]] = {
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
-    "focal_factor": (0.3, 3), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
+    "focal_factor": (0.3, 3), "preview_rest_min": (0, 240), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
-CHOICES = {"sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
+CHOICES = {"overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
 
 

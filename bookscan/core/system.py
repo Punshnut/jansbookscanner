@@ -64,7 +64,18 @@ def camera_backend() -> int:
     return cv2.CAP_AVFOUNDATION if MAC else cv2.CAP_DSHOW if WINDOWS else cv2.CAP_V4L2
 
 
+_CAMERAS: list = [0.0, []]
+
+
 def list_cameras() -> list[str]:
+    """The cameras, asked at most every few seconds: on macOS and Windows the question starts ffmpeg, which takes half a
+    second, and opening the camera asks it more than once."""
+    if time.time() - _CAMERAS[0] > 8 or not _CAMERAS[1]:
+        _CAMERAS[0], _CAMERAS[1] = time.time(), _list_cameras()
+    return list(_CAMERAS[1])
+
+
+def _list_cameras() -> list[str]:
     """Camera names in index order; empty if this system gives no way to list them (cameras are then probed)."""
     if not MAC and not WINDOWS:
         names = sorted(Path("/sys/class/video4linux").glob("video*"), key=lambda p: int(p.name[5:]))

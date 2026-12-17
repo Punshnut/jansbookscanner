@@ -39,7 +39,7 @@ def workers(settings: dict) -> int:
 
 def background_workers(settings: dict) -> int:
     """Workers for the work done while scanning: they must leave room for the camera and the browser (cores - 4)."""
-    if settings.get("power_save") or on_battery():      # quiet fans and a battery that lasts: one at a time
+    if settings.get("power_save") or (settings.get("battery_slow", True) and on_battery()):      # quiet fans and a battery that lasts: one at a time
         return 1
     return max(1, min(workers(settings), (os.cpu_count() or 4) - 4))
 

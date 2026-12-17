@@ -11,6 +11,7 @@ import numpy as np
 
 from ..core.system import tool
 from .presence import paper_mask
+from .shrink import shrink
 
 WIDTH = 2200              # the picture is read at this width
 BAND = 0.17               # head and foot strip of the book, as shares of its height
@@ -39,7 +40,7 @@ def _digits(strip: np.ndarray) -> list[tuple[int, float]]:
 
 def read_pair(img: np.ndarray) -> int | None:
     """The number of the left page of the open double page in this camera picture, or None."""
-    small = cv2.resize(img, (WIDTH, int(img.shape[0] * WIDTH / img.shape[1])), interpolation=cv2.INTER_AREA)
+    small = shrink(img, WIDTH)
     mask = paper_mask(small)
     ys, xs = np.nonzero(mask)
     if len(xs) < 0.05 * mask.size:

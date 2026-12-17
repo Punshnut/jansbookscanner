@@ -6,22 +6,26 @@
  */
 function connect() {
   const es = new EventSource("/api/events");
+  window.liveEvents = es;
   es.addEventListener("state", (e) => {
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
+    if (s.running) S.wasOnce = !!s.once;
     if (s.retake && s.retake.capture !== S.retakeSeen) {
       S.retakeSeen = s.retake.capture;
       const n = s.retake.position, v = s.retake.verdict;
       toast(v === "sharper" ? t("Retake of page {n}: sharper than before", { n }) : v === "softer" ? t("Retake of page {n}: softer than the old one - better take it again", { n }) : t("Retake of page {n}: about as sharp as before", { n }), v === "softer" ? "bad" : "ok");
     }
     paintChip();
-    if (!was && s.running) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
-    if (was && !s.running) { S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
+    if (!was && s.running && !s.once) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
+    if (was && !s.running) { if (!S.wasOnce) S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
     paintScan(); paintActivity();
   });
   es.addEventListener("scan", (e) => {
     const ev = JSON.parse(e.data);
     if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · "), "warn"); }
+    if (ev.kind === "saved" && S.wasOnce) singleSaved(ev.scan);
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
+    if (ev.kind === "setup" && ev.items.some((i) => i.level !== "ok")) { toast(t("Set-up check") + ": " + ev.items.map((i) => SETUP()[i.key] || i.key).join(" · "), "warn"); if (!muted()) warnSound(); }
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
     if (ev.kind === "light") toast(tsrv(ev.text), "warn");
     if (ev.kind === "pages_skipped") {                  // stays until dismissed: turning back is easy now, not later
@@ -38,6 +42,15 @@ function connect() {
     });
   });
   es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
+}
+
+/** After a single picture: say so, and offer to take it back. */
+function singleSaved(scan) {
+  toast(t("Picture taken"), "ok", { label: t("Undo"), fn: async () => {
+    const pages = await api(P("pages")), pg = pages.find((x) => x.scan === scan);
+    if (pg) await api(P(`pages/${pg.pos}/delete`), "POST", { whole_capture: true });
+    await refreshInfo(); renderStrip();
+  } });
 }
 
 // ---------------------------------------------------------------- early findings: "please retake"
@@ -133,8 +146,10 @@ document.addEventListener("keydown", (e) => {
   if (!typing && (S.view === "issues" || !$("#modal").classList.contains("hidden")) && !e.ctrlKey && !e.metaKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); nextProblem(e.shiftKey ? -1 : 1); return; }
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && !e.ctrlKey && !e.metaKey && ["p", "P", "x", "X", "u", "U"].includes(e.key) && S.view === "pages") { e.preventDefault(); markPage(S.cur, { p: "keep", x: "retake", u: "none" }[e.key.toLowerCase()]); return; }
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && (e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey) { const here = S.issues.filter((i) => i.pos === S.cur.pos); if (here.length) { markDone(here); toast(t("Marked as done"), "ok"); badge(); nextProblem(1); } return; }
-  if (S.view !== "scan" || typing || !S.scan.running) return;
-  if (e.code === "Space") { e.preventDefault(); api("scan/trigger", "POST"); }
+  if (S.view !== "scan" || typing || modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "Space") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!e.repeat) takeShot(); return; }
+  if (e.key === "s" || e.key === "S") { e.preventDefault(); if (!e.repeat) (S.scan.running ? $("#bStop") : $("#bStart")).click(); return; }
+  if (!S.scan.running) return;
   else if (e.key === "p" || e.key === "P") api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   else if (e.key === "m" || e.key === "M") setMode(S.scan.mode === "auto" ? "manual" : "auto");
   else if (e.key === "u" || e.key === "U") api("scan/undo", "POST");

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .system import pid_alive
-from . import places
+from . import places, prefs
 from .config import DEFAULTS, SCANS_ROOT
 
 SCHEMA = """
@@ -198,16 +198,27 @@ class Project:
     # ---------- settings / metadata ----------
     def setting(self, key: str):
         r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-        return json.loads(r[0]) if r else DEFAULTS.get(key)
+        return json.loads(r[0]) if r else prefs.base().get(key)
 
     def set_setting(self, key: str, value):
         self.db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
 
     def settings(self) -> dict:
-        d = dict(DEFAULTS)
+        d = prefs.base()
         for r in self.db.execute("SELECT key, value FROM settings"):
             d[r[0]] = json.loads(r[1])
         return d
+
+    def own_settings(self) -> dict:
+        """What is set for this book alone."""
+        return {r[0]: json.loads(r[1]) for r in self.db.execute("SELECT key, value FROM settings")}
+
+    def reset_settings(self, keys: list | str):
+        """Takes back the book's own values (a list of keys, or "all"): what counts for all books counts again."""
+        if keys == "all":
+            self.db.execute("DELETE FROM settings")
+        else:
+            self.db.executemany("DELETE FROM settings WHERE key=?", [(k,) for k in keys])
 
     def get_meta(self, key: str, default=None):
         r = self.db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()

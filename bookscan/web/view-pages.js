@@ -2,7 +2,9 @@
 // View: page overview and the page dialog.
 // ---------------------------------------------------------------- pages
 /** Three kinds of page number: printed and read, counted from the neighbours (none on the page), or none at all. */
+const OUTER = () => ({ front: t("Front cover"), back: t("Back cover"), spine: t("Spine") });
 function numberTag(p) {
+  if (p.outer) return `<b class="num">${esc(OUTER()[p.outer])}</b>`;
   if (!p.label) return `<span class="num none">${esc(t("no number"))}</span>`;
   const counted = /^\d+$/.test(p.label) && p.label_conf != null && p.label_conf < 0.95;
   return counted ? `<span class="num counted" title="${esc(t("Not printed on the page: counted from the pages around it"))}">(${esc(t("p. {l}", { l: p.label }))}${p.label_conf < 0.6 ? "?" : ""})</span>`
@@ -174,6 +176,7 @@ function pageDetail(p, view) {
     <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
+    ${p.outer && p.outer !== "spine" ? `<label>${esc(t("Front or back cover"))}<select id="dSide"><option value="front" ${p.outer === "front" ? "selected" : ""}>${esc(t("Front cover"))}</option><option value="back" ${p.outer === "back" ? "selected" : ""}>${esc(t("Back cover"))}</option></select></label>` : ""}
     <label>${esc(t("Take mode and type over to"))}<select id="dScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="all">${esc(t("all pages"))}</option></select></label>
     <button class="b" id="dApplyTo">${esc(t("Apply to these"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>
@@ -186,6 +189,7 @@ function pageDetail(p, view) {
     <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
       <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
   if ($("#dDup")) $("#dDup").onclick = () => duplicateCompare(p, iss.find((i) => i.code === "duplicate_image").params.other);
+  if ($("#dSide")) $("#dSide").onchange = async () => { await api(P(`pages/${p.pos}/side`), "POST", { value: $("#dSide").value }); closeModal(); toast(t("Saved"), "ok"); if (S.view === "pages") viewPages(); };
   document.querySelectorAll("#modalBody [data-mk]").forEach((b) => (b.onclick = () => markPage(p, b.dataset.mk)));
   $("#dDoc").onchange = async () => { await api(P(`pages/${p.pos}/docstart`), "POST", { value: $("#dDoc").checked }); p.overrides.doc_start = $("#dDoc").checked; toast(t("Saved - takes effect on the next export"), "ok"); };
   const paintNotes = async () => {

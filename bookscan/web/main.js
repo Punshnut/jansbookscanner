@@ -51,13 +51,13 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
   const items = () => [[t("Free up space"), freeSpace], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
-    [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()]];
+    [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
     e.stopPropagation();
     if (!pop.classList.contains("hidden")) return close();
     const looks = [["auto", t("Automatic")], ["light", t("Light")], ["dark", t("Dark")]];
-    pop.innerHTML = items().map(([label], i) => `<button role="menuitem" data-i="${i}">${esc(label)}</button>`).join("") +
+    pop.innerHTML = items().map(([label, , key], i) => `<button role="menuitem" data-i="${i}">${esc(label)}${key ? ` <kbd>${key}</kbd>` : ""}</button>`).join("") +
       `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
     pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
