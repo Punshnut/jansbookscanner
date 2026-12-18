@@ -14,3 +14,12 @@ const THEME = (() => {
     set(next) { choice = next; try { localStorage.setItem("theme", next); } catch {} apply(); },
   };
 })();
+
+// Progress marks on the thumbnails: "together" (the filling disc sits inside the turning ring) or "apart" (disc in the corner).
+const RINGS = (() => {
+  let v = "together";
+  try { v = localStorage.getItem("rings") || v; } catch {}
+  const apply = () => (document.documentElement.dataset.rings = v);
+  apply();
+  return { get choice() { return v; }, set(next) { v = next; try { localStorage.setItem("rings", next); } catch {} apply(); } };
+})();

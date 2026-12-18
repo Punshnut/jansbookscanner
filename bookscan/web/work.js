@@ -5,13 +5,34 @@
 const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
 const STAGE = () => ({ geo: t("straightening"), ocr: t("reading text"), render: t("rendering") });
 
+/** Time left for the whole export, from how fast the weighted share has grown since it was first seen (stages that were skipped
+ *  as already done do not distort it). "" while there is too little to go by. */
+const OVERALL_SEEN = {};
+function overallLeft(j) {
+  if (j.state !== "running" || !j.phase) return "";
+  const now = Date.now(), o = j.overall || 0;
+  let s = OVERALL_SEEN[j.id];
+  if (!s || o < s.o) s = OVERALL_SEEN[j.id] = { o, at: now };
+  const secs = (now - s.at) / 1000, made = o - s.o;
+  if (made < 0.4 || secs < 8) return "";
+  const left = ((100 - o) / made) * secs;
+  return left < 90 ? t("less than a minute left") : t("about {m} min left", { m: Math.round(left / 60) });
+}
+
+/** Second bar over the one of the current run: how far the whole export is (finished runs plus the share of this one). */
+function overallBar(j) {
+  if (!j.phase || j.state !== "running") return "";
+  const pct = Math.min(100, Math.round(j.overall || 0));
+  return `<div class="bar all" title="${esc(t("Whole export: run {k} of {n}", { k: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%"></i></div>`;
+}
+
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
     const pct = j.total ? Math.round((100 * j.done) / j.total) : 0;
     return `<div class="wrow"><span class="spin"></span><b>${esc(t(j.kind))}</b> <span>${esc(j.project)}</span>
-      <span class="hint">${esc(j.cancel ? t("stopping …") : j.state === "queued" ? t("waiting") : tsrv(j.stage))} ${j.total ? `${j.done}/${j.total}` : ""}</span>
-      <div class="bar"><i style="width:${pct}%"></i></div><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button></div>`;
+      <span class="hint">${j.phase && j.state === "running" ? esc(t("run {k} of {n}", { k: j.phase, n: j.phases })) + ` (${Math.round(j.overall || 0)} %) · ` : ""}${esc(j.cancel ? t("stopping …") : j.state === "queued" ? t("waiting") : tsrv(j.stage))} ${j.total ? `${j.done}/${j.total}` : ""}${overallLeft(j) ? " · " + esc(t("whole export")) + ": " + esc(overallLeft(j)) : ""}</span>
+      ${overallBar(j)}<div class="bar"><i style="width:${pct}%"></i></div><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button></div>`;
   });
   const bg = S.bg;
   if (bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting)) {
@@ -32,6 +53,11 @@ function paintRings() {
     const scan = Number(c.dataset.scan), pos = Number(c.dataset.pos);
     const busy = active.has(scan) || (!!job && pos > job.done && pos <= job.done + 4);
     c.classList.toggle("busy", busy);
+    // the disc stays on every picture while the export runs and fills with the runs it has been through; only the turning ring says "this one is being worked on now"
+    if (job && job.phase) {
+      const w = job.weights || [], before = w.slice(0, job.phase - 1).reduce((x, y) => x + y, 0), f = Math.round(before + (pos <= job.done ? w[job.phase - 1] || 0 : 0));
+      c.style.setProperty("--run", f); c.dataset.run = `${job.phase}/${job.phases}`;
+    } else { c.style.removeProperty("--run"); delete c.dataset.run; }
     c.classList.toggle("queued", !busy && (queued.has(scan) || (!!job && pos > job.done)));
   });
   document.querySelectorAll("[data-proj]").forEach((c) => {

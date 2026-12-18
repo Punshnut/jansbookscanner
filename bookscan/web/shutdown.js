@@ -20,8 +20,8 @@ async function shutDown() {
   document.body.append(cover);
   const show = (pct, text) => { $("#sdBar").style.width = pct + "%"; $("#sdStep").textContent = text; };
   const done = () => {
-    show(100, t("You can close this window now."));
-    $("#sdTitle").textContent = t("jbs is closed");
+    show(100, t("You can close the browser now. The terminal may need a few more seconds."));
+    $("#sdTitle").textContent = t("jbs is shutting down");
     if (window.liveEvents) window.liveEvents.close();               // no "connection lost": it was wanted
   };
   let state = await api("shutdown", "POST", {}).catch(() => null);

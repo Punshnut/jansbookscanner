@@ -103,6 +103,14 @@ def plain_toc_tests():
     ent2 = T.parse_entries(book2, r)
     T.resolve_targets(ent2, [None] * len(book2), book2, set(r.pages))
     check("plain list: a small OCR slip in the chapter title is tolerated", ent2[1].target == 4, ent2[1].target)
+    both = chapter("Die Quellenlage", 3)                           # chapter opener and its first section on one page
+    for w, x in (("Der", 120), ("Forschungsstand", 160), ("und", 300), ("seine", 340), ("Grenzen", 400)):
+        both.words.append((w, 95, x, 260, x + 60, 290))
+    book3 = list(book)
+    book3[4], book3[5] = both, text_page(4)
+    ent3 = T.parse_entries(book3, r)
+    T.resolve_targets(ent3, [None] * len(book3), book3, set(r.pages))
+    check("plain list: a section title on the same page as the chapter opener is found there", ent3[2].target == 4, ent3[2].target)
     md = T.markdown(T.TocResult(pages=[1], entries=ent), [None] * len(book))
     check("markdown without number column", "- Vorwort -> position 3" in md, md.splitlines()[2:4])
 

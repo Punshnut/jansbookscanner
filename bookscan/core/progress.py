@@ -27,6 +27,29 @@ class Cancelled(BaseException):
 stopped = lambda: False          # set by the web UI while a job runs
 
 
+# The stages of an export in the order they run; a stage with nothing to do is left out but keeps its number,
+# so "run 4 of 7" always names the same kind of work.
+PHASES = ("Dewarping pages", "Weak pages with neighbour model", "Rendering pages (3 variants)", "OCR", "PDF color", "PDF gray", "PDF bw")
+PHASES_TOTAL = len(PHASES)
+
+
+# Rough share of the whole export each stage takes (percent, sums to 100): reading text is the longest, the PDFs the shortest.
+WEIGHTS = (25, 5, 20, 35, 7, 4, 4)
+
+
+def overall(stage: str, done: int, total: int) -> float:
+    """Percent of the whole export that is finished while `stage` is at done/total (0 for stages outside the list)."""
+    k = phase_of(stage)
+    if not k:
+        return 0.0
+    return sum(WEIGHTS[:k - 1]) + WEIGHTS[k - 1] * (done / total if total else 0.0)
+
+
+def phase_of(stage: str) -> int:
+    """1-based number of a stage in the export, 0 when it is not one of them."""
+    return PHASES.index(stage) + 1 if stage in PHASES else 0
+
+
 def report(stage: str, done: int, total: int) -> None:
     """Forward progress to the callback; a failing listener never breaks the task."""
     cb = callback

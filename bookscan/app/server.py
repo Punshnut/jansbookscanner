@@ -197,7 +197,7 @@ class Jobs:
             def cb(stage, done, total):
                 if job.get("cancel"):
                     raise PG.Cancelled()
-                job.update(stage=stage, done=done, total=total)
+                job.update(stage=stage, done=done, total=total, phase=PG.phase_of(stage), phases=PG.PHASES_TOTAL, overall=PG.overall(stage, done, total), weights=PG.WEIGHTS)
 
             PG.callback, PG.stopped = cb, lambda: bool(job.get("cancel"))
             try:
@@ -546,6 +546,7 @@ class Handler(BaseHTTPRequestHandler):
     MAX_BODY = 1_000_000
 
     def _body(self) -> dict:
+        self._body_read = True
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -561,6 +562,24 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("JSON body must be an object")
         return data
+
+    def _drain_body(self) -> None:
+        """A handler that never looked at the body (a cancel with "{}") must not leave it in the connection: on keep-alive it
+        would be read as the start of the next request ("Unsupported method ('{}GET')")."""
+        if getattr(self, "_body_read", True):
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > self.MAX_BODY:
+                self.close_connection = True
+                return
+            while n > 0:
+                chunk = self.rfile.read(min(n, 65536))
+                if not chunk:
+                    break
+                n -= len(chunk)
+        except (ValueError, OSError):
+            self.close_connection = True
 
     def _local_ok(self) -> bool:
         host = (self.headers.get("Host") or "").split(":")[0]
@@ -596,9 +615,11 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path, q = u.path, parse_qs(u.query)
         started = time.time()
+        self._body_read = False
         try:
             self._route(path, q)
         finally:                                                                        # FLIGHT
+            self._drain_body()
             if path.startswith("/api/") and path not in ("/api/events", "/api/camera/stream", "/api/flight"):
                 FR.note("request", method=self.command, path=path, query=u.query[:200], status=getattr(self, "status", None),
                         ms=round((time.time() - started) * 1000, 1))
@@ -1112,6 +1133,7 @@ class Handler(BaseHTTPRequestHandler):
                 while target.exists():                           # same file name from different folders
                     target = d / f"{Path(name).stem}-{k}{Path(name).suffix}"
                     k += 1
+                self._body_read = True
                 target.write_bytes(self.rfile.read(n))
                 if q.get("mtime"):
                     os.utime(target, (float(q["mtime"][0]) / 1000, float(q["mtime"][0]) / 1000))

@@ -689,7 +689,7 @@ RENDER_TOL = 0.75        # a finished render stays valid if its placement moved 
 
 @keeps_awake
 def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, suffix: str = "", only_new: bool = True,
-              progress: bool = True, nworkers: int | None = None) -> None:
+              progress: bool = True, nworkers: int | None = None, weight: dict[int, int] | None = None) -> None:
     """Run the pending captures in a process pool, reusing cached geometry whose input hash still matches; fills `feats`."""
     geo_dir = project.root / "cache" / "geometry"
     todo = {}
@@ -707,7 +707,9 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
     with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, Progress(console=console, disable=not progress) as prog:
         t = prog.add_task(label, total=len(todo))
         done_n = 0
-        PG.report(label, 0, len(todo))
+        wt = lambda cid: (weight or {}).get(cid, 1)             # progress counts pages (a capture is one or two), like the other stages  # noqa: E731
+        total_w = sum(wt(cid) for cid in todo)
+        PG.report(label, 0, total_w)
         hs = {cid: h for cid, (args, h) in todo.items()}
         for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nworkers or workers(s)):
             h = hs[cid]
@@ -726,8 +728,8 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
             for x in _publish(project, res) if suffix else res:
                 feats[x["key"]] = x
             prog.advance(t)
-            done_n += 1
-            PG.report(label, done_n, len(todo))
+            done_n += wt(cid)
+            PG.report(label, done_n, total_w)
 
 
 def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bool, nworkers: int | None) -> dict:
@@ -743,8 +745,12 @@ def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bo
     lamp = lamp_profile(project)
     feats: dict[str, dict] = {}
 
+    page_count: dict[int, int] = {}
+    for p in pages:
+        page_count[p.capture_id] = page_count.get(p.capture_id, 0) + 1
+
     def run_jobs(jobs: dict, label: str, suffix: str = ""):
-        _run_jobs(project, s, jobs, feats, label, suffix, only_new, progress, nworkers)
+        _run_jobs(project, s, jobs, feats, label, suffix, only_new, progress, nworkers, page_count)
 
     # pass 1: every capture on its own
     jobs = {cid: capture_job(project, s, pl, None, lamp) for cid, pl in caps.items()}

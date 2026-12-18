@@ -614,7 +614,7 @@ def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> No
                 cache[i] = _page_words(hocrs[i])
             if _fuzzy_score(words, cache[i]) >= 0.8:
                 e.target, e.confidence, e.note = i, 0.6, "found by title (the list has no page numbers)"
-                pos = i
+                pos = i - 1                                   # the next title may stand on the same page (chapter opener with its first section)
                 break
         else:
             e.note = "title not found after the previous entry"

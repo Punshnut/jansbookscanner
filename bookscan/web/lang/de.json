@@ -848,7 +848,16 @@
   "Closing": "Wird geschlossen",
   "Scan: start or stop": "Scan: starten oder stoppen",
   "To do: choose a finding, look, retake, it is fine": "Offen: Befund wählen, ansehen, neu aufnehmen, ist in Ordnung",
-  "Front or back cover": "Vorder- oder Rückdeckel"
+  "Front or back cover": "Vorder- oder Rückdeckel",
+  "run {k} of {n}": "Lauf {k} von {n}",
+  "Progress on pictures": "Fortschritt auf Bildern",
+  "Rings together": "Kreise ineinander",
+  "Rings apart": "Kreise getrennt",
+  "Whole export: run {k} of {n}": "Ganzer Export: Lauf {k} von {n}",
+  "jbs is shutting down": "jbs wird heruntergefahren",
+  "You can close the browser now. The terminal may need a few more seconds.": "Der Browser kann jetzt geschlossen werden. Im Terminal dauert es noch ein paar Sekunden.",
+  "less than a minute left": "weniger als eine Minute übrig",
+  "whole export": "ganzer Export"
  },
  "server": {
   "Ready - turn the page": "Bereit - umblättern",

@@ -848,7 +848,11 @@
   "Closing": "Cerrando",
   "Scan: start or stop": "Escaneo: iniciar o parar",
   "To do: choose a finding, look, retake, it is fine": "Pendiente: elegir aviso, mirar, repetir, está bien",
-  "Front or back cover": "Portada o contraportada"
+  "Front or back cover": "Portada o contraportada",
+  "jbs is shutting down": "jbs se está apagando",
+  "You can close the browser now. The terminal may need a few more seconds.": "Ya puedes cerrar el navegador. La terminal puede tardar unos segundos más.",
+  "less than a minute left": "queda menos de un minuto",
+  "whole export": "exportación completa"
  },
  "server": {
   "Ready - turn the page": "Listo: pasa la página",

@@ -197,7 +197,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
     # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}
-    if fr.get("removed"):
+    if fr.get("removed") and fr.get("removed_area", 0) >= 0.0015:          # a few specks are the normal clean-up, not worth a note
         out.append(("info", "fragments_removed", {"n": fr["removed"], "area": fr["removed_area"] * 100}))
     if fr.get("left"):
         out.append(("warn", "fragments_left", {"n": fr["left"], "area": fr["left_area"] * 100}))
@@ -495,6 +495,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "book_small", msg, act, p.label, {"raw": str(project.root / p.file)}, {"pct": cov * 100}))
             reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
             softs.append((p.capture_id, float(r.get("sharpness") or 0)))
+    pictured = {p.capture_id for p in pages if p.ptype in ("image", "mixed", "blank", "chapter")}      # little fine print: the sharpness number is low by nature
+    softs = [x for x in softs if x[0] not in pictured]
     for cid, params in soft_shots(softs):
         pos, p = first[cid]
         msg, act = describe("soft_shot", params)

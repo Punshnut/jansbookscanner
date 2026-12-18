@@ -848,7 +848,16 @@
   "Closing": "Closing",
   "Scan: start or stop": "Scan: start or stop",
   "To do: choose a finding, look, retake, it is fine": "To do: choose a finding, look, retake, it is fine",
-  "Front or back cover": "Front or back cover"
+  "Front or back cover": "Front or back cover",
+  "run {k} of {n}": "run {k} of {n}",
+  "Progress on pictures": "Progress on pictures",
+  "Rings together": "Rings together",
+  "Rings apart": "Rings apart",
+  "Whole export: run {k} of {n}": "Whole export: run {k} of {n}",
+  "jbs is shutting down": "jbs is shutting down",
+  "You can close the browser now. The terminal may need a few more seconds.": "You can close the browser now. The terminal may need a few more seconds.",
+  "less than a minute left": "less than a minute left",
+  "whole export": "whole export"
  },
  "server": {
   "Ready - turn the page": "Ready - turn the page",

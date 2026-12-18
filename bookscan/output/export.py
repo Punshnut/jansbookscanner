@@ -388,7 +388,7 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
         c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
     inner = [i for i, p in enumerate(pages) if p.key not in outer]          # covers and spine carry no page number
     found = O.correct_labels([raw[i] for i in inner], [pos_idx[i] for i in inner], [pages[i].part for i in inner],
-                             [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype == "image"
+                             [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype in ("image", "mixed")
                               or res.feats[pages[i].key]["measure"].get("pictures", 0.0) > 0.05 for i in inner])
     by_page = dict(zip(inner, found))
     labels = [by_page.get(i, (outer.get(p.key), 1.0)) for i, p in enumerate(pages)]

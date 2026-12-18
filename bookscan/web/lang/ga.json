@@ -849,7 +849,16 @@
   "Closing": "Á dhúnadh",
   "Scan: start or stop": "Scanadh: tosaigh nó stop",
   "To do: choose a finding, look, retake, it is fine": "Le déanamh: roghnaigh fadhb, féach, gabh arís, tá sé ceart",
-  "Front or back cover": "Clúdach tosaigh nó cúil"
+  "Front or back cover": "Clúdach tosaigh nó cúil",
+  "run {k} of {n}": "rith {k} as {n}",
+  "Progress on pictures": "Dul chun cinn ar na pictiúir",
+  "Rings together": "Fáinní le chéile",
+  "Rings apart": "Fáinní scartha",
+  "Whole export: run {k} of {n}": "An t-easpórtáil iomlán: rith {k} as {n}",
+  "jbs is shutting down": "Tá jbs á mhúchadh",
+  "You can close the browser now. The terminal may need a few more seconds.": "Is féidir an brabhsálaí a dhúnadh anois. D'fhéadfadh cúpla soicind eile a bheith ag teastáil ón teirminéal.",
+  "less than a minute left": "níos lú ná nóiméad fágtha",
+  "whole export": "an t-easpórtáil iomlán"
  },
  "server": {
   "Ready - turn the page": "Réidh - iompaigh an leathanach",

@@ -262,8 +262,8 @@ function paintJobs() {
       : x.result && x.kind === "export" && x.result.copy_failed ? " - " + t("could not copy to the second folder: {e}", { e: x.result.copy_failed })
       : x.result && x.kind === "export" && x.result.copied_to ? " - " + t("copied to {p}", { p: x.result.copied_to })
       : x.result && x.kind === "move" ? " - " + x.result.folder : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
-    const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x);
-    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x) + (overallLeft(x) ? " · " + t("whole export") + ": " + overallLeft(x) : "");
+    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}${overallBar(x)}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
 
