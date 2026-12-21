@@ -118,6 +118,12 @@ def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> li
         return out + list(blocks[n])
     for para in (t.strip() for t in text.split("\n\n")):
         if para:
+            if para.startswith("|") and "\n|" in para:                  # a table
+                rows = [[html.escape(c.strip().replace("\\|", "|")) for c in re.split(r"(?<!\\)\|", line.strip()[1:-1])] for line in para.splitlines()]
+                head, body = rows[0], rows[2:]
+                out.append("<table><thead><tr>" + "".join(f"<th>{c}</th>" for c in head) + "</tr></thead><tbody>"
+                           + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in body) + "</tbody></table>")
+                continue
             esc = html.escape(para)
             for rx, anchor in cite_rx:                         # a short reference such as "Meier 2011" leads to its entry
                 esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)

@@ -10,7 +10,7 @@ const FLOAT_MS = { "": 3500, ok: 3500, warn: 6000, bad: 8000 }, KEEP = 60, FLOAT
 
 function toast(msg, kind = "", action = null) {
   const same = NOTES.find((x) => x.msg === msg && x.kind === kind && Date.now() - x.at < 60000);
-  const note = same || { id: ++noteId, msg, kind, n: 0, seen: false };
+  const note = same || { id: ++noteId, msg, kind, n: 0, seen: false, book: S.project };
   Object.assign(note, { at: Date.now(), n: note.n + 1, action, seen: false, pinned: kind === "warn" || kind === "bad" });
   if (same) NOTES.splice(NOTES.indexOf(same), 1);
   NOTES.unshift(note); NOTES.length = Math.min(NOTES.length, KEEP);
@@ -49,7 +49,8 @@ function paintNotes() {
   bell.classList.toggle("bad", worst === "bad"); bell.classList.toggle("warn", worst === "warn");
   const pin = $("#pinned");
   if (pin) {
-    const list = NOTES.filter((x) => x.pinned).slice(0, 5);
+    NOTES.forEach((x) => { if (x.book && x.book !== S.project && x.action) x.action = null; });      // its button would act on the wrong book
+    const list = NOTES.filter((x) => x.pinned && (!x.book || x.book === S.project)).slice(0, 5);
     setHtml(pin, list.map((x) => `<div class="adv ${x.kind === "bad" ? "heavy" : ""}" data-pin="${x.id}"><div class="sp">${esc(x.msg)}${x.n > 1 ? ` <small class="hint">×${x.n}</small>` : ""}</div><button class="x" aria-label="${esc(t("Close"))}">×</button></div>`).join(""));
     pin.onclick = (e) => { const c = e.target.closest("[data-pin]"); if (!c || !e.target.closest(".x")) return; const n = NOTES.find((x) => x.id === Number(c.dataset.pin)); if (n) { n.pinned = false; n.seen = true; } paintNotes(); };
   }

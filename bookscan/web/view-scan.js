@@ -44,56 +44,59 @@ async function paintCoach() {
 function viewScan() {
   const v = $("#v-scan");
   if (!S.project) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No project chosen yet"))}</div>${esc(t("Choose a project above or create a new one."))}<br><br><button class="b pri" onclick="go('projects')">${esc(t("To the projects"))}</button></div>`; return; }
-  v.innerHTML = `<div class="herobar"><div id="hero" class="hero idle"></div></div>
-    <div class="grid cols2">
-  <div>
-    <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div><div class="caption" id="caption"></div></div>
-    <div class="ovl" style="margin-top:10px">
-      <span class="legend"><i style="background:#eef5fa;box-shadow:inset 0 0 0 1px #8a8f99"></i>${esc(t("Book"))} <i style="background:#e8b64f"></i>${esc(t("Object"))} <i style="background:#8fb0f2"></i>${esc(t("Gutter"))}</span>
-      <label><input type="checkbox" data-ov="book" checked> ${esc(t("Book"))}</label><label><input type="checkbox" data-ov="objects" checked> ${esc(t("Objects"))}</label><label><input type="checkbox" data-ov="spine" checked> ${esc(t("Gutter"))}</label>
-      <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div>
-      <span class="sp"></span><span id="ovInfo"></span><button class="b" id="pvBtn">${esc(t("Preview on/off"))}</button></div>
-    <div class="row" style="align-items:center"><h3>${esc(t("Latest captures"))}</h3><span class="sp"></span><button class="b" id="bRead" title="${esc(t("The book so far, in a second window"))}">${esc(t("Read along"))}</button></div><div class="strip" id="strip"></div>
-  <div class="card" id="whereCard">
-    <b>${esc(t("Where does it continue?"))}</b>
-    <div class="pcard" style="margin-top:8px"><img id="lastImg" alt="" title="${esc(t("Show larger"))}" style="cursor:zoom-in"><div><div id="lastTxt" class="hint"></div>
-      <div class="seg" id="placeSeg" style="margin-top:8px"><button data-p="append">${esc(t("Append at the end"))}</button><button data-p="after">${esc(t("Insert after …"))}</button><button data-p="replace">${esc(t("Replace page"))}</button></div>
-      <div class="row" style="margin-top:8px"><label id="placeWrap" class="hidden">${esc(t("Position in the book (not the printed number)"))}<input id="placeN" size="6" type="number" min="0"></label></div></div></div>
-  </div>
-    <div id="flatCard" class="hidden"><h3>${esc(t("Straightened"))}</h3><div class="flat" id="flat"></div></div>
-  </div>
-  <div class="side">
-  <div class="card ctl">
-    <div class="count" id="cnt">-<small>${esc(t("pages"))}</small></div>
-    <div class="light" style="margin-top:8px"><div class="lamp" id="lamp"></div><div><div id="lightTxt">${esc(t("Light: -"))}</div><div class="hints" id="hints"></div></div></div>
-    <div class="bar" style="margin:10px 0"><i id="mot"></i></div>
-    <div class="row">
-      <button class="b pri" id="bStart" style="font-size:17px;padding:12px 22px">${esc(t("Start scan"))} <kbd>S</kbd></button>
+  // one glance: the status band (what to do, how many pages), the camera, the finished pages. Everything else is under "More".
+  v.innerHTML = `<div class="herobar"><div class="band"><div id="hero" class="hero idle"></div><div class="count" id="cnt">-<small>${esc(t("pages"))}</small></div><div class="lamp" id="lamp"></div></div></div>
+    <div class="scanview">
+  <div class="scanmain">
+    <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div>
+      <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div></div>
+    <div class="bar" style="margin:6px 0 0"><i id="mot"></i></div>
+    <div class="toolbar">
+      <button class="b pri" id="bStart">${esc(t("Start scan"))} <kbd>S</kbd></button>
       <button class="b bad hidden" id="bStop">${esc(t("Stop"))} <kbd>S</kbd></button>
-      <button class="b hidden" id="bPause">${esc(t("Pause"))}</button><button class="b" id="bTest" title="${esc(t("One test picture: light, resolution and focus before the first page"))}">${esc(t("Test the set-up"))}</button>
-      <button class="b" id="bMonitor" title="${esc(t("Full-screen monitor, readable from afar"))}">${esc(t("Monitor"))}</button>
-      <button class="b" id="bMute" title="${esc(t("No sound and no speech at all"))}"></button>
-    </div>
-    <div class="row" style="margin-top:8px"><span class="hint" id="fcInfo"></span><span class="hint" id="bgInfo"></span><button class="b" id="bgPause" style="padding:3px 12px;font-size:12.5px"></button></div>
-    <div class="row" style="margin-top:10px">
-      <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div><kbd title="${esc(t("Scan: automatic or manual"))}">M</kbd>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))} <kbd>U</kbd></button>
-      <button class="b" id="bDoc" disabled title="${esc(t("The next capture is the first page of a new document; each document gets its own PDF"))}">${esc(t("New document"))}</button>
+      <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
+      <span class="sp"></span>
+      <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div><kbd title="${esc(t("Scan: automatic or manual"))}">M</kbd>
     </div>
-    <div class="row" style="margin-top:8px"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div></div>
-    <div class="hint" style="margin-top:8px">${t("<b>Auto:</b> turn the page and hold still - the capture happens by itself. <b>Manual:</b> space bar or button.")}</div>
+    <details class="more" id="moreBox"><summary>${esc(t("More"))}</summary>
+      <div class="row"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div>
+        <button class="b" id="bBurst" title="${esc(t("Many pictures as fast as the camera delivers them: the best one counts, two more are kept"))}">${esc(t("Burst mode"))}</button>
+        <button class="b" id="bDoc" disabled title="${esc(t("The next capture is the first page of a new document; each document gets its own PDF"))}">${esc(t("New document"))}</button></div>
+      <div class="row"><button class="b" id="bTest" title="${esc(t("One test picture: light, resolution and focus before the first page"))}">${esc(t("Test the set-up"))}</button>
+        <button class="b" id="bMonitor" title="${esc(t("Full-screen monitor, readable from afar"))}">${esc(t("Monitor"))}</button>
+        <button class="b" id="bMute" title="${esc(t("No sound and no speech at all"))}"></button>
+        <button class="b" id="bRead" title="${esc(t("The book so far, in a second window"))}">${esc(t("Read along"))}</button></div>
+      <div class="ovl">
+        <label><input type="checkbox" data-ov="book" checked> ${esc(t("Book"))}</label><label><input type="checkbox" data-ov="objects" checked> ${esc(t("Objects"))}</label><label><input type="checkbox" data-ov="spine" checked> ${esc(t("Gutter"))}</label>
+        <span id="ovInfo"></span><button class="b" id="pvBtn">${esc(t("Preview on/off"))}</button></div>
+      <div id="lightTxt" class="hint">${esc(t("Light: -"))}</div><div class="hints hint" id="hints"></div>
+      <div class="row"><span class="hint" id="fcInfo"></span><span class="hint" id="bgInfo"></span><button class="b" id="bgPause" style="padding:3px 12px;font-size:12.5px"></button></div>
+      <div id="whereCard">
+        <b>${esc(t("Where does it continue?"))}</b>
+        <div class="pcard" style="margin-top:8px"><img id="lastImg" alt="" title="${esc(t("Show larger"))}" style="cursor:zoom-in"><div><div id="lastTxt" class="hint"></div>
+          <div class="seg" id="placeSeg" style="margin-top:8px"><button data-p="append">${esc(t("Append at the end"))}</button><button data-p="after">${esc(t("Insert after …"))}</button><button data-p="replace">${esc(t("Replace page"))}</button></div>
+          <div class="row" style="margin-top:8px"><label id="placeWrap" class="hidden">${esc(t("Position in the book (not the printed number)"))}<input id="placeN" size="6" type="number" min="0"></label></div></div></div>
+      </div>
+    </details>
   </div>
-  <div class="notices" tabindex="0" aria-label="${esc(t("Messages"))}">
-  <div id="pinned" class="advice"></div><div id="setupCard"></div><div id="suggest"></div><div id="tips"></div>
-  <div class="card hidden" id="retakeCard"></div>
-  <div id="advice"></div>
-  <div class="card hidden" id="gapCard"></div>
-  <div class="card hidden" id="refCard"></div>
-  <div class="card hidden" id="doneCard"></div>
-  <div id="pfCard"></div><div id="coach" class="hint" aria-live="polite"></div>
-  </div>
+  <div class="scanside">
+    <div id="flatCard" class="hidden"><div class="flat" id="flat"></div></div>
+    <div class="strip" id="strip"></div>
+    <div class="notices" tabindex="0" aria-label="${esc(t("Messages"))}">
+    <div id="pinned" class="advice"></div><div id="setupCard"></div><div id="suggest"></div><div id="tips"></div>
+    <div class="card hidden" id="retakeCard"></div>
+    <div id="advice"></div>
+    <div class="card hidden" id="gapCard"></div>
+    <div class="card hidden" id="refCard"></div>
+    <div class="card hidden" id="doneCard"></div>
+    <div id="reviewCard"></div>
+    <div id="pfCard"></div><div id="coach" class="hint" aria-live="polite"></div>
+    </div>
   </div></div>`;
+  $("#moreBox").open = localStorage.getItem("scanMore") === "1";
+  $("#moreBox").ontoggle = () => localStorage.setItem("scanMore", $("#moreBox").open ? "1" : "0");
   $("#pvBtn").onclick = () => ($("#pv").dataset.on ? stopPreview() : startPreview());
   paintPreflight(false); paintCoach();
   $("#pv").onerror = () => { if (!$("#pv").getAttribute("src") || $("#pv").src === "data:,") return; delete $("#pv").dataset.on; $("#pvph").textContent = t("Camera not reachable - is the scanner plugged in?"); };
@@ -118,6 +121,7 @@ function viewScan() {
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
   $("#bPause").onclick = () => api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   $("#bShot").onclick = () => { $("#bShot").blur(); takeShot(); };
+  $("#bBurst").onclick = async () => { const on = !((S.info || {}).settings || {}).burst_mode; await api(P(), "PATCH", { settings: { burst_mode: on } }); await refreshInfo(); if (S.scan.running) toast(t("Burst mode counts from the next start of the scan")); };
   $("#bDoc").onclick = () => api("scan/newdoc", "POST");
   $("#bUndo").onclick = () => api("scan/undo", "POST");
   $("#bMonitor").onclick = () => { S.monitor = true; paintMonitor(); };
@@ -270,7 +274,16 @@ function paintScan() {
   const nPages = run ? s.pages : (S.info ? S.info.pages : "-"), exp = ((S.info || {}).settings || {}).expected_pages || 0;
   let cntTxt = exp ? t("of {n} pages captured", { n: exp }) : t("pages captured");
   if (exp && run && s.rate_per_min && typeof nPages === "number" && nPages < exp) cntTxt += " · " + t("about {m} min left", { m: Math.max(1, Math.round((exp - nPages) / (s.rate_per_min * (s.layout === "double" ? 2 : 1)))) });
-  $("#cnt").innerHTML = `${nPages}<small>${esc(cntTxt)}</small>`;
+  const done = exp && typeof nPages === "number" ? Math.min(100, (100 * nPages) / exp) : null;
+  const stepped = typeof nPages === "number" && S.shownPages !== undefined && nPages > S.shownPages;      // only a page more is worth a movement
+  if (typeof nPages === "number") S.shownPages = nPages;
+  setHtml($("#cnt"), `<b>${nPages}</b><small>${esc(cntTxt)}${S.info && S.info.last_label ? ` · <button type="button" class="fixn" title="${esc(t("Correct the page number"))}">${esc(t("last printed page: {l}", { l: S.info.last_label }))}</button>` : ""}</small>${done === null ? "" : `<div class="progress"><i style="width:${done.toFixed(1)}%"></i></div>`}`);
+  if (stepped) restart($("#cnt b"), "up");
+  const fix = $("#cnt .fixn"); if (fix) fix.onclick = fixNumber;
+  paintReviewCard(run);
+  paintPresence();
+  $("#lamp").title = $("#lightTxt").textContent;
+  $("#bBurst").classList.toggle("on", !!((S.info || {}).settings || {}).burst_mode); $("#bBurst").classList.toggle("pri", !!((S.info || {}).settings || {}).burst_mode);
   $("#bMute").textContent = muted() ? t("Sound off") : t("Sound on"); $("#bMute").classList.toggle("on", muted());
   const fc = (S.info || {}).forecast;
   $("#fcInfo").textContent = !fc ? "" : !fc.enough ? t("Disk space is tight: {n} pages still need about {g} GB, {f} GB are free", { n: fc.pages_left, g: fc.need_gb, f: fc.free_gb })
@@ -357,5 +370,6 @@ function paintMonitor() {
 function renderStrip() {
   const st = $("#strip"); if (!st) return; st.innerHTML = "";
   if (!S.shots.length) { st.innerHTML = `<span class="hint">${esc(t("The captures of this session appear here."))}</span>`; return; }
-  S.shots.slice(-14).reverse().forEach((id) => st.append(el(`<img src="/api/${P("images/thumb/" + id)}" title="Scan ${scanId(id)}">`)));
+  S.shots.slice(-14).reverse().forEach((id) => st.append(el(`<img ${id === S.newShot ? 'class="new"' : ""} src="/api/${P("images/thumb/" + id)}" title="Scan ${scanId(id)}">`)));
+  S.newShot = null;
 }

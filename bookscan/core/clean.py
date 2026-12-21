@@ -21,6 +21,8 @@ PARTS = [
     ("second", "light", ["cache/ocr2"], "seconds per page, only when you ask for a second opinion"),
     ("pdfchunks", "light", ["cache/pdfchunks"], "nothing: temporary"),
     ("pdfparts", "light", ["cache/pdfparts"], "the next export builds the PDF blocks again"),
+    ("preview", "light", ["cache/preview"], "seconds, when you ask for a preview again"),
+    ("reads", "medium", ["cache/reads"], "tables, pictures and formulas are read again"),
     ("render", "medium", ["cache/render"], "the next export renders every page again"),
     ("processed", "all", ["cache/processed", "cache/geometry"], "straightening every page again (long for big books)"),
     ("ocr", "all", ["cache/ocr"], "reading the text of every page again (long for big books)"),

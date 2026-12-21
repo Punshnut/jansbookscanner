@@ -1,5 +1,4 @@
 """Front cover, spine and back cover find their places, however often and in whatever order they are scanned."""
-import json
 import os
 import sys
 import tempfile

@@ -22,12 +22,17 @@ function connect() {
   });
   es.addEventListener("scan", (e) => {
     const ev = JSON.parse(e.data);
-    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); renderStrip(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } if (ev.hints && ev.hints.length) toast(ev.hints.map(tsrv).join(" · "), "warn"); }
+    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); S.newShot = ev.scan; renderStrip(); restart($(".preview"), "shot"); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } }
     if (ev.kind === "saved" && S.wasOnce) singleSaved(ev.scan);
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
-    if (ev.kind === "setup" && ev.items.some((i) => i.level !== "ok")) { toast(t("Set-up check") + ": " + ev.items.map((i) => SETUP()[i.key] || i.key).join(" · "), "warn"); if (!muted()) warnSound(); }
+    if (ev.kind === "setup" && ev.items.some((i) => i.level !== "ok")) { if (!muted()) warnSound(); }      // (the card in the side column says what is wrong)
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
-    if (ev.kind === "light") toast(tsrv(ev.text), "warn");
+    if (ev.kind === "blurred") {                         // stays: the book still lies there
+      const where = { all: t("everywhere"), left: t("left page"), right: t("right page"), fold: t("at the fold") }[ev.where] || t("in one part");
+      banner(`<b>${esc(t("This capture is not sharp ({where}). Better take it again.", { where }))}</b> <span class="sp"></span><button class="b pri" id="blAgain">${esc(t("Retake"))}</button><button class="b" onclick="banner('')">OK</button>`);
+      $("#blAgain").onclick = async () => { banner(""); if (S.scan.running) return api("scan/retake", "POST"); const pages = await api(P("pages")), pg = pages.find((x) => x.scan === ev.scan); if (pg) retake(pg.pos); };
+      if (!muted()) warnSound();
+    }
     if (ev.kind === "pages_skipped") {                  // stays until dismissed: turning back is easy now, not later
       banner(`<b>${esc(t("Page {n} was skipped. Turn back and capture it.", { n: ev.pages }))}</b> <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`);
       if (!muted()) warnSound();
@@ -58,7 +63,9 @@ const muted = () => !!((S.info || {}).settings || {}).mute;
 async function refreshAdvice() {
   if (S.view === "scan") { refreshGaps(); refreshRefused(); }
   if (!S.project || S.view !== "scan") return;
-  try { S.advice = await api(P("advice")); } catch { return; }
+  const book = S.project; let list; try { list = await api(P("advice")); } catch { return; }
+  if (book !== S.project) return;
+  S.advice = list;
   paintAdvice(); speakAdvice();
 }
 function adviceGroups() {
@@ -68,26 +75,18 @@ function adviceGroups() {
 }
 function paintAdvice() {
   const box = $("#advice"); if (!box) return;
-  const gs = adviceGroups().slice(0, 3);
-  setHtml(box, gs.length ? `${repeatedTip()}<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
+  const gs = adviceGroups().slice(0, 2);                 // the two that matter most; the rest waits in the check
+  setHtml(box, gs.length ? `<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
     <img src="/api/${P("images/thumb/" + g.scan)}" alt="">
     <div class="sp"><b>${g.label ? `${esc(t("Page {n}", { n: g.label }))} <span class="hint">${esc(t("position {n}", { n: g.pos }))}</span>` : esc(t("Position {n}", { n: g.pos }))}</b>
-      ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 2).map((i) => { const x = issueText(i); return `<div>${esc(x.message)} <span class="hint">${esc(x.action)}</span></div>`; }).join("")}</div>
+      ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 1).map((i) => { const x = issueText(i); return `<div class="one" title="${esc(x.message + " " + x.action)}">${esc(x.message)}</div>`; }).join("")}</div>
     <div class="acts">${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
-    ${adviceGroups().length > 3 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 3 }))}</div>` : ""}</div>` : "");
+    ${adviceGroups().length > 2 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 2 }))}</div>` : ""}</div>` : "");
   box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
   box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter()));
   box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));
 }
 /** The same kind of finding on three or more captures: say once what to change, instead of repeating it page by page. */
-function repeatedTip() {
-  const seen = new Map();
-  S.advice.forEach((a) => { if (!seen.has(a.code)) seen.set(a.code, { item: a, scans: new Set() }); seen.get(a.code).scans.add(a.scan); });
-  const worst = [...seen.values()].filter((x) => x.scans.size >= 3).sort((x, y) => y.scans.size - x.scans.size)[0];
-  if (!worst) return "";
-  const tip = issueText(worst.item).action;
-  return tip ? `<div class="adv heavy" role="status"><div class="sp"><b>${esc(t("This happens on {n} captures: {tip}", { n: worst.scans.size, tip }))}</b></div></div>` : "";
-}
 function addAfter() {                          // pages are missing: they are scanned in any order and sorted in by number
   startFill();
 }
@@ -117,12 +116,13 @@ function paintChip() {
 }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }
-  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U", "e", "E", "r", "R", "c", "C", "t", "T", "a", "A"].includes(e.key)) return; }
+  if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if ((e.key === "m" || e.key === "M") && $("#dEdit")) return void $("#dEdit").click(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U", "e", "E", "m", "M", "r", "R", "c", "C", "t", "T", "a", "A"].includes(e.key)) return; }
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing && S.undo && S.undo.length) {
     e.preventDefault(); const u = S.undo.pop(); u.fn(); toast(t("Undone: {what}", { what: u.msg }), "ok"); return;
   }
   const modalOpen = !$("#modal").classList.contains("hidden");
+  if (!typing && !modalOpen && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); toggleFullscreen(); return; }
   if (!typing && !modalOpen && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "l" || e.key === "L") && S.view !== "scan") { document.body.classList.toggle("calm"); toast(document.body.classList.contains("calm") ? t("Calm view: press L to bring the bars back") : t("Bars shown"), "ok"); return; }
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (modalOpen) {                                   // in the page window: letters choose the picture (like loupe, compare ...)
@@ -147,6 +147,9 @@ document.addEventListener("keydown", (e) => {
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && !e.ctrlKey && !e.metaKey && ["p", "P", "x", "X", "u", "U"].includes(e.key) && S.view === "pages") { e.preventDefault(); markPage(S.cur, { p: "keep", x: "retake", u: "none" }[e.key.toLowerCase()]); return; }
   if (!typing && S.cur && !$("#modal").classList.contains("hidden") && (e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey) { const here = S.issues.filter((i) => i.pos === S.cur.pos); if (here.length) { markDone(here); toast(t("Marked as done"), "ok"); badge(); nextProblem(1); } return; }
   if (S.view !== "scan" || typing || modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  // page-turner pedals and presenter remotes type PgDn, PgUp or Enter: capture and "once more" without touching the keyboard
+  if (isKey("shot", e) || (e.key === "Enter" && document.activeElement === document.body)) { e.preventDefault(); if (!e.repeat) takeShot(); return; }
+  if (isKey("again", e) || e.key === "r" || e.key === "R") { e.preventDefault(); if (!e.repeat && S.scan.running && (S.scan.last_keys || []).length) api("scan/retake", "POST"); return; }
   if (e.code === "Space") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!e.repeat) takeShot(); return; }
   if (e.key === "s" || e.key === "S") { e.preventDefault(); if (!e.repeat) (S.scan.running ? $("#bStop") : $("#bStart")).click(); return; }
   if (!S.scan.running) return;

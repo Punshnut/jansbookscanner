@@ -23,6 +23,30 @@ Press **Ctrl/Cmd + K** anywhere to open the command palette: type a few letters 
 
 Moving or trashing a page asks no question: a message with **Undo** appears for a few seconds. **Report a problem** in the footer writes a diagnostic package without the book and opens a prefilled GitHub issue.
 
+## Like an app
+
+On a desktop window the scan view is exactly one screen: the camera stays where it is, and only **More** and the messages scroll. A capture flashes on the camera, the page count steps up and, with the length of the book set, a line shows how far you are. While a scan runs the screen is kept on, and the tab title (and the icon of an installed app) carry the page count. **F** switches to full screen.
+
+jbs can be installed with its own window and icon: in Chrome or Edge with **Install** in the address bar, in Safari with **File > Add to Dock**. The program still has to be started with `jbs start`.
+
+## Going through the findings while the book is here
+
+When a scan stands and something was noticed, the scan view offers **Go through them**: one flagged capture after another, large, with **G** it is fine, **X** retake, **right arrow** later. The last printed page number beside the count can be clicked to correct it, and a page window has **Insert pages after this**.
+
+## In the page editor
+
+Click an area to select it: the arrow keys move it (with Shift further), **Del** removes it. **Ctrl/Cmd + wheel** zooms around the pointer, **space** and dragging moves the zoomed page. The erase, picture and crop areas of a page can be taken over to the following pages, the same side, every other page or all of them; **Ctrl/Cmd + Z** takes that back too.
+
+## Cozy or clean
+
+The menu at the top right offers two styles. **Cozy** (the default) looks like paper. **Clean** drops all paper texture; in light it is plain white without the warm tint, dark keeps its colours. Light, dark or automatic is chosen apart.
+
+The three looks of the lines over the live picture (**Calm**, **HUD**, **Minimal**) are chosen on the picture, top right.
+
+## Pedal or remote
+
+Page-turner pedals and presenter remotes are keyboards to the computer. In the scan view **PgDn** or **Enter** captures and **PgUp** (or **R**) takes the last page again, so a pedal in that mode works without any setting up; other keys can be taught under the menu at the top right > **Pedal and remote**. In the page editor **Ctrl/Cmd + Z** takes back the last change to an area or note.
+
 ## Working through the findings
 
 The Check view is an inbox. It counts the open findings, **Next problem** (or the key **N**, **Shift+N** for the one before) opens the page of the next one, and **D** in the page window ticks off everything found on that page and moves on. Done findings are hidden (tick "show done" to see them) and no longer counted in the badge; nothing is deleted, and a new check does not bring them back unless the finding is new. The ticks are kept in the browser, per project.
@@ -30,6 +54,14 @@ The Check view is an inbox. It counts the open findings, **Next problem** (or th
 ## Sorting through the pages
 
 Open a page in the Pages view and sort like photos in a photo library: **P** keeps it, **X** marks it for retaking, **U** clears the mark - and the next page opens by itself. The filter **Retake** shows only the marked pages, and the grid names the mark on each card. A mark only sorts: it changes no picture and does not make the page be processed again. Retaking a page (Rescan) replaces it; the mark stays with the old capture.
+
+## The page editor
+
+**Edit page** (key **M** in the page window) opens one page with its tools: **H** highlight, **N** note, **S** black out (done on the straightened page, gone from picture and text in every export), **R** erase, **B** picture area, **C** keep only an area. Every area is drawn at once as it will look. Drag an area to move it, drag its corner to resize it, remove it in the list beside the page. **−** and **+** make a single page darker or lighter, **Z** zooms in. **G** renders this one page as it will be exported (the book must have been processed once), **Enter** approves it and opens the next. The raw pictures are never changed.
+
+## Sorting by page numbers
+
+**Sort by page numbers** in the Pages view puts captures that were taken out of order where their printed numbers belong. Only the order changes, nothing is computed again; it needs numbers on enough of the captures, and covers stay where they are.
 
 ## Correcting the text by hand
 
@@ -39,7 +71,7 @@ Open a page and choose **Text**: the page picture with a box around every recogn
 
 ## Keyboard in the page grid and the page window
 
-In the Pages view the **arrow keys** move through the pages, **Home**/**End** jump to the first and last, **Enter** opens the marked page. In the page window the letters choose the picture: **E** the dewarped page, **R** the raw picture, **C** compare, **T** text, **A** analysis; **P**, **X**, **U** sort, **N** and **D** go through the findings, the arrows turn the page, **Esc** closes. **?** lists all keys, **Ctrl/Cmd + K** opens the command palette.
+In the Pages view the **arrow keys** move through the pages, **Home**/**End** jump to the first and last, **Enter** opens the marked page. In the page window the letters choose the picture: **E** the dewarped page, **R** the raw picture, **C** compare, **T** text, **A** analysis; **P**, **X**, **U** sort, **N** and **D** go through the findings, the arrows turn the page, **Esc** closes. **?** (or the menu at the top right > Keyboard shortcuts) lists all keys by place, **Ctrl/Cmd + K** opens the command palette.
 
 **Ctrl/Cmd + Z** takes back the last move or delete (the message with *Undo* does the same; up to twenty steps).
 

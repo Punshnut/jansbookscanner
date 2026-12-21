@@ -11,6 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 pedal = ["pynput"]        # foot pedal in the terminal preview
+formulas = ["rapid_latex_ocr"]   # formulas as LaTeX (wiki/science.md)
 heic = ["pillow-heif"]    # iPhone photos (HEIC) in the import
 dev = ["ruff"]            # style and error check: ruff check .
 
@@ -26,7 +27,7 @@ build-backend = "setuptools.build_meta"
 include = ["bookscan*"]
 
 [tool.setuptools.package-data]
-bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.json"]
+bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.json", "science/compounds.json"]
 
 [tool.ruff]
 line-length = 230            # long lines are part of the house style

@@ -1,0 +1,89 @@
+"""Scientific content: a ruled table becomes rows and columns, a sideways page is turned (an upright one is not),
+chemical formulas are set right, a displayed formula is found, and the blocks reach Markdown, CSV and EPUB."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from bookscan.imaging import turned
+from bookscan.output.library import _page_html
+from bookscan.science import analyse, chemistry, formulas, tables
+from bookscan.science.blocks import Block, markdown, table_csv
+from bookscan.text.ocr import _tess, parse_hocr
+
+ok = True
+
+
+def check(name, cond, info=""):
+    global ok
+    ok &= bool(cond)
+    print("OK  " if cond else "FAIL", name, "" if cond else info)
+
+
+def text(img, s, x, y, size=1.1):
+    cv2.putText(img, s, (x, y), cv2.FONT_HERSHEY_DUPLEX, size, 0, 2, cv2.LINE_AA)
+
+
+def table_page():
+    img = np.full((1800, 1300), 255, np.uint8)
+    for n in range(5):
+        text(img, "The measured values are listed in the following table.", 110, 150 + n * 60)
+    for y in (520, 610, 960):
+        cv2.line(img, (110, y), (1190, y), 0, 3)
+    rows = [("Metal", "Density", "Melting"), ("Iron", "7874", "1538"), ("Copper", "8960", "1085"), ("Silver", "10490", "962"), ("Gold", "19300", "1064")]
+    for i, (a, b, c) in enumerate(rows):
+        y = 585 if not i else 610 + i * 80
+        text(img, a, 140, y)
+        text(img, b, 560, y)
+        text(img, c, 930, y)
+    for n in range(4):
+        text(img, "After the table the text of the book simply goes on.", 110, 1100 + n * 60)
+    return img
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    page = table_page()
+    cv2.imwrite(f"{tmp}/p.png", page)
+    _tess(Path(tmp) / "p.png", Path(tmp) / "p", "eng", 300)
+    hocr = parse_hocr(Path(tmp) / "p.hocr")
+    found = tables.find("s1", page, hocr, "eng")
+    rows = found[0].rows if found else []
+    check("the table is found once", len(found) == 1, found)
+    check("with five rows and three columns", len(rows) == 5 and all(len(r) == 3 for r in rows), rows)
+    check("and its cells", rows[:1] == [["Metal", "Density", "Melting"]] and rows[-1:] == [["Gold", "19300", "1064"]], rows)
+    check("the words stay in the page's text", "Copper" in [w[0] for w in hocr.words] and sum(len(x["words"]) for x in hocr.lines) == len(hocr.words))
+    check("plain text is no table", not tables.find("s2", page[:450], hocr, "eng"))
+    if found:
+        md = markdown(found[0])
+        check("markdown table", md.splitlines()[:2] == ["| Metal | Density | Melting |", "| --- | --- | --- |"], md)
+        check("csv", table_csv(found[0]).splitlines()[1] == "Iron,7874,1538")
+        check("epub table", "<th>Metal</th>" in "".join(_page_html(1, "1", md, {}, [])))
+
+    body = np.full((1800, 1300), 255, np.uint8)
+    for n in range(24):
+        line_ = "Turning a wide table by hand is tiresome for every single reader of this book."
+        text(body, line_[n % 7 * 3:][:58], 80 + n % 5 * 9, 140 + n * 65)
+    colour = cv2.cvtColor(body, cv2.COLOR_GRAY2BGR)
+    check("an upright page stays", turned.turn_of_page(colour) == 0)
+    check("a page lying to the left is turned right", turned.turn_of_page(cv2.rotate(colour, cv2.ROTATE_90_COUNTERCLOCKWISE)) == 90)
+    check("a page lying to the right is turned left", turned.turn_of_page(cv2.rotate(colour, cv2.ROTATE_90_CLOCKWISE)) == 270)
+
+check("H20 is water", chemistry.fix("H20,") == "H2O,")
+check("H2S04 is sulphuric acid", chemistry.fix("(H2S04)") == "(H2SO4)")
+check("Ca(0H)2 keeps its brackets", chemistry.fix("Ca(0H)2.") == "Ca(OH)2.")
+check("years and words stay", [chemistry.fix(w) for w in ("2002", "Oil", "A4", "100", "No")] == ["2002", "Oil", "A4", "100", "No"])
+
+line = lambda t, x0, x1, y: {"bbox": (x0, y, x1, y + 30), "words": t.split()}      # noqa: E731
+check("a set-off equation is a formula", formulas.looks_like_formula(line("E = m c2 (2.1)", 400, 1180, 0), 100, 1200, 30))
+check("a sentence with a sign is not", not formulas.looks_like_formula(line("where the value x = 2 is taken from above", 100, 1200, 0), 100, 1200, 30))
+block = Block("formula", "s1", (0, 0, 1, 1), text="E = m c2", tag="(2.1)", number=1, latex="E = mc^2")
+check("latex in markdown with its number", markdown(block) == "$$ E = mc^2 \\tag{2.1} $$", markdown(block))
+os.environ["JBS_FORMULA_CMD"] = f"{sys.executable} -c \"print('$x^2$')\""
+check("an engine of your own is used", formulas.read(block, np.full((50, 50), 255, np.uint8), formulas.engine()) == "x^2")
+del os.environ["JBS_FORMULA_CMD"]
+check("nothing to save for an unread book", analyse.saved(Path("/nonexistent")) == [])
+print("Result:", "all ok" if ok else "FAILED")
+sys.exit(0 if ok else 1)

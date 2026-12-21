@@ -1,18 +1,18 @@
 # Overview
 
 ```
-camera → raw/        untouched JPEGs, never overwritten          (scan)
+camera → raw/        untouched JPEGs, kept as taken               (scan)
        → cache/      geometry → light → objects → layout → render (process, cached by hash)
        → pdf/        colour, gray, b/w PDFs + text + report       (export)
 ```
-Every stage can be repeated: the raw images stay, everything else can be recomputed (`export --force`).
+Every stage can be repeated: the raw images stay, everything else can be recomputed (`export --force`). The one exception is **Black out for good**, which paints into the raw pictures on request ([privacy](privacy.md#blacking-out-for-good)).
 
 The terminal and the web UI work on the same project data and can be mixed. A project is locked while scanning.
 
 ## Long documents
 A long file needs what a thick book needs: nothing may get lost over several sittings, a mistake has to show up while the
 page is still there, and afterwards it should be clear what each result was made from. Hence the order above: the raw
-pictures are never touched, everything else is made from them and can be made again.
+pictures are not touched (only **Black out for good** does, on request), everything else is made from them and can be made again.
 
 ## Project folder `~/Scans/<project>`
 | Path | Contents |

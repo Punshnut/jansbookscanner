@@ -5,7 +5,7 @@ from __future__ import annotations
 
 ORDER = ("complete", "order", "sharp", "even", "readable", "clean")
 CODES = {"order": ("pages_swapped", "folio_backwards", "folio_jump", "folio_duplicate"),
-         "sharp": ("soft_shot", "ocr_uncertain"),
+         "sharp": ("blurred_shot", "blurred_part", "soft_shot", "ocr_uncertain"),
          "clean": ("object_on_text", "fragments_left", "glare", "text_at_gutter", "text_compressed", "size_deviates")}
 
 

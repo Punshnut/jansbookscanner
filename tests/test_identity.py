@@ -41,7 +41,17 @@ check("the same page again, better shot: replaces the old capture", e._identify(
 e.replace = None
 check("a different page is new even after going back", e._identify(cv2.flip(b, 1), good) is True and e.replace is None)
 check("nothing was added meanwhile", len(p.pages()) == n)
-from bookscan.capture.identity import match  # noqa: E402
+from bookscan.capture.identity import FingerprintStore, fingerprint, match  # noqa: E402
+
+# a soft second shot is still the same page; fingerprints of the earlier method are made again from the raw picture
+soft = cv2.GaussianBlur(a, (0, 0), 2.0)
+check("a soft shot of a page is recognised", match(fingerprint(a), fingerprint(soft)) >= 0.25, match(fingerprint(a), fingerprint(soft)))
+store = FingerprintStore(p.root)
+(p.root / "cache" / "fp").mkdir(parents=True, exist_ok=True)
+(store.dir / "s000001.npz").unlink()
+(p.root / "cache" / "fp" / "s000001.npz").write_bytes(b"old")
+again = FingerprintStore(p.root)
+check("an old fingerprint is made again from the raw picture", again.get(1) is not None and (again.dir / "s000001.npz").exists() and not (again.old / "s000001.npz").exists())
 
 rng = np.random.default_rng(1)
 pts = np.float32(rng.uniform(0, 1000, (200, 2)))

@@ -19,13 +19,13 @@ LONG_SIDE = 2200
 TURNS = {180: cv2.ROTATE_180, 90: cv2.ROTATE_90_CLOCKWISE, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
-def _read_words(gray: np.ndarray) -> int:
+def _read_words(gray: np.ndarray, psm: str = "3") -> int:
     """How many words of three letters and more are read with confidence."""
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "words.png"
         cv2.imwrite(str(probe), gray)
         try:
-            r = subprocess.run([tool("tesseract"), str(probe), "stdout", "--psm", "3", "tsv"], capture_output=True, text=True, timeout=45)
+            r = subprocess.run([tool("tesseract"), str(probe), "stdout", "--psm", psm, "tsv"], capture_output=True, text=True, timeout=45)
         except (OSError, subprocess.SubprocessError):
             return 0
     rows = (line.split("\t") for line in r.stdout.splitlines()[1:])
@@ -47,7 +47,7 @@ def turn_of(img: np.ndarray, sideways: bool) -> int:
         return 0
     # pages of digits, formulas or tables can look upside down to the detector: the turned picture has to read better
     turned = cv2.rotate(gray, TURNS[found["rotate"]])
-    if _read_words(turned) <= 1.3 * _read_words(gray) + 10:
+    if _read_words(turned, "6") <= 1.3 * _read_words(gray, "6") + 10:      # one block: no turning on its own account
         return 0
     return found["rotate"]
 

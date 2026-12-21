@@ -62,3 +62,50 @@ def clear_outputs(root: Path, name: str) -> list[str]:
         gone.append(f.name)
     shutil.rmtree(Path(root) / "cache" / "pdfparts", ignore_errors=True)
     return gone
+
+
+def purge(root: Path, name: str, key: str, rects: list, raw: str = "", export_dir: str = "") -> list[str]:
+    """Takes what is to be blacked out off every derived file at once, not only at the next export: the straightened page is
+    painted over, and whatever was made from it before (renderings, recognised text, previews, finished files, also the
+    copies in the export folder) is removed. All of that can be made again; the raw picture stays, it is what brings the
+    page back if the area is removed. Returns what went."""
+    root, gone = Path(root), []
+    for flat in (root / "cache" / "processed" / f"{key}_flat.jpg", root / "cache" / "processed" / "prior" / f"{key}_flat.jpg"):
+        if flat.is_file():
+            blacken(flat, rects)
+    stale = [*(root / "cache" / "ocr").glob(f"{key}[._]*"), *(root / "cache" / "render").glob(f"{key}[._]*"),
+             *(root / "cache" / "preview").glob(f"{key}[._]*"),
+             root / "cache" / "science.json", root / "cache" / "toc.json", root / "debug" / "overlay.jpg", root / "debug" / "flipbook.mp4",
+             root / "debug" / "flipbook.txt"]
+    if raw:
+        stale.append(root / "debug" / f"{Path(raw).stem}_geo.jpg")       # the analysis picture shows the page as it was taken
+    for f in stale:
+        if f.is_file():
+            f.unlink()
+            gone.append(f.name)
+    shutil.rmtree(root / "cache" / "reads", ignore_errors=True)          # remembered readings of tables and pictures hold text
+    gone += clear_outputs(root, name)
+    copies = Path(export_dir).expanduser() / name if export_dir.strip() else None
+    if copies and copies.is_dir():
+        for f in sorted(copies.glob("*")):
+            if f.is_file() and f.name.startswith((f"{name}.", f"{name}_")) and f.suffix != ".jbs":
+                f.unlink()
+                gone.append(str(f))
+    return gone
+
+
+def leaks(pages: list, hocrs: dict) -> list[str]:
+    """The last look before files are written: no recognised word may lie under a blacked-out area. Returns page keys."""
+    bad = []
+    for p in pages:
+        h = hocrs.get(p.key)
+        rects = (p.overrides or {}).get("redact")
+        if h is None or not rects:
+            continue
+        _, _, W, H = h.page
+        for text, conf, x0, y0, x1, y1 in h.words:
+            cx, cy = (x0 + x1) / 2 / W, (y0 + y1) / 2 / H
+            if conf >= 40 and sum(c.isalnum() for c in text) >= 2 and any(a <= cx <= c and b <= cy <= d for a, b, c, d in rects):
+                bad.append(p.key)
+                break
+    return bad

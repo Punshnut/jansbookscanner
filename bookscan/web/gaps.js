@@ -8,7 +8,9 @@ const gapName = (numbers) => (numbers.length > 1 ? `${numbers[0]}-${numbers[numb
 
 async function refreshGaps() {
   if (!S.project) return;
-  try { GAP.data = await api(P("gaps")); } catch { return; }
+  const book = S.project; let data; try { data = await api(P("gaps")); } catch { return; }
+  if (book !== S.project) return;
+  GAP.data = data;
   paintGaps();
   if (S.doneSummary && S.view === "scan") paintScan();
   clearTimeout(GAP.timer);                                  // as long as page numbers are still being read, look again
@@ -18,6 +20,10 @@ async function refreshGaps() {
 function fillNews(f) {
   if (!f || f.reading || localStorage.getItem("fillNews:" + f.project) === f.stamp) return;
   localStorage.setItem("fillNews:" + f.project, f.stamp);
+  if (f.project !== S.project) {                          // the background finished a round for another book: say which, and go there on request
+    return toast(`${f.project}: ` + (f.missing.length ? t("still missing: {n}", { n: f.missing.join(", ") }) : t("All missing pages are in the book")), "",
+      { label: t("Show"), fn: async () => { setProject(f.project); await refreshInfo(); go("scan"); } });
+  }
   if (f.doubles) toast(t("{n} pages were captured twice: the better picture was kept, the other is in the trash", { n: f.doubles }), "ok");
   const open_ = f.unsure + f.duplicate;
   const msg = !open_ && !f.missing.length ? t("All missing pages are in the book")
@@ -78,7 +84,8 @@ const REASONS = () => ({ "a hand covers the text or lies far on the page in ever
   "the book touches three picture borders (lifted or too close)": t("the book was too close"), "the page is already in the book and the new shot is not better": t("already in the book") });
 async function refreshRefused() {
   if (!S.project || !$("#refCard")) return;
-  const list = await api(P("refused")).catch(() => []);
+  const book = S.project, list = await api(P("refused")).catch(() => []);
+  if (book !== S.project || !$("#refCard")) return;
   const box = $("#refCard");
   box.classList.toggle("hidden", !list.length);
   if (!list.length) { box.innerHTML = ""; return; }

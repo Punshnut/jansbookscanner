@@ -20,7 +20,8 @@ from . import objects as O
 from ..core import progress as PG
 from .closed import mark_covers
 from . import redact, sheets
-from .upright import upright
+from .upright import TURNS, upright
+from .turned import turn_of_page
 from ..output.figures_out import boxes_of
 from .composite import merge_spreads, stitch_groups
 from .figures import figure_mask, print_mask
@@ -65,8 +66,7 @@ def rolling(ex, items, nmax: int):
             if not pending:
                 break
             done, _ = wait(pending, timeout=2, return_when=FIRST_COMPLETED)
-            if PG.stopped():
-                raise PG.Cancelled()
+            PG.checkpoint()
             for f in done:
                 yield pending.pop(f), f
     except BaseException:                  # cancelled (or closed): what has not started yet is not computed any more
@@ -607,7 +607,33 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     out = [{"key": key, "ok": False} if pg is None else _finish_page(key, pg, next(lines), g_shared, overrides.get(key, {}), od, attempts, score)
            for key, pg in zip(keys, pages)]
     _add_spread(img, out, models, keys, layout, overrides, od)
+    for o in out:
+        _turn_content(o, settings, overrides.get(o["key"], {}), od)
     return out
+
+
+def _turn_content(o: dict, settings: dict, ov: dict, od: Path) -> None:
+    """A page printed sideways (or turned by hand) is turned as a whole and measured again: the book shows it upright."""
+    if not o.get("ok") or o["measure"].get("mode") == "spread":
+        return
+    said = ov.get("turn")
+    if said is None and (not settings.get("turn_content", True) or o["measure"].get("mode") == "fullbleed" or o.get("source") == "cover"):
+        return
+    flat = cv2.imread(o["flat"])
+    if flat is None:
+        return
+    turn = int(said) if said is not None else turn_of_page(flat)
+    if turn not in TURNS:
+        return
+    cv2.imwrite(o["flat"], cv2.rotate(flat, TURNS[turn]), [cv2.IMWRITE_JPEG_QUALITY, 93])
+    for suffix in ("imask", "omask"):
+        f = od / f"{o['key']}_{suffix}.png"
+        mask = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE)
+        if mask is not None:
+            cv2.imwrite(str(f), cv2.rotate(mask, TURNS[turn]))
+    fresh = measure_page(cv2.rotate(flat, TURNS[turn]))
+    o["measure"].update({k: fresh[k] for k in ("W", "H", *MEASURED) if k in fresh})
+    o["measure"]["turned"] = turn
 
 
 @dataclass
@@ -639,7 +665,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
     ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start")} for p in plist}      # these sort and cut documents, they change no picture
     h = stable_hash(GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
-                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")))
+                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True))
     out = project.root / "cache" / "processed"
     if priors is not None:                  # the second pass keeps its pictures apart: neither pass overwrites the other's
         out = out / "prior"
@@ -898,7 +924,7 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
-        zones = {k: p.overrides[k] for k in ("erase", "picture", "crop") if p.overrides.get(k)}
+        zones = {k: p.overrides[k] for k in ("erase", "picture", "crop", "bright") if p.overrides.get(k)}
         if zones:
             pl = dict(pl, **zones)
         canvas_p = pl.get("canvas") or lay["canvas"]
@@ -936,6 +962,35 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 rdone += 1
                 PG.report("Rendering pages (3 variants)", rdone, len(todo))
     return renders
+
+
+def preview_page(project: Project, key: str) -> str:
+    """One page as it will be exported, from what the last run of the book worked out (its layout and straightened page):
+    a matter of a second, for looking at changes made by hand. Written to cache/preview/, the book's files stay."""
+    s = project.settings()
+    root = project.root
+    page = next((p for p in project.pages() if p.key == key), None)
+    lay_file = root / "cache" / "layout.json"
+    geo = root / "cache" / "geometry" / f"s{page.capture_id:06d}.json" if page else None
+    if page is None or not lay_file.is_file() or not geo.is_file():
+        raise ValueError("Process or export the book first, then single pages can be previewed")
+    lay = json.loads(lay_file.read_text())
+    f = next((x for x in json.loads(geo.read_text())["pages"] if x["key"] == key and x.get("ok")), None)
+    if f is None or key not in lay["place"]:
+        raise ValueError("Process or export the book first, then single pages can be previewed")
+    pl = dict(lay["place"][key], **{k: page.overrides[k] for k in ("erase", "picture", "crop", "bright") if page.overrides.get(k)})
+    out = root / "cache" / "preview"
+    out.mkdir(parents=True, exist_ok=True)
+    flat = f["flat"]
+    if page.overrides.get("redact"):                  # on a copy: the book's own page is blacked out by the next run
+        flat = str(out / f"{key}_flat.jpg")
+        shutil.copy(f["flat"], flat)
+        redact.blacken(Path(flat), page.overrides["redact"])
+    old = _read_manifest(root / "cache" / "render" / f"{key}.json") or {}
+    black = (old.get("ctx") or {}).get("black", 30.0)
+    files = render_page(flat, str(root / "cache" / "processed" / f"{key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
+                        str(out / key), black, s["keep_paper_tone"], quality_params(s, float(lay["dpi"])))
+    return files["color"]
 
 
 def has_barcode(img: np.ndarray) -> bool:

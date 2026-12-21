@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 import cv2
 import numpy as np
 
+from ..science import analyse as SCI, formulas as FORMULAS
+from ..science.blocks import Block, table_csv
+from ..imaging import redact
+from ..core import components as COMP, redo as REDO
+from ..output import bibinfo as BIB
 from .. import __version__
 from ..capture import importer
 from ..capture import quality as Q
@@ -41,7 +47,9 @@ from ..core import refused as REF
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
 from ..core import flight as FR
+from ..core import burn as BURN
 from ..core import coach as COACH
+from ..core import shots as SHOTS
 from ..core import fsck as FS
 from ..core import places as PL
 from ..core import prefs as PREFS
@@ -55,6 +63,7 @@ from ..imaging import pipeline
 from ..output import chapters as CH
 from ..output import covers as COVERS
 from ..output import health as HL
+from ..output import bibonline as BIBO
 from ..output import notes as NT
 from ..output import stale as STALE
 from ..output import todos as TODO
@@ -197,17 +206,30 @@ class Jobs:
             def cb(stage, done, total):
                 if job.get("cancel"):
                     raise PG.Cancelled()
-                job.update(stage=stage, done=done, total=total, phase=PG.phase_of(stage), phases=PG.PHASES_TOTAL, overall=PG.overall(stage, done, total), weights=PG.WEIGHTS)
+                left, pct = PG.estimate(stage, done, total, units, past)
+                job.update(stage=stage, done=done, total=total, phase=PG.phase_of(stage), phases=PG.PHASES_TOTAL, overall=pct, left_s=round(left), weights=weights)
 
-            PG.callback, PG.stopped = cb, lambda: bool(job.get("cancel"))
+            units, past, weights = {}, PG.history(), []
+            PG.meter.reset()
+            PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")), lambda: bool(job.get("paused"))
             try:
                 if job["kind"] == "move":                # the database must be closed while its folder moves
                     job["result"] = {"folder": str(PL.move(job["project"], job["params"]["to"]))}
                     job["state"] = "done"
                     return
                 p = Project.open(job["project"])
+                root = p.root
                 try:
                     kind, prm = job["kind"], job["params"]
+                    n, caps = len(p.pages()), p.capture_count()         # how much each stage will have to do, at most
+                    variants = prm.get("variants") or p.setting("variants") or VARIANTS
+                    units.update({"Dewarping pages": caps, "Rendering pages (3 variants)": n, "OCR": n, "Tables and formulas": n, "Text and page numbers": 2 * n,
+                                  "Full text and extras": 6, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw")}})
+                    cost = [units.get(name, 0) * float(past.get(name) or PG.SECONDS[name]) for name in PG.PHASES]
+                    weights.extend(round(100 * c / (sum(cost) or 1), 1) for c in cost)
+                    if prm.get("redo"):
+                        r = prm["redo"]
+                        REDO.forget(p, REDO.positions(p, str(r.get("pages") or ""), int(r.get("chapter") or 0)), str(r.get("from") or "render"))
                     if kind == "process":
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
                         job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
@@ -260,6 +282,7 @@ class Jobs:
                         raise ValueError("Unknown task")
                 finally:
                     p.db.close()
+                    PG.keep(root)                    # also of a cancelled run: what was measured is measured
                 job["state"] = "done"
             except PG.Cancelled:
                 job["state"] = "cancelled"
@@ -267,11 +290,13 @@ class Jobs:
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
             finally:
-                PG.callback, PG.stopped = None, lambda: False
+                PG.callback, PG.stopped, PG.paused = None, lambda: False, lambda: False
                 job["ended"] = time.time()
 
 
 JOBS = Jobs()
+BURNS: dict[str, tuple] = {}                     # final blacking out that was shown and waits for the second yes: token -> (project, plan, when)
+JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo")
 IMPORT_FILES: dict[str, set[str]] = {}          # files of the last import plan per project (thumbnails are served for these only)
 
 
@@ -499,6 +524,12 @@ def system_check() -> dict:
 
 # ---------------------------------------------------------------- HTTP
 
+# the page loads nothing from elsewhere and may not be put into a frame of another one
+SAFETY_HEADERS = (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                  ("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                                              "script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
+                  ("Cross-Origin-Resource-Policy", "same-origin"))
+
 class Handler(BaseHTTPRequestHandler):
     """HTTP front end of the local web UI: static files, JSON API, MJPEG camera preview and server-sent events.
 
@@ -517,6 +548,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in SAFETY_HEADERS:
+            self.send_header(k, v)
         if "Cache-Control" not in (extra or {}):
             self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
@@ -582,12 +615,18 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _local_ok(self) -> bool:
+        """Only this computer, and only this program's own page: a site in another tab, or another local server, may not
+        read or change anything through the browser."""
+        here = ("127.0.0.1", "localhost")
         host = (self.headers.get("Host") or "").split(":")[0]
-        if host not in ("127.0.0.1", "localhost"):
+        if host not in here:
             return False
-        if self.command != "GET":
-            origin = self.headers.get("Origin")
-            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+        if (self.headers.get("Sec-Fetch-Site") or "") == "cross-site" and urlparse(self.path).path.startswith("/api/"):
+            return False
+        origin = self.headers.get("Origin")
+        if self.command != "GET" and origin:
+            u = urlparse(origin)
+            if u.hostname not in here or (u.port or 80) != self.server.server_address[1]:
                 return False
         return True
 
@@ -657,12 +696,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(404, "not found")
         if not f.is_file():
             return self._err(404, "not found")
-        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
-        self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""))
+        ctype = "application/manifest+json" if f.suffix == ".webmanifest" else mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        st = f.stat()
+        tag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'            # the browser asks, and fetches a file again only when it changed
+        cache = {"ETag": tag, "Cache-Control": "no-cache"}
+        if self.headers.get("If-None-Match") == tag:
+            return self._send(304, b"", ctype, cache)
+        self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""), cache)
 
     # ---- API
     G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
-                "places": "_g_places", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels", "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
+                "places": "_g_places",
+                "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels",
+                "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
 
     def _api(self, method: str, seg: list[str], q: dict):
@@ -748,6 +794,16 @@ class Handler(BaseHTTPRequestHandler):
     def _g_health(self, method: str, seg: list[str], q: dict):
         if method == "GET":
             return self._json(system_check())
+        raise KeyError("Unknown endpoint")
+
+    def _g_components(self, method: str, seg: list[str], q: dict):
+        """What the program can use and what is there. POST /components/<id>/install: a Python package of the fixed list."""
+        if method == "GET":
+            return self._json(COMP.status())
+        if method == "POST" and len(seg) == 3 and seg[2] == "install":
+            if self.headers.get("X-JBS") != "1":          # a form on a foreign site cannot set this header
+                return self._err(403, "not from the program's own page")
+            return self._json(COMP.install(seg[1]), 202)
         raise KeyError("Unknown endpoint")
 
     def _g_labels(self, method: str, seg: list[str], q: dict):
@@ -867,6 +923,11 @@ class Handler(BaseHTTPRequestHandler):
                 if job["state"] == "queued":                # it has not begun: nothing to wait for
                     job.update(state="cancelled", ended=time.time())
             return self._json(job)
+        if method == "POST" and len(seg) == 3 and seg[2] in ("pause", "resume"):
+            job = JOBS.items[seg[1]]
+            if job["state"] in ("queued", "running"):
+                job["paused"] = seg[2] == "pause"
+            return self._json(job)
         if len(seg) == 1:
             return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
         return self._json(JOBS.items[seg[1]])
@@ -876,9 +937,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance", "refused": "_p_refused",
+    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance",
+                "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
-                "profile": "_p_profile", "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "preflight":         "_p_preflight", "fsck": "_p_fsck",
+                "profile": "_p_profile",
+                "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf",
+                "bibliography": "_p_bibliography",
+                "preflight": "_p_preflight", "fsck": "_p_fsck",
                 "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
 
     def _p_hit(self, p: Project, method: str, seg: list[str], q: dict):
@@ -913,10 +978,15 @@ class Handler(BaseHTTPRequestHandler):
                 p.reset_settings(reset)
                 for k, v in checked.items():
                     p.set_setting(k, v)
+                if any(k not in META_KEYS for k in meta):
+                    raise ValueError(f"Unknown metadata field: {next(k for k in meta if k not in META_KEYS)}")
+                meta = {k: BIB.checked(k, str(v)[:500]) for k, v in meta.items()}       # all checked before any is stored
                 for k, v in meta.items():
-                    if k not in META_KEYS:
-                        raise ValueError(f"Unknown metadata field: {k}")
-                    p.set_meta(k, str(v)[:500])
+                    p.set_meta(k, v)
+                came = b.get("from") if isinstance(b.get("from"), dict) else {}
+                if meta:
+                    BIB.note_sources(p, {k: {"value": meta[k], "scan": int(h.get("scan", 0)), "page": int(h.get("page", 0)), "how": str(h.get("how", ""))[:40]}
+                                         for k, h in came.items() if k in meta and isinstance(h, dict)})
                 p.write_json_mirror()
                 return self._json(project_info(p))
             if method == "DELETE":
@@ -926,6 +996,29 @@ class Handler(BaseHTTPRequestHandler):
         if handler is None:
             raise KeyError("Unknown endpoint")
         return getattr(self, handler)(p, method, seg, q)
+
+    def _burn(self, p: Project, pos: int, b: dict):
+        busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
+            or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+        if busy:
+            raise ValueError("The project is busy (scanning or a job is running) - black out when it is finished")
+        if b.get("step") == "look":
+            plan = BURN.plan(p, pos)
+            token = secrets.token_hex(16)
+            BURNS.clear()
+            BURNS[token] = (p.name, plan, time.time())
+            return self._json({"token": token, "burn": plan["burn"], "destroy": plan["destroy"]})
+        held = BURNS.get(str(b.get("token")))
+        if b.get("step") != "apply" or b.get("confirm") is not True or not held or held[0] != p.name or time.time() - held[2] > 900:
+            raise ValueError("Look at what will be blacked out first, then confirm it")
+        if not JOBS.run_lock.acquire(timeout=20):           # the background worker must not make anything from the old pictures meanwhile
+            raise ValueError("The project is busy (scanning or a job is running) - black out when it is finished")
+        try:
+            done = BURN.apply(p, pos, held[1], b.get("extra") or {})
+        finally:
+            JOBS.run_lock.release()
+        BURNS.clear()
+        return self._json(done)
 
     def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
         if len(seg) == 1 and method == "GET":
@@ -968,17 +1061,48 @@ class Handler(BaseHTTPRequestHandler):
             p.update_page(pg.id, overrides=ov)
         elif act in ("erase", "picture", "crop", "redact"):    # zones set by hand (redact: on the dewarped page); no rect takes them back
             ov = dict(pg.overrides)
-            if b.get("rect") is None:
+            if "remove" in b and act != "crop":       # one area of several
+                left = [r for i, r in enumerate(ov.get(act) or []) if i != int(b["remove"])]
+                ov.pop(act, None) if not left else ov.__setitem__(act, left)
+            elif b.get("rect") is None:
                 ov.pop(act, None)
             else:
                 rect = [min(1.0, max(0.0, float(v))) for v in b["rect"]]
                 if len(rect) != 4 or rect[2] <= rect[0] or rect[3] <= rect[1]:
                     raise ValueError("Not an area")
                 ov[act] = rect if act == "crop" else (ov.get(act) or []) + [rect]
-                if act == "redact":                  # the text read before is forgotten at once, not only at the next export
-                    for f in (p.root / "cache" / "ocr").glob(f"{pg.key}[._]*"):
-                        f.unlink(missing_ok=True)
+            if act == "redact" and any(r not in (ov.get("redact") or []) for r in pg.overrides.get("burned") or []):
+                raise ValueError("This area is blacked out for good: it cannot be removed")
             p.update_page(pg.id, overrides=ov)
+            if act == "redact" and ov.get("redact"):  # at once: nothing made before may go on showing it
+                redact.purge(p.root, p.name, pg.key, ov["redact"], pg.file, str(p.setting("export_dir") or ""))
+        elif act == "burn":                          # black out for good, in two steps: {step: "look"}, then {step: "apply", token, confirm: true, extra}
+            return self._burn(p, pos, b)
+        elif act == "shots":                         # the other pictures of a burst: GET lists them (?name= shows one), POST {name} takes one
+            if method == "POST":
+                SHOTS.use(p, pg.capture_id, str(b.get("name", "")))
+                return self._json({"ok": True})
+            found, name = SHOTS.of(p.root, pg.capture_id), (q.get("name") or [""])[0]
+            if not name:
+                return self._json([f.name for f in found])
+            f = next((f for f in found if f.name == name), None)
+            if f is None:
+                raise KeyError("Picture not found")
+            return self._send(200, resized_jpeg(f, int((q.get("w") or ["700"])[0])), "image/jpeg")
+        elif act == "bright":                        # this page lighter (1, 2) or darker (-1, -2); 0 takes it back
+            v = max(-2, min(2, int(b.get("value") or 0)))
+            ov = dict(pg.overrides)
+            ov.__setitem__("bright", v) if v else ov.pop("bright", None)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "turn":                          # this page turned by hand: 0 keeps it as it lies, "auto" decides again
+            v = b.get("value")
+            if v not in ("auto", 0, 90, 180, 270):
+                raise ValueError("turn: auto, 0, 90, 180 or 270")
+            ov = dict(pg.overrides)
+            ov.pop("turn", None) if v == "auto" else ov.__setitem__("turn", v)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "preview":                       # this one page as it will be exported, made now
+            pipeline.preview_page(p, pg.key)
         elif act == "side":                          # front or back cover, said by hand: it stays
             v = str(b.get("value", ""))
             if v not in ("front", "back"):
@@ -1010,6 +1134,9 @@ class Handler(BaseHTTPRequestHandler):
             p.rebuild_pages_dir()
         else:
             raise KeyError("Unknown page action")
+        if act != "preview":                         # what was done by hand, and when: kept with the project
+            with open(p.root / "events.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t": time.time(), "kind": "edit", "action": act, "page": pg.key}) + "\n")
         return self._json({"ok": True, "pages": pages_json(p)})
 
     def _p_restore(self, p: Project, method: str, seg: list[str], q: dict):
@@ -1157,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
             if kind not in ("process", "check", "export", "import", "move"):
                 raise ValueError("kind: process | check | export | import")
-            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to")}), 202)
+            return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in JOB_PARAMS}), 202)
         raise KeyError("Unknown endpoint")
 
     def _p_images(self, p: Project, method: str, seg: list[str], q: dict):
@@ -1189,6 +1316,8 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "render":
             f = p.root / "cache" / "render" / f"{key}_color.jpg"
             return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+        if kind == "preview":
+            return self._send(200, resized_jpeg(p.root / "cache" / "preview" / f"{key}_color.jpg", w or 1400), "image/jpeg")
         if kind == "analysis":
             row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
             stem = Path(row["file"]).stem if row else ""
@@ -1258,7 +1387,7 @@ class Handler(BaseHTTPRequestHandler):
             keys = {x.key for x in p.pages()}
             if str(b.get("key")) not in keys:
                 raise ValueError("Unknown page")
-            return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", "")), b.get("rect")), 201)
+            return self._json(NT.add(p, str(b["key"]), str(b.get("text", "")), str(b.get("quote", "")), b.get("rect"), str(b.get("color", ""))), 201)
         if method == "DELETE" and len(seg) >= 2:
             return self._json({"ok": NT.delete(p, seg[1])})
         raise KeyError("Unknown endpoint")
@@ -1272,6 +1401,29 @@ class Handler(BaseHTTPRequestHandler):
             lv = str(self._body().get("level", "light"))
             return self._json({"freed_mb": CL.run(p.root, lv), "after": CL.summary(p.root)})
         raise KeyError("Unknown endpoint")
+
+    def _p_bibliography(self, p: Project, method: str, seg: list[str], q: dict):
+        """ISBN, title and so on as read off the book itself; only suggestions. POST /online {isbn}: ask the national library - only on request."""
+        if method == "POST" and seg[1:] == ["online"]:
+            if self.headers.get("X-JBS") != "1":
+                return self._err(403, "This request has to come from the program's own page")
+            return self._json({"source": BIBO.NAME, "found": BIBO.lookup(str(self._body().get("isbn", "")))})
+        return self._json({"found": BIB.detect(p), "taken": BIB.sources(p)})
+
+    def _p_perf(self, p: Project, method: str, seg: list[str], q: dict):
+        """Time per stage of the last runs of this book, and this computer's averages."""
+        return self._json({"runs": PG.runs(p.root), "average_seconds_per_unit": PG.history()})
+
+    def _p_science(self, p: Project, method: str, seg: list[str], q: dict):
+        """Tables and formulas the last export found; /science/table/<n>.csv is one table."""
+        found = SCI.saved(p.root)
+        if len(seg) == 3 and seg[1] == "table" and seg[2].endswith(".csv"):
+            block = next((b for b in found if b["kind"] == "table" and str(b["number"]) == seg[2][:-4]), None)
+            if block is None:
+                raise KeyError("Table not found")
+            return self._send(200, table_csv(Block(**{k: v for k, v in block.items() if k != "label"})).encode("utf-8"), "text/csv; charset=utf-8")
+        engine = FORMULAS.engine() if q.get("engine") else None
+        return self._json({"blocks": found, **({"formula_engine": engine[0] if engine else None} if q.get("engine") else {})})
 
     def _p_coach(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "GET":
@@ -1415,7 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- streams
     def _mjpeg(self, viewer: str = ""):
-        """Live preview as a multipart MJPEG stream (960 px wide, about 15 fps at most) with the overlay drawn on the server."""
+        """Live preview as a multipart MJPEG stream (1600 px wide, about 12 fps at most) with the overlay drawn on the server."""
         try:
             cam = HUB.acquire()
         except Exception as e:  # noqa: BLE001
@@ -1441,15 +1593,14 @@ class Handler(BaseHTTPRequestHandler):
                 if f is None or seq == last_seq:
                     continue
                 last_seq = seq
-                W = 960
-                v = shrink(f, W)
+                v = shrink(f, min(1600, f.shape[1]))
                 HUB.overlay.want()
                 ov, cfg = HUB.overlay.data, HUB.overlay.cfg
                 v = draw_overlay(v, ov, cfg, smooth)
-                ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 68])
+                ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 data = buf.tobytes()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
-                time.sleep(0.06)
+                time.sleep(0.08)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
@@ -1534,7 +1685,17 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
             number = getattr(signal, name, None)
             if number is not None and signal.getsignal(number) != signal.SIG_IGN:
                 signal.signal(number, interrupted)
-    print(f"jansbookscanner running at {url}   (Ctrl+C stops)")
+    typed = bool(sys.stdin and sys.stdin.isatty())
+    print(f"jansbookscanner running at {url}")
+    print("To quit: " + ("type q and press Enter, or " if typed else "") + "press Ctrl+C, or use the menu at the top right in the browser")
+    if typed:
+        def listen():
+            for line in sys.stdin:                    # ends with the terminal
+                if line.strip().lower() == "q" and not CLOSE.closing:
+                    print("Closing ...")
+                    CLOSE.begin(shutdown_steps(), srv.shutdown)
+                    return
+        threading.Thread(target=listen, daemon=True).start()
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

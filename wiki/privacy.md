@@ -12,5 +12,23 @@ Short version: everything. The program has no account, no cloud and no analytics
 | Sending a book on | only when you run `jbs send`, `jbs export --send` or add a target yourself; goes to the place you named | only then, only there |
 | Diagnostic package | `jbs report` writes a zip on your computer; it holds version, system, camera names, settings and engine events, but no pictures, text, title, author or ISBN; you decide whether to attach it to an issue | no, unless you send it |
 | Text recognition | Tesseract runs on your computer | no |
+| ISBN look-up | only when you press **Look up ISBN online** (or run `jbs bib <p> --online`); asks the German National Library | yes, only the ISBN, only then |
 
 If you share a book (the folder to hand on, a PDF), check what you are allowed to pass on; see [Export](export.md#handing-a-book-on).
+
+## The web page on your computer
+
+The server listens on `127.0.0.1` only: nothing outside your computer can reach it, and its traffic never goes over a network. That is why it uses plain HTTP; a self-made certificate for HTTPS would add browser warnings without protecting anything. It answers only its own page: other websites in the same browser, and other local servers, are refused, and it cannot be shown inside a foreign frame.
+
+## Blacking out
+
+An area that is blacked out leaves the files at once: the straightened page is painted over, and renderings, recognised text, previews, earlier exports (also the copies in your export folder) are removed. Before new files are written, the program checks that no recognised word lies under a black area. The raw pictures stay in your project; so do `.jbs` archives and backups, which contain them, and any file you copied or sent elsewhere yourself. Delete those yourself if the content must be gone for good.
+
+## Blacking out for good
+
+The ordinary blacking out keeps the raw picture, so it can be taken back. **Black out for good** (in the page editor and the page window) cannot: the area is painted black in the camera pictures themselves. Everything made from them, earlier export files, database backups, saved `.jbs` archives of the book, notes that quote the page and discarded pictures that show it are destroyed.
+
+It takes two steps. First the camera pictures are shown with what will be painted; drag over a picture to black out more. Then tick that every picture was checked and type the confirmation word. Look closely: the place on the camera picture is found by matching the letters around it.
+
+What the program cannot reach: Time Machine and other backups, disk snapshots, synced folders, files you passed on. On an SSD old blocks can stay behind.
+

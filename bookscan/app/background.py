@@ -483,7 +483,12 @@ class Background:
             man = (pg.overrides or {}).get("label")
             lab, c = O.page_label_candidate(h)
             raw.append((lab, c, man))
-        labels = O.correct_labels(raw, list(range(n)), [pg.part for pg in pages], [pg.ptype == "image" for pg in pages])
+        from ..capture.identity import repeated_pages_of
+        again = repeated_pages_of(p, pages)                  # second shots of a page are not counted
+        kept = [i for i in range(n) if i not in again]
+        found = dict(zip(kept, O.correct_labels([raw[i] for i in kept], list(range(len(kept))), [pages[i].part for i in kept],
+                                                [pages[i].ptype == "image" for i in kept])))
+        labels = [found[again.get(i, i)] for i in range(n)]
         per: dict[int, list] = {}
         guess: dict[int, str] = {}
         for i, (pg, (lab, c)) in enumerate(zip(pages, labels), 1):

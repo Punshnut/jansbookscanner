@@ -168,7 +168,7 @@ async function viewExport() {
    <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
    <h3>${esc(t("Chapters"))}</h3><div class="card" id="chBox">…</div>
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
-   <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"></label>`).join("")}</div>
+   <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"><span class="found" data-found="${k}"></span></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
   const chosen = () => [...v.querySelectorAll("#xPdf input:checked, #xMore input:checked")].map((x) => x.value);
   $("#xPdf").onchange = () => { const ids = [...v.querySelectorAll("#xPdf input:checked")].map((x) => x.value); if (ids.length) api(P(), "PATCH", { settings: { variants: ids } }); };
@@ -178,7 +178,23 @@ async function viewExport() {
   $("#xHand").onclick = () => showHandover(S.project);
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
   $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
-  $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); toast(t("Saved"), "ok"); };
+  $("#mdSave").onclick = async () => { const m = {}; v.querySelectorAll("[data-md]").forEach((x) => (m[x.dataset.md] = x.value)); await api(P(), "PATCH", { metadata: m }); await refreshInfo(); v.querySelectorAll("[data-md]").forEach((x) => (x.value = (S.info.metadata || {})[x.dataset.md] || "")); toast(t("Saved"), "ok"); };
+  api(P("bibliography")).then((b) => {                  // what the book says about itself: one click takes it over
+    askLibrary(v);
+    v.querySelectorAll("[data-found]").forEach((box) => {
+      const k = box.dataset.found, hits = b.found[k] || [], input = v.querySelector(`[data-md="${k}"]`);
+      const paint = () => {
+        box.innerHTML = hits.map((h, i) => (h.value === input.value ? `<span class="hint">${esc(t("read from scan {n}", { n: h.scan }))}</span>`
+          : `<button type="button" class="b use" data-u="${i}" title="${esc(t("read from scan {n}", { n: h.scan }))}">${esc(t("Use:"))} ${esc(h.value)}</button>`)).join("");
+        box.querySelectorAll("[data-u]").forEach((x) => (x.onclick = async (ev) => {
+          ev.preventDefault(); const h = hits[+x.dataset.u];
+          await api(P(), "PATCH", { metadata: { [k]: h.value }, from: { [k]: h } }); input.value = h.value; paint(); toast(t("Saved"), "ok");
+        }));
+      };
+      input.addEventListener("input", paint); paint();
+    });
+  }).catch(() => {});
+  foldable(v, "export");
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a>${(i.stale || []).length && /\.(pdf|epub|cbz|txt|md)$/.test(n) ? `<span class="redo" title="${esc(t("These changes are not in the files yet:") + " " + changeLines(i.stale).join(" · "))}">↻</span>` : ""}<span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
   paintJobs();
@@ -312,4 +328,23 @@ async function paintShelf() {
     }));
   };
   $("#shFind").oninput = draw; $("#shStatus").onchange = draw; draw();
+}
+/** Only on this button does the ISBN leave the computer: the library's answer is offered beside what the book says. */
+function askLibrary(v) {
+  const isbn = v.querySelector('[data-md="isbn"]'), save = v.querySelector("#mdSave");
+  if (!isbn || $("#bibAsk")) return;
+  save.insertAdjacentHTML("afterend", `<button type="button" class="b" id="bibAsk" title="${esc(t("Sends only the ISBN to the German National Library"))}">${esc(t("Look up ISBN online"))}</button><div id="bibGot" style="width:100%"></div>`);
+  $("#bibAsk").onclick = async () => {
+    if (!isbn.value.trim()) return toast(t("Enter or take over an ISBN first"), "bad");
+    const book = S.project;
+    const r = await api(P("bibliography/online"), "POST", { isbn: isbn.value }).catch(() => null);
+    if (!r || book !== S.project || !$("#bibGot")) return;
+    const hits = Object.entries(r.found);
+    $("#bibGot").innerHTML = hits.length ? hits.map(([k, val]) => `<div class="row"><span class="hint">${esc(r.source)} · ${esc(t(k))}</span><button type="button" class="b" data-k="${k}">${esc(t("Use:"))} ${esc(val)}</button></div>`).join("")
+      : `<div class="hint">${esc(t("The library does not know this ISBN"))}</div>`;
+    $("#bibGot").querySelectorAll("[data-k]").forEach((b) => (b.onclick = async () => {
+      const k = b.dataset.k, val = r.found[k];
+      await api(P(), "PATCH", { metadata: { [k]: val } }); v.querySelector(`[data-md="${k}"]`).value = val; b.disabled = true; toast(t("Saved"), "ok");
+    }));
+  };
 }

@@ -20,6 +20,10 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET/PATCH /api/settings` | settings for all books; `{settings: {...}, reset: [keys] or "all"}` (a project takes the same `reset`) |
 | `GET/POST /api/places` | folders the books are stored in; POST `{action: add\|remove\|default, path}` |
 | `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
+| `GET /api/components`, `POST /api/components/{id}/install` | what is installed; install or update a listed Python package (header `X-JBS: 1`), see [Install](install.md) |
+| `GET /api/projects/{name}/bibliography` | ISBN, title, author, publisher, year as read off the book, with the scan each comes from |
+| `POST /api/jobs/{id}/pause`, `/resume`; `GET /api/projects/{name}/perf` | see [Processing](processing.md#small-steps-pause-continue-redo-measure) |
+| `GET /api/projects/{name}/science` | tables and formulas of the last export; `/science/table/{n}.csv`, see [Science](science.md) |
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |

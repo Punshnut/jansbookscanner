@@ -28,10 +28,15 @@ async function viewTodo() {
   const v = $("#v-todo");
   if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
   const books = await api("todos").catch(() => []);
-  setHtml(v, `<h2>${esc(t("To do"))}</h2>` + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
+  const behind = books.filter((b) => b.items.some((i) => i.kind === "export"));
+  setHtml(v, `<h2>${esc(t("To do"))}</h2>` + (behind.length > 1 ? `<div class="row" style="margin-bottom:10px"><button class="b pri" data-allex="1">${esc(t("Export all {n} books that are behind", { n: behind.length }))}</button><span class="hint">${esc(t("One after the other; you can leave the computer to it."))}</span></div>` : "") + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
     ${b.items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(todoText(i))}</span><button class="b" data-book="${esc(b.project)}" data-go="${TODO_VIEW[i.kind]}">${esc(t("Show"))}</button></div>${(i.findings || []).map((x) => findingRow(b.project, x)).join("")}`).join("")}</div>`).join("")
     : `<div class="card empty">${esc(t("Nothing is open: every book is complete and its files are up to date."))}</div>`));
   v.onclick = async (e) => {
+    if (e.target.closest("[data-allex]")) {                 // the queue runs one job at a time
+      for (const b of behind) await api(`projects/${encodeURIComponent(b.project)}/jobs`, "POST", { kind: "export" }).catch(() => {});
+      return toast(t("Started"), "ok");
+    }
     const act = e.target.closest("[data-fix]"); if (act) return settle(act.closest(".finding"), act.dataset.fix);
     const h = e.target.closest("[data-hand]"); if (h) return showHandover(h.dataset.hand); const b = e.target.closest("[data-go]"); if (!b) return; setProject(b.dataset.book); await refreshInfo(); go(b.dataset.go); };
   pickFinding(v.querySelector(".finding.kf") || v.querySelector(".finding"));

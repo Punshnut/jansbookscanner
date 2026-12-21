@@ -91,7 +91,7 @@ async function viewHome() {
       <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
   const open = async (p, view) => { setProject(p.name); await refreshInfo(); go(view); };
   if (cur) $("#hCont", v).onclick = () => open(cur, "scan");
-  $("#hNew", v).onclick = () => go("projects");
+  $("#hNew", v).onclick = () => { S.newProject = true; go("projects"); };
   v.querySelectorAll(".rc").forEach((c) => (c.onclick = () => open(list[+c.dataset.i], "scan")));
   const gs = $("#gsSample", v); if (gs) gs.onclick = async () => {
     gs.disabled = true; toast(t("Preparing the sample book …"));
@@ -112,8 +112,10 @@ async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
   const mats = (await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => [])).filter((x) => x.group === "material");
-  v.innerHTML = `<h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2>
-  ${list.length ? `<div class="grid cols3" id="plist"></div><h3>${esc(t("New project"))}</h3>` : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
+  v.innerHTML = `<div class="row" style="align-items:center"><h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2><span class="sp"></span>
+    ${list.length ? `<button class="b pri" id="npToggle" aria-expanded="false">+ ${esc(t("New project"))}</button>` : ""}</div>
+  ${list.length ? "" : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
+  <div id="npBox" class="${list.length ? "hidden" : ""}" style="margin-bottom:16px">
   <div class="card">
     <b>${esc(t("What do you put under the camera?"))}</b>
     <div class="tiles" id="npTiles">${mats.map((x) => `<button type="button" class="tile" data-k="${esc(x.name)}">${tileIcon(x.name)}<b>${esc(x.title)}</b><span>${esc(x.description)}</span></button>`).join("")}</div>
@@ -122,7 +124,12 @@ async function viewProjects() {
     <label class="hidden"><select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
+  </div>
+  ${list.length ? `<div class="grid cols3" id="plist"></div>` : ""}
   <div class="card" id="places" style="margin-top:14px"></div>`;
+  const openNew = (on) => { $("#npBox", v).classList.toggle("hidden", !on); const b = $("#npToggle", v); if (b) b.setAttribute("aria-expanded", on); if (on) $("#npName", v).focus(); };
+  if (list.length) $("#npToggle", v).onclick = () => openNew($("#npBox", v).classList.contains("hidden"));
+  if (S.newProject) { S.newProject = false; openNew(true); }
   paintPlaces($("#places", v));
   $("#npGuide", v).onclick = () => guidedStart();
   if (!list.length && !localStorage.getItem("guided")) guidedStart();
@@ -138,6 +145,7 @@ async function viewProjects() {
     if (p.name === S.project) c.style.borderColor = "var(--acc)";
     pl.append(c);
   });
+  $("#npName", v).onkeydown = (e) => { if (e.key === "Enter") $("#npGo", v).click(); };
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
     const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });

@@ -23,6 +23,7 @@ from rich.progress import Progress
 
 from ..text import clean_read
 from ..text import figures_text
+from ..science import analyse as science, blocks as sblocks
 from ..text import toc_edit as TE
 from . import covers, stale
 from ..text import ocr as O
@@ -40,7 +41,9 @@ from ..core.system import free_gb, keeps_awake
 from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
 from ..core.project import Project, OUTSIDE
+from ..capture.identity import repeated_pages_of
 from ..core.log import swallowed
+from ..core.memo import Memo
 
 console = Console()
 PT = 72.0
@@ -355,7 +358,12 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         lang = project.metadata().get("language")
         around = {p.key: {"cover": "Cover", "spine": "Spine"}[outside_role(p)] for p in pages if outside_role(p)}
         around.update(outer)                                       # the front, spine and back as the book has them
-        project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around)
+        memo = Memo(root / "cache" / "reads")
+        project.science = science.analyse(pages, hocrs, res.feats, project.settings(), memo)
+        project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around, memo)
+        for key, found in project.science.items():                     # a table is not also a drawing
+            project.figures[key] = [f for f in project.figures.get(key, []) if not any(sblocks.inside(b.box, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2) for b in found)]
+        science.search_words(project.science, hocrs)
         for p in pages:
             if p.key in hocrs:
                 if project.figures.get(p.key):
@@ -371,7 +379,8 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
     root = project.root
     # page numbers
     raw = []
-    for p in pages:
+    for n, p in enumerate(pages):
+        PG.report("Text and page numbers", n, len(pages))
         man = p.overrides.get("label") if p.overrides else None
         if p.key in hocrs:
             lab, c = O.page_label_candidate(hocrs[p.key])
@@ -383,16 +392,19 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
             if fl and fc > c:
                 lab, c = fl, fc
         raw.append((lab, c, man))
+    again = repeated_pages_of(project, pages)                              # second shots of a page are not counted
+    PG.report("Text and page numbers", len(pages), len(pages))
     pos_idx, c_ = [], 0
-    for p in pages:                      # a merged double page counts as two printed pages
+    for i, p in enumerate(pages):        # a merged double page counts as two printed pages
         pos_idx.append(c_)
-        c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
-    inner = [i for i, p in enumerate(pages) if p.key not in outer]          # covers and spine carry no page number
+        if i not in again:
+            c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
+    inner = [i for i, p in enumerate(pages) if p.key not in outer and i not in again]      # covers and spine carry no page number
     found = O.correct_labels([raw[i] for i in inner], [pos_idx[i] for i in inner], [pages[i].part for i in inner],
                              [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype in ("image", "mixed")
                               or res.feats[pages[i].key]["measure"].get("pictures", 0.0) > 0.05 for i in inner])
     by_page = dict(zip(inner, found))
-    labels = [by_page.get(i, (outer.get(p.key), 1.0)) for i, p in enumerate(pages)]
+    labels = [by_page.get(again.get(i, i), (outer.get(p.key), 1.0)) for i, p in enumerate(pages)]
     for p, (lab, c) in zip(pages, labels):
         p.label = lab                       # report and checks show the new numbers
         project.update_page(p.id, label=lab, label_conf=c, label_src="manual" if (p.overrides or {}).get("label") else "ocr")
@@ -453,6 +465,16 @@ def _descriptions(project: Project, meta: dict, key: str) -> list[str]:
     return out
 
 
+def _blocks(entries: list, chunk: int, starts: set[int]) -> list[tuple[int, list]]:
+    """(first index, pages) of each PDF block: at most `chunk` pages, a new one where a chapter begins."""
+    out, a = [], 0
+    for i in range(1, len(entries) + 1):
+        if i == len(entries) or i - a >= chunk or (i in starts and i - a >= 4):
+            out.append((a, entries[a:i]))
+            a = i
+    return out
+
+
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
                 hocrs: dict, canvas, dpi: float, meta: dict, suffix: str) -> tuple[dict, set]:
     """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
@@ -473,8 +495,9 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
         parts = []
         with Progress(console=console) as prog:
             t = prog.add_task(f"PDF {v}", total=len(entries))
-            for ci in range(0, len(entries), chunk):
-                block = entries[ci:ci + chunk]
+            starts = {e.target for e in toc.entries if e.level == 0 and e.target is not None} | {i for _, i in outline}
+            PG.report(f"PDF {v}", 0, len(entries))
+            for ci, block in _blocks(entries, chunk, starts):
                 out = parts_dir / f"{v}_{_chunk_signature(block, v, canvas, dpi)}.pdf"
                 if not out.exists():
                     part_tmp = out.with_suffix(".tmp")
@@ -483,7 +506,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                 keep_parts.add(out.name)
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
-                PG.report(f"PDF {v}", min(len(entries), ci + chunk), len(entries))
+                PG.report(f"PDF {v}", ci + len(block), len(entries))
         merged = tmp / f"{v}_merged.pdf"
         if len(parts) == 1:
             shutil.copy(parts[0], merged)
@@ -555,8 +578,9 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     for p, (lab, c) in zip(pages, labels):
         if p.key in hocrs:
             found = getattr(project, "figures", {}).get(p.key, [])
-            paras = O.reorder(O.page_paragraphs(figures_text.without(hocrs[p.key], found)), (p.overrides or {}).get("order"))
-            pg.append((lab, figures_text.insert(paras, found, meta.get("language"))))
+            blocks = getattr(project, "science", {}).get(p.key, [])
+            paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks)), (p.overrides or {}).get("order"))
+            pg.append((lab, sblocks.insert(figures_text.insert(paras, found, meta.get("language")), blocks)))
             whole.append(False)
     pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
                       [p.key for p in pages if p.key in hocrs], [p.key for p in pages])
@@ -663,6 +687,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     taken = refused.reconcile(project)                     # no page is lost to a refusal of the automatic mode
     if taken:
         console.print(f"[yellow]{len(taken)} kept pictures show pages the book did not have: taken over (scans {', '.join(map(str, taken))})")
+    aside = refused.set_aside_covered(project)             # of two shots of a page, the one with the hand over it leaves
+    if aside:
+        console.print(f"[yellow]{len(aside)} shots with a hand over the print set aside, a free shot of the same page is in the book "
+                      f"(scans {', '.join(map(str, aside))}; in the bin, can be restored)")
     res = P.run(project)
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
         res = P.run(project)
@@ -686,6 +714,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
     ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
     ocr_out, hocrs = _recognise(root, s, res, pages, ocr, ocr_dpi)
+    exposed = redact.leaks(pages, hocrs)                  # rather no export than one that shows what must not be shown
+    if exposed:
+        marker.unlink(missing_ok=True)
+        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Delete cache/ocr and cache/processed of the project and export again.")
     toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi, outer)
     labels = _number_pages(project, res, pages, outer, hocrs, ocr)
     _resolve_contents(project, toc, vocab, pages, hocrs, labels)
@@ -775,7 +807,17 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     for old in (root / "cache" / "pdfparts").glob("*.tmp"):
         old.unlink(missing_ok=True)
 
+    steps = 6                        # the small pieces at the end: files for programs, text, pictures, shelf files, report
+    PG.report("Full text and extras", 0, steps)
+    if ocr_out:
+        try:
+            outputs.update(science.write(root, pdf_dir, name, getattr(project, "science", {}), pages, hocrs, res.feats,
+                                         {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Tables and formulas skipped: {e}")
+    PG.report("Full text and extras", 1, steps)
     outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+    PG.report("Full text and extras", 2, steps)
     try:
         found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])]
         listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range else None
@@ -792,7 +834,9 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Flipbook skipped: {e}")
 
+    PG.report("Full text and extras", 4, steps)
     outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
+    PG.report("Full text and extras", 5, steps)
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     outputs["report"] = rep
     project.write_json_mirror()
@@ -801,6 +845,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if not page_range:
         stale.record(project)
     marker.unlink(missing_ok=True)
+    PG.report("Full text and extras", steps, steps)
     return outputs
 
 

@@ -61,10 +61,23 @@ def take(project, name: str, after: int | None = None) -> int:
     return cid
 
 
+def _free_of_hands(project, file: Path, img, same: int) -> int | None:
+    """Puts the kept picture in the place of capture `same` if only that one has a hand over its print."""
+    from ..capture.presence import hand_blocks
+
+    row = project.db.execute("SELECT file FROM captures WHERE id=?", (same,)).fetchone()
+    old = cv2.imread(str(project.root / row["file"])) if row else None
+    position = next((i for i, p in enumerate(project.pages(), 1) if p.capture_id == same), None)
+    if old is None or position is None or hand_blocks(img)[0] or not hand_blocks(old)[0]:
+        return None
+    return project.add_capture(file.read_bytes(), None, "manual", project.settings()["layout"], {"trigger": "manual", "rescued": True},
+                               replace_position=position)[0]
+
+
 def reconcile(project) -> list[int]:
-    """Takes over every kept picture that shows a page no capture of the book shows; returns the new capture ids. The others
-    stay in the folder. A picture with too little print to be recognised (blank pages) is left there too."""
-    from ..capture.identity import FingerprintStore, fingerprint
+    """Takes over every kept picture that shows a page no capture of the book shows, or shows it without the hand that
+    covers it there; returns the new capture ids. The others stay in the folder. A picture with too little print to be recognised (blank pages) is left there too."""
+    from ..capture.identity import SURE, FingerprintStore, fingerprint
 
     waiting = sorted(listed(project.root), key=lambda e: e["file"])
     if not waiting:
@@ -81,7 +94,18 @@ def reconcile(project) -> list[int]:
     for e in waiting:
         img = cv2.imread(str(path(project.root, e["file"])))
         fp = None if img is None else fingerprint(img)
-        if fp is None or store.find(fp, have)[0] is not None:
+        if fp is None:
+            continue
+        same, share = store.find(fp, have)
+        if same is not None:
+            # already in the book. One thing makes the kept picture the better one without doubt: there a hand lies over
+            # the print, here the print is free. The old capture stays in the archive.
+            cid = _free_of_hands(project, path(project.root, e["file"]), img, same) if share >= SURE else None
+            if cid is not None:
+                have = [c for c in have if c != same] + [cid]
+                store.put(cid, fp)
+                drop(project.root, e["file"])
+                taken.append(cid)
             continue
         cid = take(project, e["file"], behind.get(e["after"]))          # several from one gap stay in their order
         behind[e["after"]] = cid
@@ -89,3 +113,27 @@ def reconcile(project) -> list[int]:
         have.append(cid)
         taken.append(cid)
     return taken
+
+
+def set_aside_covered(project) -> list[int]:
+    """Where a page is in the book twice and only one of the two shots has a hand over its print, that one goes to the
+    bin (the raw picture stays, it can be restored). If both or neither have one, both stay. Returns the capture ids."""
+    from ..capture.identity import repeated_pages_of
+    from ..capture.presence import hand_blocks
+
+    pages = project.pages()
+    pairs = {(pages[i].capture_id, pages[j].capture_id): (pages[i].file, pages[j].file) for i, j in repeated_pages_of(project, pages).items()}
+    gone: list[int] = []
+    for (a, b), files in pairs.items():
+        if a in gone or b in gone:
+            continue
+        imgs = [cv2.imread(str(project.root / f)) for f in files]
+        if any(i is None for i in imgs):
+            continue
+        covered = [hand_blocks(i)[0] for i in imgs]
+        if covered[0] != covered[1]:
+            gone.append(a if covered[0] else b)
+            project.trash_capture(gone[-1])
+    if gone:
+        project.rebuild_pages_dir()
+    return gone

@@ -175,6 +175,9 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         w = (ramp[..., None] * light_px)
         if pl.get("anchor") not in ("fullbleed", "spread"):
             flat[sl] = (reg * (1 - w) + 245.0 * w).astype(np.uint8)
+    if pl.get("bright"):                               # said by hand: this page lighter or darker (mid tones; black and white stay)
+        curve = (255.0 * (np.arange(256) / 255.0) ** (1.6 ** (-float(pl["bright"]) / 2.0))).round().astype(np.uint8)
+        flat = cv2.LUT(flat, curve)
     paper = np.median(flat[flat.mean(axis=2) > 200].reshape(-1, 3), axis=0) if (flat.mean(axis=2) > 200).any() else np.array([245, 245, 245])
     if not keep_tone:
         paper = np.array([245, 245, 245])

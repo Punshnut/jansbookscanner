@@ -26,6 +26,10 @@ DEFAULTS: dict = {
     "shift_second_shot": True,  # maps/posters: ask for a second, slightly shifted capture and stitch both
     "auto_shots": 3,            # Best-of-N
     "auto_shot_gap_s": 0.35,
+    "blur_check": True,         # a soft or partly soft shot: take another, else try once more, else say so
+    "burst_mode": False,        # many pictures as fast as the camera delivers them, the best wins; a shorter calm time
+    "burst_frames": 7,          # pictures per burst (fewer on a computer with little memory)
+    "burst_keep": 2,            # second and third best kept beside the book, the rest is never written
     "motion_on": 6.0,           # mean pixel difference (0..255) above which "motion" is assumed
     "motion_off": 1.8,          # below this the scene counts as "calm"
     "settle_s": 0.8,            # how long it must stay calm
@@ -48,6 +52,10 @@ DEFAULTS: dict = {
     "keep_original": False,     # stamps, notes, stickers and everything else stay: nothing is taken out or filled in
     "volume_pages": 0,          # also write the PDFs in parts of this many pages (0 = only the whole book)
     "auto_turn": True,          # a capture that stands on its head (single pages: also sideways) is turned before processing
+    "turn_content": True,       # a page printed sideways (wide table, chart) is turned upright in the finished book
+    "tables": True,             # tables with rules: rows and columns in the full text, one CSV each
+    "formulas": True,           # displayed formulas: pictured in the full text, as LaTeX if an engine is set up (wiki/science.md)
+    "chemistry": True,          # known chemical formulas misread by the text recognition are set right
     "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
     "export_dir": "",           # after every export, also put the finished files into <this folder>/<project> (external disk, network drive)
     "backup_dir": "",           # after every scan, also save the project as <name>.jbs into this folder (second disk ...)
@@ -90,7 +98,7 @@ META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywor
 
 # Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default
 RANGES: dict[str, tuple[float, float]] = {
-    "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "motion_on": (0.5, 100),
+    "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "burst_frames": (3, 15), "burst_keep": (0, 2), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "preview_rest_min": (0, 240), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers

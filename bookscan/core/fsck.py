@@ -3,6 +3,7 @@ and (if the raw pictures were sealed) are they still byte for byte what they wer
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 from .project import Project
@@ -52,6 +53,12 @@ def check(p: Project, deep: bool = False) -> list[tuple[str, str]]:
             out.append(("warn", f"Raw picture is not in the database: {rel} (jbs doctor or opening the project registers it)"))
     for r in p.db.execute("SELECT id, capture_id FROM pages WHERE capture_id NOT IN (SELECT id FROM captures)"):
         out.append(("error", f"Page {r['id']} points to scan {r['capture_id']}, which does not exist"))
+    if deep:                                     # every picture still as it arrived
+        for r in p.db.execute("SELECT id, file, info FROM captures"):
+            f = p.root / r["file"]
+            want = json.loads(r["info"] or "{}").get("sha256")
+            if want and f.is_file() and _sha(f) != want:
+                out.append(("error", f"Raw picture of scan {r['id']} has changed since it was taken: {r['file']}"))
     sealed = p.root / SEAL
     if sealed.is_file():
         for line in sealed.read_text().splitlines():

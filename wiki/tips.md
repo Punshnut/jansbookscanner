@@ -103,7 +103,7 @@ The gentlest ways first. The program removes what holds the book, so you do not 
 - Plan the disk space: about 10 MB per page for the whole project (raw images, kept work and the three PDFs; a 300-page book needs about 3 GB). The
   scan warns below 8 GB free and stops cleanly below 1 GB.
 - A copy of the project database is kept after every session (`backup/` in the project folder). The raw images are the
-  real data; they are never changed.
+  real data; they are not changed (except by **Black out for good**).
 - Export when you are done, or in parts (`jbs export <project> --pages 1-100`). Finished work is kept, so a later export
   only does what changed.
 - Look at **Check** before the final export. The report groups the findings by chapter.

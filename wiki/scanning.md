@@ -26,6 +26,8 @@ check the bar with a ruler, and put it under the book. The program reads the pag
 Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
 that is already in the book is not added again: a clearly better shot replaces the old one, otherwise the new one is dropped
 and the status says "Page N is already there". A capture taken by hand (key, button, pedal) is always kept and replaces nothing - use **Retake** to replace a page. The automatic mode leaves a shot out or replaces one only when the two are clearly the same page: a duplicate is easy to delete, a lost page is not.
+
+Pictures the automatic mode did not take are kept in full in the project folder `duplicates/`. Every export looks at them again: one that shows a page the book does not have is taken over. A page that is in the book twice is counted once in the page numbers; where only one of the two shots has a hand over the print, that one goes to the bin (it can be restored).
 A second shot for reflections is only accepted if it shows the same page. A standing book spine is only suggested (a card
 asks "as spine?"), never switched to silently; flat covers are not taken for spines. Every decision with its reason is
 written to `events.jsonl` in the project and shown in the session timeline of the Check view.
@@ -114,3 +116,18 @@ On the command line: `--dry-run` shows the plan, `--after 12` inserts after page
 ## Disk space and the next page
 
 If you set the expected number of pages, the Scan screen shows whether the disk has room for the rest (about 6 MB per page for pictures, caches and PDFs) and turns red when it gets tight. Between sessions it also names the next printed page number to expect.
+
+## Burst mode
+
+For quicker page turning, switch on **Burst mode** (scan view under **More**, or Settings). The calm time before a capture drops to 0.4 s, several pictures are taken as fast as the camera delivers them (7 by default, fewer on a computer with little memory), pictures in motion are left out, and the best one counts. A picture with a soft part, such as one page still moving, loses even if the rest is sharp. The second and third best are kept in `alternates/` in the project folder and can be taken instead in the page window; the others are never written to disk. It is off by default. How much faster it is with a real camera has not been measured.
+
+## Sharp everywhere?
+
+Every new page is checked for sharpness, in parts: a moved book or camera softens all of it, a page that lies too steep or is still turning only one part. Then, in this order:
+
+1. another picture of the same capture that is sharp takes its place;
+2. in auto mode the program tries once more by itself ("Not sharp - hold still");
+3. if it is still soft, it is kept (a page is never lost), and a message that stays asks you to **Retake** it, naming the part. It also appears in the findings and in the check.
+
+A capture taken by hand is kept and reported the same way. Switch the check off under Settings (**Blurred check**). Tried with artificial movement on scans of three books: from 9 pixels on every case was noticed, at 5 pixels for the whole picture 19 of 20, for one half only rarely; none of 440 real captures was called soft. It has not been tried at the camera yet.
+

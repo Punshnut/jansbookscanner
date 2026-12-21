@@ -5,6 +5,7 @@ See datenmodell.md.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from .system import pid_alive
 from . import places, prefs
-from .config import DEFAULTS, SCANS_ROOT
+from .config import SCANS_ROOT
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -314,6 +315,7 @@ class Project:
             os.fsync(fh.fileno())
         os.replace(tmp, path)
         rel = str(path.relative_to(self.root))
+        info = {**(info or {}), "sha256": hashlib.sha256(jpeg_bytes).hexdigest()}      # as it arrived: fsck can tell a changed picture
         meta = {"id": cid, "ts": ts, "session": session_id, "mode": mode, "layout": layout, **(info or {})}
         side = path.with_suffix(".json")
         side.write_text(json.dumps(meta, indent=1, default=float))
@@ -544,8 +546,8 @@ class Project:
             idx = [q - 1 for q in (positions or []) if 1 <= q <= n]
         else:
             raise ValueError("scope: following | every_other | same_side | all | selection")
-        if not set(fields) <= {"mode", "type"} or not fields:
-            raise ValueError("fields: mode and/or type")
+        if not set(fields) <= {"mode", "type", "areas"} or not fields:
+            raise ValueError("fields: mode, type and/or areas")
         changed = []
         for i in idx:
             q = pages[i]
@@ -566,6 +568,12 @@ class Project:
                     ov.pop("ptype", None)
                 self.update_page(q.id, overrides=ov)
                 did = True
+            if "areas" in fields:                          # what was erased, kept as a picture or cut off by hand on the source page
+                ov = dict(self.pages()[i].overrides)
+                found = {k: src.overrides[k] for k in ("erase", "picture", "crop") if (src.overrides or {}).get(k)}
+                if found:
+                    self.update_page(q.id, overrides={**ov, **found})
+                    did = True
             if did:
                 changed.append(i + 1)
         return changed

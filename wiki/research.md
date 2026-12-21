@@ -14,7 +14,7 @@ today and how to get the best result. (Features that are still being built are n
 
 ## How to scan for research
 - Scan at the highest quality the camera offers (`out_dpi` 400 and `bw_dpi` 600 are the defaults; keep the original resolution).
-- Keep the **raw images**. They are never changed, every step can be repeated, and they are your provenance.
+- Keep the **raw images**. They are not changed (except by **Black out for good**), every step can be repeated, and they are your provenance.
 - Check the **Check** view before the final export: skipped or doubled pages, text at the gutter, covered page numbers.
 - Pages with illustrations, tables or maps: the program does not repaint pictures. Look at them once in the Pages view.
 - Library books often carry stamps, notes and shelf labels. They stay on the page (the program only removes objects that

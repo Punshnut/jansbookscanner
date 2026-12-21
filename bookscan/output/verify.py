@@ -72,6 +72,9 @@ TEXT: dict[str, tuple[str, str]] = {
                    "Cover or spine: set the capture kind in the Pages view; otherwise retake with the open book filling the picture"),
     "soft_shot": ("This capture is much softer than the ones around it (sharpness {pct:.0f} % of theirs).",
                   "Retake it: the focus was off or the book moved"),
+    "blurred_shot": ("This capture is not sharp: the book or the camera moved, or the focus was off.", "Retake it and hold still until the sound"),
+    "blurred_part": ("One part of this capture is not sharp: a page lies too steep or was still moving.",
+                     "Put something flat under the thinner side so that the page lies level, and retake it"),
     "number_covered": ("No page number could be read here and the neighbouring pages do not tell it; something lies near the usual place ({pct:.0f} % of the strip).",
                        "Look at the page. If it has no printed number, mark this as done."),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
@@ -130,7 +133,8 @@ def _page_cut(model: dict, touched: list) -> bool:
         return True            # no edge knowledge (cover, flat): trust the capture report
     # only a border on this page's own side counts, and only if the page edge there was not found
     sides = SIDES.get(model.get("part"), {s: "outer" if s in ("left", "right") else s for s in touched})
-    return any(not edges.get(sides[s], True) for s in touched if s in sides)
+    known = edges.get("from_partner") or []          # not seen on this page, but the other one says where it ends
+    return any(not edges.get(sides[s], True) and sides[s] not in known for s in touched if s in sides)
 
 
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
@@ -495,6 +499,11 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "book_small", msg, act, p.label, {"raw": str(project.root / p.file)}, {"pct": cov * 100}))
             reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
             softs.append((p.capture_id, float(r.get("sharpness") or 0)))
+            blur = (raw_cache.get(p.capture_id) or {}).get("blur") or {}
+            if blur.get("soft"):
+                code = "blurred_part" if blur.get("partial") else "blurred_shot"
+                msg, act = describe(code, {})
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", code, msg, act, p.label, {"raw": str(project.root / p.file)}, {}))
     pictured = {p.capture_id for p in pages if p.ptype in ("image", "mixed", "blank", "chapter")}      # little fine print: the sharpness number is low by nature
     softs = [x for x in softs if x[0] not in pictured]
     for cid, params in soft_shots(softs):

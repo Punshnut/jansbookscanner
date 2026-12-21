@@ -5,23 +5,31 @@ Everything runs on your computer: no cloud, no account, no subscription.
 
 > **New here?** Read [Your first book](#your-first-book) first. Ten minutes of preparation save most rescans.
 
+## One book or a whole shelf
+
+jansbookscanner is meant for both: someone who scans **one book or one huge document once**, and someone who digitises **many books, days in a row, or large stacks of receipts and bookkeeping papers**. See [One-off or long-running](workflows.md).
+
 ## At a glance
 
 | | What you get | Read more |
 |---|---|---|
-| **Scan at your own pace** | Page turns are detected, the best of several frames is kept, the same page is never taken twice, no capture while a hand is on the book. Or capture by key, pedal or a knock on the table. | [Scanning](scanning.md) |
-| **It knows which page it is** | Every capture is recognised by its content, wherever it lies in the book: paging back and forth does not create duplicates, a better shot replaces an older one, covers and pictures without text count too. | [Scanning](scanning.md#which-page-is-this) |
+| **Scan at your own pace** | Page turns are detected, the best of several frames is kept, a page already taken is recognised, and it waits while a hand covers text. Or capture by key, a USB pedal or a knock on the table. | [Scanning](scanning.md) |
+| **It knows which page it is** | Every capture is recognised by its content, wherever it lies in the book: so paging back and forth is meant not to create duplicates, a better shot replaces an older one, covers and pictures without text count too. | [Scanning](scanning.md#which-page-is-this) |
 | **Corrections while you scan** | Every capture is dewarped and read in the background. A bar says "please retake page 12" with a thumbnail while the book still lies open at that spot. | [Scanning](scanning.md#work-while-scanning) |
 | **Pages that look printed** | Gutter found, curved pages flattened, shadows and lamp spots removed, a calm layout where nothing jumps when you flip through. | [Processing](processing.md) |
-| **Clamps and fingers disappear** | Clamps, weights, rulers and fingers at the edge are removed and the paper structure is rebuilt. Letters are never painted over. | [Processing](processing.md) |
+| **Clamps and fingers disappear** | Clamps, weights, rulers and fingers at the edge are removed and the paper structure is rebuilt. The program is built to leave letters alone; check the pages that matter. | [Processing](processing.md) |
 | **Real page numbers** | Numbers follow from the whole sequence: unnumbered plates count, misreads are repaired, a skipped page is reported at once. | [Export](export.md) |
 | **Special pages** | Book cover and spine, glossy pages (second shot against reflections), maps, posters and fold-outs (stitched), pictures across the fold. | [Page modes](page-modes.md) |
+| **Knows the book** | ISBN (barcode or imprint, check digit verified), title, author, publisher and year are offered with one click, each with the scan it was read from. | [Export](export.md#details-of-the-book) |
+| **Scientific books** | Sideways tables and charts are turned upright; tables with rules become rows and columns (Markdown, CSV, EPUB); formulas are pictured, or LaTeX with an engine of your choice. | [Science](science.md) |
 | **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
 | **Clickable contents** | The table of contents is found and linked, with or without page numbers. | [Export](export.md#table-of-contents) |
 | **Full text and EPUB** | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
+| **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness per page; drawn as they will look, with a one-page preview and approve-and-next. | [Web UI](web-ui.md#the-page-editor) |
+| **Nothing thrown away** | Pictures the automatic mode did not take are kept and looked at again on every export. | [Scanning](scanning.md#which-page-is-this) |
 | **Self-check** | Findings for crooked, covered, missing, duplicate, swapped and badly lit pages, each with a suggestion and a one-click rescan. | [Checks](checks.md) |
 | **Built for long books** | Scan in sessions over days. The computer stays awake, the disk is watched, the database is backed up, finished work is kept between exports. | [Practical tips](tips.md#long-books-and-several-sessions) |
-| **Private by design** | Nothing leaves your laptop. The raw images are never changed, every step can be repeated. | [Overview](overview.md) |
+| **Private by design** | Your books stay on your computer unless you send them. The raw images are not changed (except by **Black out for good**), so every step can be repeated. | [Overview](overview.md) |
 
 ## Loose sheets and documents
 
@@ -36,12 +44,12 @@ and full text as for a book. For a sheet larger than the camera's view, take sev
 
 | For exact work today | |
 |---|---|
-| **Nothing is overwritten** | Raw pictures stay as taken; every result can be made again. |
+| **Originals stay** | Raw pictures stay as taken (except by **Black out for good**); every result can be made again. |
 | **Traceable** | `jbs provenance` writes checksums of the raw pictures and the exported files. |
 | **True size** | With a 1 cm cutting mat in the picture the real resolution is measured. |
 
-Not yet there: paper format detection, a measured straightness and scale error, grouping several documents in one
-session, front/back ordering and very long originals. The accuracy on A4 sheets has not been measured yet.
+Not yet there: a measured straightness and size error, front/back ordering and very long originals. The accuracy on A4
+sheets has not been measured yet.
 
 ## Your first book
 

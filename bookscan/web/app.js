@@ -15,7 +15,7 @@ async function api(path, method = "GET", body) {
   if (button) button.classList.add("loading");
   let r;
   try {
-    r = await fetch("/api/" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    r = await fetch("/api/" + path, { method, headers: { "X-JBS": "1", ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
     if (method !== "GET") toast(t("Connection lost …"), "bad");
     throw e;
@@ -35,11 +35,36 @@ async function fillProjSel() {
   sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || p.name)} (${p.pages})</option>`).join("");
   sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" || S.view === "home" ? "scan" : S.view); } };
 }
-function setProject(name) { S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
-async function refreshInfo() { if (!S.project) return; try { S.info = await api(P()); } catch { S.info = null; } paintScan(); tellOpen(); }
+/** Another book: everything on screen that belongs to the one before goes, so that no message, gap or undo reaches across. */
+let shownProject = null;
+function forgetProject() {
+  Object.assign(S, { info: null, issues: [], pages: [], shown: null, cur: null, advice: [], shots: [], doneSummary: null, place: "append", nextKind: "page", shownPages: undefined, undo: [], sel: new Set() });
+  clearTimeout(GAP.timer); GAP.data = { gaps: [], captures: [] };
+  for (const id of ["#gapCard", "#refCard", "#retakeCard", "#doneCard", "#advice", "#pfCard", "#coach"]) { const box = $(id); if (box) { box.innerHTML = ""; delete box.dataset.html; delete box.dataset.list; } }
+  banner(""); renderStrip(); paintNotes();
+}
+function setProject(name) { if (name !== shownProject) { shownProject = name; forgetProject(); } S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
+async function refreshInfo() {
+  const book = S.project; if (!book) return;
+  const info = await api(P()).catch(() => null);
+  if (book !== S.project) return;                        // the answer for a book that is not shown any more
+  S.info = info; paintScan(); tellOpen();
+}
 function badge() { const n = S.issues.filter(needsAttention).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
+/** Headings followed by a card can be folded away; what was folded stays folded. */
+function foldable(view, id) {
+  view.querySelectorAll("h3").forEach((h, n) => {
+    const card = h.nextElementSibling;
+    if (!card || !card.classList.contains("card") || h.dataset.fold) return;
+    const key = `fold:${id}:${n}`;
+    const set = (shut) => { card.classList.toggle("shut", shut); h.classList.toggle("shut", shut); h.setAttribute("aria-expanded", String(!shut)); };
+    h.dataset.fold = key; h.tabIndex = 0; h.setAttribute("role", "button"); set(localStorage.getItem(key) === "1");
+    h.onclick = () => { const shut = !card.classList.contains("shut"); localStorage.setItem(key, shut ? "1" : "0"); set(shut); };
+    h.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); h.onclick(); } };
+  });
+}
 function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); setHash({ page: null }); }
+function closeModal() { $("#modal").classList.add("hidden"); $("#modalBody").classList.remove("wide"); setHash({ page: null }); }
 // the address always says where you are (project, view, page): copy it, bookmark it, or follow a link from a report
 /**
  * Mirror project, view and page into the URL hash (replaceState), so a reload restores the place.

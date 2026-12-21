@@ -376,3 +376,137 @@ button.bad kbd,button.pri kbd{opacity:.85}
 .finding{display:flex;gap:12px;align-items:center;margin-top:8px;padding:8px;border-radius:var(--r);background:var(--panel2);flex-wrap:wrap}
 .finding img{width:96px;height:72px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.finding .acts{display:flex;gap:6px;flex-wrap:wrap}
 .finding.kf{outline:2px solid var(--acc);outline-offset:1px}.finding:focus-visible{outline:2px solid var(--acc)}
+
+/* ---- scan view: one band, the camera, the finished pages; white, yellow and blue ---- */
+.band{display:flex;align-items:center;gap:18px;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);padding-right:18px}
+.band .hero{flex:1;min-width:0;box-shadow:none;background-image:none}
+.band .count{font:600 40px/1 var(--serif);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.band .count small{display:block;font:400 12px/1.4 system-ui,sans-serif;color:var(--dim);margin-top:4px}
+body.v-scan .hero.ok,body.v-scan .hero.idle{background:var(--panel)}
+.scanview{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
+.scanview>*{min-width:0}
+.scanmain .preview{max-height:calc(100vh - var(--hdr,0px) - 200px);width:100%}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.toolbar .sp{flex:1}
+.toolbar #bStart,.toolbar #bStop{min-width:160px;height:44px}
+.more{margin-top:12px}.more summary{cursor:pointer;color:var(--dim)}
+.more[open]>*:not(summary){margin-top:12px}
+.more .row{flex-wrap:wrap;gap:8px}
+.scanside{display:flex;flex-direction:column;gap:12px}
+.scanside .strip{min-height:92px}
+.scanside .notices{display:flex;flex-direction:column;gap:10px}
+@media(max-width:900px){.scanview{grid-template-columns:1fr}}
+.scanside .adv .one{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13.5px}
+body.v-scan .scanside .adv,body.v-scan .scanside .adv.heavy{background:var(--hwait);border-left:4px solid var(--warn)}
+
+/* ---- page editor ---- */
+.modal-body.wide{max-width:1500px;height:94vh;max-height:94vh;overflow:hidden;display:flex;flex-direction:column}
+.ed{display:flex;flex-direction:column;min-height:0;flex:1;gap:12px}
+.ed-head{display:flex;gap:10px;align-items:center}.ed-head h2{margin:0}.ed-head .sp{flex:1}#edMarked:empty{display:none}
+.ed-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;min-height:0;flex:1}
+.ed-stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:0;background:var(--panel2);border-radius:var(--r);padding:10px}
+.ed-paper{position:relative;line-height:0;touch-action:none;cursor:crosshair;user-select:none}
+.ed-paper img{display:block;max-width:100%;max-height:calc(94vh - 160px);-webkit-user-drag:none;box-shadow:var(--shadow)}
+#edLayer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.comps code{font-size:12px;word-break:break-all}.comps td{vertical-align:top}
+.found{display:flex;flex-wrap:wrap;gap:4px}.found .use{font-size:12px;padding:2px 8px;text-align:left}
+.z{position:absolute}
+.z.live{cursor:move}.z u{position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:50%;background:#23407a;border:2px solid #fff;cursor:nwse-resize}.z.crop u{right:0;bottom:0}
+.ed-bright{display:flex;align-items:center;gap:6px}.ed-bright b{min-width:2em;text-align:center}.ed-bright #edZoom{margin-left:auto}.ed-bright #edZoom.on{background:var(--acc);color:var(--accfg)}
+.ed-stage.zoomed{display:block;overflow:auto;max-height:calc(94vh - 110px)}.ed-stage.zoomed .ed-paper{width:220%}.ed-stage.zoomed .ed-paper img{max-width:none;max-height:none;width:100%}
+.z.mark,.z.note{mix-blend-mode:multiply}.z.note{outline:2px solid #23407a}
+.z.yellow{background:#ffe98a}.z.green{background:#bdeeb5}.z.blue{background:#bcd8ff}.z.pink{background:#ffc7de}
+.z.redact{background:#000}
+.z.erase{background:#fbfaf6;outline:1px dashed #b9791a}
+.z.picture{background:repeating-linear-gradient(45deg,#23407a22 0 6px,transparent 6px 12px);outline:2px dashed #23407a}
+.z.crop{box-shadow:0 0 0 4000px #fbfaf6e6;outline:2px solid #e8b64f}
+.ed-side{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+.ed-tools{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ed-tools .b{display:flex;justify-content:space-between;align-items:center;gap:6px}.ed-tools .b.on{background:var(--acc);color:var(--accfg)}
+.ed-colours{display:flex;gap:8px}.sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);cursor:pointer}
+.sw.on{border-color:var(--fg)}.sw.yellow{background:#ffe98a}.sw.green{background:#bdeeb5}.sw.blue{background:#bcd8ff}.sw.pink{background:#ffc7de}
+#edNoteBox{display:flex;flex-direction:column;gap:6px}#edNoteBox.hidden,.ed-go.hidden{display:none}
+.ed-list{display:flex;flex-direction:column;gap:4px;flex:1;min-height:60px;overflow:auto}
+.ed-item{display:flex;gap:8px;align-items:center}.ed-item span:nth-child(2){flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-item .b{padding:2px 9px}
+.dot{width:12px;height:12px;border-radius:2px;flex:none;background:#23407a}.dot.mark.yellow,.dot.note{background:#e8b64f}.dot.mark.green{background:#5ccb88}.dot.mark.blue{background:#8fb0f2}.dot.mark.pink{background:#f08ab4}.dot.redact{background:#000}.dot.erase{background:#fbfaf6;outline:1px solid #b9791a}
+.ed-go{height:42px}
+@media(max-width:900px){.modal-body.wide{height:auto;overflow:auto}.ed-body{grid-template-columns:1fr}}
+
+/* ---- moving, fixed and folding: what helps to follow where one is ---- */
+.view.on{animation:viewin .18s var(--ease)}@keyframes viewin{from{opacity:0;transform:translateY(6px)}}
+.modal:not(.hidden){animation:fadein .15s var(--ease)}.modal:not(.hidden) .modal-body{animation:rise .2s var(--ease)}
+@keyframes fadein{from{opacity:0}}@keyframes rise{from{opacity:0;transform:translateY(10px) scale(.99)}}
+#menuPop:not(.hidden),#langPop:not(.hidden){animation:rise .14s var(--ease)}.drawer:not(.hidden){animation:slidein .2s var(--ease)}@keyframes slidein{from{transform:translateX(24px);opacity:0}}
+.b:active,nav button:active{transform:translateY(1px)}
+h3[data-fold]{cursor:pointer;user-select:none}h3[data-fold]::after{content:"";display:inline-block;width:6px;height:6px;margin-left:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-3px) rotate(45deg);transition:transform .18s var(--ease)}
+h3[data-fold].shut::after{transform:rotate(-45deg)}.card.shut{display:none}
+h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
+.keygrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 28px}.keygrid section{min-width:0}.keys td:first-child{white-space:nowrap;padding-right:12px;vertical-align:top}
+/* the tools of the page grid and of the settings stay in reach while the long list below them scrolls */
+@media(min-width:900px) and (min-height:600px){.stickytools{position:sticky;top:var(--hdr,0px);z-index:3;background:var(--bg);padding:8px 0;box-shadow:0 8px 8px -8px #0002}}
+/* narrow windows: nothing wider than the window */
+.set label{min-width:0}.set input,.set select{max-width:100%;min-width:0}.found .use{max-width:100%;overflow-wrap:anywhere}
+@media(max-width:700px){main{padding:10px}header{padding-left:10px;padding-right:10px}.set{grid-template-columns:minmax(0,1fr)}.modal{padding:6px}}
+@media(min-width:1700px){main{max-width:1760px}}
+
+
+/* ---- the scan view is one screen: the camera stays, only the lists beside and below it scroll ---- */
+@media(min-width:900px) and (min-height:560px){
+  body.v-scan main{height:calc(100vh - var(--hdr,0px) - var(--work,0px));height:calc(100dvh - var(--hdr,0px) - var(--work,0px));display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}
+  body.v-scan #links,body.v-scan #motto{display:none}
+  body.v-scan #v-scan.on{display:flex;flex-direction:column;flex:1;min-height:0}
+  body.v-scan .herobar{position:static;flex:none}
+  body.v-scan .scanview{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+  body.v-scan .scanmain,body.v-scan .scanside{display:flex;flex-direction:column;min-height:0}
+  body.v-scan .scanmain>*{flex:none}
+  body.v-scan .scanmain .preview{flex:1 1 0;min-height:150px;aspect-ratio:auto;max-height:none}
+  body.v-scan .scanmain .preview img{position:absolute;inset:0}
+  body.v-scan .scanmain .more{flex:0 1 auto;min-height:28px;overflow-y:auto;overscroll-behavior:contain}
+  body.v-scan .scanmain .more[open]{max-height:45%}
+  body.v-scan .more summary{position:sticky;top:0;background:var(--bg);z-index:1}
+  body.v-scan .scanside>*{flex:none}
+  body.v-scan .scanside .notices{flex:1 1 0;min-height:0;margin-top:0;overflow-y:auto}
+  body.v-scan .scanside .flat img{max-height:30vh;object-fit:contain}
+}
+/* ---- feedback that can be seen from the book: a flash on the camera, the count steps up, the new picture slides in ---- */
+.preview.shot::after{content:"";position:absolute;inset:0;background:#fff;pointer-events:none;animation:shotflash .45s ease-out forwards}
+@keyframes shotflash{from{opacity:.55}to{opacity:0}}
+.count b{display:inline-block;font:inherit}.count b.up{animation:countup .5s cubic-bezier(.2,.8,.3,1.4)}
+@keyframes countup{0%{transform:translateY(.35em);opacity:0}}
+.strip img.new{animation:slidein .4s cubic-bezier(.2,.8,.3,1)}
+@keyframes slidein{from{transform:translateX(-24px) scale(.85);opacity:0}}
+.progress{height:4px;margin-top:6px;border-radius:2px;background:var(--line);overflow:hidden}.progress i{display:block;height:100%;background:var(--ok);transition:width .6s ease}
+
+/* ---- editor: selection, panning, areas to other pages ---- */
+.z.sel{outline:2px solid var(--acc);outline-offset:2px}
+#edPaper.pan,#edPaper.pan *{cursor:grab!important}
+.ed-others{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--dim);margin-top:8px}.ed-others select{flex:1;min-width:0}
+/* ---- review walk and number correction ---- */
+.fixn{font:inherit;color:var(--acc);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
+.review img.big{max-height:60vh;width:auto;max-width:100%;display:block;margin:10px auto;animation:tin .25s var(--ease)}
+.ed-side{overflow-x:hidden}
+
+/* ---- final blacking out: the camera pictures with what will be painted ---- */
+.burnpic{position:relative;margin:10px 0;touch-action:none;cursor:crosshair;user-select:none}
+.burnpic img{display:block;width:100%;pointer-events:none}
+.burnpic svg{position:absolute;inset:0;width:100%;height:100%}
+.burnpic polygon{fill:#000c;stroke:var(--bad);stroke-width:2;vector-effect:non-scaling-stroke}
+.burngone{display:flex;flex-wrap:wrap;gap:8px}.burngone img{width:140px}
+.burnwarn{border-left:5px solid var(--bad);padding:8px 12px;background:var(--hbad);border-radius:var(--r)}
+
+/* ---- the top bar holds still: logo and groups stay where they are, with one row or two ---- */
+html{scrollbar-gutter:stable}
+header{align-items:flex-start}
+.brand,header>.status{min-height:42px;align-items:center;align-content:center}
+#subnav{min-height:33px}
+#subnav.hidden{display:flex!important;visibility:hidden}
+/* ---- the looks of the overlay, on the live picture ---- */
+.preview #ovStyle{position:absolute;top:8px;right:8px;z-index:2;background:#000a;opacity:.75;transition:opacity .15s}
+.preview #ovStyle:hover,.preview #ovStyle:focus-within{opacity:1}
+.preview #ovStyle button{color:#fff;font-size:12px;padding:3px 9px}.preview #ovStyle button.on{background:var(--acc);color:var(--accfg)}
+/* ---- clean: no paper; in light, plain white ---- */
+:root[data-skin=clean] body::before{display:none}
+:root[data-skin=clean] :is(.card,.pg,.hero,.modal-body){background-image:none}
+:root[data-skin=clean][data-theme=light]{--bg:#fff;--panel:#fff;--panel2:#f2f3f5;--line:#e2e4e8;--fg:#16181d;--dim:#6b7079;--shadow:0 0 0 1px #e6e8ec,0 2px 8px #0000000a;--hwait:#fdf3d8;--hturn:#e9f0fc}
+:root[data-skin=clean][data-theme=light] header{box-shadow:0 1px 0 #e6e8ec}

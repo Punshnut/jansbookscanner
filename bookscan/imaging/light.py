@@ -81,9 +81,12 @@ def head_strip(flat: np.ndarray) -> np.ndarray:
     band = cv2.morphologyEx(band, cv2.MORPH_CLOSE, np.ones((max(3, H // 90), max(3, W // 20)), np.uint8))   # the letters in it
     band = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((max(3, H // 160), max(3, W // 8)), np.uint8))
     band &= (cv2.medianBlur((top > 0.3).astype(np.uint8), 9))                    # the mat above the page is not it
-    n, lab = cv2.connectedComponents(band)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(band)
     for i in range(1, n):
-        if raw[lab == i].mean() < 0.6:          # a band is grey all over (but for its letters); a line of print is mostly paper
+        # goes on downwards and is narrow or starts below the head edge: a picture (a band under which a chapter number
+        # hangs runs along the whole head)
+        deep = st[i, cv2.CC_STAT_TOP] + st[i, cv2.CC_STAT_HEIGHT] >= H // 8 - 1 and (st[i, cv2.CC_STAT_TOP] > H // 16 or st[i, cv2.CC_STAT_WIDTH] < 0.75 * W)
+        if deep or raw[lab == i].mean() < 0.6:  # a band is grey all over (but for its letters); a line of print is mostly paper
             band[lab == i] = 0
     out = np.zeros_like(g)
     out[: H // 8] = band * 255

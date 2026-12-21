@@ -5,7 +5,7 @@ import hashlib
 import os
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -135,21 +135,23 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
                     if key in prep:
                         Path(img).unlink(missing_ok=True)
 
-            futs = {ex.submit(job, key, img, base): (key, base, hp, h) for key, img, base, hp, h in todo}
-            for fu in as_completed(futs):
-                if PG.stopped():
-                    ex.shutdown(wait=True, cancel_futures=True)
-                    raise PG.Cancelled()
-                key, base, hp, h = futs[fu]
-                try:
-                    fu.result()
-                    hp.write_text(h)
-                    out[key] = base
-                except Exception as e:  # noqa: BLE001
-                    console.print(f"[red]OCR {key}: {e}")
-                prog.advance(t)
-                odone += 1
-                quiet or PG.report("OCR", odone, len(todo))
+            queue, futs = list(todo), {}
+            while queue or futs:                     # only as many under way as workers: pause and cancel act between two pages
+                PG.checkpoint()
+                while queue and len(futs) < workers:
+                    key, img, base, hp, h = queue.pop(0)
+                    futs[ex.submit(job, key, img, base)] = (key, base, hp, h)
+                for fu in wait(futs, timeout=1, return_when=FIRST_COMPLETED)[0]:
+                    key, base, hp, h = futs.pop(fu)
+                    try:
+                        fu.result()
+                        hp.write_text(h)
+                        out[key] = base
+                    except Exception as e:  # noqa: BLE001
+                        console.print(f"[red]OCR {key}: {e}")
+                    prog.advance(t)
+                    odone += 1
+                    quiet or PG.report("OCR", odone, len(todo))
     return out
 
 

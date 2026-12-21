@@ -55,13 +55,18 @@ def _rect(rect) -> list[float] | None:
     return [round(v, 4) for v in (x0, y0, x1, y1)]
 
 
-def add(project, key: str, text: str, quote: str = "", rect=None) -> dict:
+COLOURS = {"yellow": [1, 0.82, 0.3], "green": [0.55, 0.85, 0.5], "blue": [0.55, 0.72, 1], "pink": [1, 0.6, 0.76]}
+
+
+def add(project, key: str, text: str, quote: str = "", rect=None, color: str = "") -> dict:
     text, quote, area = text.strip(), quote.strip(), _rect(rect)
     if not (text or area) or len(text) > 5000 or len(quote) > 2000:
         raise ValueError("A note needs text (up to 5000 characters) or a marked area; a quote up to 2000")
     n = {"id": uuid.uuid4().hex[:8], "key": key, "text": text, "quote": quote, "time": time.strftime("%Y-%m-%d %H:%M")}
     if area:
         n["rect"] = area
+        if color in COLOURS:
+            n["color"] = color
     _save(project, load(project) + [n])
     return n
 
@@ -126,7 +131,7 @@ def annotate(pdf, notes: list[dict], keys: list[str]) -> int:
         left, bottom, right, top = (float(v) for v in page.mediabox)
         width, height = right - left, top - bottom
         body = "\n\n".join(x for x in (f"\u201c{n['quote']}\u201d" if n["quote"] else "", n["text"]) if x)
-        common = {"Type": Name.Annot, "Contents": String(body), "F": 4, "C": Array([1, 0.82, 0.3])}
+        common = {"Type": Name.Annot, "Contents": String(body), "F": 4, "C": Array(COLOURS.get(n.get("color"), COLOURS["yellow"]))}
         if n.get("rect"):
             x0, y0, x1, y1 = n["rect"]
             x0, x1 = left + x0 * width, left + x1 * width

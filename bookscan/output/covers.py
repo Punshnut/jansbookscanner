@@ -91,8 +91,8 @@ def sides(project, outer: list) -> dict[int, str]:
             out[p.capture_id] = ov["cover_side"]
         elif pictures[p.capture_id] is not None and _has_barcode(pictures[p.capture_id]):
             out[p.capture_id] = "back"
-        elif _has_title(project, p, title):
-            out[p.capture_id] = "front"
+        elif _has_title(project, p, title) and ("front" not in out.values() or _alike_side(pictures, out, p, "front")):
+            out[p.capture_id] = "front"                  # a back cover names the book too: only one picture is the front
         else:
             open_.append(p)
     for p in open_:                              # by likeness to one already told apart, else by the order of capture
@@ -100,6 +100,11 @@ def sides(project, outer: list) -> dict[int, str]:
         alike = next((s for cid, s in out.items() if s != "spine" and img is not None and pictures[cid] is not None and same_cover(pictures[cid], img)), None)
         out[p.capture_id] = alike or ("front" if "front" not in out.values() else "back")
     return out
+
+
+def _alike_side(pictures: dict, out: dict, page, side: str) -> bool:
+    img = pictures[page.capture_id]
+    return img is not None and any(s == side and pictures[c] is not None and same_cover(pictures[c], img) for c, s in out.items())
 
 
 def arrange(project) -> dict:

@@ -4,6 +4,7 @@ makes paging back and forth, retakes and second shots safe: the same page is rec
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,12 +14,15 @@ import numpy as np
 from .presence import _features, one_to_one
 
 N_FEATURES = 400
+WIDTH = 1150             # the picture is compared at this width, slightly smoothed: a soft shot still shows the same page
 SURE = 0.25              # only from here on a capture is replaced or left out: keeping a duplicate is harmless, losing a page is not
 SAME = 0.12              # share of features found again, consistently placed: the same page (different pages stay below 0.03)
 
 
 def fingerprint(img: np.ndarray) -> dict | None:
-    kp, des = _features(img)
+    if img.shape[1] > WIDTH:
+        img = cv2.resize(img, (WIDTH, round(img.shape[0] * WIDTH / img.shape[1])), interpolation=cv2.INTER_AREA)
+    kp, des = _features(cv2.GaussianBlur(img, (0, 0), 1.0))
     if des is None or len(kp) < 40:
         return None
     order = np.argsort([-k.response for k in kp])[:N_FEATURES]
@@ -50,15 +54,27 @@ def match(a: dict | None, b: dict | None) -> float:
 
 
 class FingerprintStore:
-    """The fingerprints of a project, one small file per capture in cache/fp/.
+    """The fingerprints of a project, one small file per capture in cache/fp2/. Those of the earlier method (cache/fp/) do
+    not compare with these: they are made again from the raw picture, in the background and when first asked for.
 
     Two-level cache (memory and compressed .npz files) for the image features that identify a page.
     """
 
     def __init__(self, root: Path):
-        self.dir = Path(root) / "cache" / "fp"
+        self.root = Path(root)
+        self.dir, self.old = self.root / "cache" / "fp2", self.root / "cache" / "fp"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.mem: dict[int, dict | None] = {}
+        self._making = threading.Lock()
+        if any(self.old.glob("s*.npz")):
+            threading.Thread(target=self._convert, daemon=True).start()
+
+    def _convert(self):
+        for f in sorted(self.old.glob("s*.npz")):
+            try:
+                self.get(int(f.stem[1:]))
+            except Exception:  # noqa: BLE001 (a book that was moved away meanwhile)
+                return
 
     def _path(self, cid: int) -> Path:
         return self.dir / f"s{cid:06d}.npz"
@@ -66,13 +82,23 @@ class FingerprintStore:
     def put(self, cid: int, fp: dict | None):
         self.mem[cid] = fp
         if fp:
-            np.savez_compressed(self._path(cid), pts=fp["pts"], desc=fp["desc"])
+            tmp = self.dir / f"tmp{cid}.npz"
+            np.savez_compressed(tmp, pts=fp["pts"], desc=fp["desc"])
+            os.replace(tmp, self._path(cid))
 
     def get(self, cid: int) -> dict | None:
         if cid in self.mem:
             return self.mem[cid]
         f = self._path(cid)
         fp = None
+        if not f.exists() and (self.old / f.name).exists():
+            with self._making:
+                raw = next(self.root.glob(f"raw/*/s{cid:06d}_*.jpg"), None)
+                if not f.exists() and (self.old / f.name).exists() and raw is not None:
+                    img = cv2.imread(str(raw))
+                    if img is not None:
+                        self.put(cid, fingerprint(img))
+                    (self.old / f.name).unlink(missing_ok=True)
         if f.exists():
             try:
                 d = np.load(f)
@@ -83,7 +109,7 @@ class FingerprintStore:
         return fp
 
     def known(self) -> list[int]:
-        return sorted(int(f.stem[1:]) for f in self.dir.glob("s*.npz"))
+        return sorted({int(f.stem[1:]) for d in (self.dir, self.old) for f in d.glob("s*.npz")})
 
     def find(self, fp: dict | None, cids: list[int] | None = None, exclude: set[int] | None = None) -> tuple[int | None, float]:
         """The earlier capture that shows the same page: (capture id, score) of the best match above SAME, else (None, best score)."""
@@ -134,3 +160,30 @@ def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, coverag
     out["position"] = next((i for i, q in enumerate(p.pages(), 1) if q.capture_id == cid), None)
     out["verdict"] = "replace" if new_score > out["old_score"] * 1.05 + 1.0 else "drop"
     return out
+
+
+def repeated_pages_of(project, pages: list, near: int = 8) -> dict[int, int]:
+    """Pages that show a page photographed shortly before (a second shot that stayed in the book): index of the page ->
+    index of the first one. Compared by the whole capture, so both halves of a double page repeat together. They stay in
+    the book; page numbering just does not count them."""
+    import cv2
+
+    store = FingerprintStore(project.root)
+    order, at = [], {}
+    for i, p in enumerate(pages):
+        if p.capture_id not in at:
+            at[p.capture_id] = {}
+            order.append((p.capture_id, p.file))
+        at[p.capture_id][p.part] = i
+    first: dict[int, int] = {}                     # repeated capture -> the capture it repeats
+    for n, (cid, file) in enumerate(order):
+        for other, path in order[max(0, n - near): n + 1]:
+            if store.get(other) is None:
+                img = cv2.imread(str(project.root / path))
+                if img is not None:
+                    store.put(other, fingerprint(img))
+        before = [first.get(c, c) for c, _ in order[max(0, n - near): n]]
+        same, share = store.find(store.get(cid), cids=list(dict.fromkeys(before)))
+        if same is not None and share >= SURE and set(at[same]) == set(at[cid]):
+            first[cid] = same
+    return {i: at[old][part] for cid, old in first.items() for part, i in at[cid].items()}

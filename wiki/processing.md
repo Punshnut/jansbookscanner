@@ -16,3 +16,19 @@ version.
 6. **Render:** colour (denoise, tones, upscale, sharpen), gray, and 600 dpi black/white with dithered pictures.
 
 `debug/` holds an analysis overlay per capture and a flip book that makes jumping pages obvious.
+
+## Small steps: pause, continue, redo, measure
+
+Processing and export are many small steps: a capture straightened, a page rendered or read, a block of the PDF. Every finished step is kept.
+
+- **Pause / Continue** (bar under the header): the job waits between two steps. **Cancel** ends it; the next start takes up where it stopped, also after closing the program.
+- **Time left** comes from what each stage takes on this computer (measured in earlier runs and in this one). Steps already done turn out quicker, so it errs on the long side.
+- **Redo a part:** `jbs redo <project> --pages 3,5-7 --from render` (or `--chapter 2`, from `geometry`, `render` or `ocr`), then export: only these are made again.
+- **Where the time goes:** `jbs perf <project>`, or `GET /api/projects/{name}/perf`.
+- **Chapters:** the PDFs are built in blocks that begin with the chapters, so a change in one chapter leaves the other blocks as they are.
+- **Read once:** the second reading of a table or a picture and the LaTeX of a formula are remembered by the pixels that went in.
+
+Pages are not split further for text recognition: reading a page paragraph by paragraph was measured slower and no better than reading it whole.
+
+For programs: `POST /api/jobs/{id}/pause` and `/resume`; `POST /api/projects/{name}/jobs` accepts `"redo": {"pages": "3-5", "from": "ocr"}` (or `"chapter": 2`).
+

@@ -2,7 +2,10 @@
 
 | Document | Contents |
 |---|---|
+| [install.md](install.md) | Which packages, which commands, checking and updating |
+| [science.md](science.md) | Scientific books: sideways pages, tables, formulas, chemistry |
 | [features.md](features.md) | Feature overview, a checklist for your first book, links to everything |
+| [workflows.md](workflows.md) | One book once, or many books and receipts day after day |
 | [quickstart.md](quickstart.md) | From an open book to a searchable PDF |
 | [tips.md](tips.md) | Practical tips: surface, light, holding the book, long books, what to do when something looks wrong |
 | [privacy.md](privacy.md) | What stays on your computer and the one thing that does not (the update check) |

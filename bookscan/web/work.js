@@ -5,18 +5,10 @@
 const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
 const STAGE = () => ({ geo: t("straightening"), ocr: t("reading text"), render: t("rendering") });
 
-/** Time left for the whole export, from how fast the weighted share has grown since it was first seen (stages that were skipped
- *  as already done do not distort it). "" while there is too little to go by. */
-const OVERALL_SEEN = {};
+/** Time left for the whole export, as the server works it out from what each stage took here before and takes now. */
 function overallLeft(j) {
-  if (j.state !== "running" || !j.phase) return "";
-  const now = Date.now(), o = j.overall || 0;
-  let s = OVERALL_SEEN[j.id];
-  if (!s || o < s.o) s = OVERALL_SEEN[j.id] = { o, at: now };
-  const secs = (now - s.at) / 1000, made = o - s.o;
-  if (made < 0.4 || secs < 8) return "";
-  const left = ((100 - o) / made) * secs;
-  return left < 90 ? t("less than a minute left") : t("about {m} min left", { m: Math.round(left / 60) });
+  if (j.state !== "running" || !j.phase || j.paused || !j.left_s) return "";
+  return j.left_s < 90 ? t("less than a minute left") : t("about {m} min left", { m: Math.round(j.left_s / 60) });
 }
 
 /** Second bar over the one of the current run: how far the whole export is (finished runs plus the share of this one). */
@@ -31,8 +23,8 @@ function paintWork() {
   const rows = liveJobs().map((j) => {
     const pct = j.total ? Math.round((100 * j.done) / j.total) : 0;
     return `<div class="wrow"><span class="spin"></span><b>${esc(t(j.kind))}</b> <span>${esc(j.project)}</span>
-      <span class="hint">${j.phase && j.state === "running" ? esc(t("run {k} of {n}", { k: j.phase, n: j.phases })) + ` (${Math.round(j.overall || 0)} %) · ` : ""}${esc(j.cancel ? t("stopping …") : j.state === "queued" ? t("waiting") : tsrv(j.stage))} ${j.total ? `${j.done}/${j.total}` : ""}${overallLeft(j) ? " · " + esc(t("whole export")) + ": " + esc(overallLeft(j)) : ""}</span>
-      ${overallBar(j)}<div class="bar"><i style="width:${pct}%"></i></div><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button></div>`;
+      <span class="hint">${j.phase && j.state === "running" ? esc(t("run {k} of {n}", { k: j.phase, n: j.phases })) + ` (${Math.round(j.overall || 0)} %) · ` : ""}${esc(j.cancel ? t("stopping …") : j.paused ? t("Paused") : j.state === "queued" ? t("waiting") : tsrv(j.stage))} ${j.total ? `${j.done}/${j.total}` : ""}${overallLeft(j) ? " · " + esc(t("whole export")) + ": " + esc(overallLeft(j)) : ""}</span>
+      ${overallBar(j)}<div class="bar"><i style="width:${pct}%"></i></div><button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button></div>`;
   });
   const bg = S.bg;
   if (bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting)) {
@@ -72,6 +64,8 @@ function paintRings() {
   });
 }
 document.addEventListener("click", async (e) => {
+  const p = e.target.closest("[data-pause]");
+  if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }
   const b = e.target.closest("[data-cancel]"); if (!b) return;
   b.disabled = true;
   await api(`jobs/${b.dataset.cancel}/cancel`, "POST", {}).catch(() => {});

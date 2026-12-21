@@ -879,6 +879,13 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             xv = getattr(model, nm)
             yc = 0.5 * (model.y_top + model.y_bottom)
             setattr(model, nm, float(c[0] + (xv - c[0]) / model.k(np.array([xv]), yc)[0]))
+        # a fit that ran away (too little print, a hand across the page) would give a page many times the picture:
+        # the page is then taken flat, as it lies
+        if np.abs(model.coef).max() > 0.35 or not (-0.2 * W <= min(model.x_spine, model.x_outer) and max(model.x_spine, model.x_outer) <= 1.2 * W
+                and -0.2 * H <= model.y_top < model.y_bottom <= 1.2 * H):
+            model.coef = [0.0] * len(model.coef)
+            model.x_spine, model.x_outer = (x_r, x_l) if part == "L" else (x_l, x_r)
+            model.y_top, model.y_bottom, model.fold = top_m, bot_m, []
         if layout == "double" and strength > 0:
             # the fold is rarely vertical once the text lines of this page are level: follow it as a line
             p0, p1 = _rot(np.array([[b, 0.0], [a * H + b, H]]), -model.theta, c)
@@ -896,6 +903,8 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
                 Pb = _rot(P, theta, c)
                 cv2.polylines(dbg, [Pb.astype(np.int32)], False, (0, 0, 255), 3)
             _ = M
+    if layout == "double" and len(models) == 2:
+        _height_from_partner(models)
     if debug and layout == "double":
         cv2.line(dbg, (int(b), 0), (int(a * H + b), H), (255, 0, 0), 2)
     if debug and objmask.any():
@@ -908,6 +917,26 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     cv2.drawContours(pagemask, pc, -1, 255, -1)
     pagemask = np.maximum(pagemask, np.maximum(objmask, band))
     return models, dbg, objmask, pagemask
+
+
+RUNS_ON = 0.08          # share of its height a page must run past the other one before it is cut back
+
+
+def _height_from_partner(models: list):
+    """The two pages of a book end on the same line. Where the bottom edge of a page was not found (a sleeve, a hand, a
+    shadow lie there), the page would run on into the mat: the other page says where it ends - by the bottom edge found
+    there, or by its height. Only ever makes a page shorter, and never up to the lines of print found on it. The top is
+    left alone: what bleeds off there (coloured heads, chapter marks) must not be cut on a guess."""
+    seen = [(m.y_top, m.y_bottom, bool(m.edges.get("top")), bool(m.edges.get("bottom"))) for m in models]   # before any change
+    for i, page in enumerate(models):
+        other = models[1 - i]
+        _, o_bottom, has_top, has_bottom = seen[1 - i]
+        if not (page.ok and other.ok and has_bottom) or page.edges.get("bottom"):
+            continue
+        slack = 0.015 * (page.y_bottom - page.y_top)
+        end = max([o_bottom, *getattr(page, "_y0_lines", [])]) + slack
+        if end < page.y_bottom - RUNS_ON * (page.y_bottom - page.y_top):      # a little longer is normal and left as it is
+            page.y_bottom, page.edges["from_partner"] = end, ["bottom"]
 
 
 # ---------------------------------------------------------------- dewarping

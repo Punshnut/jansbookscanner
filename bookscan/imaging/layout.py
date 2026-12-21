@@ -350,6 +350,16 @@ def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch:
                 pl["dx"] += max(0.0, edge - lo) - max(0.0, hi - (cw - edge))
 
 
+def _place_turned(lay: dict, turned: list, feats: dict) -> dict:
+    """Turned content: a landscape page of the book's own paper size, the content in its middle."""
+    for p in turned:
+        W, H = feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]
+        cw, ch = lay["canvas"]
+        size = [max(ch, W), max(cw, H)] if cw and ch else [W, H]
+        lay["place"][p.key] = {"scale": 1.0, "dx": float((size[0] - W) / 2), "dy": float((size[1] - H) / 2), "anchor": "paper", "canvas": size}
+    return lay
+
+
 def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None, crop_to: str = "text") -> dict:
     """Compute target size and placement (scale, offset) of all pages so that nothing jumps.
     crop_to "text": the text blocks lie on the same place on every page (the type area stays put - the default).
@@ -360,13 +370,14 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     Sizes come from medians over reliably detected pages, so single outliers cannot distort the whole book.
     """
     special = [p for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"].get("mode") in ("fullbleed", "spread")]
-    sp_keys = {p.key for p in special}
+    turned = [p for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"].get("turned") in (90, 270) and p not in special]
+    sp_keys = {p.key for p in special + turned}
     ok = [p for p in pages if feats.get(p.key, {}).get("ok") and p.key not in sp_keys]
     if not ok:
         place0 = {p.key: {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                           "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]} for p in special}
         big = max((pl["canvas"] for pl in place0.values()), key=lambda c: c[0] * c[1], default=[0, 0])
-        return {"canvas": list(big), "place": place0}
+        return _place_turned({"canvas": list(big), "place": place0}, turned, feats)
     sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in ok]
     good_sizes = [sz for p, sz in zip(ok, sizes)
                   if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")]
@@ -378,7 +389,7 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     for p in ok:
         groups.setdefault(p.part, []).append(p)
     if crop_to == "paper":
-        return _paper_layout(ok, special, feats, cw, ch, dpi, frozen)
+        return _place_turned(_paper_layout(ok, special, feats, cw, ch, dpi, frozen), turned, feats)
     for plist in groups.values():
         place.update(_anchor_side(plist, feats, cw, ch))
     cw, ch = _fit_canvas(ok, feats, place, cw, ch)
@@ -418,6 +429,6 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         m = feats[p.key]["measure"]
         if m.get("text_box") and m["ptype"] in ("text", "chapter"):
             place[p.key]["keep"] = m.get("print_box") or m["text_box"]
-    return {"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used,
+    return _place_turned({"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
-            "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}
+            "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}, turned, feats)

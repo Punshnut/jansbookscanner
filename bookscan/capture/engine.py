@@ -27,6 +27,10 @@ from ..core import refused
 from ..core import places
 from ..core.project import Project
 from ..core.system import KeepAwake, free_gb
+from ..core import shots as SHOTS
+from ..output import verify as V
+from . import blur as BLUR
+from ..core.system import memory_gb
 from ..core.log import swallowed
 from .shrink import shrink
 
@@ -239,6 +243,8 @@ class ScanEngine:
         self.centers: deque = deque(maxlen=12)      # where the book lay in the latest captures
         self.ident = FingerprintStore(project.root)    # which page is which, by content (all earlier captures)
         self.burst_saved = False
+        self._widths: list = []                  # edge widths of the sharp captures so far: what this set-up can do
+        self._blur_retried = False
         self._initial_after = 0.0
         self.suggest: dict | None = None            # the program thinks this capture is something else (a standing spine): the user decides
         self._actions: deque = deque()              # work for the capture thread, queued by the API (a click on a suggestion)
@@ -738,6 +744,59 @@ class ScanEngine:
                   seconds=waited, readings=[round(x) for x in seen[-6:]], timeout=timeout)
         self.status = status
 
+    def _assess(self, img: np.ndarray) -> dict:
+        usual = float(np.median(self._widths)) if len(self._widths) >= 3 else None
+        return BLUR.assess(img, usual)
+
+    def _judged(self, blurred: dict):
+        """After a capture is stored: remember how sharp this set-up is, or say that this one is not."""
+        self._blur_retried = False
+        if not blurred["soft"]:
+            if blurred["width"]:
+                self._widths = [*self._widths[-19:], blurred["width"]]
+            return
+        cid = self.last_scan_id
+        code = "blurred_part" if blurred["partial"] else "blurred_shot"
+        try:
+            row = self.p.db.execute("SELECT info FROM captures WHERE id=?", (cid,)).fetchone()
+            self.p.db.execute("UPDATE captures SET info=? WHERE id=?", (json.dumps({**json.loads(row["info"] or "{}"), "blur": blurred}), cid))
+            msg, act = V.describe(code, {})
+            self.p.db.execute("INSERT OR REPLACE INTO advice(capture_id, kind, part, code, severity, message, action, params, created) VALUES (?,?,?,?,?,?,?,?,?)",
+                              (cid, "shot", "", code, "error", msg, act, "{}", time.time()))
+        except Exception:  # noqa: BLE001
+            swallowed("engine._judged")
+        self._why("blurred", "saved, but not sharp", scan=cid, **blurred)
+        self.event("blurred", {"scan": cid, "where": blurred["where"]})
+
+    def _burst_frames(self) -> int:
+        """How many pictures a burst takes: a full picture is about 50 MB, so a small computer takes fewer."""
+        return max(3, min(int(self.s["burst_frames"]), int(memory_gb()) or 8))
+
+    def _calm(self) -> float:
+        """The calm time before a capture; with many pictures to choose from it may be shorter."""
+        return min(self.s["settle_s"], 0.4) if self.s.get("burst_mode") else self.s["settle_s"]
+
+    def _collect(self, cam: Camera) -> list:
+        """The pictures of a burst mode capture: first all of them, as fast as they come, then judged. A picture in motion
+        is left out. Returns (score, frame, report), empty if nearly all moved."""
+        got, ref, n = [], None, self._burst_frames()
+        _, seq, _ = cam.latest()
+        for _ in range(n):
+            f, seq, _ = cam.wait_new(seq)
+            if f is None:
+                continue
+            sg = Q.small_gray(f)
+            if ref is None or Q.motion(sg, ref) <= self.s["motion_on"]:
+                got.append(f)
+                ref = sg
+        if len(got) < max(2, n // 3):
+            return []
+        out = []
+        for f in got:
+            rep = Q.analyze(f)
+            out.append((rep.score, f, rep))
+        return Q.rank_burst(out)
+
     def _burst(self, cam: Camera, why: str = "calm after movement"):
         """Take a burst and decide whether to keep it.
 
@@ -750,11 +809,17 @@ class ScanEngine:
             self.refocus = False
         self.burst_saved = False
         self._hooks("before_capture", wait=HK.BEFORE_WAIT)
-        n = max(1, int(self.s["auto_shots"]))
+        many = bool(self.s.get("burst_mode")) and self.kind == "page"
+        n = self._burst_frames() if many else max(1, int(self.s["auto_shots"]))
         self._why("burst", why, frames=n, motion=self.motion, capture_kind=self.kind, mode=self.mode)
         frames, ref = [], None
         _, seq, _ = cam.latest()
-        for i in range(n):
+        if many:
+            frames = self._collect(cam)
+            if not frames:
+                self.state, self.status = "moving", "Motion - waiting for calm"
+                return
+        for i in range(0 if many else n):
             f, seq, _ = cam.wait_new(seq)
             if f is None:
                 continue
@@ -771,7 +836,8 @@ class ScanEngine:
         if not frames:
             self._why("refused", "the camera delivered no frame")
             return
-        frames.sort(key=lambda t: t[0], reverse=True)
+        if not many:
+            frames.sort(key=lambda t: t[0], reverse=True)
         measured, clear = [], []
         for t in frames:                      # best frame first; the others are only looked at if it is blocked by a hand
             m = (False, 0.0, 0.0) if self.kind in ("cover", "spine") else hand_blocks(t[1])   # a holding hand is fine for a cover or a spine
@@ -786,6 +852,22 @@ class ScanEngine:
             self.state, self.status = "moving", "Please take your hand off the text"
             return
         _, best, rep = clear[0]
+        blurred = None
+        if self.s.get("blur_check", True) and self.kind == "page":
+            blurred = self._assess(best)
+            for t in frames:                                   # another picture of the burst may be sharp where this one is not
+                if not blurred["soft"]:
+                    break
+                if t[1] is best or hand_blocks(t[1])[0]:
+                    continue
+                other = self._assess(t[1])
+                if not other["soft"]:
+                    best, rep, blurred = t[1], t[2], other
+            if blurred["soft"] and not self._blur_retried:      # once more by itself, before anything is kept
+                self._blur_retried = True
+                self._why("refused", "soft picture: trying once more", **blurred)
+                self.state, self.status = "moving", "Not sharp - hold still, trying once more"
+                return
         scores = [round(t[0], 1) for t in frames]
         same = UNJUDGED
         if (self.kind == "page" and not self.shift_pending and self.last_capture_img is not None and self.s.get("page_identity", True)):
@@ -817,9 +899,20 @@ class ScanEngine:
         self.report = rep
         self._why("capture", "saved", score=rep.score, burst_scores=scores, sharpness=rep.sharpness, brightness=rep.brightness, light=rep.light,
                   coverage=rep.coverage, touches=rep.touches)
+        before = self.last_scan_id
         self._save(best, rep, {"burst": [round(t[0], 2) for t in frames]})
+        if blurred and self.last_scan_id != before:
+            self._judged(blurred)
         self._remember(best)
+        if many and self.last_scan_id != before:                  # a new capture: keep the next best beside it
+            self._keep_shots([t[1] for t in frames if t[1] is not best][:int(self.s["burst_keep"])])
         self.burst_saved = True
+
+    def _keep_shots(self, pictures: list):
+        try:
+            SHOTS.keep(self.p.root, self.last_scan_id, [encode_jpeg(f, self.s["jpeg_quality"]) for f in pictures])
+        except Exception:  # noqa: BLE001
+            swallowed("engine._keep_shots")
 
     def _watch_folios(self, img: np.ndarray):
         """Reads the page numbers off the picture just saved and says at once when pages were turned past."""
@@ -987,7 +1080,7 @@ class ScanEngine:
                     if not self.paused and self.mode == "auto":
                         if self.state == "wait_turn" and self.initial:
                             # first page of the session: capture it as soon as the scene is calm and a book is there
-                            if time.time() - last_motion_t >= self.s["settle_s"] and self.report and self.report.coverage >= 0.08 and time.time() >= self._initial_after:
+                            if time.time() - last_motion_t >= self._calm() and self.report and self.report.coverage >= 0.08 and time.time() >= self._initial_after:
                                 self.initial = False
                                 if self.last_capture_small is None or Q.motion(sg, self.last_capture_small) > self.s["duplicate_thresh"] * 2:
                                     self.state, self.status = "burst", "Capturing the first page …"
@@ -1007,14 +1100,14 @@ class ScanEngine:
                         elif self.state == "settling":
                             if self.motion > self.s["motion_off"]:
                                 self.state, self.status = "moving", "Turning the page …"
-                            elif time.time() - last_motion_t >= self.s["settle_s"]:
+                            elif time.time() - last_motion_t >= self._calm():
                                 if self.report and self.report.coverage < 0.08:
                                     if self.status != "No book detected":
                                         self._why("waiting", "no book in the picture", coverage=self.report.coverage, limit=0.08)
                                     self.status = "No book detected"
                                 else:
                                     self.state, self.status = "burst", "Capturing …"
-                                    self._burst(cam, f"calm for {self.s['settle_s']} s after a page turn")
+                                    self._burst(cam, f"calm for {self._calm()} s after a page turn")
                 if self._trigger.is_set():
                     self._trigger.clear()
                     if self.kind in ("cover", "spine") or self.refocus or (self.shift_pending or {}).get("kind") == "spine":
@@ -1023,16 +1116,35 @@ class ScanEngine:
                     if not self.paused:
                         self.status = "Capturing …"
                         self._hooks("before_capture", wait=HK.BEFORE_WAIT)
-                        _, sq, _ = cam.latest()
-                        f, _, _ = cam.wait_new(sq)
+                        many = bool(self.s.get("burst_mode")) and self.kind == "page"
+                        shots = self._collect(cam) if many else []
+                        if shots:
+                            f = shots[0][1]
+                        else:
+                            _, sq, _ = cam.latest()
+                            f, _, _ = cam.wait_new(sq)
+                        blurred = None
+                        if f is not None and self.kind == "page" and self.s.get("blur_check", True):
+                            blurred = self._assess(f)
+                            for t in shots:
+                                if not blurred["soft"]:
+                                    break
+                                other = self._assess(t[1])
+                                if not other["soft"]:
+                                    f, blurred = t[1], other
                         if f is not None:
                             self.report = Q.analyze(f)
                             self._why("capture", "taken by hand (key, button or pedal)", score=self.report.score, sharpness=self.report.sharpness)
                             # a picture taken by hand is always kept, beside the others: it never replaces one on a guess
                             # (an unfolded flap looks like the folded one). "Retake" is there for replacing.
                             self._fp_now = None
+                            before = self.last_scan_id
                             self._save(f, self.report, {"trigger": "manual"})
                             self._remember(f)
+                            if blurred and self.last_scan_id != before:
+                                self._judged(blurred)
+                            if shots and self.last_scan_id != before:
+                                self._keep_shots([t[1] for t in shots[1:1 + int(self.s["burst_keep"])]])
                     # a single picture: done, unless it asks for a second one (reflections, a map to shift)
                     if self.once and not self.shift_pending:
                         break

@@ -13,7 +13,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ..core import progress as PG
 from ..core.log import swallowed
+from ..core.memo import Memo, key
 from ..output.figures_out import boxes_of, caption_lines, drawings_of, own_number
 from .clean_read import looks_like_word
 from .ocr import _tess, parse_hocr
@@ -69,7 +71,7 @@ CLEARLY = 75              # confidence from which a word read inside a picture i
 ZOOM_TO = 1800            # a small picture is enlarged to this width before it is read
 
 
-def read_inside(img: np.ndarray, box: tuple, scale: tuple, hocr, langs: str) -> int:
+def read_inside(img: np.ndarray, box: tuple, scale: tuple, hocr, langs: str, memo: Memo | None = None) -> int:
     """A second reading of one picture alone (the reading of the whole page passes over most of what is in it): clearly
     read words are added to the page's text at their places. box: on the page picture; scale: page picture -> hOCR."""
     crop = img[box[1]:box[3], box[0]:box[2]]
@@ -77,10 +79,10 @@ def read_inside(img: np.ndarray, box: tuple, scale: tuple, hocr, langs: str) -> 
     gray = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
     # as it is, and with each spot judged against its surroundings: print on a toned ground or a label is lost otherwise
     local = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 61, 12)
-    return sum(_read_into(picture, box, zoom, scale, hocr, langs) for picture in (gray, local))
+    return sum(_read_into(picture, box, zoom, scale, hocr, langs, memo or Memo(None)) for picture in (gray, local))
 
 
-def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr, langs: str) -> int:
+def _sparse_text(picture: np.ndarray, langs: str) -> dict | None:
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "figure.png"
         cv2.imwrite(str(probe), picture)
@@ -89,16 +91,23 @@ def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr,
             found = parse_hocr(Path(tmp) / "read.hocr")
         except Exception:  # noqa: BLE001
             swallowed("figures_text.read_inside")
-            return 0
+            return None
+    return {"words": [list(w) for w in found.words], "lines": [len(line["words"]) for line in found.lines]}
+
+
+def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr, langs: str, memo: Memo) -> int:
+    found = memo.get(key("figure", picture.shape, picture.tobytes(), langs), lambda: _sparse_text(picture, langs))
+    if not found:
+        return 0
 
     def place(x, y):
         return (box[0] + x / zoom) * scale[0], (box[1] + y / zoom) * scale[1]
 
     have = [(w[2], w[3], w[4], w[5]) for w in hocr.words]
     added, k = 0, 0
-    for line in found.lines:
-        items = found.words[k:k + len(line["words"])]
-        k += len(line["words"])
+    for count in found["lines"]:
+        items = found["words"][k:k + count]
+        k += count
         new = []
         for text, conf, x0, y0, x1, y1 in items:
             text = text.strip("@®©°•*|<>~^_")                    # map symbols and dots read as signs
@@ -114,12 +123,13 @@ def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr,
     return added
 
 
-def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | None = None) -> dict[str, list[Figure]]:
+def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | None = None, memo: Memo | None = None) -> dict[str, list[Figure]]:
     """pages: the pages of the book in order. Every printed picture gets the next number; the cover parts named in
     outer ({page key: "Cover" | "Spine" | "Back"}) are listed by name and not counted."""
     out: dict[str, list[Figure]] = {}
     number = 0
-    for p in pages:
+    for n, p in enumerate(pages):
+        PG.report("Text and page numbers", n, len(pages))
         h, f = hocrs.get(p.key), feats.get(p.key)
         if h is None or not f or not f.get("flat"):
             continue
@@ -142,7 +152,7 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
             number += 0 if part else 1
             fig = Figure(0 if part else number, p.key, on_text, share, f["flat"], part=part)
             if langs:
-                read_inside(img, box, (PW / W, PH / H), h, langs)
+                read_inside(img, box, (PW / W, PH / H), h, langs, memo)
             fig.lines = () if part else tuple(caption_lines([(_line_text(ln), ln["bbox"]) for ln in h.lines], on_text, PH))
             fig.caption = " ".join(fig.lines)
             fig.own = own_number(fig.caption)

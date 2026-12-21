@@ -440,9 +440,15 @@ def cmd_pages(a):
 
 def cmd_meta(a):
     p = _open(a.project)
+    from ..output import bibinfo
     for k in META_KEYS:
         if getattr(a, k) is not None:
-            p.set_meta(k, getattr(a, k))
+            try:
+                p.set_meta(k, bibinfo.checked(k, getattr(a, k)))
+            except ValueError as e:
+                console.print(f"[red]{e}")
+                return 1
+    bibinfo.note_sources(p, {})
     console.print(p.metadata())
     p.write_json_mirror()
 
@@ -592,7 +598,12 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
         for sub in ("cache/geometry", "cache/render"):
             shutil.rmtree(p.root / sub, ignore_errors=True)
             (p.root / sub).mkdir(parents=True, exist_ok=True)
-    return export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base)
+    from ..core import progress
+    progress.meter.reset()
+    try:
+        return export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base)
+    finally:
+        progress.keep(p.root)                    # also of a run broken off: what was measured is measured
 
 
 def cmd_export(a):
@@ -713,6 +724,97 @@ def cmd_toc(a):
     for e in d["entries"]:
         t.add_row("·" * e["level"] or "-", e["title"], e["number"], str(e["target"] + 1) if e["target"] is not None else "-",
                   f"{e['confidence']:.0%}", e["note"])
+    console.print(t)
+
+
+def cmd_components(a):
+    """What is installed, what is missing, and the command for it."""
+    from ..core import components
+    if a.install:
+        console.print(f"Installing {a.install} ...")
+        job = components.install(a.install, wait=True)
+        console.print(job["log"], markup=False)
+        return 0 if job["state"] == "done" else 1
+    t = Table("Id", "For", "Installed", "Command")
+    for c in components.status():
+        mark = f"[green]{c['version']}" if c["installed"] else "[red]missing" if c["required"] else "[yellow]not installed"
+        t.add_row(c["id"], c["for"], mark, c["command"])
+    console.print(t)
+
+
+def cmd_bib(a):
+    """ISBN, title, author, publisher and year as read off the book; --take fills the empty fields."""
+    from ..output import bibinfo
+    p = _open(a.project)
+    found = bibinfo.detect(p)
+    t = Table("Field", "Found", "Scan", "From", "In the project")
+    for field in bibinfo.FIELDS:
+        for i, h in enumerate(found.get(field) or []):
+            t.add_row(field if not i else "", h["value"], str(h["scan"]), h["how"], (p.get_meta(field) or "") if not i else "")
+    console.print(t)
+    if a.online:                                             # only on request: the ISBN goes to the national library
+        from ..output import bibonline
+        isbn = p.get_meta("isbn") or next((h["value"] for h in found.get("isbn") or []), "")
+        if not isbn:
+            console.print("No ISBN to look up.")
+        else:
+            got = bibonline.lookup(isbn)
+            console.print("\n".join(f"{bibonline.NAME}  {k}: {v}" for k, v in got.items()) or "The library does not know this ISBN.")
+    if a.take:
+        chosen = {k: v[0] for k, v in found.items() if v and not p.get_meta(k)}
+        bibinfo.take(p, chosen)
+        p.write_json_mirror()
+        console.print(f"Taken over: {', '.join(chosen) or 'nothing (no empty field with a finding)'}")
+
+
+def cmd_redo(a):
+    """Forget the results of chosen pages (or a chapter) from one stage on; the next export makes exactly those again."""
+    from ..core import redo
+    p = _open(a.project)
+    try:
+        chosen = redo.positions(p, a.pages or "", a.chapter or 0)
+        gone = redo.forget(p, chosen, a.stage)
+    except ValueError as e:
+        console.print(f"[red]{e}")
+        return 1
+    console.print(f"{len(chosen)} pages will be made again from '{a.stage}' on ({gone} cached files removed): run `jbs export {p.name}`")
+
+
+def cmd_perf(a):
+    """Where the time of the last run of a book went."""
+    from ..core import progress
+    p = _open(a.project)
+    runs = progress.runs(p.root)
+    if a.json:
+        console.print_json(json.dumps(runs))
+        return 0
+    if not runs:
+        console.print("[yellow]Nothing measured yet: export or process the book once.")
+        return 0
+    last = runs[-1]
+    t = Table("Stage", "Units", "Seconds", "Per unit", title=f"Run of {last['at']}")
+    for r in last["stages"]:
+        t.add_row(r["stage"], str(r["units"]), f"{r['seconds']:.1f}", f"{r['per_unit']:.2f}")
+    console.print(t)
+
+
+def cmd_science(a):
+    """Tables and formulas the last export found."""
+    from ..science import analyse, formulas
+    p = _open(a.project)
+    found = analyse.saved(p.root)
+    if a.json:
+        console.print_json(json.dumps(found, ensure_ascii=False))
+        return 0
+    how = formulas.engine()
+    console.print(f"Formula engine: {how[0] if how else 'none set up (formulas stay pictures; see wiki/science.md)'}")
+    if not found:
+        console.print("[yellow]Nothing found yet - tables and formulas are read by `export` (OCR is needed).[/]")
+        return 0
+    t = Table("Kind", "#", "Page", "Content")
+    for b in found:
+        content = f"{len(b['rows'])} x {len(b['rows'][0])}: {' | '.join(b['rows'][0])}" if b["kind"] == "table" else b["latex"] or b["text"]
+        t.add_row(b["kind"], str(b["number"]), str(b["label"]), content[:90])
     console.print(t)
 
 
@@ -979,13 +1081,21 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("pdfa", cmd_pdfa, "check the PDFs for PDF/A-2b (archive PDF) and, with --convert, write PDF/A copies with Ghostscript", project, ("--convert", {"action": "store_true"}))
     cmd("pages", cmd_pages, "list pages", project)
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
-    cmd("set", cmd_set, "change a setting (JSON value); --all for all books, --reset to take it back", project, ("key", {}), ("value", {"nargs": "?"}), ("--all", {"action": "store_true", "dest": "everywhere"}), ("--reset", {"action": "store_true"}))
+    cmd("set", cmd_set, "change a setting (JSON value); --all for all books, --reset to take it back", project, ("key", {}), ("value", {"nargs": "?"}),
+        ("--all", {"action": "store_true", "dest": "everywhere"}), ("--reset", {"action": "store_true"}))
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
     cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|toc|auto (toc = page belongs to the table of contents)", project, pos,
         ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))
     cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed | spread (picture across the gutter) | glossy | cover",
         project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"]}))
     cmd("toc", cmd_toc, "show the detected table of contents (after export)", project, ("--json", {"action": "store_true"}))
+    cmd("components", cmd_components, "what is installed, and install or update optional parts", ("--install", {"metavar": "ID"}))
+    cmd("bib", cmd_bib, "ISBN, title, author ... as read off the book", project,
+        ("--online", {"action": "store_true", "help": "also ask the German National Library (sends the ISBN)"}), ("--take", {"action": "store_true", "help": "fill empty fields with the findings"}))
+    cmd("redo", cmd_redo, "make chosen pages again: forget their cached results from one stage on", project, ("--pages", {"help": "e.g. 3,5-7"}), ("--chapter", {"type": int}),
+        ("--from", {"dest": "stage", "choices": ["geometry", "render", "ocr"], "default": "render"}))
+    cmd("perf", cmd_perf, "where the time of the last run went", project, ("--json", {"action": "store_true"}))
+    cmd("science", cmd_science, "show the tables and formulas found (after export)", project, ("--json", {"action": "store_true"}))
     cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,
         ("pos", {"type": int, "nargs": "+"}), ("--off", {"action": "store_true", "help": "dissolve the group at the first position"}))
     cmd("move", cmd_move, "move a page", project, pos, ("to", {"type": int}))

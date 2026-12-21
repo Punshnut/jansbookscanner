@@ -50,7 +50,7 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[t("Free up space"), freeSpace], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Components"), showComponents], [t("Free up space"), freeSpace], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
@@ -59,6 +59,7 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
     const looks = [["auto", t("Automatic")], ["light", t("Light")], ["dark", t("Dark")]];
     pop.innerHTML = items().map(([label, , key], i) => `<button role="menuitem" data-i="${i}">${esc(label)}${key ? ` <kbd>${key}</kbd>` : ""}</button>`).join("") +
       `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`
+      + `<div class="seg" role="group" aria-label="${esc(t("Style"))}" title="${esc(t("Style"))}">${[["cozy", "Cozy"], ["clean", "Clean"]].map(([id, label]) => `<button data-skin-choice="${id}">${label}</button>`).join("")}</div>`
       + `<div class="seg" role="group" aria-label="${esc(t("Progress on pictures"))}" title="${esc(t("Progress on pictures"))}">${[["together", t("Rings together")], ["apart", t("Rings apart")]].map(([id, label]) => `<button data-rings-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
     pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
@@ -66,11 +67,29 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
     pop.querySelectorAll("[data-theme-choice]").forEach((b) => (b.onclick = () => { THEME.set(b.dataset.themeChoice); mark(); }));
     const markR = () => pop.querySelectorAll("[data-rings-choice]").forEach((b) => b.classList.toggle("on", b.dataset.ringsChoice === RINGS.choice));
     pop.querySelectorAll("[data-rings-choice]").forEach((b) => (b.onclick = () => { RINGS.set(b.dataset.ringsChoice); markR(); }));
-    mark(); markR();
+    const markS = () => pop.querySelectorAll("[data-skin-choice]").forEach((b) => b.classList.toggle("on", b.dataset.skinChoice === SKIN.choice));
+    pop.querySelectorAll("[data-skin-choice]").forEach((b) => (b.onclick = () => { SKIN.set(b.dataset.skinChoice); markS(); }));
+    mark(); markR(); markS();
   };
   document.addEventListener("click", (e) => { if (!pop.contains(e.target)) close(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 })();
+async function showComponents() {
+  const list = await api("components").catch(() => null); if (!list) return;
+  const state = (c) => c.job && c.job.state === "running" ? t("installing …") : c.installed ? c.version : c.required ? t("missing") : t("not installed");
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Components"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    <p class="hint">${esc(t("Optional Python packages are installed and updated here. Programs of the system are installed with the command shown, in a terminal."))}</p>
+    <table class="clean comps"><tr><th>${esc(t("For"))}</th><th>${esc(t("Installed"))}</th><th>${esc(t("Command"))}</th><th></th></tr>
+    ${list.map((c) => `<tr><td>${esc(t(c.for))}</td><td>${esc(state(c))}${c.job && c.job.state === "failed" ? ` <span class="hint" title="${esc(c.job.log)}">${esc(t("failed"))}</span>` : ""}</td><td><code>${esc(c.command)}</code></td>
+      <td style="white-space:nowrap">${c.by_program ? `<button class="b" data-i="${esc(c.id)}">${esc(c.installed ? t("Update") : t("Install"))}</button> ` : ""}<button class="b" data-c="${esc(c.command)}">${esc(t("Copy"))}</button></td></tr>`).join("")}</table>`);
+  $("#modalBody").classList.add("wide");
+  document.querySelectorAll("#modalBody [data-c]").forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.c).then(() => toast(t("Copied"), "ok"))));
+  document.querySelectorAll("#modalBody [data-i]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(t("Download and install this package from the internet (PyPI)?"))) return;
+    await api(`components/${b.dataset.i}/install`, "POST").catch(() => {}); showComponents();
+  }));
+  if (list.some((c) => c.job && c.job.state === "running")) setTimeout(() => { if (!$("#modal").classList.contains("hidden") && $(".comps")) showComponents(); }, 3000);
+}
 async function freeSpace() {
   const d = await api("cleanup").catch(() => null); if (!d) return toast(t("Could not read the folders"), "bad");
   const mb = (x) => (x >= 1024 ? (x / 1024).toFixed(1) + " GB" : Math.round(x) + " MB");

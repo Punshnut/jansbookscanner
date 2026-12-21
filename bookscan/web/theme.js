@@ -15,6 +15,16 @@ const THEME = (() => {
   };
 })();
 
+// The look of the surfaces: "cozy" (paper) or "clean" (plain; in light, white without the warm tint). Light or dark is chosen apart.
+const SKIN = (() => {
+  let v = "cozy";
+  try { v = localStorage.getItem("skin") || v; } catch {}
+  const apply = () => (document.documentElement.dataset.skin = v);
+  addEventListener("storage", (e) => { if (e.key === "skin") { v = e.newValue || "cozy"; apply(); } });
+  apply();
+  return { get choice() { return v; }, set(next) { v = next; try { localStorage.setItem("skin", next); } catch {} apply(); } };
+})();
+
 // Progress marks on the thumbnails: "together" (the filling disc sits inside the turning ring) or "apart" (disc in the corner).
 const RINGS = (() => {
   let v = "together";

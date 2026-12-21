@@ -4,7 +4,6 @@ A text page shrinks to a fraction of its size and the letters stay as sharp as i
 Pages with pictures keep their normal colour image: nothing that matters is thinned out."""
 from __future__ import annotations
 
-from pathlib import Path
 import io
 
 import cv2

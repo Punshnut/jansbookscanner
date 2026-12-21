@@ -131,3 +131,14 @@ into `pdf/`: who checked, when, which pages are still open, and a checksum of th
 
 Variants `alto` (ALTO per page with a METS file, for libraries and archives), `protocol` (every processing step of every
 page with its values, as JSON), `timelapse` (the captures as a short video, needs ffmpeg) - checkboxes in the Export view.
+
+## Details of the book
+
+Next to the fields **Metadata** in the Export view a button appears where the book itself says something: **ISBN** (from the barcode on the back cover or the imprint page), **title** and **author** (title page), **publisher** and **year** (imprint). One click takes the value over; the project notes from which scan it came. Nothing is filled in unasked, and nothing is looked up on the internet.
+
+**Look up ISBN online** asks the German National Library for title, author, publisher and year of the ISBN in the field. It never happens on its own, only the ISBN is sent, and each answer is taken over with a click of its own.
+
+An ISBN is only offered, and only accepted when typed, if its check digit is right; it is stored with its hyphens as printed in the book (or as you typed them), without spaces. Title and names are cleaned of stray signs, but the text recognition can still misread a letter: look before you click. The findings need the text of those pages, which is there after an export (or from the work during scanning).
+
+On the command line: `jbs bib <project>` shows the findings, `--take` fills the empty fields. For programs: `GET /api/projects/{name}/bibliography`.
+

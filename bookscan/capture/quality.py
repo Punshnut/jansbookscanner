@@ -104,6 +104,27 @@ LIGHT_TEXT = {
 }
 
 
+def rank_burst(shots: list) -> list:
+    """Shots of one burst, (score, frame, report), best first. Beside the score, the pictures are compared tile by tile: a
+    blur in one part only (one page still moving) costs a picture its place, although its overall sharpness looks fine."""
+    if len(shots) < 2:
+        return list(shots)
+    maps = []
+    for _, img, _ in shots:
+        H, W = img.shape[:2]
+        g = cv2.cvtColor(img[H // 8: 7 * H // 8, W // 8: 7 * W // 8], cv2.COLOR_BGR2GRAY)
+        g = cv2.resize(g, (g.shape[1] // 2, g.shape[0] // 2), interpolation=cv2.INTER_AREA)
+        lap = cv2.Laplacian(g, cv2.CV_32F)
+        h, w = lap.shape
+        maps.append(np.array([lap[y * h // 6: (y + 1) * h // 6, x * w // 8: (x + 1) * w // 8].var() for y in range(6) for x in range(8)]))
+    maps = np.array(maps)
+    best = maps.max(axis=0)
+    print_ = best > 0.25 * np.median(best)                          # tiles with something in them
+    local = [float(np.percentile(m[print_] / best[print_], 10)) if print_.any() else 1.0 for m in maps]
+    order = sorted(range(len(shots)), key=lambda i: shots[i][0] + 10 * np.log(max(local[i], 0.01)), reverse=True)
+    return [shots[i] for i in order]
+
+
 def compare(old: np.ndarray, new: np.ndarray) -> str:
     """"sharper", "softer" or "same": a retake against the picture it replaces (same page in the same place)."""
     a, b = analyze(old).sharpness, analyze(new).sharpness

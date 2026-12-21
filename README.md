@@ -61,9 +61,13 @@ In the Tesseract installer, tick **German** and **English**, and add `C:\Program
 Or double-click `bookscan/scripts/start-windows.bat`.
 </details>
 
-Your browser opens at **http://127.0.0.1:8765**. Run `./jbs doctor` to check your setup.
+Your browser opens at **http://127.0.0.1:8765**. To quit: the menu at the top right, or in the terminal `q` and Enter, or Ctrl+C. Run `./jbs doctor` to check your setup.
 
 **Run it from anywhere:** `uv tool install .` adds the commands `jansbookscanner` and, for short, `jbs`.
+
+## One book, or a whole shelf
+
+For the **one-off**: one book or one huge document, with nothing to set up beyond the camera. And for the **long run**: many books over days, or large stacks of receipts and bookkeeping papers, with projects, background processing, pedal and keys, a command line and delivery to your archive. What works today and what is still planned: [One-off or long-running](wiki/workflows.md).
 
 ## Documents too
 
@@ -72,10 +76,11 @@ works, and existing photos, TIFF files and scanned PDFs can be imported.
 
 **Works today:** one sheet per capture (profile `sheet`), straightened and cleaned, searchable PDF with OCR, full text,
 several shifted captures stitched into one large page (maps, posters), checksums and a provenance seal, delivery to a
-folder or Paperless-ngx. The raw pictures are never changed. It is built and tried on books; how exact it is on A4
-sheets has not been measured yet.
+folder or Paperless-ngx, paper format detection (A4, A5, A6, Letter; the sheet is straightened by its four corners),
+several documents in one go. The raw pictures are not changed (only **Black out for good** does that, on request). It is
+built and tried on books; how exact it is on A4 sheets has not been measured yet.
 
-**Planned:** paper format detection (A4, A5, Letter) with pages in exactly that size, rectification from the four corners with a measured error, several documents in one session, front and back sides, very long originals (receipts, scrolls), a written record of every processing step for scholarly use.
+**Planned:** a measured error for straightness and size, front and back sides, very long originals (receipts, scrolls).
 
 ## Made for long documents
 
@@ -88,7 +93,7 @@ Page 517 matters as much as page 1, often more, since it may be the one somebody
 | Stop and continue another day | It tells you where you were. |
 | A page taken twice or skipped | Pages are recognised by their content, the printed numbers are watched for gaps. |
 | Something goes wrong while scanning | It says so while the page is still in front of you. |
-| Disk, database, originals | Space is forecast, the database is copied along the way, raw pictures are never changed. |
+| Disk, database, originals | Space is forecast, the database is copied along the way, raw pictures are not changed. |
 | Showing what a copy was made from | Checksums tie the finished files to the raw pictures. |
 
 So far it has been tried on real books of a few dozen pages and in synthetic runs, not yet on a thousand-page volume.
@@ -140,7 +145,7 @@ Step by step: [Quickstart](wiki/quickstart.md)
 | **Text** | page numbers read from context · second opinion on doubtful words · corrections by hand that survive a new export |
 | **Checks** | a health card and a list of problems (crooked, covered, missing and duplicate pages) with one-click rescan |
 | **Long books** | sessions over days, processing while you scan, retake hints with a thumbnail, nothing lost on a crash |
-| **Trust** | the raw pictures are never changed; an optional seal ties every file to them (checksums, GPG signature) |
+| **Trust** | the raw pictures are not changed (except by **Black out for good**); an optional seal ties every file to them (checksums, GPG signature) |
 | **Profiles** | book, magazine, notebook, loose sheets, album, comic, and for the output: reading, research, archive, small |
 | **Sharing** | a folder to hand on, send to Paperless-ngx, Calibre or any folder, citations (BibTeX, CSL-JSON) |
 
@@ -200,7 +205,7 @@ No machine-learning model is trained or bundled: the page processing is classica
 - Linux and Windows are experimental. Please try them and report what happens; issues and pull requests are welcome.
 - Objects lying on the text hide it for good.
 - The edges of maps and fold-outs are not perfect yet.
-- Gutter and cover detection have so far been tried with one book only.
+- Gutter detection has been tried on three books, cover and spine detection on very few.
 
 ## Planned: plugins
 
