@@ -391,6 +391,20 @@ def _faithful_page(m, flat, pm, skew, settings: dict) -> list:
     return [m, flat, np.zeros(flat.shape[:2], np.uint8), imask, lst, corr, skew]
 
 
+def _keep_head_strip(flat: np.ndarray, corr: np.ndarray) -> np.ndarray:
+    """The band is ink, not shadow or a thing on the page: it stays a clear grey (lightened less than the paper),
+    so that the white letters on it stay readable."""
+    band = Lt.head_strip(flat) > 0
+    if band.any():
+        H, W = band.shape
+        paper = float(np.percentile(cv2.cvtColor(flat[H // 8: H // 3, W // 5: W * 4 // 5], cv2.COLOR_BGR2GRAY), 80))
+        corr[band] = np.clip(flat[band].astype(np.float32) * (205.0 / max(60.0, paper)), 0, 255).astype(np.uint8)
+        above = (np.cumsum(band, axis=0) == 0) & band.any(axis=0)[None, :]                  # beyond the head edge: no mat
+        above[H // 8:] = False
+        corr[above] = 245
+    return corr
+
+
 def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     """An ordinary page on paper: take out objects and remnants, even the light.
 
@@ -444,6 +458,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
     corr[words] = clean[words]                                  # the fill may grow; letters stay
     corr = clear_plate_margin(corr, m.part)                     # pictures with wide margins: a hand or the page block there goes
+    corr = _keep_head_strip(flat, corr)
     return [m, flat, obj, imask, lst, corr, skew]
 
 
@@ -493,7 +508,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
                  "mode_manual": bool(ov.get("mode"))})
     frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
     if mode == "normal" and not lst.get("faithful"):
-        pictures, before = figure_mask(corr) > 0, corr.copy()
+        pictures, before = (figure_mask(corr) > 0) | (Lt.head_strip(corr) > 0), corr.copy()
         corr = clean_outer_edge(corr, meas, m.part)
         corr, frag = clean_fragments(corr, meas)
         corr[pictures] = before[pictures]                  # cleanup is for paper only

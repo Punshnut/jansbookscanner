@@ -930,6 +930,8 @@ class Handler(BaseHTTPRequestHandler):
     def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
         if len(seg) == 1 and method == "GET":
             return self._json(pages_json(p))
+        if seg[1] == "sort" and method == "POST":      # by printed page numbers; {apply: false} only says how many would move
+            return self._json(p.sort_by_numbers(bool(self._body().get("apply"))))
         pos = int(seg[1])
         act = seg[2] if len(seg) > 2 else ""
         pages = p.pages()

@@ -1,5 +1,6 @@
-"""Pictures the automatic mode did not take, kept in full so that a wrong refusal costs nothing: <project>/cache/refused/.
-Taking one over makes it a capture like one taken by hand, at the place in the book where it was refused."""
+"""Pictures the automatic mode did not take (suspected duplicates), all kept in full in <project>/duplicates/.
+Every export looks at them again: one that shows a page the book does not have is taken over. One can also be taken over
+by hand. A taken picture is a capture like one taken by hand, at the place in the book where it was refused."""
 from __future__ import annotations
 
 import json
@@ -7,12 +8,16 @@ import re
 import time
 from pathlib import Path
 
-KEEP = 40                                    # the newest ones; older are dropped
+import cv2
+
 NAME = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9]{3}\.jpg$")
 
 
 def folder(root: Path) -> Path:
-    return Path(root) / "cache" / "refused"
+    d, old = Path(root) / "duplicates", Path(root) / "cache" / "refused"
+    if old.is_dir() and not d.exists():                  # earlier versions kept them in the cache, which may be cleared
+        old.rename(d)
+    return d
 
 
 def keep(root: Path, jpeg: bytes, reason: str, after_capture: int | None):
@@ -21,9 +26,6 @@ def keep(root: Path, jpeg: bytes, reason: str, after_capture: int | None):
     stem = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
     (d / f"{stem}.jpg").write_bytes(jpeg)
     (d / f"{stem}.json").write_text(json.dumps({"reason": reason, "after": after_capture}), encoding="utf-8")
-    for old in sorted(d.glob("*.jpg"))[:-KEEP]:
-        old.unlink(missing_ok=True)
-        old.with_suffix(".json").unlink(missing_ok=True)
 
 
 def listed(root: Path) -> list[dict]:
@@ -48,12 +50,42 @@ def drop(root: Path, name: str):
     f.with_suffix(".json").unlink(missing_ok=True)
 
 
-def take(project, name: str) -> int:
+def take(project, name: str, after: int | None = None) -> int:
     """Makes the picture a capture behind the one it was refused after (at the end if that one is gone); returns its id."""
     f = path(project.root, name)
-    after = next((e["after"] for e in listed(project.root) if e["file"] == name), None)
+    after = after or next((e["after"] for e in listed(project.root) if e["file"] == name), None)
     pages = project.pages()
     position = next((i for i in range(len(pages), 0, -1) if pages[i - 1].capture_id == after), None)
     cid = project.add_capture(f.read_bytes(), None, "manual", project.settings()["layout"], {"trigger": "manual", "rescued": True}, after_position=position)[0]
     drop(project.root, name)
     return cid
+
+
+def reconcile(project) -> list[int]:
+    """Takes over every kept picture that shows a page no capture of the book shows; returns the new capture ids. The others
+    stay in the folder. A picture with too little print to be recognised (blank pages) is left there too."""
+    from ..capture.identity import FingerprintStore, fingerprint
+
+    waiting = sorted(listed(project.root), key=lambda e: e["file"])
+    if not waiting:
+        return []
+    store = FingerprintStore(project.root)
+    have = []
+    for row in project.db.execute("SELECT id, file FROM captures WHERE status='ok'").fetchall():
+        if store.get(row["id"]) is None:
+            img = cv2.imread(str(project.root / row["file"]))
+            if img is not None:
+                store.put(row["id"], fingerprint(img))
+        have.append(row["id"])
+    taken, behind = [], {}
+    for e in waiting:
+        img = cv2.imread(str(path(project.root, e["file"])))
+        fp = None if img is None else fingerprint(img)
+        if fp is None or store.find(fp, have)[0] is not None:
+            continue
+        cid = take(project, e["file"], behind.get(e["after"]))          # several from one gap stay in their order
+        behind[e["after"]] = cid
+        store.put(cid, fp)
+        have.append(cid)
+        taken.append(cid)
+    return taken

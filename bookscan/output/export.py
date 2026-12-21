@@ -35,6 +35,7 @@ from . import notes as NT
 from ..imaging import redact
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
+from ..core import refused
 from ..core.system import free_gb, keeps_awake
 from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
@@ -659,6 +660,9 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
     if free_gb(project.root) < need_gb:
         raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
+    taken = refused.reconcile(project)                     # no page is lost to a refusal of the automatic mode
+    if taken:
+        console.print(f"[yellow]{len(taken)} kept pictures show pages the book did not have: taken over (scans {', '.join(map(str, taken))})")
     res = P.run(project)
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
         res = P.run(project)

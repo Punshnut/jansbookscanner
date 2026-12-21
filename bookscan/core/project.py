@@ -4,6 +4,7 @@ See datenmodell.md.
 """
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import shutil
@@ -454,6 +455,49 @@ class Project:
         lo = others[after - 1].sort_key if after > 0 else others[0].sort_key - 1.0
         hi = others[after].sort_key if after < len(others) else lo + 2.0
         self.db.execute("UPDATE pages SET sort_key=? WHERE id=?", ((lo + hi) / 2, p.id))
+
+    def sort_by_numbers(self, apply: bool = False) -> dict:
+        """Puts the captures into the order of their printed page numbers; nothing is processed again. Only numbers the book
+        is sure of (or typed by hand) count. A capture without one stays behind the capture it follows now; what stands
+        before the first and after the last number (covers, spine) keeps its place.
+        Returns {"moved": captures that change their place, "numbered": captures with a sure number}."""
+        groups: list[list] = []
+        for p in self.pages():                                  # the two sides of one capture stay together
+            if groups and groups[-1][0].capture_id == p.capture_id:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+
+        def number(group) -> int | None:
+            found = [int(p.label) for p in group if p.label and p.label.isdigit()
+                     and ((p.label_conf or 0) >= 0.9 or (p.overrides or {}).get("label"))]
+            return min(found) if found else None
+
+        numbers = [number(g) for g in groups]
+        known = [i for i, n in enumerate(numbers) if n is not None]
+        if len(known) < max(2, 0.4 * len(groups)):             # a few numbers only would put the rest anywhere
+            return {"moved": 0, "numbered": len(known), "enough": False}
+        first, last = known[0], known[-1]
+        while last + 1 < len(groups) and not any((p.overrides or {}).get("mode") in ("cover", "spine") for p in groups[last + 1]):
+            last += 1
+        keys, current = {}, numbers[first]
+        for i in range(first, last + 1):
+            current = numbers[i] if numbers[i] is not None else current
+            keys[i] = current
+        order = list(range(first)) + sorted(range(first, last + 1), key=keys.get) + list(range(last + 1, len(groups)))
+        # the captures outside the longest run that is already in order are the ones that move
+        ends: list[int] = []
+        for i in order:
+            at = bisect.bisect_left(ends, i)
+            ends[at:at + 1] = [i]
+        moved = len(groups) - len(ends)
+        if apply and moved:
+            self.db.execute("BEGIN")
+            for k, p in enumerate((p for i in order for p in groups[i]), 1):
+                self.db.execute("UPDATE pages SET sort_key=? WHERE id=?", (float(k), p.id))
+            self.db.execute("COMMIT")
+            self.rebuild_pages_dir()
+        return {"moved": moved, "numbered": len(known), "enough": True}
 
     def set_page_mode(self, position: int, mode: str) -> list[int]:
         """Set the page mode manually: auto | normal | fullbleed (full page/poster) | spread (picture across both pages)

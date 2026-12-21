@@ -68,6 +68,28 @@ def estimate_illumination(img: np.ndarray, text_h: float = 0.0, exclude: np.ndar
     return illum, mask_full, stats
 
 
+def head_strip(flat: np.ndarray) -> np.ndarray:
+    """Mask of a printed grey band along the head of a page (running head and page number, often in white letters)."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    # the paper just below, column by column: the lamp is brighter on one side than on the other
+    under = np.percentile(g[H // 8: H // 4], 85, axis=0).astype(np.float32)
+    under = cv2.blur(under.reshape(1, -1), (max(3, W // 8) | 1, 1))[0]
+    top = cv2.medianBlur(g[: H // 8], 5).astype(np.float32) / np.maximum(under, 60.0)[None, :]
+    band = ((top < 0.87) & (top > 0.3)).astype(np.uint8)                          # darker than paper, lighter than the mat
+    raw = band
+    band = cv2.morphologyEx(band, cv2.MORPH_CLOSE, np.ones((max(3, H // 90), max(3, W // 20)), np.uint8))   # the letters in it
+    band = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((max(3, H // 160), max(3, W // 8)), np.uint8))
+    band &= (cv2.medianBlur((top > 0.3).astype(np.uint8), 9))                    # the mat above the page is not it
+    n, lab = cv2.connectedComponents(band)
+    for i in range(1, n):
+        if raw[lab == i].mean() < 0.6:          # a band is grey all over (but for its letters); a line of print is mostly paper
+            band[lab == i] = 0
+    out = np.zeros_like(g)
+    out[: H // 8] = band * 255
+    return out
+
+
 def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarray:
     """Fill picture areas with a smooth 2-D polynomial surface fitted to the paper pixels.
 

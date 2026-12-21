@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .light import head_strip
 
 
 def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
@@ -42,7 +43,9 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     mask[max(0, y0 - pad_y): y1 + pad_y, max(0, x0 - pad_x): x1 + pad_x] = 0
     tone = np.median(flat[g > 0.9 * paper].reshape(-1, 3), axis=0) if (g > 0.9 * paper).any() else (245, 245, 245)
     out = flat.copy()
-    out[(mask > 0) | (cv2.dilate(solid[blab].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)] = tone
+    gone = (mask > 0) | (cv2.dilate(solid[blab].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    gone &= head_strip(flat) == 0                  # a printed grey head band with the page number stays
+    out[gone] = tone
     return out
 
 

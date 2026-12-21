@@ -23,6 +23,7 @@ async function viewPages() {
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
     <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
     <button class="b" id="riskBtn" title="${esc(t("Only the pages where something was done or may be wrong, raw picture beside the result"))}">${esc(t("Check risky pages"))} (${riskyPages(pages, issues).length})</button>
+    <button class="b" id="sortBtn" title="${esc(t("Puts the pages into the order of their printed page numbers; nothing is processed again"))}">${esc(t("Sort by page numbers"))}</button>
     <button class="b" id="signBtn" title="${esc(t("Writes down who checked the book, when, and what is still open"))}">${esc(t("Sign off"))} (${pages.filter((p) => p.overrides.mark === "keep").length}/${pages.length})</button>
     <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
     <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
@@ -33,6 +34,15 @@ async function viewPages() {
     <div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))}</div>
     <div class="grid pages" id="pgrid" style="margin-top:10px"></div>`;
   $("#riskBtn").onclick = () => reviewRisks(riskyPages(pages, issues), issues, 0);
+  $("#sortBtn").onclick = async () => {
+    try {
+      const r = await api(P("pages/sort"), "POST", { apply: false });
+      if (!r.enough) return toast(t("Too few page numbers are known to sort by them; export first"), "warn");
+      if (!r.moved) return toast(t("The pages are already in the order of their page numbers"), "ok");
+      if (!confirm(t("{n} captures move to the place of their page number. Sort now?", { n: r.moved }))) return;
+      await api(P("pages/sort"), "POST", { apply: true }); viewPages();
+    } catch (e) { toast(tsrv(e.message), "bad"); }
+  };
   $("#signBtn").onclick = async () => {
     const name = prompt(t("Your name for the sign-off"), localStorage.getItem("signName") || ""); if (!name || !name.trim()) return;
     localStorage.setItem("signName", name.trim());

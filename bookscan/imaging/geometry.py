@@ -149,6 +149,31 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
     return filled
 
 
+def head_band(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
+    """A printed grey band along the head of the page (running head and page number on it) is darker than the paper, so the
+    paper mask ends below it. What lies directly above the paper, is clearly lighter than the mat and wide enough belongs
+    to the page. Kept apart from the paper mask: the page shape is measured on the white paper, only the cut is moved."""
+    none = np.zeros_like(paper)
+    if not paper.any() or paper.all():
+        return none
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    v = cv2.GaussianBlur(hsv[..., 2], (9, 9), 0)
+    sheet, ground = float(np.median(v[paper > 0])), float(np.median(v[paper == 0]))
+    if sheet - ground < 60:
+        return none
+    k = max(5, small.shape[1] // 150)
+    band = ((v > ground + 0.3 * (sheet - ground)) & (hsv[..., 1] < 60)).astype(np.uint8) * 255
+    band = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))     # grid lines of the mat go
+    reach = max(3, int(0.045 * paper.shape[1]))
+    above = cv2.dilate(paper, np.ones((reach, 1), np.uint8), anchor=(0, 0))             # grows upwards only
+    n, lab, st, _ = cv2.connectedComponentsWithStats(band & above & ~paper)
+    ys = np.nonzero(paper.any(axis=1))[0]
+    head, height = ys[0] + 0.1 * (ys[-1] - ys[0]), ys[-1] - ys[0]                       # not a sleeve beside the book
+    wide = [i for i in range(1, n) if st[i, cv2.CC_STAT_WIDTH] >= 0.12 * paper.shape[1]
+            and st[i, cv2.CC_STAT_TOP] + st[i, cv2.CC_STAT_HEIGHT] < head + 0.1 * height]
+    return np.isin(lab, wide).astype(np.uint8) * 255 if wide else none
+
+
 def notch_spine(mask: np.ndarray) -> tuple[float, float, float] | None:
     """Gutter from the outline of the open book: both pages bulge up towards the fold, so the top edge dips and the
     bottom edge rises in a V-shaped notch there. Unlike shadows and text gaps this does not depend on the print, a
@@ -752,6 +777,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     parts = ["L", "R"] if layout == "double" else ["F"]
     if layout == "double":
         a, b, strength = (spine_candidates(gray, mask, coloured(small))[0] if spine is None else spine)[:3]
+    band = head_band(small, mask)
     models, dbg = [], None
     if debug:
         dbg = small.copy()
@@ -845,6 +871,9 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             model.y_top = top_m
         if model.y_bottom < bot_m - 0.04 * (bot_m - top_m):
             model.y_bottom = bot_m
+        columns = np.count_nonzero(band[:, xs_.min():xs_.max() + 1], axis=0)
+        if np.count_nonzero(columns) >= 0.25 * columns.size:          # the grey head band belongs to the page
+            model.y_top -= float(np.percentile(columns[columns > 0], 80))
         # flat x extent: image position -> flat position
         for nm in ("x_spine", "x_outer"):
             xv = getattr(model, nm)
@@ -877,7 +906,7 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
     pc, _ = cv2.findContours(pm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     pagemask = np.zeros_like(mask)
     cv2.drawContours(pagemask, pc, -1, 255, -1)
-    pagemask = np.maximum(pagemask, objmask)
+    pagemask = np.maximum(pagemask, np.maximum(objmask, band))
     return models, dbg, objmask, pagemask
 
 

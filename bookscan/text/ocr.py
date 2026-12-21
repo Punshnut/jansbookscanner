@@ -327,6 +327,13 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
     for lab, c, man in raw:
         val = man or lab
         reads.append((int(val), 50.0 if man else c) if val and str(val).isdigit() and (man or c >= 0.2) else None)
+    # a number no neighbour confirms (a year, a figure out of a table) is not allowed to move the count
+    if sum(1 for r in reads if r) >= 6:
+        def confirmed(i: int) -> bool:
+            return reads[i][1] >= 50 or any(j != i and reads[j] and reads[j][0] - idx[j] == reads[i][0] - idx[i]
+                                            for j in range(max(0, i - 8), min(n, i + 9)))
+        trusted = [r if r and confirmed(i) else None for i, r in enumerate(reads)]
+        reads = trusted if any(trusted) else reads
     offsets = {r[0] - idx[i] for i, r in enumerate(reads) if r}
     if not offsets:
         return [(man or lab, 1.0 if man else c) for lab, c, man in raw]
