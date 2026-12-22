@@ -50,7 +50,7 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Components"), showComponents], [t("Free up space"), freeSpace], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
@@ -60,16 +60,14 @@ $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
     pop.innerHTML = items().map(([label, , key], i) => `<button role="menuitem" data-i="${i}">${esc(label)}${key ? ` <kbd>${key}</kbd>` : ""}</button>`).join("") +
       `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`
       + `<div class="seg" role="group" aria-label="${esc(t("Style"))}" title="${esc(t("Style"))}">${[["cozy", "Cozy"], ["clean", "Clean"]].map(([id, label]) => `<button data-skin-choice="${id}">${label}</button>`).join("")}</div>`
-      + `<div class="seg" role="group" aria-label="${esc(t("Progress on pictures"))}" title="${esc(t("Progress on pictures"))}">${[["together", t("Rings together")], ["apart", t("Rings apart")]].map(([id, label]) => `<button data-rings-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
+;
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
     pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
     const mark = () => pop.querySelectorAll("[data-theme-choice]").forEach((b) => b.classList.toggle("on", b.dataset.themeChoice === THEME.choice));
     pop.querySelectorAll("[data-theme-choice]").forEach((b) => (b.onclick = () => { THEME.set(b.dataset.themeChoice); mark(); }));
-    const markR = () => pop.querySelectorAll("[data-rings-choice]").forEach((b) => b.classList.toggle("on", b.dataset.ringsChoice === RINGS.choice));
-    pop.querySelectorAll("[data-rings-choice]").forEach((b) => (b.onclick = () => { RINGS.set(b.dataset.ringsChoice); markR(); }));
     const markS = () => pop.querySelectorAll("[data-skin-choice]").forEach((b) => b.classList.toggle("on", b.dataset.skinChoice === SKIN.choice));
     pop.querySelectorAll("[data-skin-choice]").forEach((b) => (b.onclick = () => { SKIN.set(b.dataset.skinChoice); markS(); }));
-    mark(); markR(); markS();
+    mark(); markS();
   };
   document.addEventListener("click", (e) => { if (!pop.contains(e.target)) close(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });

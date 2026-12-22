@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "jansbookscanner"
-MOTTO = "Keep the book whole. Find every word."
+MOTTO = "Your books, searchable. On your machine."
 
 # Projects live here; JBS_HOME overrides it (used by the tests)
 SCANS_ROOT = Path(os.environ.get("JBS_HOME") or Path.home() / "Scans")
@@ -43,6 +43,8 @@ DEFAULTS: dict = {
     "page_identity": True,      # recognise a page by its content: no duplicates, a better shot replaces an older one
     "mute": False,              # quick switch: no sound and no speech at all, whatever the two settings say
     "background": "check",      # work while scanning: "check" = geometry, text and early checks per capture, "off" = only at export
+    "bin_days": 0,              # the bin for books empties itself after this many days (0 = never; books are only ever deleted from the bin)
+    "repair_mode": "auto",      # check and repair: "auto" = what is sure is done by itself, "ask" = nothing without a question
     "power_save": False,        # fewer worker processes, for slow computers and batteries
     # processing
     "dpi": None,                # fixed value; otherwise automatic (cutting mat) or from field_width_mm
@@ -100,11 +102,11 @@ META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywor
 RANGES: dict[str, tuple[float, float]] = {
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "burst_frames": (3, 15), "burst_keep": (0, 2), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
-    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "dpi": (50, 1200), "field_width_mm": (50, 2000),
+    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "bin_days": (0, 3650), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "preview_rest_min": (0, 240), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
 CHOICES = {"overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
-           "crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off")}
+           "crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"), "repair_mode": ("auto", "ask")}
 
 
 def validate_setting(key: str, value):

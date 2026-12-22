@@ -9,6 +9,8 @@ are rejected.
 | `width`, `height` | 4608, 3456 | capture size (`0` = maximum) |
 | `jpeg_quality` | 95 | raw image quality |
 | `page_identity` | on | recognise pages by content: no duplicates, a better shot replaces an older one |
+| `repair_mode` | auto | check and repair: `auto` = what is sure is done by itself, `ask` = nothing without a question |
+| `bin_days` | 0 | the bin for books empties itself after this many days (0 = never; for all books) |
 | `background`, `power_save`, `mute` | check, off, off | work while scanning (`off` = only at export), fewer workers, silence everything |
 | `expected_pages` | 0 | printed length of the book (0 = unknown): the scan screen shows progress and time left |
 | `layout` | double | `double` / `single` |
@@ -80,7 +82,7 @@ A finished book can become the start of the next volume of a series: `./jbs prof
 
 ## Free up space
 
-Caches and diagnostic pictures make the program fast, but they take room. **Menu (top right) > Free up space** lists every project with what can be cleaned away and offers *Clear temporary files* (quick, nothing slow to remake) and *Clear everything* (also the straightened pages and the text: the next export starts nearly from scratch). In the terminal: `./jbs clean` shows the sizes, `./jbs clean <project> --level light|medium|all` cleans one project.
+Caches and diagnostic pictures make the program fast, but they take room. **Menu (top right) > Storage** (or the tab *Storage* under *Settings*, or `jbs storage`) lists every project with what can be cleaned away and offers *Clear temporary files* (quick, nothing slow to remake) and *Clear everything* (also the straightened pages and the text: the next export starts nearly from scratch). In the terminal: `./jbs clean` shows the sizes, `./jbs clean <project> --level light|medium|all` cleans one project.
 
 Never touched: the raw pictures, the project database and its backups, your corrections and notes, and the finished files in `pdf/`.
 

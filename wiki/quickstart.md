@@ -1,6 +1,6 @@
 # Quickstart
 
-> **Keep the book whole. Find every word.**
+> **Your books, searchable. On your machine.**
 
 ## 1. Requirements
 - A scanner or camera that shows up as a webcam (tested: **CZUR ET13S**), the book on a dark, matte mat (ideally a cutting mat with a 1 cm grid, see [tips](tips.md)).

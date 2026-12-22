@@ -451,6 +451,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     lst["print_lost"] = round(print_lost(flat, corr, skin), 4)
     lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
     hands = np.where(figures > 0, 0, hands).astype(np.uint8)                 # skin tones in a painting are no hand
+    lst["hand_edge"] = round(float((skin > 0).mean()), 4)                    # how much of the page is skin of a hand at the edge (it is filled away; a clamp is not counted)
     obj = np.maximum(obj, hands)                                            # a finger is never "left as photographed"
     words &= skin == 0                                                      # nail, plaster and creases are no letters
     obj = np.where(words, 0, obj).astype(np.uint8)

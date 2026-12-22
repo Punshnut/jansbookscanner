@@ -27,6 +27,13 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
+| `GET /api/projects/{p}/repair` | check and repair: the plan (findings with `id`, `certain`, `text`, `why`), the mode, what is out of date (`stale_by`) |
+| `POST /api/projects/{p}/repair/apply` `{ids: [...] \| "sure"}` · `/undo` · `/auto` | apply chosen findings (the journal keeps the last 20 runs) · take the last run back · what is sure unless the mode is `ask` |
+| `POST /api/projects/{p}/jobs` also takes `only: ["pdf"\|"text"]`, `redo_ocr` | renew only one group of the export |
+| `POST /api/jobs/batch` `{kind, projects: [...], force, ocr, variants, only, redo_ocr}` · `GET /api/jobs/candidates` | several books into the queue · every book with what its files lack and an estimate |
+| `POST /api/jobs/{id}/move` `{to: first\|up\|down}` · `POST /api/jobs/resume\|dismiss` | change the place of a waiting job · start or drop what was unfinished at the last end |
+| `GET /api/storage` · `GET /api/projects/{p}/storage` · `POST /api/projects/{p}/cleanup` `{level}` or `{parts: [...]}` | space per book · the folders and files of one book · clear work files |
+| `GET /api/bin` · `POST /api/projects/{p}/bin` · `POST /api/bin/{name}/restore\|purge` · `POST /api/bin/empty` `{confirm, names}` | the bin for books: list (with `days` and `purge_at`) · put a book in · take out or delete for good · empty (only the books named, none that is busy) |
 | `GET /api/search?q=&limit=` | full-text search |
 | `POST /api/scan/start` `{project, mode, after, replace, layout}` · `GET /api/scan` | start · state |
 | `POST /api/scan/pause\|resume\|trigger\|undo\|stop\|skip_shift` · `/mode` · `/kind` `{kind: page\|glossy\|cover}` | control |

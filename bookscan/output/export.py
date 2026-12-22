@@ -475,6 +475,9 @@ def _blocks(entries: list, chunk: int, starts: set[int]) -> list[tuple[int, list
     return out
 
 
+BLOCKS = {"built": 0, "reused": 0}       # PDF blocks made / found again by the export that ran last (the job says so when it ends)
+
+
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
                 hocrs: dict, canvas, dpi: float, meta: dict, suffix: str) -> tuple[dict, set]:
     """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
@@ -503,6 +506,9 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                     part_tmp = out.with_suffix(".tmp")
                     _build_chunk(block, v, canvas, dpi, part_tmp)
                     os.replace(part_tmp, out)
+                    BLOCKS["built"] += 1
+                else:
+                    BLOCKS["reused"] += 1
                 keep_parts.add(out.name)
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
@@ -675,9 +681,14 @@ def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, 
 
 
 def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
-           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
+           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None, only=None) -> dict:
     """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
-    full text, EPUB or report then."""
+    full text, EPUB or report then.
+
+    only: a set of groups to renew, "pdf" (the PDFs and what is made from the page pictures) and/or "text" (full text, table
+    of contents, EPUB, tables, lists, extras). The files of the other group stay as they are. Default: both."""
+    groups = {g for g in (only or stale.GROUPS) if g in stale.GROUPS} or set(stale.GROUPS)
+    do_pdf, do_text = "pdf" in groups, "text" in groups
     t0 = time.time()
     s = project.settings()
     n_pages = len(project.pages())
@@ -748,8 +759,11 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     want_cbz, want_proof, want_master = "cbz" in variants, "proof" in variants, "master" in variants
     wanted = set(variants) & {"alto", "protocol", "timelapse", "marks"}
     variants = [v for v in variants if v not in ("cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")]
-    outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
-    if not page_range:
+    if do_pdf:
+        outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
+    else:                                           # the PDFs stay; the report and the list of files still name them
+        outputs, keep_parts = {v: pdf_dir / f"{name}_{v}.pdf" for v in variants if (pdf_dir / f"{name}_{v}.pdf").is_file()}, None
+    if not page_range and do_pdf:
         from . import documents
         docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], [documents.is_separator(res.feats[p.key]["flat"]) for p in pages])
         pdfs = {v: outputs[v] for v in ("color", "gray", "bw", "compact") if v in outputs}
@@ -758,12 +772,14 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if page_range:                                  # only the PDFs: no full text, EPUB or report
         marker.unlink(missing_ok=True)
         return outputs
-    if want_master:
+    if want_master and do_pdf:
         if any((p.overrides or {}).get("redact") for p in pages):
             console.print("[yellow]Master copy skipped: it shows the untouched captures, and this book has blacked-out pages")
         else:
             outputs["master"] = write_master(pdf_dir / f"{name}_master.pdf", project, pages)
     for kind in sorted(wanted):
+        if (kind == "timelapse" and not do_pdf) or (kind != "timelapse" and not do_text):
+            continue
         try:
             if kind == "alto":
                 outputs["alto"] = extras.write_alto(pdf_dir / f"{name}_alto.zip", pages, hocrs, labels, meta.get("title") or name)
@@ -783,59 +799,62 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
                 outputs["timelapse"] = extras.write_timelapse(pdf_dir / f"{name}_timelapse.mp4", list(dict.fromkeys(project.root / p.file for p in pages)))
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]{kind} skipped: {e}")
-    if want_cbz:
+    if want_cbz and do_pdf:
         try:
             from . import cbz
             outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
                                        [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]CBZ skipped: {e}")
-    if reg_plan:
+    if reg_plan and do_text:
         try:
             outputs.update(_write_list_files(pdf_dir, name, reg_plan, [l for l, _ in labels]))
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]List files skipped: {e}")
-    if want_proof:
+    if want_proof and do_pdf:
         try:
             from . import ocrpack
             outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Correction package skipped: {e}")
-    for old in (root / "cache" / "pdfparts").glob("*.pdf"):
-        if old.name not in keep_parts:
+    if keep_parts is not None:
+        for old in (root / "cache" / "pdfparts").glob("*.pdf"):
+            if old.name not in keep_parts:
+                old.unlink(missing_ok=True)
+        for old in (root / "cache" / "pdfparts").glob("*.tmp"):
             old.unlink(missing_ok=True)
-    for old in (root / "cache" / "pdfparts").glob("*.tmp"):
-        old.unlink(missing_ok=True)
 
     steps = 6                        # the small pieces at the end: files for programs, text, pictures, shelf files, report
     PG.report("Full text and extras", 0, steps)
-    if ocr_out:
+    if ocr_out and do_text:
         try:
             outputs.update(science.write(root, pdf_dir, name, getattr(project, "science", {}), pages, hocrs, res.feats,
                                          {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}))
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Tables and formulas skipped: {e}")
     PG.report("Full text and extras", 1, steps)
-    outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+    if do_text:
+        outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
     PG.report("Full text and extras", 2, steps)
     try:
-        found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])]
-        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range else None
+        found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
+        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range and do_text else None
         if listed:
             outputs["figures"] = listed
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Pictures skipped: {e}")
-    if vitrine or iiif_base:
+    if (vitrine or iiif_base) and do_text:
         outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
     # flipbook + overlay
-    if flipbook:
+    if flipbook and do_pdf:
         try:
             outputs.update(_flipbook(root, pages, res.renders))
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Flipbook skipped: {e}")
 
     PG.report("Full text and extras", 4, steps)
-    outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
+    if do_text:
+        outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
     PG.report("Full text and extras", 5, steps)
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     outputs["report"] = rep
@@ -843,7 +862,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if left_out:
         outputs["left_out"] = ", ".join(map(str, left_out))
     if not page_range:
-        stale.record(project)
+        stale.record(project, groups)
     marker.unlink(missing_ok=True)
     PG.report("Full text and extras", steps, steps)
     return outputs

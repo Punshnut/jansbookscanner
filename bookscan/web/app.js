@@ -30,9 +30,13 @@ function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hi
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };
 const scanId = (n) => "s" + String(n).padStart(6, "0");
+/** The title of a book as people know it (not the folder name with its underscores); until the list is there, the folder name with spaces. */
+const niceName = (n) => String(n || "").replace(/_/g, " ");
+const bookTitle = (name) => (S.titles && S.titles[name]) || niceName(name);
 async function fillProjSel() {
   const list = await api("projects"); const sel = $("#projSel");
-  sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || p.name)} (${p.pages})</option>`).join("");
+  S.titles = Object.fromEntries(list.map((p) => [p.name, p.title || niceName(p.name)]));
+  sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || niceName(p.name))} (${p.pages})</option>`).join("");
   sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" || S.view === "home" ? "scan" : S.view); } };
 }
 /** Another book: everything on screen that belongs to the one before goes, so that no message, gap or undo reaches across. */
@@ -78,10 +82,10 @@ function setHash(change = {}) {
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
-const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, settings: viewSettings });
+const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
-const GROUPS = [["Start", ["home", "todo", "projects", "library"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings"]]];
-const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", settings: "Settings" };
+const GROUPS = [["Start", ["home", "todo", "projects", "library", "queue", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings", "storage"]]];
+const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", storage: "Storage", queue: "Queue", bin: "Bin", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge todoBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");

@@ -3,6 +3,10 @@
 `jbs export <p>`: process what changed → check before PDF → OCR (Tesseract, `deu+eng`, second attempt for uncertain
 pages) → page numbers → PDFs → full text → report.
 
+## Renewing only part of it
+
+The files fall into two groups: the **PDFs** (with what is made from the page pictures) and the **text files** (full text, contents, EPUB, tables, lists, extras). Each group notes how the book stood when it was last written, so the web interface can say what is behind and offer *Renew the PDFs only* or *Renew full text, contents and EPUB only*; on the command line `jbs export <p> --only pdf|text|stale`. The finished PDF blocks are kept between exports; the job says how many it made again. Several books one after another: the *Queue* tab or `jbs export-all`.
+
 | File in `pdf/` | Contents |
 |---|---|
 | `<p>_color.pdf`, `_gray.pdf`, `_bw.pdf` | searchable PDFs with identical metadata, bookmarks and page labels |

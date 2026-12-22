@@ -46,6 +46,15 @@ function connect() {
       refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); }
     });
   });
+  es.addEventListener("pages", (e) => {                  // a job rewrote page pictures: the open page, reader and thumbnails show the new ones
+    const d = JSON.parse(e.data); if (d.project !== S.project) return;
+    document.querySelectorAll('img[src*="/images/"]').forEach((img) => {
+      const m = img.getAttribute("src").match(/\/images\/(?:page|render|changes)\/([^?/]+)/); if (!m) return;
+      const v = d.changed[decodeURIComponent(m[1])]; if (v === undefined) return;
+      const u = new URL(img.getAttribute("src"), location.href); if (u.searchParams.get("v") === String(v)) return;
+      u.searchParams.set("v", v); img.src = u.pathname + u.search;
+    });
+  });
   es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
 }
 

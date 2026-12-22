@@ -13,12 +13,12 @@
 | [research.md](research.md) | Using it for research: citing, page numbers, what to check by hand |
 | [overview.md](overview.md) | Workflow, project folder, terms |
 | [command-line.md](command-line.md) | All commands and options |
-| [web-ui.md](web-ui.md) | Views, buttons, keyboard shortcuts |
+| [web-ui.md](web-ui.md) | Views (also queue, storage, bin), buttons, keyboard shortcuts |
 | [scanning.md](scanning.md) | Capture modes, light, insert/replace, maps, covers, reflections |
 | [processing.md](processing.md) | Pipeline stages from raw image to page |
 | [page-modes.md](page-modes.md) | Normal, full page, double page, glossy, cover, stitching |
-| [export.md](export.md) | PDFs, OCR, full text, metadata, table of contents |
-| [checks.md](checks.md) | Self-check, warnings, rescanning |
+| [export.md](export.md) | PDFs, OCR, full text, metadata, table of contents, renewing only part of it |
+| [checks.md](checks.md) | Self-check, warnings, check and repair, rescanning |
 | [settings.md](settings.md) | All settings |
 | [api.md](api.md) | JSON API of the local server |
 | [development.md](development.md) | Code layout, tests, test camera |

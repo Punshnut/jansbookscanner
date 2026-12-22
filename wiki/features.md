@@ -1,6 +1,6 @@
 # Features
 
-**Keep the book whole. Find every word.** Put a book under a webcam scanner, turn the pages, get searchable PDFs and an EPUB.
+**Your books, searchable. On your machine.** Put a book under a webcam scanner, turn the pages, get searchable PDFs and an EPUB.
 Everything runs on your computer: no cloud, no account, no subscription.
 
 > **New here?** Read [Your first book](#your-first-book) first. Ten minutes of preparation save most rescans.
@@ -95,10 +95,18 @@ sheets has not been measured yet.
 - Page labels in the PDF, bookmarks for chapters, clickable table of contents, ISBN suggestion, EPUB.
 
 ### Checks and control
+- **Check and repair** (a button in the page overview and the export view, `jbs repair`): doubles, page numbers that are no numbers or count on from a wrong one, stitches to pages that are gone, covers and spines judged by an old rule, and a wrong order are listed with what would change. What is sure is ticked; the rest waits for you; with the setting `repair_mode` = `ask` nothing happens without a tick. Every run can be taken back.
+- The printed page number sits as a **badge** on each picture of the page overview (blue = read, blue ring = by hand, yellow = counted from the neighbours, yellow with ? = a guess, grey = none); the place in the book stays in the bar below. Pages where a hand at the edge was removed say so. The overview comes in three sizes (S, M, L).
+- The scan counter shows the captures big and the pages found and read quietly beside it.
 - Findings with suggestions, grouped by chapter in long books, with a filter and search in the web interface.
 - Page grid with drag and drop, compare raw image and result, change page types and modes, edit page numbers.
 
 ### Power, speed and storage
+- An export is **two groups that can be renewed on their own**: the PDFs and the text files (full text, contents, EPUB, tables ...). After a picture setting only the PDFs are behind; `jbs export --only pdf|text|stale` and buttons in the web interface renew just that. The job says how many PDF blocks it made again and how many it kept.
+- The **Queue** tab and `jbs export-all`: several books one after another, with options, estimates per book and the time left for all of them added up; waiting tasks can be moved, paused and cancelled, and what was unfinished at the last end is offered again (*Continue*).
+- Times left are shown the same in the browser and the terminal (step k of n, how far, time left, time of day it should be done).
+- **Storage** (tab under *Settings*, `jbs storage`): space per book split into kept / can be made again / rest, openable down to folders and files, work files can be cleared piece by piece. Sizes show on the book cards.
+- **Bin** for books (tab under *Start*, `jbs bin`): a book put there drops out of all lists, its folder stays where it is; take it out again, delete it for good (after a question), empty the whole bin (the question lists every book with what it frees), or let it empty itself after a number of days (setting `bin_days`, off by default).
 - Work during scanning, so the export at the end only has to put things together. A **power saving mode** uses fewer
   worker processes on slow computers.
 - Export a page range (`jbs export <project> --pages 1-100`), finished PDF blocks are kept between exports.

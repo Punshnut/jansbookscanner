@@ -81,7 +81,7 @@ def all_projects(base: Path | None = None) -> list[dict]:
     """Regenerable size of every project: [{name, path, light, medium, all, raw_mb, last}]"""
     bases = [Path(base).expanduser()] if base else places.roots()
     out = []
-    for d in sorted(p for b in bases if b.is_dir() for p in b.iterdir() if not p.name.startswith(".") and (p / "project.db").is_file()):
+    for d in sorted(p for b in bases if b.is_dir() for p in b.iterdir() if not p.name.startswith(".") and (p / "project.db").is_file() and not (p / ".trashed").exists()):
         s = summary(d)
         last = max((f.stat().st_mtime for f in (d / "project.db",) if f.exists()), default=0)
         out.append({"name": d.name, "path": str(d), "light": s["light"], "medium": s["medium"], "all": s["all"], "last": last,

@@ -148,9 +148,10 @@ async function viewExport() {
   const preview = `<div class="card" style="margin-bottom:14px"><b>${esc(t("Before you start"))}</b><ul class="steps" style="margin-top:8px">
     <li class="yes">${esc(t("{n} pages become {v}", { n: i.pages, v: vars_.join(" + ") }))}${i.settings.ocr === false ? ` - ${esc(t("without text recognition"))}` : ""}</li>
     <li class="yes">${esc(t("About {s} of files, {g} GB free", { s: est >= 1024 ? (est / 1024).toFixed(1) + " GB" : Math.round(est) + " MB", g: fc.free_gb != null ? fc.free_gb : "?" }))}</li>
-    <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li></ul></div>`;
+    <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li>
+    ${i.size_mb ? `<li class="yes">${esc(t("This book takes {s} on the disk", { s: fmtMB(i.size_mb) }))} · <a href="#" data-gostore>${esc(t("Storage"))}</a></li>` : ""}</ul></div>`;
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
-  v.innerHTML = staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
+  v.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="b" id="xQueue" title="${esc(t("Several books one after another, with options"))}">${esc(t("Queue"))}</button> <button class="b" id="xRepair" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button></div>` + staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
    <div class="card"><div class="row" id="xPdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}" ${vars_.includes(id) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>
    <div class="row" style="margin-top:8px">
      <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
@@ -175,6 +176,8 @@ async function viewExport() {
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");
   v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
+  $("#xRepair").onclick = openRepair; $("#xQueue").onclick = () => go("queue");
+  v.querySelectorAll("[data-gostore]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); go("storage"); }));
   $("#xHand").onclick = () => showHandover(S.project);
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
   $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
@@ -270,16 +273,17 @@ function paintJobs() {
   const go_ = document.querySelector('[data-job="export"]');
   if (go_) { go_.disabled = running; go_.classList.toggle("working", running); go_.textContent = running ? t("Export is running …") : t("Create PDFs"); }
   const j = $("#jobs"); if (!j) return;
-  j.innerHTML = S.jobs.filter((x) => !S.project || x.project === S.project).map((x) => {
+  j.innerHTML = S.jobs.filter((x) => x.state !== "interrupted" && (!S.project || x.project === S.project)).map((x) => {
     const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
     const said = x.result && x.kind === "import" ? " - " + t("{n} imported, {m} already in the book", { n: x.result.imported, m: x.result.same_page })
-      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) + (x.result.doubles ? " · " + t("{n} pages were captured twice: the better picture was kept, the other is in the trash", { n: x.result.doubles }) : "") : x.result && x.kind === "backup" ? " - " + x.result.file
+      : x.result && x.kind === "check" ? " - " + t("{n} findings", { n: x.result.issues }) + (x.result.doubles ? " · " + t("{n} pages were captured twice: the better picture was kept, the other is in the trash", { n: x.result.doubles }) : "") + (x.result.repaired ? " · " + t("{n} repaired by themselves (Check and repair can take them back)", { n: x.result.repaired }) : "") : x.result && x.kind === "backup" ? " - " + x.result.file
+      : x.result && x.kind === "export" && x.result.blocks_reused > 0 && !x.result.left_out ? " - " + t("{n} of {m} PDF blocks were made again, the rest was kept", { n: x.result.blocks_built, m: x.result.blocks_built + x.result.blocks_reused })
       : x.result && x.kind === "export" && x.result.left_out ? " - " + t("Not in the files, could not be processed: positions {n}", { n: x.result.left_out })
       : x.result && x.kind === "export" && x.result.copy_failed ? " - " + t("could not copy to the second folder: {e}", { e: x.result.copy_failed })
       : x.result && x.kind === "export" && x.result.copied_to ? " - " + t("copied to {p}", { p: x.result.copied_to })
       : x.result && x.kind === "move" ? " - " + x.result.folder : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
-    const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : tsrv(x.stage) + timeLeft(x) + (overallLeft(x) ? " · " + t("whole export") + ": " + overallLeft(x) : "");
-    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)} ${x.total ? `(${x.done}/${x.total})` : ""}${overallBar(x)}<div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : jobSay(x);
+    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)}${overallBar(x)}<div class="bar ${x.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${x.state === "running" || x.state === "queued" ? `<div class="row jobact"><button class="b" data-pause="${x.id}" data-to="${x.paused ? "resume" : "pause"}">${esc(x.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${x.id}" ${x.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>${x.started ? `<span class="hint">${esc(t("running for {m} min", { m: Math.max(1, Math.round((Date.now() / 1000 - x.started) / 60)) }))}</span>` : ""}</div>` : ""}</div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
 
@@ -313,11 +317,12 @@ async function paintShelf() {
       .sort((a, b) => (a.series || a.title || a.name).localeCompare(b.series || b.title || b.name) || (a.title || "").localeCompare(b.title || ""));
     box.querySelector(".shelf").replaceChildren(...shown.map((b) => {
       const card = el(`<figure class="book" data-proj="${esc(b.name)}">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
-        <figcaption><b>${esc(b.title || b.name)}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}
+        <figcaption><b>${esc(b.title || niceName(b.name))}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}${b.size_mb ? `<span class="hint sz" title="${esc(t("Space on the disk"))}">${fmtMB(b.size_mb)}</span>` : ""}
         <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
-        <button class="b" data-a="edit">${esc(t("Series and tags"))}</button></figcaption></figure>`);
+        <button class="b" data-a="edit">${esc(t("Series and tags"))}</button><button class="b" data-a="bin" title="${esc(t("Put into the bin"))}">${esc(t("Bin"))}</button></figcaption></figure>`);
       const save = (metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata });
       card.querySelector("select").onchange = async (e) => { b.status = e.target.value; await save({ status: b.status }); };
+      card.querySelector("[data-a=bin]").onclick = async () => { if (await binBook(b.name, b.title)) paintShelf(); };
       card.querySelector("[data-a=edit]").onclick = async () => {
         const series = prompt(t("Series"), b.series); if (series === null) return;
         const tags = prompt(t("Tags, separated by commas"), b.keywords); if (tags === null) return;

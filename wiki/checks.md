@@ -26,6 +26,21 @@ finding has a stable `code` and `params`; the UI translates by code.
 
 In long books the report groups the findings by chapter, and the Check view can filter by severity and search.
 
+## Check and repair
+
+Some findings the program can put right itself. **Check and repair** (button in the page overview and the export view, `jbs repair`) lists them with what would change:
+
+| Finding | What happens | Sure? |
+|---|---|---|
+| a page captured twice (same numbers, same picture) | the better picture stays, the other goes to the trash | yes |
+| a page number that is no number ("x", "i", a year) between two that agree | it gets the number in between | yes, with both neighbours |
+| a stretch of numbers that counts on from one misread number | the stretch is moved onto the sure number before it | asks (many numbers at once) |
+| a page stitched to a page that is no longer there | the broken link is taken out | yes |
+| covers and spine judged by an older rule | they are judged again; a spine taken for a cover goes to the end, the better of two shots of one side stays | yes |
+| captures out of the order of their numbers | they move to where their numbers say | asks |
+
+With the setting `repair_mode` = `auto` the sure ones are done by themselves (also by the check job); with `ask` nothing happens without a tick. Every run is written to a journal and can be taken back (*Take back*, `jbs repair --undo`). Afterwards the export view says what is out of date and offers to renew only that.
+
 ## Health card
 
 The Check view and the report (`<name>_report.md`) start with a short health card of the copy: six ratings - **complete** (no pages missing), **in order** (page numbers follow), **sharp** (no capture much softer than its neighbours, text recognised well), **even** (light and paper brightness steady), **readable** (mean text recognition confidence, after an export) and **clean** (no objects on the text, little glare). Each is ok, check or problem; the card is as bad as its worst rating. A rating that cannot be measured yet (for example readable before the first export) is shown as not measured and does not count.

@@ -48,6 +48,11 @@ from ..capture.camera import list_video_devices
 from ..core import clean as CL
 from ..core import flight as FR
 from ..core import burn as BURN
+from ..core import repair as REPAIR
+from ..core import storage as STORAGE
+from ..core import trash as BIN
+from ..core import estimate as ESTIMATE
+from ..output.export import BLOCKS as EXPORT_BLOCKS
 from ..core import coach as COACH
 from ..core import shots as SHOTS
 from ..core import fsck as FS
@@ -156,6 +161,7 @@ def shutdown_steps() -> list[tuple]:
         for job in list(JOBS.items.values()):
             if job["state"] in ("queued", "running"):
                 job["cancel"] = True
+                job["closing"] = True                       # stopped because jbs closes: remembered for the next start
 
     def jobs_busy():
         return any(j["state"] == "running" for j in list(JOBS.items.values()))
@@ -176,6 +182,73 @@ class Jobs:
         self.run_lock = threading.Lock()          # only one compute-heavy job at a time
         self.counter = 0
 
+    # ---------- the remembered queue: what was not finished when jbs ended is offered again at the next start ----------
+    NO_RESUME = ("move",)                          # moving a book is never started again by itself
+
+    @staticmethod
+    def _queue_file() -> Path:
+        return SCANS_ROOT / "queue.json"
+
+    def _persist(self):
+        """Writes the jobs that are waiting or running (and those that were stopped only because jbs closed) to disk."""
+        keep = [{"project": j["project"], "kind": j["kind"], "params": j["params"], "ts": j["started"]} for j in sorted(self.items.values(), key=lambda x: x["started"])
+                if j["kind"] not in self.NO_RESUME and (j["state"] in ("queued", "running") or (j["state"] == "cancelled" and j.get("closing")) or j["state"] == "interrupted")]
+        try:
+            f = self._queue_file()
+            if keep:
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, f)
+            else:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass                                   # remembering is a convenience: it never stops the work
+
+    def load(self):
+        """At start: the remembered jobs come back as "interrupted" - nothing runs until the user says so."""
+        try:
+            rows = json.loads(self._queue_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        with self.lock:
+            for r in rows:
+                if not isinstance(r, dict) or r.get("kind") not in ("process", "check", "export", "import") or not r.get("project"):
+                    continue
+                self.counter += 1
+                jid = f"j{self.counter:04d}"
+                self.items[jid] = {"id": jid, "project": str(r["project"]), "kind": r["kind"], "params": r.get("params") or {}, "state": "interrupted", "stage": "interrupted",
+                                   "done": 0, "total": 0, "started": float(r.get("ts") or time.time()), "ended": None, "result": None, "error": None, "order": float(self.counter)}
+
+    def resume(self, ids=None) -> list[dict]:
+        """Starts the interrupted jobs again, in the order they were first given (all of them, or the ones with these ids)."""
+        with self.lock:
+            old = sorted((j for j in self.items.values() if j["state"] == "interrupted" and (not ids or j["id"] in ids)), key=lambda j: j["started"])
+            for j in old:
+                self.items.pop(j["id"], None)
+        return [self.create(j["project"], j["kind"], j["params"]) for j in old]
+
+    def move(self, jid: str, to: str) -> list[dict]:
+        """Changes the place of a waiting job in the line: "first", "up" or "down". Only jobs that have not begun can move."""
+        with self.lock:
+            line = sorted((j for j in self.items.values() if j["state"] == "queued"), key=lambda j: (j.get("order", 0), j["id"]))
+            ids = [j["id"] for j in line]
+            if jid not in ids:
+                raise ValueError("Only a job that is waiting can move")
+            i = ids.index(jid)
+            j = {"first": 0, "up": max(0, i - 1), "down": min(len(ids) - 1, i + 1)}.get(to)
+            if j is None:
+                raise ValueError("to: first, up or down")
+            ids.insert(j, ids.pop(i))
+            for n, x in enumerate(ids):
+                self.items[x]["order"] = float(n)
+            return [self.items[x] for x in ids]
+
+    def dismiss(self, ids=None):
+        with self.lock:
+            for j in [j for j in self.items.values() if j["state"] == "interrupted" and (not ids or j["id"] in ids)]:
+                self.items.pop(j["id"], None)
+        self._persist()
+
     def create(self, project: str, kind: str, params: dict) -> dict:
         if CLOSE.closing:
             raise ValueError("jbs is closing")
@@ -186,10 +259,20 @@ class Jobs:
             self.counter += 1
             jid = f"j{self.counter:04d}"
             job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "queued",
-                   "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None}
+                   "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None, "order": float(self.counter)}
             self.items[jid] = job
+        self._persist()
+        threading.Thread(target=self._estimate, args=(job,), daemon=True).start()
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
+
+    @staticmethod
+    def _estimate(job: dict):
+        """The queue adds up the times: every waiting job gets an estimate of its own (est_s) while it waits."""
+        try:
+            job["est_s"] = job_estimate(job["project"], job["kind"], job["params"] or {})
+        except Exception:  # noqa: BLE001
+            job["est_s"] = None
 
     def _run(self, job: dict):
         """Execute one job on its worker thread.
@@ -197,9 +280,16 @@ class Jobs:
         Opens a private Project handle, routes progress reports into the job dict and always ends in "done" or "error",
         so the UI never waits on a dead job.
         """
+        while not job.get("cancel"):                  # first come, first served: the oldest waiting job takes the turn
+            with self.lock:
+                first = min((j for j in self.items.values() if j["state"] == "queued"), key=lambda j: (j.get("order", 0), j["id"]), default=job)["id"]
+            if first == job["id"]:
+                break
+            time.sleep(0.3)
         with self.run_lock:
             if job.get("cancel"):
                 job.update(state="cancelled", ended=time.time())
+                self._persist()
                 return
             job["state"], job["stage"] = "running", "starting …"
 
@@ -223,8 +313,9 @@ class Jobs:
                     kind, prm = job["kind"], job["params"]
                     n, caps = len(p.pages()), p.capture_count()         # how much each stage will have to do, at most
                     variants = prm.get("variants") or p.setting("variants") or VARIANTS
+                    only = {g for g in (prm.get("only") or []) if g in ("pdf", "text")} or {"pdf", "text"}
                     units.update({"Dewarping pages": caps, "Rendering pages (3 variants)": n, "OCR": n, "Tables and formulas": n, "Text and page numbers": 2 * n,
-                                  "Full text and extras": 6, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw")}})
+                                  "Full text and extras": 6 if "text" in only else 0, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw") and "pdf" in only}})
                     cost = [units.get(name, 0) * float(past.get(name) or PG.SECONDS[name]) for name in PG.PHASES]
                     weights.extend(round(100 * c / (sum(cost) or 1), 1) for c in cost)
                     if prm.get("redo"):
@@ -239,8 +330,9 @@ class Jobs:
                         moved = COVERS.arrange(p)
                         if doubles or moved["changed"] or moved["superseded"]:
                             res = pipeline.run(p, only_new=True, progress=False)
+                        fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
                         issues = V.collect(p, res)
-                        job["result"] = {"issues": len(issues), "doubles": len(doubles)}
+                        job["result"] = {"issues": len(issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
                     elif kind == "export":
                         if prm.get("force"):
                             for sub in ("cache/geometry", "cache/render"):
@@ -252,8 +344,10 @@ class Jobs:
                         if rng is not None:
                             a, _, b = str(rng).partition("-")
                             rng = (int(a), int(b or a))
-                        out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")))
+                        EXPORT_BLOCKS.update(built=0, reused=0)
+                        out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")), only=prm.get("only") or None)
                         job["result"] = {k: str(v) for k, v in out.items()}
+                        job["result"]["blocks_built"], job["result"]["blocks_reused"] = EXPORT_BLOCKS["built"], EXPORT_BLOCKS["reused"]
                         target = str(p.setting("export_dir") or "").strip()
                         if target:
                             try:
@@ -292,11 +386,14 @@ class Jobs:
             finally:
                 PG.callback, PG.stopped, PG.paused = None, lambda: False, lambda: False
                 job["ended"] = time.time()
+                STORAGE.forget()
+                self._persist()
 
 
 JOBS = Jobs()
+JOBS.load()
 BURNS: dict[str, tuple] = {}                     # final blacking out that was shown and waits for the second yes: token -> (project, plan, when)
-JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo")
+JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only")
 IMPORT_FILES: dict[str, set[str]] = {}          # files of the last import plan per project (thumbnails are served for these only)
 
 
@@ -359,6 +456,8 @@ def project_info(p: Project) -> dict:
                 pdfs[f.name] = {"size": f.stat().st_size, "mtime": f.stat().st_mtime}
     s["files"] = pdfs
     s["stale"] = STALE.changes(p)
+    s["stale_by"] = STALE.by_group(p)
+    s["size_mb"] = STORAGE.total_mb(p.root)
     s["todo"] = TODO.of_project(p)
     s["locked"] = (p.root / ".lock").exists()
     busy = any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
@@ -408,14 +507,93 @@ def evenness_rows(p: Project) -> list[dict]:
     return rows
 
 
+_HAND_SEEN: dict[str, tuple[int, dict]] = {}
+
+
+def hand_edge(p: Project) -> dict[str, float]:
+    """Per page: the share of the page that is skin of a hand at the edge (filled away; clamps do not count) (noted when the page was
+    straightened; pages made before that was noted have none)."""
+    out: dict[str, float] = {}
+    try:
+        files = list((p.root / "cache" / "geometry").glob("s*.json"))
+    except OSError:
+        return out
+    for f in files:
+        try:
+            ns = f.stat().st_mtime_ns
+            seen = _HAND_SEEN.get(str(f))
+            if not seen or seen[0] != ns:
+                got = {x["key"]: (x.get("light") or {}).get("hand_edge") for x in json.loads(f.read_text()).get("pages", []) if isinstance(x, dict) and "key" in x}
+                seen = _HAND_SEEN[str(f)] = (ns, {k: v for k, v in got.items() if v is not None})
+            out.update(seen[1])
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def bin_days() -> int:
+    """After how many days the bin empties itself (the setting for all books; 0 = never)."""
+    try:
+        return int(PREFS.load().get("bin_days", DEFAULTS["bin_days"]) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def sweep_bin():
+    """Deletes what has been in the bin longer than the setting allows (never a book that is busy)."""
+    days = bin_days()
+    if not days:
+        return []
+    gone = BIN.sweep(days, busy=lambda name: bool(ENGINE is not None and ENGINE.running and ENGINE.p.name == name)
+                     or any(j["project"] == name and j["state"] in ("running", "queued") for j in list(JOBS.items.values())))
+    if gone:
+        STORAGE.forget()
+    return gone
+
+
+def job_estimate(name: str, kind: str, params: dict) -> float | None:
+    """About how many seconds a job will take (see core/estimate.py); None for what cannot be told (an import)."""
+    if kind not in ("process", "check", "export"):
+        return None
+    p = open_project(name)
+    try:
+        return ESTIMATE.seconds(ESTIMATE.units_for(p, kind, params))
+    finally:
+        p.db.close()
+
+
+def export_candidates() -> list[dict]:
+    """Every book with what its files lack: "never" exported, "behind" (with the groups), or "current" - to fill the line of exports."""
+    out = []
+    for path in Project.list_all():
+        p = Project(path)
+        try:
+            n = len(p.pages())
+            if not n:
+                continue
+            exported = any((p.root / "pdf").glob("*.pdf")) if (p.root / "pdf").is_dir() else False
+            by = STALE.by_group(p) if exported else {}
+            behind = [g for g, items in by.items() if items]
+            try:
+                est, est_full = job_estimate(p.name, "export", {}), job_estimate(p.name, "export", {"force": True})
+            except Exception:  # noqa: BLE001 - an estimate never stops the list
+                est = est_full = None
+            out.append({"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "pages": n,
+                        "state": "never" if not exported else "behind" if behind else "current", "behind": behind, "est_s": est, "est_full_s": est_full})
+        finally:
+            p.db.close()
+    return sorted(out, key=lambda x: ({"never": 0, "behind": 1, "current": 2}[x["state"]], x["name"].lower()))
+
+
 def pages_json(p: Project) -> list[dict]:
     out = []
+    hands = hand_edge(p)
     for i, pg in enumerate(p.pages(), 1):
         ov = pg.overrides or {}
         outer = "spine" if ov.get("mode") == "spine" else ov.get("cover_side", "front") if ov.get("mode") == "cover" else None
         out.append({"pos": i, "outer": outer, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
                     "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides,
-                    "mode": (pg.overrides or {}).get("mode", "auto")})
+                    "mode": (pg.overrides or {}).get("mode", "auto"), "hand": hands.get(pg.key)})
     return out
 
 
@@ -705,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""), cache)
 
     # ---- API
-    G_ROUTES = {"flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
+    G_ROUTES = {"bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places",
                 "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
@@ -742,6 +920,90 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             return self._json({"free_gb": round(free_gb(SCANS_ROOT.expanduser()), 1), "projects": CL.all_projects()})
         raise KeyError("Unknown endpoint")
+
+    @staticmethod
+    def _busy_name(name: str) -> bool:
+        return bool(ENGINE is not None and ENGINE.running and ENGINE.p.name == name) \
+            or any(j["project"] == name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+
+    def _g_bin(self, method: str, seg: list[str], q: dict):
+        """The bin for books: GET the list; POST bin/<name>/restore; POST bin/<name>/purge {confirm: true} deletes the folder for good."""
+        if method == "GET" and len(seg) == 1:
+            days = bin_days()
+            out = []
+            for path in BIN.listing():
+                p = Project(path)
+                try:
+                    out.append({"name": path.name, "title": p.get_meta("title") or path.name.replace("_", " "), "pages": len(p.pages()),
+                                "size_mb": STORAGE.total_mb(path), "at": BIN.when(path), "folder": str(path.parent), "purge_at": BIN.purge_at(path, days)})
+                finally:
+                    p.db.close()
+            return self._json({"items": out, "days": days, "total_mb": round(sum(x["size_mb"] for x in out), 1)})
+        if method == "POST" and len(seg) == 2 and seg[1] == "empty":
+            # all of them at once: only the books the person was shown (a book put in meanwhile stays), and none that is busy
+            b = self._body()
+            if b.get("confirm") is not True:
+                raise ValueError("Say yes to empty the bin")
+            shown = {str(n) for n in (b.get("names") or [])}
+            gone, kept, freed = [], [], 0.0
+            for path in BIN.listing():
+                if path.name not in shown:
+                    continue
+                if self._busy_name(path.name):
+                    kept.append(path.name)
+                    continue
+                size = STORAGE.total_mb(path, ttl=0)
+                try:
+                    BIN.purge(path)
+                    gone.append(path.name)
+                    freed += size
+                except (OSError, ValueError):
+                    kept.append(path.name)
+            STORAGE.forget()
+            return self._json({"deleted": gone, "kept": kept, "freed_mb": round(freed, 1)})
+        if method == "POST" and len(seg) == 3 and seg[2] in ("restore", "purge"):
+            path = BIN.find(seg[1])
+            if path is None:
+                raise KeyError("That book is not in the bin")
+            if seg[2] == "restore":
+                BIN.restore(path)
+                STORAGE.forget(path)
+                return self._json({"ok": True, "name": path.name})
+            if self._body().get("confirm") is not True:
+                raise ValueError("Say yes to delete it for good")
+            if self._busy_name(path.name):
+                raise ValueError("The book is busy (a job is running) - try again when it is finished")
+            BIN.purge(path)
+            STORAGE.forget(path)
+            return self._json({"ok": True, "name": path.name})
+        raise KeyError("Unknown endpoint")
+
+    def _p_bin(self, p: Project, method: str, seg: list[str], q: dict):
+        """Moves a book into the bin (it stays where it is, marked, and drops out of the lists)."""
+        if method == "POST":
+            if self._busy_name(p.name):
+                raise ValueError("The book is busy (scanning or a job is running) - put it into the bin when that is finished")
+            BIN.move_to_bin(p.root)
+            for j in list(JOBS.items.values()):                       # what was only waiting for this book is dropped
+                if j["project"] == p.name and j["state"] == "interrupted":
+                    JOBS.items.pop(j["id"], None)
+            JOBS._persist()
+            return self._json({"ok": True, "name": p.name})
+        raise KeyError("Unknown endpoint")
+
+    def _g_storage(self, method: str, seg: list[str], q: dict):
+        """Where the space goes: the disk, and per book what must stay, what can be made again and the rest (the numbers of the storage view)."""
+        if method != "GET":
+            raise KeyError("Unknown endpoint")
+        STORAGE.forget()
+        rows = []
+        for path in Project.list_all():
+            t = STORAGE.tree(path)
+            rows.append({"name": path.name, "path": str(path), "folder": str(path.parent), **{k: v for k, v in t.items() if k != "parts"},
+                         "last": (path / "project.db").stat().st_mtime if (path / "project.db").exists() else 0})
+        disk = shutil.disk_usage(SCANS_ROOT if SCANS_ROOT.exists() else Path.home())
+        return self._json({"free_gb": round(disk.free / 1e9, 1), "disk_gb": round(disk.total / 1e9, 1), "used_mb": round(sum(r["total_mb"] for r in rows), 1),
+                           "rebuild_mb": round(sum(r["rebuild_mb"] for r in rows), 1), "projects": sorted(rows, key=lambda r: -r["total_mb"])})
 
     def _g_todos(self, method: str, seg: list[str], q: dict):
         return self._json(TODO.everything())
@@ -826,7 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
                 for path in Project.list_all():
                     p = Project(path)
                     try:
-                        out.append({**p.summary(), "folder": str(p.root.parent)})
+                        out.append({**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_mb(p.root)})
                     finally:
                         p.db.close()
                 return self._json(out)
@@ -916,12 +1178,37 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     def _g_jobs(self, method: str, seg: list[str], q: dict):
+        if method == "GET" and len(seg) == 2 and seg[1] == "candidates":              # every book with what its files lack, for the line
+            return self._json(export_candidates())
+        if method == "POST" and len(seg) == 2 and seg[1] == "batch":                  # several books one after another
+            b = self._body()
+            kind = b.get("kind") or "export"
+            if kind not in ("process", "check", "export"):
+                raise ValueError("kind: process | check | export")
+            names = [str(n) for n in (b.get("projects") or [])]
+            if not names:
+                raise ValueError("Choose at least one book")
+            out = []
+            for name in names:
+                open_project(name).db.close()                                          # unknown names stop before anything is queued
+            for name in names:
+                out.append(JOBS.create(name, kind, {k: b.get(k) for k in JOB_PARAMS if k in ("only", "variants", "ocr", "force", "redo_ocr", "vitrine")}))
+            return self._json(out, 202)
+        if method == "POST" and len(seg) == 3 and seg[2] == "move":
+            return self._json(JOBS.move(seg[1], str(self._body().get("to"))))
+        if method == "POST" and len(seg) == 2 and seg[1] in ("resume", "dismiss"):      # the work that was left unfinished at the last end
+            ids = self._body().get("ids")
+            if seg[1] == "resume":
+                return self._json(JOBS.resume(ids))
+            JOBS.dismiss(ids)
+            return self._json({"ok": True})
         if method == "POST" and len(seg) == 3 and seg[2] == "cancel":
             job = JOBS.items[seg[1]]
             if job["state"] in ("queued", "running"):
                 job["cancel"] = True
                 if job["state"] == "queued":                # it has not begun: nothing to wait for
                     job.update(state="cancelled", ended=time.time())
+                    JOBS._persist()
             return self._json(job)
         if method == "POST" and len(seg) == 3 and seg[2] in ("pause", "resume"):
             job = JOBS.items[seg[1]]
@@ -937,7 +1224,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance",
+    P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
@@ -1019,6 +1306,27 @@ class Handler(BaseHTTPRequestHandler):
             JOBS.run_lock.release()
         BURNS.clear()
         return self._json(done)
+
+    def _p_repair(self, p: Project, method: str, seg: list[str], q: dict):
+        """Check and repair: GET plan (changes nothing), POST apply {ids | "sure"}, POST undo, POST auto (what is sure, unless "ask")."""
+        act = seg[1] if len(seg) > 1 else "plan"
+        if method == "GET":
+            return self._json({**REPAIR.plan(p), "last": REPAIR.last_run(p), "stale": STALE.changes(p), "stale_by": STALE.by_group(p)})
+        if act not in ("apply", "undo", "auto"):
+            raise KeyError("Unknown endpoint")
+        if not JOBS.run_lock.acquire(timeout=20):               # nothing is changed while an export or the background work reads the book
+            raise ValueError("The project is busy (scanning or a job is running) - repair when it is finished")
+        try:
+            if act == "undo":
+                return self._json(REPAIR.undo_last(p))
+            if act == "auto":
+                return self._json(REPAIR.auto_apply(p))
+            ids = self._body().get("ids")
+            if ids != "sure" and not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
+                raise ValueError("Say which findings: a list of ids, or \"sure\"")
+            return self._json(REPAIR.apply(p, ids))
+        finally:
+            JOBS.run_lock.release()
 
     def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
         if len(seg) == 1 and method == "GET":
@@ -1282,6 +1590,8 @@ class Handler(BaseHTTPRequestHandler):
             kind = b.get("kind")
             if kind == "move" and ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name:
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
+            if BIN.is_trashed(p.root):
+                raise ValueError("The book is in the bin - take it out first")
             if kind not in ("process", "check", "export", "import", "move"):
                 raise ValueError("kind: process | check | export | import")
             return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in JOB_PARAMS}), 202)
@@ -1392,13 +1702,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": NT.delete(p, seg[1])})
         raise KeyError("Unknown endpoint")
 
+    def _p_storage(self, p: Project, method: str, seg: list[str], q: dict):
+        """The folders and files of one book with their sizes, sorted into kept / can be made again / rest."""
+        if method == "GET":
+            return self._json(STORAGE.tree(p.root))
+        raise KeyError("Unknown endpoint")
+
     def _p_cleanup(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "POST":
             busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
                 or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
             if busy:
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
-            lv = str(self._body().get("level", "light"))
+            b = self._body()
+            if b.get("parts"):                                  # chosen parts of the storage view (names as in core/clean.py)
+                parts = [str(x) for x in b["parts"]]
+                return self._json({"freed_mb": STORAGE.remove_parts(p.root, parts), "after": CL.summary(p.root)})
+            lv = str(b.get("level", "light"))
+            STORAGE.forget(p.root)
             return self._json({"freed_mb": CL.run(p.root, lv), "after": CL.summary(p.root)})
         raise KeyError("Unknown endpoint")
 
@@ -1615,8 +1936,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         last_ev = ENGINE.ev_id if ENGINE else 0
+        seen: dict[str, dict] = {}         # per project: file time of every processed / rendered page picture
+        tick = 0
         try:
             while True:
+                tick += 1
                 eng = ENGINE
                 snap = eng.snapshot() if eng else {"running": False}
                 self.wfile.write(b"event: state\ndata: " + json.dumps(snap, ensure_ascii=False).encode() + b"\n\n")
@@ -1626,13 +1950,36 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                             last_ev = ev["id"]
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
-                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 8)]
+                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < 8)]
                 if jobs:
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
+                if tick % 4 == 0:           # every 2 s, and only while a job works on a project (or just ended)
+                    for name in {j["project"] for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 15)}:
+                        changed = self._changed_pages(name, seen)
+                        if changed:
+                            self.wfile.write(b"event: pages\ndata: " + json.dumps({"project": name, "changed": changed}).encode() + b"\n\n")
                 self.wfile.flush()
                 time.sleep(0.5)
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
+
+    @staticmethod
+    def _changed_pages(name: str, seen: dict) -> dict:
+        """Pages whose processed or rendered picture was rewritten since the last look (the first look only notes the times)."""
+        root = PL.find(name)
+        if root is None:
+            return {}
+        now: dict[str, int] = {}
+        for sub, tail in (("processed", "_flat.jpg"), ("render", "_color.jpg")):
+            try:
+                for f in os.scandir(root / "cache" / sub):
+                    if f.name.endswith(tail):
+                        now[f.name[:-len(tail)]] = max(now.get(f.name[:-len(tail)], 0), f.stat().st_mtime_ns // 1_000_000)
+            except OSError:
+                pass
+        before = seen.get(name)
+        seen[name] = now
+        return {} if before is None else {k: v for k, v in now.items() if before.get(k) != v}
 
 
 class Server(ThreadingHTTPServer):
@@ -1672,6 +2019,18 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     later = threading.Timer(45, sweep)
     later.daemon = True                                # must not keep a closing program alive
     later.start()
+
+    def bin_round():                                   # the bin empties itself after the chosen number of days: at the start and then every few hours
+        try:
+            sweep_bin()
+        except Exception:  # noqa: BLE001
+            swallowed("server.bin")
+        again = threading.Timer(6 * 3600, bin_round)
+        again.daemon = True
+        again.start()
+    first = threading.Timer(90, bin_round)
+    first.daemon = True
+    first.start()
     url = f"http://127.0.0.1:{port}"
 
     def interrupted(signum, frame):

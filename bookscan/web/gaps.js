@@ -21,7 +21,7 @@ function fillNews(f) {
   if (!f || f.reading || localStorage.getItem("fillNews:" + f.project) === f.stamp) return;
   localStorage.setItem("fillNews:" + f.project, f.stamp);
   if (f.project !== S.project) {                          // the background finished a round for another book: say which, and go there on request
-    return toast(`${f.project}: ` + (f.missing.length ? t("still missing: {n}", { n: f.missing.join(", ") }) : t("All missing pages are in the book")), "",
+    return toast(`${bookTitle(f.project)}: ` + (f.missing.length ? t("still missing: {n}", { n: f.missing.join(", ") }) : t("All missing pages are in the book")), "",
       { label: t("Show"), fn: async () => { setProject(f.project); await refreshInfo(); go("scan"); } });
   }
   if (f.doubles) toast(t("{n} pages were captured twice: the better picture was kept, the other is in the trash", { n: f.doubles }), "ok");

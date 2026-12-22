@@ -51,3 +51,34 @@ jbs new "My Book" && jbs scan My_Book && jbs export My_Book
 jbs scan My_Book --replace 57
 jbs scan My_Book --after 120
 ```
+
+## jbs repair
+
+`jbs repair <project>` shows what **check and repair** would change and changes nothing. Doubles (same page numbers, same picture), page numbers that are no numbers ("x", "i", a year) between numbers that run on evenly, and captures out of the order of their numbers.
+
+| Option | Meaning |
+|---|---|
+| `--apply sure` | do what is sure (a double with the same picture, a number between two that agree) |
+| `--apply ID,ID` | do these findings (the ids are in the plan) |
+| `--undo` | take the last run back |
+| `--json` | the plan or the result as data |
+
+Also found: a page stitched to a page that is no longer there (the broken link is taken out) and covers or a spine that an older version judged wrongly (a thick spine taken for a cover): they are judged again, the sides told by the straightened pictures. Moving captures into the order of their numbers is never done unasked. The setting `repair_mode` decides what the check job does by itself: `auto` repairs what is sure, `ask` changes nothing without a question. After a run the command says what is out of date; the next export only rebuilds the PDF blocks that changed.
+
+## Renewing only part of an export
+
+`jbs export <project> --only pdf` renews the PDFs (and what is made from the page pictures), `--only text` the text files (full text, table of contents, EPUB, tables, lists, extras), `--only stale` whatever the files lack right now. The other files stay as they are. Changing a picture setting (resolution, denoising, JPEG quality) leaves only the PDFs behind; book data, page numbers and corrected words touch both. The web UI offers the same as buttons on the card "A new export is needed", and after a repair. A run keeps the PDF blocks that did not change, and the job says how many it made again.
+
+## What the terminal shows
+Long jobs (`jbs export`, `jbs process`, `jbs export-all`) say up front how long they will take about, print a line when each step begins ("Step 3 of 10: Rendering pages") and at most one every 20 seconds within it, with how far the whole job is, how long it still takes and the time of day it should be done. The estimate is the same one the browser shows and gets better as the job runs. After an export: how long it took and how many PDF blocks were made again or kept.
+
+| Command | Shows |
+|---|---|
+| `jbs list` | every book with its size and whether its files are up to date, behind (PDF, text) or never exported |
+| `jbs storage [BOOK]` | where the space goes: kept, can be made again, the rest; with a book its folders. `--clear light\|all\|render,pdfparts` removes work files |
+| `jbs bin list\|put\|restore\|purge BOOK` | the bin for books; `purge` asks you to type the name, `--yes` skips that |
+| `jbs bin empty` | deletes everything in the bin for good: shows every book with its size and the total first, asks for `yes` (`--yes` skips that) |
+| `jbs bin auto` | deletes what has been in the bin longer than the setting `bin_days` allows (the web interface does this by itself every few hours) |
+| `jbs queue` | the queue of the running web UI with the time left for all of it; `--resume` / `--forget` for what was left unfinished |
+| `jbs export-all [BOOKS] --dry-run` | the line with the time for each book and for all; `--only stale`, `--force`, `--redo-ocr` as for `jbs export` |
+| `jbs check` | also what was repaired by itself and how many findings wait for `jbs repair` |

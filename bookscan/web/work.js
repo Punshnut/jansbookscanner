@@ -15,24 +15,105 @@ function overallLeft(j) {
 function overallBar(j) {
   if (!j.phase || j.state !== "running") return "";
   const pct = Math.min(100, Math.round(j.overall || 0));
-  return `<div class="bar all" title="${esc(t("Whole export: run {k} of {n}", { k: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%"></i></div>`;
+  return `<div class="bar all" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%"></i></div>`;
 }
+
+/** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
+function jobSay(j) {
+  if (j.state === "queued") return t("waiting");
+  if (j.cancel) return t("stopping …");
+  if (j.paused) return t("Paused");
+  const parts = [];
+  if (j.phase && j.phases > 1) parts.push(t("step {d} of {n}", { d: j.phase, n: j.phases }));
+  parts.push(tsrv(j.stage));
+  if (j.total) parts.push(`${j.done}/${j.total}`);
+  const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
+  if (left) parts.push(left);
+  return parts.join(" · ");
+}
+
+/** One row of the floating bar, always the same grid: icon | title ........ buttons / hint / bars. */
+function workRow({ cls = "", spin = false, title, hint = "", bars = "", actions = "", tip = "" }) {
+  return `<div class="wrow ${cls}"><span class="wi">${spin ? '<span class="spin"></span>' : ""}</span><span class="wt">${title}</span><span class="wa">${actions}</span>${hint ? `<span class="wh" ${tip ? `title="${esc(tip)}"` : ""}>${hint}</span>` : ""}${bars ? `<span class="wb">${bars}</span>` : ""}</div>`;
+}
+
+// ---------------------------------------------------------------- the floating bar can be moved (desktop) and folded to a slim strip at the bottom edge
+const WP = (() => { try { return JSON.parse(localStorage.getItem("workPos")) || {}; } catch { return {}; } })();
+const saveWP = () => { try { localStorage.setItem("workPos", JSON.stringify(WP)); } catch { /* not kept: it only moves back */ } };
+const deskBar = () => matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)").matches;
+const clampN = (n, lo, hi) => Math.min(Math.max(n, lo), Math.max(lo, hi));
+
+/** What the slim strip says: the running task, how far it is, how long the whole line still takes. */
+function miniSay() {
+  const jobs = liveJobs(), lead = jobs.find((j) => j.state === "running") || jobs[0], bg = S.bg || {};
+  if (!lead) return bg.total ? `<span class="spin"></span><b>${esc(t("Background"))}</b> ${Math.round((100 * bg.done) / bg.total)} %` : "";
+  const pct = Math.round(lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0)), q = typeof queueLeft === "function" ? queueLeft() : { seconds: 0, count: jobs.length };
+  return `<span class="spin"></span><b>${esc(t(lead.kind))}</b> ${esc(bookTitle(lead.project))} <span class="wp">${pct} %</span>${q.seconds ? ` · ${esc(mins(q.seconds))}` : ""}${q.count > 1 ? ` · +${q.count - 1}` : ""}`;
+}
+function workHead() {
+  const open = !WP.collapsed;
+  return `<div class="whead"><span class="wgrip" aria-hidden="true">⋮⋮</span><span class="wsum">${open ? esc(t("In progress")) : miniSay()}</span>
+    <button type="button" class="wcol" aria-expanded="${open}" title="${esc(open ? t("Fold up") : t("Unfold"))}" aria-label="${esc(open ? t("Fold up") : t("Unfold"))}">${open ? "▾" : "▴"}</button></div>`;
+}
+function workMini() {
+  const lead = liveJobs().find((j) => j.state === "running") || liveJobs()[0], bg = S.bg || {};
+  const pct = lead ? Math.round(lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0)) : bg.total ? Math.round((100 * bg.done) / bg.total) : 0;
+  return `<div class="wmini"><i style="width:${pct}%"></i></div>`;
+}
+/** Puts the bar where it belongs: unfolded wherever it was dragged, folded at the bottom edge (only along it). */
+function placeWork() {
+  const bar = $("#work"); if (!bar || bar.classList.contains("hidden")) return;
+  bar.classList.toggle("col", !!WP.collapsed); bar.classList.toggle("movable", deskBar());
+  if (!deskBar()) { bar.style.left = bar.style.top = bar.style.bottom = ""; return; }
+  const w = bar.offsetWidth, h = bar.offsetHeight;
+  if (WP.collapsed) { bar.style.left = clampN(WP.cx ?? 18, 0, innerWidth - w) + "px"; bar.style.top = "auto"; bar.style.bottom = "0"; }
+  else if (WP.x != null) { bar.style.left = clampN(WP.x, 0, innerWidth - w) + "px"; bar.style.top = clampN(WP.y, 0, innerHeight - h) + "px"; bar.style.bottom = "auto"; }
+  else { bar.style.left = bar.style.top = bar.style.bottom = ""; }
+}
+addEventListener("resize", () => placeWork());
+document.addEventListener("pointerdown", (e) => {
+  const bar = $("#work"), head = e.target.closest("#work .whead"); if (!bar || !head || e.target.closest(".wcol") || !deskBar() || e.button) return;
+  const r = bar.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  bar.setPointerCapture(e.pointerId); bar.classList.add("drag");
+  const move = (ev) => {
+    const w = bar.offsetWidth, h = bar.offsetHeight, x = clampN(ev.clientX - dx, 0, innerWidth - w);
+    if (WP.collapsed) WP.cx = x; else { WP.x = x; WP.y = clampN(ev.clientY - dy, 0, innerHeight - h); }
+    placeWork();
+  };
+  const up = () => { bar.classList.remove("drag"); bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up); saveWP(); };
+  bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#work .wcol")) return;
+  const bar = $("#work"), r = bar.getBoundingClientRect();
+  if (!WP.collapsed) WP.cx = clampN(r.left, 0, innerWidth - 200);          // folded: it stays where it is along the bottom edge
+  WP.collapsed = !WP.collapsed; saveWP(); paintWork();
+});
 
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
-    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0;
-    return `<div class="wrow"><span class="spin"></span><b>${esc(t(j.kind))}</b> <span>${esc(j.project)}</span>
-      <span class="hint">${j.phase && j.state === "running" ? esc(t("run {k} of {n}", { k: j.phase, n: j.phases })) + ` (${Math.round(j.overall || 0)} %) · ` : ""}${esc(j.cancel ? t("stopping …") : j.paused ? t("Paused") : j.state === "queued" ? t("waiting") : tsrv(j.stage))} ${j.total ? `${j.done}/${j.total}` : ""}${overallLeft(j) ? " · " + esc(t("whole export")) + ": " + esc(overallLeft(j)) : ""}</span>
-      ${overallBar(j)}<div class="bar"><i style="width:${pct}%"></i></div><button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button></div>`;
+    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
+    return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j) + eta),
+      bars: `${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>`,
+      actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
   });
+  if (typeof queueLeft === "function" && queueLeft().count > 1) rows.push(workRow({ cls: "qsum", title: `<b>${esc(t("Queue"))}</b>`, hint: esc(queueSummary()) }));      // the times of all of them added up
+  const left = (S.jobs || []).filter((j) => j.state === "interrupted");
+  if (left.length) {                                  // what was not finished when jbs ended: nothing runs until the user says so
+    rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${t(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
+      actions: `<button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` }));
+  }
   const bg = S.bg;
   if (bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting)) {
-    rows.push(`<div class="wrow"><span class="spin"></span><b>${esc(t("Background"))}</b> <span>${esc(bg.project || "")}</span>
-      <span class="hint" title="${esc(t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."))}">${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}</span><div class="bar"><i style="width:${Math.round((100 * bg.done) / bg.total)}%"></i></div></div>`);
+    rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}`,
+      hint: `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`,
+      tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((100 * bg.done) / bg.total)}%"></i></div>` }));
   }
-  setHtml(bar, rows.join(""));
-  bar.classList.toggle("hidden", !rows.length);
+  const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
+  setHtml(bar, here || !rows.length ? "" : workHead() + `<div class="wrows">${rows.join("")}</div>` + workMini());
+  placeWork();
+  bar.classList.toggle("hidden", here || !rows.length);
   document.documentElement.style.setProperty("--work", rows.length ? bar.offsetHeight + 8 + "px" : "0px");
   paintRings();
 }
@@ -64,6 +145,12 @@ function paintRings() {
   });
 }
 document.addEventListener("click", async (e) => {
+  const rs = e.target.closest("[data-resume],[data-dismiss]");
+  if (rs) {
+    rs.disabled = true;
+    try { await api(rs.dataset.resume ? "jobs/resume" : "jobs/dismiss", "POST", {}); } catch (err) { toast(tsrv(err.message), "bad"); }
+    S.jobs = (S.jobs || []).filter((j) => j.state !== "interrupted"); paintWork(); return;
+  }
   const p = e.target.closest("[data-pause]");
   if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }
   const b = e.target.closest("[data-cancel]"); if (!b) return;

@@ -62,7 +62,7 @@ def projects() -> list[Path]:
     seen: dict[str, Path] = {}
     for r in roots():
         for d in r.iterdir():
-            if not d.name.startswith((".", "_")) and (d / "project.db").is_file():
+            if not d.name.startswith((".", "_")) and (d / "project.db").is_file() and not (d / ".trashed").exists():     # a book in the bin is no longer listed
                 seen.setdefault(d.name, d)
     return list(seen.values())
 

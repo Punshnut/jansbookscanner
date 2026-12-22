@@ -116,7 +116,7 @@ def everything() -> list[dict]:
         try:
             items = of_project(p)
             if items:
-                out.append({"project": p.name, "title": p.get_meta("title") or p.name, "items": items})
+                out.append({"project": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "items": items})
         except Exception:  # noqa: BLE001
             continue                                     # one damaged book must not hide the others
         finally:

@@ -5,7 +5,8 @@
 jbs, jbs.cmd     the command (macOS/Linux, Windows)
 bookscan/        the program
   scripts/       double-click starters
-  core/          settings, project data, platform differences
+  core/          settings, project data, platform differences; repair.py (check and repair), estimate.py (time of a job),
+                 storage.py (where the space goes), trash.py (the bin for books)
   capture/       camera, live rating, scan engine, terminal preview
   imaging/       raw capture to finished page (pipeline, geometry, light, objects, reflections, layout)
   text/          text recognition, table of contents
@@ -19,7 +20,8 @@ internal/        private notes (working branch only, left out of the public bran
 
 ## Tests
 ```sh
-.venv/bin/python -m tests.test_api     # also: engine, figures, gloss, gutter, objects, fragments, toc, text, i18n, audio
+.venv/bin/python -m tests.test_api     # also: engine, figures, gloss, gutter, objects, fragments, toc, text, i18n, audio,
+                                       #       repair (check and repair, groups of the export), queue, storage, bin, cli_parity
 .venv/bin/python -m tests.synth <name> <captures> [--weights] [--fingers]     # synthetic book
 JBS_FAKE_CAMERA=path/to/jpgs ./jbs start --no-browser                    # UI without a scanner
 ruff check .                                                                   # style and errors (pip extra: dev)

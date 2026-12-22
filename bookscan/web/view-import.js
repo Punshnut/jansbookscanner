@@ -79,14 +79,15 @@ async function viewHome() {
   let list = []; try { list = await api("projects"); } catch {}
   list = list.slice().sort((a, b) => String(b.last || "").localeCompare(String(a.last || "")));
   const cur = list.find((p) => p.name === S.project) || list[0];
-  const thumb = (p) => (p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}" alt="">` : '<img alt="">');
+  const coverOf = (p) => p.front || p.last_scan;                     // the front cover, else the first page; never just the last shot
+  const thumb = (p) => (coverOf(p) ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${coverOf(p)}" alt="">` : '<img alt="">');
   v.innerHTML = `<div class="home">
-    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Keep the book whole. Find every word."))}</p>
-      <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || cur.name }))}</button>` : ""}
+    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Your books, searchable. On your machine."))}</p>
+      <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || niceName(cur.name) }))}</button>` : ""}
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
     <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
-      ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}" data-proj="${esc(p.name)}">${thumb(p)}<div><b>${esc(p.title || p.name)}</b>
-        <div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}</div></div></div>`).join("")}</div>
+      ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}" data-proj="${esc(p.name)}">${thumb(p)}<div><b>${esc(p.title || niceName(p.name))}</b>
+        <div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>`).join("")}</div>
         ${list.length > 6 ? `<p><a href="#" id="hAll">${esc(t("All projects"))}</a></p>` : ""}` : `<div class="card empty">${esc(t("Nothing scanned yet - create your first book"))}</div>`}</div>
       <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
   const open = async (p, view) => { setProject(p.name); await refreshInfo(); go(view); };
@@ -138,10 +139,10 @@ async function viewProjects() {
   $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
   const pl = $("#plist", v);
   (list || []).forEach((p) => {
-    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.last_scan}">` : '<img alt="">'}
-      <div><b>${esc(p.title || p.name)}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}</div>
-      <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b" data-a="move" title="${esc(p.folder || "")}">${esc(t("Move…"))}</button></div></div></div></div>`);
-    c.onclick = async (e) => { const a = e.target.closest("[data-a]"); if (a && a.dataset.a === "move") return moveBook(p.name, p.folder); setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
+    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${p.front || p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.front || p.last_scan}">` : '<img alt="">'}
+      <div><b>${esc(p.title || niceName(p.name))}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div>
+      <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b" data-a="bin" title="${esc(t("Put into the bin"))}">${esc(t("Bin"))}</button><button class="b" data-a="move" title="${esc(p.folder || "")}">${esc(t("Move…"))}</button></div></div></div></div>`);
+    c.onclick = async (e) => { const a = e.target.closest("[data-a]"); if (a && a.dataset.a === "move") return moveBook(p.name, p.folder); if (a && a.dataset.a === "bin") { if (await binBook(p.name, p.title)) viewProjects(); return; } setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
     if (p.name === S.project) c.style.borderColor = "var(--acc)";
     pl.append(c);
   });

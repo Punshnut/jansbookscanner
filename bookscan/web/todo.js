@@ -15,7 +15,7 @@ function ranges(numbers) {
 }
 const changeLines = (changes) => changes.map((c) => `${CHANGE()[c.kind] || c.kind}${c.positions.length ? " (" + t("positions {n}", { n: ranges(c.positions) }) + ")" : ""}`);
 function todoText(item) {
-  return item.kind === "missing" ? t("Still to scan while the book is here: pages {n}", { n: ranges(item.numbers) })
+  return item.kind === "missing" ? t("Still to scan while the book is here: pages {n}", { n: ranges(item.numbers) }) + (item.numbers.length >= 20 ? " - " + t("a long gap is often a misread page number: try Check and repair") : "")
     : item.kind === "unfinished" ? t("The book is not finished: page {a} of {b}", { a: item.last, b: item.of })
     : item.kind === "unplaced" ? t("{n} captures wait for their place", { n: item.count })
     : item.kind === "quality" ? t("{n} captures have serious findings", { n: item.count })
@@ -102,12 +102,26 @@ function tellOpen() {
 }
 
 /** The card on top of the export view. */
+/** The buttons that renew what is out of date: everything, or only the PDFs, or only the text files. */
+function renewButtons(by) {
+  const pdf = (by.pdf || []).length > 0, text = (by.text || []).length > 0;
+  if (!pdf && !text) return "";
+  const one = pdf !== text;                                         // only one group is behind: that one is the quick way
+  return `<div class="row renew">${one ? `<button class="b pri" data-renew="${pdf ? "pdf" : "text"}">${esc(pdf ? t("Renew the PDFs only") : t("Renew full text, contents and EPUB only"))}</button>` : ""}
+    <button class="b ${one ? "" : "pri"}" data-renew="pdf,text">${esc(one ? t("Renew everything") : t("Renew all files"))}</button></div>`;
+}
 function staleCard(info) {
   const c = info.stale || [];
   if (!c.length) return "";
-  return `<div class="card stale" role="status"><span class="redo" aria-hidden="true">↻</span><div><b>${esc(t("A new export is needed"))}</b>
-    <div class="hint">${esc(t("These changes are not in the files yet:"))}</div><ul>${changeLines(c).map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div></div>`;
+  const by = info.stale_by || {}, behind = ["pdf", "text"].filter((g) => (by[g] || []).length).map((g) => (g === "pdf" ? t("PDFs") : t("text files")));
+  return `<div class="card stale" role="status"><span class="redo" aria-hidden="true">↻</span><div><b>${esc(t("A new export is needed"))}${behind.length ? ": " + esc(behind.join(" + ")) : ""}</b>
+    <div class="hint">${esc(t("These changes are not in the files yet:"))}</div><ul>${changeLines(c).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${renewButtons(by)}</div></div>`;
 }
+document.addEventListener("click", async (e) => {                   // start an export of just these groups
+  const b = e.target.closest("[data-renew]"); if (!b || !need()) return;
+  b.disabled = true;
+  try { await api(P("jobs"), "POST", { kind: "export", only: b.dataset.renew.split(",") }); if (S.view !== "export") go("export"); } catch (err) { toast(tsrv(err.message), "bad"); b.disabled = false; }
+});
 
 // ---------------------------------------------------------------- before the book goes back
 const HANDOVER = () => ({

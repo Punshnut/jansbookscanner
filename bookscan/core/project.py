@@ -155,7 +155,7 @@ class Project:
     def list_all(base: Path | None = None) -> list[Path]:
         if base:
             b = base.expanduser()
-            found = [p for p in b.iterdir() if (p / "project.db").exists()] if b.exists() else []
+            found = [p for p in b.iterdir() if (p / "project.db").exists() and not (p / ".trashed").exists()] if b.exists() else []
         else:
             found = places.projects()
         return sorted(found,

@@ -100,6 +100,9 @@ def mark_covers(project) -> list[int]:
         project.db.execute("UPDATE captures SET layout='single' WHERE id=?", (row["id"],))
         project.db.execute("UPDATE pages SET part='F', label=NULL, overrides=? WHERE capture_id=? AND part='L'", (json.dumps({"mode": mode}), row["id"]))
         project.db.execute("UPDATE pages SET status='trash' WHERE capture_id=? AND part='R'", (row["id"],))
+        was, now = f"s{row['id']:06d}_L", f"s{row['id']:06d}_F"            # the page changed its key: what was stitched to it follows
+        for other in project.db.execute("SELECT id, overrides FROM pages WHERE overrides LIKE ?", (f"%{was}%",)).fetchall():
+            project.db.execute("UPDATE pages SET overrides=? WHERE id=?", (other["overrides"].replace(was, now), other["id"]))
         found.append(row["id"])
         if mode == "spine":
             continue

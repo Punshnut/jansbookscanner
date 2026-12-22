@@ -85,21 +85,40 @@ def cmd_new(a):
     console.print(f"[green]Project created:[/] {p.root}  (layout: {p.setting('layout')})")
 
 
+def _mb(x: float) -> str:
+    return f"{x / 1024:.1f} GB" if x >= 1024 else f"{x:.0f} MB"
+
+
+def _files_state(p: Project) -> str:
+    """"never exported", "up to date" or what is behind (PDF / text)."""
+    from ..output import stale
+    if not any((p.root / "pdf").glob("*.pdf")) if (p.root / "pdf").is_dir() else True:
+        return "never exported"
+    behind = [g for g, items in stale.by_group(p).items() if items]
+    return "behind: " + " + ".join(behind) if behind else "up to date"
+
+
 def cmd_list(_a):
+    from ..core import storage
     t = Table(title=f"Projects in {SCANS_ROOT}")
-    for c in ("Name", "Pages", "Captures", "Layout", "Last"):
-        t.add_column(c)
+    for c in ("Name", "Pages", "Size", "Files", "Last"):
+        t.add_column(c, justify="right" if c in ("Pages", "Size") else "left", no_wrap=True, overflow="ellipsis", min_width=5)
+    total = 0.0
     for path in Project.list_all():
         p = Project(path)
         s = p.summary()
-        t.add_row(s["name"], str(s["pages"]), str(s["captures"]), s["layout"], s["last"] or "-")
+        size = storage.total_mb(path, ttl=0)
+        total += size
+        t.add_row(s["name"], str(s["pages"]), _mb(size), _files_state(p), (s["last"] or "-")[:10])
         p.db.close()
     console.print(t)
+    console.print(f"[dim]{_mb(total)} in all. `jbs storage` shows where it goes, `jbs bin list` the books in the bin.[/]")
 
 
 def cmd_info(a):
+    from ..core import storage
     p = _open(a.project)
-    console.print_json(json.dumps({**p.summary(), "metadata": p.metadata(), "settings": p.settings()}, default=str))
+    console.print_json(json.dumps({**p.summary(), "size_mb": storage.total_mb(p.root, ttl=0), "files": _files_state(p), "metadata": p.metadata(), "settings": p.settings()}, default=str))
 
 
 def cmd_pack(a):
@@ -543,8 +562,19 @@ def cmd_chapters(a):
 
 def cmd_process(a):
     from ..imaging import pipeline
+    from ..core import estimate, progress
     p = _open(a.project)
-    res = pipeline.run(p, only_new=not a.force)
+    progress.meter.reset()
+    units = estimate.units_for(p, "process", {"force": a.force})
+    console.print(f"[dim]About {estimate.minutes_text(estimate.seconds(units))} for what is still to do (an estimate).[/]")
+    say = _Say(units)
+    progress.callback = say
+    try:
+        res = pipeline.run(p, only_new=not a.force)
+    finally:
+        progress.callback = None
+        progress.keep(p.root)
+    console.print(f"[green]Took {say.finish()}[/]")
     lay = res.layout
     console.print(f"[green]{len(res.renders)} pages processed[/] · page size {lay['canvas']} · "
                   f"jitter median {lay.get('jitter_median_mm') or 0:.2f} mm")
@@ -570,10 +600,46 @@ def cmd_check(a):
     from ..output import verify as V
     p = _open(a.project)
     res = pipeline.run(p, only_new=not a.force)
+    from ..core import repair as RP
+    fixed = RP.auto_apply(p)                                  # what is sure is repaired by itself ("auto" mode); the rest waits for `jbs repair`
+    for d in fixed["applied"]:
+        console.print(f"[green]repaired[/] {d['text']}")
+    if fixed["applied"]:
+        console.print("[dim]Taken back with `jbs repair --undo`.[/]")
+    left = [f for f in RP.plan(p)["findings"] if not f["certain"]]
+    if left:
+        console.print(f"[yellow]{len(left)} more findings need a look: `jbs repair {p.name}`[/]")
     issues = V.collect(p, res, None, None)
     V.print_issues(p, issues, "Check")
     if not a.no_ask:
         _rescan_loop(str(p.root), issues)
+
+
+def cmd_repair(a):
+    """Check and repair: what would change (default), or apply the sure findings, or all, or take the last run back."""
+    import json as _json
+    from ..core import repair as RP
+    p = _open(a.project)
+    if a.undo:
+        r = RP.undo_last(p)
+        print("Taken back: " + "; ".join(r["undone"]))
+        return
+    if a.apply:
+        r = RP.apply(p, "sure" if a.apply == "sure" else [x for x in a.apply.split(",") if x])
+        if a.json:
+            return print(_json.dumps(r, ensure_ascii=False, indent=1))
+        for d in r["applied"]:
+            print("done   ", d["text"])
+        for d in r["failed"]:
+            print("FAILED ", d["text"], "-", d["error"])
+        print("Out of date now:", ", ".join(x["kind"] for x in r["stale"]) or "nothing (or never exported)")
+        return
+    r = RP.plan(p)
+    if a.json:
+        return print(_json.dumps(r, ensure_ascii=False, indent=1))
+    for f in r["findings"]:
+        print(f"{'sure' if f['certain'] else 'ask '}  {f['id']:<28} {f['text']}  ({f['why']})")
+    print(f"{len(r['findings'])} findings, {r['sure']} sure (mode: {r['mode']}). Apply: jbs repair {p.name} --apply sure | --apply ID,ID")
 
 
 def _parse_range(text: str | None):
@@ -592,18 +658,60 @@ def _redo_ocr(p: Project):
     shutil.rmtree(p.root / "cache" / "ocr", ignore_errors=True)
 
 
-def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, vitrine: bool = False, iiif_base: str | None = None) -> dict:
-    from ..output.export import export
+class _Say:
+    """The progress of a long job as lines in the terminal, as the browser shows it: step k of n, the stage, how far it is and
+    how long the whole job still takes (an estimate that gets better as it runs). A line when a step begins and at most one
+    every 20 seconds within it."""
+
+    def __init__(self, units: dict, every: float = 20.0):
+        from ..core import progress
+        self.PG, self.units, self.past, self.every = progress, units, progress.history(), every
+        self.stage, self.last, self.t0 = None, 0.0, time.monotonic()
+
+    def __call__(self, stage: str, done: int, total: int):
+        now = time.monotonic()
+        new = stage != self.stage
+        if not new and done < total and now - self.last < self.every:
+            return
+        if new and total:
+            console.print(f"[bold]Step {self.PG.phase_of(stage) or '-'} of {self.PG.PHASES_TOTAL}:[/] {stage} [dim]({total} units)[/]")
+        self.stage, self.last = stage, now
+        left, pct = self.PG.estimate(stage, done, total, self.units, self.past)
+        from ..core import estimate
+        bits = [f"{stage}", f"{done}/{total}", f"{pct:.0f} % of the whole job"]
+        if left and (done >= 3 or new is False):
+            bits.append(estimate.left_text(left))
+            bits.append("done around " + time.strftime("%H:%M", time.localtime(time.time() + left)))
+        console.print("[dim]  " + " · ".join(bits) + "[/]")
+
+    def finish(self) -> str:
+        from ..core import estimate
+        return estimate.minutes_text(time.monotonic() - self.t0) if time.monotonic() - self.t0 >= 90 else f"{time.monotonic() - self.t0:.0f} s"
+
+
+def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, vitrine: bool = False, iiif_base: str | None = None, only=None, quiet: bool = False) -> dict:
+    from ..core import estimate, progress
+    from ..output import export as EX
     if force:
         for sub in ("cache/geometry", "cache/render"):
             shutil.rmtree(p.root / sub, ignore_errors=True)
             (p.root / sub).mkdir(parents=True, exist_ok=True)
-    from ..core import progress
     progress.meter.reset()
+    units = estimate.units_for(p, "export", {"variants": list(variants), "only": sorted(only) if only else None})
+    say = _Say(units)
+    if not quiet:
+        console.print(f"[dim]About {estimate.minutes_text(estimate.seconds(units))} for what is still to do (an estimate; it gets better as it runs).[/]")
+    progress.callback = say
+    EX.BLOCKS.update(built=0, reused=0)
     try:
-        return export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base)
+        out = EX.export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base, only=only)
     finally:
+        progress.callback = None
         progress.keep(p.root)                    # also of a run broken off: what was measured is measured
+    if not quiet:
+        blocks = EX.BLOCKS
+        console.print(f"[green]Took {say.finish()}[/]" + (f" · PDF blocks: {blocks['built']} made again, {blocks['reused']} kept" if blocks["reused"] else ""))
+    return out
 
 
 def cmd_export(a):
@@ -616,7 +724,19 @@ def cmd_export(a):
     p = _open(a.project)
     if a.redo_ocr:
         _redo_ocr(p)
-    out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, _parse_range(a.pages), a.vitrine, a.iiif_base)
+    only = None
+    if a.only:
+        from ..output import stale
+        only = {g for g in a.only.split(",") if g in stale.GROUPS}
+        if a.only == "stale":                                  # whatever the files lack
+            only = {g for g, items in stale.by_group(p).items() if items}
+            if not only:
+                console.print("[green]The files are up to date - nothing to renew.")
+                return
+            console.print(f"[dim]Renewing only: {', '.join(sorted(only))}[/]")
+        elif not only:
+            raise SystemExit("--only: pdf, text, pdf,text or stale")
+    out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, _parse_range(a.pages), a.vitrine, a.iiif_base, only)
     console.rule("[green]Done")
     for k, v in out.items():
         console.print(f"  {k:14} {v}")
@@ -644,24 +764,225 @@ def cmd_export(a):
 
 
 def cmd_export_all(a):
-    """Batch mode: export several projects one after another (e.g. overnight); a failing project does not stop the run."""
+    """Batch mode: export several projects one after another (e.g. overnight); a failing project does not stop the run.
+    Says up front how long it will take about, and for each book how long is left for the rest."""
+    from ..core import estimate, storage
+    from ..output import stale
     names = a.projects or [path.name for path in Project.list_all()]
-    failed = []
+    plan = []
     for name in names:
-        console.rule(name)
         try:
             p = _open(name)
-            if not p.pages():
-                console.print("[dim]no pages - skipped")
+        except SystemExit:
+            console.print(f"[red]{name}: not found[/]")
+            continue
+        if not p.pages():
+            continue
+        only = None
+        if a.only == "stale":
+            by = {g for g, items in stale.by_group(p).items() if items} if any((p.root / "pdf").glob("*.pdf")) else set(stale.GROUPS)
+            if not by:
+                console.print(f"[dim]{name}: up to date - skipped[/]")
                 continue
-            _export_one(p, p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force)
-            console.print(f"[green]{name}: done")
+            only = by
+        elif a.only:
+            only = {g for g in a.only.split(",") if g in stale.GROUPS} or None
+        params = {"force": a.force, "redo_ocr": a.redo_ocr, "only": sorted(only) if only else None}
+        plan.append((p.name, only, estimate.seconds(estimate.units_for(p, "export", params)), params))
+        p.db.close()
+    if not plan:
+        console.print("[green]Nothing to do.[/]")
+        return 0
+    table = Table(title="The line")
+    for c in ("#", "Book", "What", "About"):
+        table.add_column(c, justify="right" if c in ("#", "About") else "left")
+    for i, (name, only, sec, _p) in enumerate(plan, 1):
+        table.add_row(str(i), name, ("only " + " + ".join(sorted(only))) if only else "everything", estimate.minutes_text(sec))
+    console.print(table)
+    total = sum(x[2] for x in plan)
+    console.print(f"{len(plan)} books · about {estimate.minutes_text(total)} · done around {time.strftime('%H:%M', time.localtime(time.time() + total))} [dim](an estimate)[/]")
+    if a.dry_run:
+        return 0
+    failed, rows, left = [], [], total
+    for i, (name, only, sec, params) in enumerate(plan, 1):
+        console.rule(f"{i}/{len(plan)}  {name}  [dim]· about {estimate.minutes_text(left)} left for the rest[/]")
+        t0 = time.monotonic()
+        try:
+            p = _open(name)
+            if a.redo_ocr:
+                _redo_ocr(p)
+            _export_one(p, p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, only=only)
+            rows.append((name, "done", time.monotonic() - t0))
+            console.print(f"[green]{name}: done[/]")
         except Exception as e:  # noqa: BLE001
             failed.append(name)
+            rows.append((name, f"failed: {e}", time.monotonic() - t0))
             console.print(f"[red]{name}: {e}")
+        left -= sec
     console.rule("Batch finished")
-    console.print(f"{len(names) - len(failed)} of {len(names)} projects exported" + (f" · failed: {', '.join(failed)}" if failed else ""))
+    table = Table()
+    for c in ("Book", "Result", "Took"):
+        table.add_column(c)
+    for name, res, sec in rows:
+        table.add_row(name, res, estimate.minutes_text(sec) if sec >= 90 else f"{sec:.0f} s")
+    console.print(table)
+    console.print(f"{len(plan) - len(failed)} of {len(plan)} projects exported in {estimate.minutes_text(sum(r[2] for r in rows))}" + (f" · failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0
+
+
+def cmd_storage(a):
+    """Where the space goes: per book what is kept, what can be made again, the rest; with a book, its folders; --clear removes parts."""
+    from ..core import clean, storage
+    if a.project:
+        p = _open(a.project)
+        if a.clear:
+            keys = [k for k in a.clear.split(",") if k]
+            if keys == ["light"] or keys == ["all"]:
+                freed = clean.run(p.root, keys[0])
+            else:
+                freed = storage.remove_parts(p.root, keys)
+            storage.forget(p.root)
+            console.print(f"[green]Freed {_mb(freed)}[/]")
+        t = storage.tree(p.root)
+        table = Table(title=f"{p.name}: {_mb(t['total_mb'])}")
+        for c in ("What", "Size", "Class", "Costs to make again"):
+            table.add_column(c, justify="right" if c == "Size" else "left")
+        def add(n, depth):
+            table.add_row("  " * depth + (n["name"] or f"... {n.get('count', 0)} more"), _mb(n["mb"]), {"keep": "kept", "rebuild": "can be made again", "aside": "set aside", "links": "no space of its own"}.get(n["kind"], ""), n.get("note", ""))
+            for c in n.get("children", [])[: (12 if depth == 0 else 0)]:
+                add(c, depth + 1)
+        for n in t["parts"]:
+            add(n, 0)
+        console.print(table)
+        console.print(f"[dim]kept {_mb(t['kept_mb'])} · can be made again {_mb(t['rebuild_mb'])} · other {_mb(t['other_mb'])}. Clear with `--clear light|all|render,pdfparts,...`[/]")
+        return 0
+    rows = []
+    for path in Project.list_all():
+        rows.append((path.name, storage.tree(path)))
+    table = Table(title="Storage")
+    for c in ("Book", "Total", "Kept", "Can be made again", "Other"):
+        table.add_column(c, justify="right" if c != "Book" else "left")
+    for name, t in sorted(rows, key=lambda r: -r[1]["total_mb"]):
+        table.add_row(name, _mb(t["total_mb"]), _mb(t["kept_mb"]), _mb(t["rebuild_mb"]), _mb(t["other_mb"]))
+    console.print(table)
+    free = shutil.disk_usage(SCANS_ROOT.expanduser()).free / 2**20
+    console.print(f"{_mb(sum(t['total_mb'] for _n, t in rows))} in {len(rows)} books · {_mb(free)} free on the disk. `jbs storage BOOK` opens one up.")
+    return 0
+
+
+def cmd_bin(a):
+    """The bin for books: list | put BOOK | restore BOOK | purge BOOK (asks, then deletes the folder for good)."""
+    from ..core import storage, trash
+    act = a.action or "list"
+    if act == "list":
+        items = trash.listing()
+        if not items:
+            console.print("The bin is empty.")
+            return 0
+        table = Table(title="Bin")
+        for c in ("Book", "Size", "Since"):
+            table.add_column(c)
+        for d in items:
+            table.add_row(d.name, _mb(storage.total_mb(d, ttl=0)), time.strftime("%Y-%m-%d %H:%M", time.localtime(trash.when(d))))
+        console.print(table)
+        return 0
+    if act == "empty":                                      # all of them: shown first with what each frees
+        items = trash.listing()
+        if not items:
+            console.print("The bin is empty.")
+            return 0
+        table = Table(title="Deleted for good")
+        for c in ("Book", "Size"):
+            table.add_column(c, justify="right" if c == "Size" else "left")
+        total = 0.0
+        sizes = {}
+        for d in items:
+            sizes[d.name] = storage.total_mb(d, ttl=0)
+            total += sizes[d.name]
+            table.add_row(d.name, _mb(sizes[d.name]))
+        console.print(table)
+        console.print(f"[bold]{len(items)} books, {_mb(total)} are freed.[/]")
+        if not a.yes and input("Delete all of them for good - raw pictures, pages, finished files? Type yes to confirm: ").strip().lower() != "yes":
+            console.print("Nothing deleted.")
+            return 1
+        for d in items:
+            trash.purge(d)
+        console.print(f"[green]Deleted {len(items)} books, freed {_mb(total)}.[/]")
+        return 0
+    if act == "auto":                                       # what the setting bin_days allows (the web UI does this by itself every few hours)
+        from ..core import prefs
+        days = int(prefs.load().get("bin_days", 0) or 0)
+        if not days:
+            console.print("The bin is not emptied by itself (setting bin_days is 0: `jbs set bin_days 30 --all`).")
+            return 0
+        gone = trash.sweep(days)
+        console.print(f"Deleted after {days} days: {', '.join(gone) if gone else 'nothing is due'}")
+        return 0
+    if not a.project:
+        raise SystemExit(f"jbs bin {act} BOOK")
+    if act == "put":
+        p = _open(a.project)
+        trash.move_to_bin(p.root)
+        console.print(f"[green]In the bin:[/] {p.name} (its folder stays where it is; `jbs bin restore {p.name}` brings it back)")
+        return 0
+    d = trash.find(a.project)
+    if d is None:
+        raise SystemExit(f"{a.project} is not in the bin")
+    if act == "restore":
+        trash.restore(d)
+        console.print(f"[green]Taken out of the bin:[/] {d.name}")
+        return 0
+    if act == "purge":
+        size = storage.total_mb(d, ttl=0)
+        if not a.yes and input(f"Delete {d.name} ({_mb(size)}) for good - raw pictures, pages, finished files? Type the name to confirm: ").strip() != d.name:
+            console.print("Nothing deleted.")
+            return 1
+        trash.purge(d)
+        console.print(f"[green]Deleted:[/] {d.name}")
+        return 0
+    raise SystemExit("action: list | put | restore | purge")
+
+
+def cmd_queue(a):
+    """The queue of the running web UI, from the terminal: what runs and waits, with the time left for all of it added up."""
+    import urllib.request
+    from . import instances
+    from ..core import estimate
+    found = instances.running()
+    if not found:
+        console.print("The web UI is not running (`jbs start`).")
+        return 1
+    base = f"http://127.0.0.1:{found[0][1]}/api/"
+
+    def call(path, body=None):
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, headers={"X-JBS": "1", "Content-Type": "application/json"}, method="POST" if body is not None else "GET")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode())
+    if a.resume:
+        call("jobs/resume", {})
+    if a.forget:
+        call("jobs/dismiss", {})
+    jobs = [j for j in call("jobs") if j["state"] in ("running", "queued", "interrupted")]
+    if not jobs:
+        console.print("Nothing is waiting.")
+        return 0
+    jobs.sort(key=lambda j: ({"running": 0, "queued": 1}.get(j["state"], 2), j.get("order", 0)))
+    table = Table(title="Queue")
+    for c in ("#", "Task", "Book", "State", "Left"):
+        table.add_column(c, justify="right" if c in ("#", "Left") else "left")
+    left, n = 0.0, 0
+    for j in jobs:
+        sec = (j.get("left_s") or j.get("est_s") or 0) if j["state"] in ("running", "queued") else 0
+        left += sec
+        n += j["state"] in ("running", "queued")
+        step = f"{j.get('stage', '')} {j['done']}/{j['total']}" if j["state"] == "running" and j.get("total") else ""
+        table.add_row("▶" if j["state"] == "running" else str(n) if j["state"] == "queued" else "", j["kind"], j["project"].replace("_", " "), (j["state"] + " " + step).strip(), estimate.minutes_text(sec) if sec else "")
+    console.print(table)
+    if n:
+        console.print(f"{n} in the line · about {estimate.minutes_text(left)} left · done around {time.strftime('%H:%M', time.localtime(time.time() + left))}")
+    if any(j["state"] == "interrupted" for j in jobs):
+        console.print("[yellow]Unfinished from last time: `jbs queue --resume` starts it again, `--forget` drops it.[/]")
+    return 0
 
 
 def cmd_search(a):
@@ -1029,11 +1350,24 @@ def build_parser() -> argparse.ArgumentParser:
         ("--redo-ocr", {"action": "store_true", "help": "read the text of every page again (pictures stay as they are), e.g. after changing ocr_langs"}),
         ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
         ("--pages", {"help": "only these pages as PDFs, e.g. 1-100 (no full text, EPUB or report)"}),
+        ("--only", {"metavar": "pdf|text|stale", "help": "renew only the PDFs, or only the text files (full text, contents, EPUB ...), or only what is out of date; the other files stay"}),
         ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
-    cmd("export-all", cmd_export_all, "batch: export several projects (default: all)", ("projects", {"nargs": "*"}),
-        ("--no-ocr", {"action": "store_true"}), ("--force", {"action": "store_true"}))
+    cmd("export-all", cmd_export_all, "batch: export several projects one after another (default: all); says how long it takes", ("projects", {"nargs": "*"}),
+        ("--no-ocr", {"action": "store_true"}), ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
+        ("--only", {"metavar": "pdf|text|stale", "help": "renew only the PDFs, only the text files, or whatever each book lacks"}),
+        ("--redo-ocr", {"action": "store_true", "help": "read the text of every page again"}),
+        ("--dry-run", {"action": "store_true", "help": "only say what would run and how long it takes"}))
+    cmd("storage", cmd_storage, "where the space goes: per book, or with a book its folders; --clear removes parts that can be made again", ("project", {"nargs": "?"}),
+        ("--clear", {"metavar": "light|all|PART,PART", "help": "remove what can be made again (names as in the storage view, e.g. render,pdfparts)"}))
+    cmd("bin", cmd_bin, "the bin for books: list | put | restore | purge | empty (all, shown first) | auto (what bin_days allows)", ("action", {"nargs": "?", "choices": ["list", "put", "restore", "purge", "empty", "auto"]}), ("project", {"nargs": "?"}),
+        ("--yes", {"action": "store_true", "help": "purge or empty without asking"}))
+    cmd("queue", cmd_queue, "the queue of the running web UI: what runs and waits, with the time left for all", ("--resume", {"action": "store_true", "help": "start what was left unfinished again"}),
+        ("--forget", {"action": "store_true", "help": "drop what was left unfinished"}))
     cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers - with an option to rescan", project,
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
+    cmd("repair", cmd_repair, "check and repair: doubles, page numbers, order - shows the plan; --apply does it, --undo takes it back", project,
+        ("--apply", {"metavar": "sure|ID,ID", "help": "apply the sure findings, or the ones with these ids"}),
+        ("--undo", {"action": "store_true", "help": "take the last run back"}), ("--json", {"action": "store_true"}))
     cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
         ("--limit", {"type": int, "default": 50}))
     cmd("pack", cmd_pack, "save a whole project as one file (.jbs) with checksums", project, ("--out", {"help": "target file (default: in the project's pdf folder)"}))

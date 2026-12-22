@@ -2,7 +2,7 @@
 
 # jansbookscanner
 
-### Keep the book whole. Find every word.
+### Your books, searchable. On your machine.
 
 **Turn any webcam scanner into a book scanner.** Put the book under it and turn the pages. The program straightens and
 cleans each page, reads the text (OCR) and gives you searchable PDFs and an EPUB. Everything stays on your computer:

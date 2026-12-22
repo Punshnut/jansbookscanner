@@ -272,13 +272,18 @@ function paintScan() {
   paintHero(s, cls, big, sub);
   paintFlat();
   const nPages = run ? s.pages : (S.info ? S.info.pages : "-"), exp = ((S.info || {}).settings || {}).expected_pages || 0;
-  let cntTxt = exp ? t("of {n} pages captured", { n: exp }) : t("pages captured");
-  if (exp && run && s.rate_per_min && typeof nPages === "number" && nPages < exp) cntTxt += " · " + t("about {m} min left", { m: Math.max(1, Math.round((exp - nPages) / (s.rate_per_min * (s.layout === "double" ? 2 : 1)))) });
+  const caps = S.info && typeof S.info.captures === "number" ? S.info.captures : "-";
+  let eta = "";
+  if (exp && run && s.rate_per_min && typeof nPages === "number" && nPages < exp) eta = " · " + t("about {m} min left", { m: Math.max(1, Math.round((exp - nPages) / (s.rate_per_min * (s.layout === "double" ? 2 : 1)))) });
   const done = exp && typeof nPages === "number" ? Math.min(100, (100 * nPages) / exp) : null;
+  const bgRead = S.bg && S.bg.project === S.project && S.bg.total && S.bg.done < S.bg.total ? S.bg : null;          // the reading in the background goes on beside the scanning
   const stepped = typeof nPages === "number" && S.shownPages !== undefined && nPages > S.shownPages;      // only a page more is worth a movement
   if (typeof nPages === "number") S.shownPages = nPages;
-  setHtml($("#cnt"), `<b>${nPages}</b><small>${esc(cntTxt)}${S.info && S.info.last_label ? ` · <button type="button" class="fixn" title="${esc(t("Correct the page number"))}">${esc(t("last printed page: {l}", { l: S.info.last_label }))}</button>` : ""}</small>${done === null ? "" : `<div class="progress"><i style="width:${done.toFixed(1)}%"></i></div>`}`);
-  if (stepped) restart($("#cnt b"), "up");
+  setHtml($("#cnt"), `<div class="ct"><div class="ct1"><b>${caps}</b><span>${esc(t("Captures"))}</span></div>
+    <div class="ct2"><i>${nPages}</i><span>${esc(t("Pages found"))}${exp ? " " + esc(t("of {n}", { n: exp })) : ""}${esc(eta)}${bgRead ? ` <em>${esc(t("{d} of {n} read", { d: bgRead.done, n: bgRead.total }))}</em>` : ""}</span></div>
+    ${S.info && S.info.last_label ? `<div class="ct2"><i><button type="button" class="fixn" title="${esc(t("Correct the page number"))}">${esc(S.info.last_label)}</button></i><span>${esc(t("Last printed page"))}</span></div>` : ""}</div>${done === null ? "" : `<div class="progress"><i style="width:${done.toFixed(1)}%"></i></div>`}`);
+  if (stepped || (typeof caps === "number" && S.shownCaps !== undefined && caps > S.shownCaps)) restart($("#cnt .ct1 b"), "up");
+  S.shownCaps = caps;
   const fix = $("#cnt .fixn"); if (fix) fix.onclick = fixNumber;
   paintReviewCard(run);
   paintPresence();

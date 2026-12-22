@@ -40,6 +40,13 @@ def _infos(p) -> dict[int, dict]:
     return {r[0]: _info(r[1]) for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok'")}
 
 
+def _sane_limit(p) -> int:
+    """The highest number a page of this book can carry: twice the highest known one (or the page count), plus a little.
+    A year from a head line ("1976") is above it."""
+    pages = p.pages()
+    return 2 * max([int(x.label) for x in pages if x.label and x.label.isdigit()] + [len(pages)]) + 20
+
+
 def _numbers(p, pages, infos) -> list[int | None]:
     """The printed number of every page: what was settled for a filled-in capture, else the label, else the live reading."""
     live = p.root / "cache" / "live_labels.json"
@@ -48,12 +55,13 @@ def _numbers(p, pages, infos) -> list[int | None]:
     except (OSError, ValueError):            # half written: the next look has it
         live = {}
     out, checked = [], {pg.capture_id for pg in pages if pg.label}
+    limit = _sane_limit(p)
     # up to the last page the book-wide numbering has seen, a live reading is stale (and often only extrapolated)
     last = max((i for i, pg in enumerate(pages) if pg.label), default=-1)
     for i, pg in enumerate(pages):
-        fixed = infos.get(pg.capture_id, {}).get("fill_numbers") or {}
+        fixed = {k: v for k, v in (infos.get(pg.capture_id, {}).get("fill_numbers") or {}).items() if v <= limit}
         # a live reading only counts where the book-wide numbering has not been done yet: it is the better of the two
-        lab = fixed.get(pg.part) or pg.label or (None if pg.capture_id in checked or i <= last else live.get(pg.key))
+        lab = fixed.get(pg.part) or (pg.overrides or {}).get("label") or pg.label or (None if pg.capture_id in checked or i <= last else live.get(pg.key))
         out.append(int(lab) if str(lab or "").isdigit() else None)
     # the halves of one double page follow each other; where they do not, one was guessed: keep the one that fits its neighbour
     for i in range(len(pages) - 1):
@@ -208,6 +216,9 @@ def read_numbers(p, capture_id: int, wanted: set[int] | None = None) -> dict[str
     """The page numbers read from a new capture, by part ("L"/"R"/"F"); None while its text has not been read yet."""
     parts = [pg for pg in p.pages() if pg.capture_id == capture_id]
     found, read = {}, 0
+    every = p.pages()
+    top = max([int(x.label) for x in every if x.label and x.label.isdigit()] + [len(every)])
+    sane = 2 * top + 20                               # a year in the head line ("1976") is no page number of this book
     for pg in parts:
         f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
         if not f.exists():
@@ -221,7 +232,7 @@ def read_numbers(p, capture_id: int, wanted: set[int] | None = None) -> dict[str
         label, conf = _wanted_in_margin(hocr, pg.part, wanted or set()), 1.0
         if label is None:
             label, conf = O.page_label_candidate(hocr)
-        if label and label.isdigit() and conf >= 0.5:
+        if label and label.isdigit() and conf >= 0.5 and (int(label) <= sane or (wanted and int(label) in wanted)):
             found[pg.part] = int(label)
     if read < len(parts):
         return None
@@ -274,6 +285,25 @@ def _quality(p, capture_id: int) -> float:
     return score - 8.0 * found
 
 
+def same_print(p, a: int, b: int) -> float:
+    """How alike the pictures of two captures are (0 when one cannot be read); SURE and more means the same page."""
+    store, pages = FingerprintStore(p.root), p.pages()
+    for cid in (a, b):
+        if store.get(cid) is None:
+            file = next((pg.file for pg in pages if pg.capture_id == cid), None)
+            img = cv2.imread(str(p.root / file)) if file else None
+            if img is None:
+                return 0.0
+            store.put(cid, fingerprint(img))
+    return match(store.get(a), store.get(b))
+
+
+@_locked
+def settle_pair(p, capture_id: int, numbers: dict[str, int], other: int) -> tuple[int, int] | None:
+    """One pair of doubles (see _settle_duplicate), for the repair run: (kept, dropped) or None when the pictures differ."""
+    return _settle_duplicate(p, capture_id, numbers, other=other)
+
+
 def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | None = None) -> tuple[int, int] | None:
     """The same pages twice: the better shot stays at the pages' place, the other goes to the trash (from where it can be
     taken back). Only when the pictures themselves agree as well - a misread number alone removes nothing.
@@ -286,15 +316,7 @@ def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | 
     if len(old) != 1:
         return None
     old = old.pop()
-    store = FingerprintStore(p.root)
-    for cid in (capture_id, old):
-        if store.get(cid) is None:
-            file = next(pg.file for pg in pages if pg.capture_id == cid)
-            img = cv2.imread(str(p.root / file))
-            if img is None:
-                return None
-            store.put(cid, fingerprint(img))
-    if match(store.get(capture_id), store.get(old)) < SURE:
+    if same_print(p, capture_id, old) < SURE:
         return None
     if _quality(p, capture_id) > _quality(p, old) + 1.0:
         mine = [pg for pg in pages if pg.capture_id == capture_id]
@@ -322,6 +344,9 @@ def settle(p) -> dict:
         if state not in ("waiting", "placed"):
             continue
         numbers = info.get("fill_numbers")
+        if state == "placed" and numbers and max(numbers.values()) > _sane_limit(p):
+            _set_info(p, cid, fill="end", fill_numbers=None)      # settled earlier on a year read as a page number: its place is where it stands
+            continue
         if state == "waiting" and all((pg.overrides or {}).get("mode") in ("cover", "spine") for pg in p.pages() if pg.capture_id == cid):
             _set_info(p, cid, fill="end")                 # a cover or the spine: it has no page number and its place is known
             continue

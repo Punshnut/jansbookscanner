@@ -120,6 +120,15 @@ The gentlest ways first. The program removes what holds the book, so you do not 
 | A page looks grey or yellow | the light changed | calibrate again, keep the light constant, retake the stretch |
 | Blurred capture | page still moving or camera out of focus | wait for calm, do not touch the scanner, check the focus |
 
+## Software that goes well with jbs
+None of this is needed. jbs keeps the computer awake by itself while it scans, processes or exports (macOS, Windows, Linux). A helper only matters for the times in between.
+- **Keeping the computer awake for longer**, for example during a long break at the book, or with the lid closed on a laptop that runs the server for days:
+  [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) (macOS, free), [KeepingYouAwake](https://keepingyouawake.app) (macOS, open source), Awake in [PowerToys](https://github.com/microsoft/PowerToys) (Windows), `systemd-inhibit` (Linux).
+- **Checking the files jbs writes:** [epubcheck](https://www.w3.org/publishing/epubcheck/) for the EPUB and [veraPDF](https://verapdf.org) for PDF/A. Both are free.
+- **Reading and managing the results:** [Calibre](https://calibre-ebook.com) for e-books and [Paperless-ngx](https://docs.paperless-ngx.com) for a searchable archive of documents and receipts.
+- **References for research:** [Zotero](https://www.zotero.org) takes the PDF and its metadata; see [research.md](research.md).
+- **Camera settings the browser does not offer** (fixed focus, exposure, white balance): the app of the camera maker, or `v4l2-ctl` and `guvcview` on Linux. Set them once, before the first page, and leave them.
+
 ## Respect the book and the law
 Only scan what you are allowed to. A private copy is not a licence to share. Treat old and library books gently:
 never press a brittle spine flat for the sake of a better scan.
