@@ -104,7 +104,7 @@ function edPaint() {
   ED.shown = shown;
   $("#edLayer").innerHTML = shown.map((a, n) => `<i class="z ${a.kind} ${a.colour || ""}${a.pending || ED.preview ? "" : " live"}${ED.sel === n ? " sel" : ""}" data-n="${n}" style="left:${a.rect[0] * 100}%;top:${a.rect[1] * 100}%;width:${(a.rect[2] - a.rect[0]) * 100}%;height:${(a.rect[3] - a.rect[1]) * 100}%">${a.pending || ED.preview ? "" : "<u></u>"}</i>`).join("");
   const list = all.filter((a) => !a.pending);
-  $("#edList").innerHTML = list.map((a, n) => `<div class="ed-item"><span class="dot ${a.kind} ${a.colour || ""}"></span><span>${esc(a.name)}</span>${a.final ? "" : `<button class="b" data-del="${n}" aria-label="${esc(t("Delete"))}">×</button>`}</div>`).join("") || `<div class="hint">${esc(t("Nothing marked on this page yet."))}</div>`;
+  $("#edList").innerHTML = list.map((a, n) => `<div class="ed-item"><span class="dot ${a.kind} ${a.colour || ""}"></span><span>${esc(a.name)}</span>${a.final ? "" : `<button class="b ic sm" data-del="${n}" aria-label="${esc(t("Delete"))}" title="${esc(t("Delete"))}">${ico("close")}</button>`}</div>`).join("") || `<div class="hint">${esc(t("Nothing marked on this page yet."))}</div>`;
   $("#edList").querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => edDelete(list[+b.dataset.del])));
   $("#edNoteOk").onclick = async () => { const text = $("#edText").value.trim(); if (!text) return toast(t("Write a note first"), "bad"); await edNote(ED.pending, text); $("#edText").value = ""; };
 }

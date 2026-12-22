@@ -153,12 +153,13 @@ async function viewExport() {
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
   v.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="b" id="xQueue" title="${esc(t("Several books one after another, with options"))}">${esc(t("Queue"))}</button> <button class="b" id="xRepair" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button></div>` + staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
    <div class="card"><div class="row" id="xPdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}" ${vars_.includes(id) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>
-   <div class="row" style="margin-top:8px">
+   <div class="row xbtns" style="margin-top:8px">
      <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b" data-job="export" data-trial="1" title="${esc(t("Ten pages from the body of the book as PDFs, to judge the look in a minute. The files of the whole book stay as they are."))}">${esc(t("Trial: 10 pages"))}</button>
-     <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button>
+     <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button></div>
+   <div class="row xopts">
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
      <label style="flex-direction:row;align-items:center;gap:6px" title="${esc(t("Off: they are shrunk onto the page size of the book"))}"><input type="checkbox" id="xOwn" ${i.settings.own_page_sizes === false ? "" : "checked"}> ${esc(t("Fold-outs and maps keep their own size"))}</label>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
@@ -273,8 +274,10 @@ function timeLeft(x) {
 }
 function paintJobs() {
   const running = S.jobs.some((x) => x.project === S.project && x.kind === "export" && (x.state === "running" || x.state === "queued"));
-  const go_ = document.querySelector('[data-job="export"]');
-  if (go_) { go_.disabled = running; go_.classList.toggle("working", running); go_.textContent = running ? t("Export is running …") : t("Create PDFs"); }
+  for (const go_ of document.querySelectorAll('[data-job="export"]')) {         // the trial button and the main one: both rest while an export runs, only the main one says so
+    go_.disabled = running; go_.classList.toggle("working", running);
+    if (!go_.dataset.trial) go_.textContent = running ? t("Export is running …") : t("Create PDFs");
+  }
   const j = $("#jobs"); if (!j) return;
   j.innerHTML = S.jobs.filter((x) => x.state !== "interrupted" && (!S.project || x.project === S.project)).map((x) => {
     const pct = x.total ? Math.round((100 * x.done) / x.total) : x.state === "done" ? 100 : 5;
@@ -322,7 +325,7 @@ async function paintShelf() {
       const card = el(`<figure class="book" data-proj="${esc(b.name)}">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
         <figcaption><b>${esc(b.title || niceName(b.name))}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}${b.size_mb ? `<span class="hint sz" title="${esc(t("Space on the disk"))}">${fmtMB(b.size_mb)}</span>` : ""}
         <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
-        <button class="b" data-a="edit">${esc(t("Series and tags"))}</button><button class="b" data-a="bin" title="${esc(t("Put into the bin"))}">${esc(t("Bin"))}</button></figcaption></figure>`);
+        <span class="row" style="gap:6px"><button class="b" data-a="edit">${esc(t("Series and tags"))}</button><button class="b ic sm" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button></span></figcaption></figure>`);
       const save = (metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata });
       card.querySelector("select").onchange = async (e) => { b.status = e.target.value; await save({ status: b.status }); };
       card.querySelector("[data-a=bin]").onclick = async () => { if (await binBook(b.name, b.title)) paintShelf(); };

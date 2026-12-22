@@ -583,7 +583,7 @@ def cmd_process(a):
         progress.callback = None
         say.end()
         progress.keep(p.root)
-    console.print(f"[green]Took {say.finish()}[/]")
+    console.print(f"[bold green]Finished[/] [green]in {say.finish()}[/]")
     lay = res.layout
     console.print(f"[green]{len(res.renders)} pages processed[/] · page size {lay['canvas']} · "
                   f"jitter median {lay.get('jitter_median_mm') or 0:.2f} mm")
@@ -716,7 +716,7 @@ class _Say:
         if not new and done < total and now - self.last < self.every:
             return
         if new and total:
-            console.print(f"[bold]Step {self.PG.phase_of(stage) or '-'} of {self.PG.PHASES_TOTAL}:[/] {stage} [dim]({total} units)[/]")
+            console.print(f"[bold cyan]Step {self.PG.phase_of(stage) or '-'} of {self.PG.PHASES_TOTAL}[/] [bold]{stage}[/] [dim]({total} units)[/]")
         self.stage, self.last = stage, now
         left, pct = self.PG.estimate(stage, done, total, self.units, self.past)
         from ..core import estimate
@@ -724,7 +724,7 @@ class _Say:
         if left and (done >= 3 or new is False):
             bits.append(estimate.left_text(left))
             bits.append("done around " + time.strftime("%H:%M", time.localtime(time.time() + left)))
-        console.print("[dim]  " + " · ".join(bits) + "[/]")
+        console.print("[dim cyan]  ›[/] " + " [dim]·[/] ".join([f"[white]{bits[0]}[/]", f"[cyan]{bits[1]}[/]"] + [f"[dim]{b}[/]" for b in bits[2:]]))
 
     def finish(self) -> str:
         from ..core import estimate
@@ -754,7 +754,7 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
         progress.keep(p.root)                    # also of a run broken off: what was measured is measured
     if not quiet:
         blocks = EX.BLOCKS
-        console.print(f"[green]Took {say.finish()}[/]" + (f" · PDF blocks: {blocks['built']} made again, {blocks['reused']} kept" if blocks["reused"] else ""))
+        console.print(f"[bold green]Finished[/] [green]in {say.finish()}[/]" + (f" · PDF blocks: {blocks['built']} made again, {blocks['reused']} kept" if blocks["reused"] else ""))
     return out
 
 
@@ -786,9 +786,9 @@ def cmd_export(a):
         pages = trial.trial_range(p)
         console.print(f"[dim]Trial export: pages {pages[0]}-{pages[1]} as PDFs only; the files of the whole book stay as they are[/]")
     out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, pages, a.vitrine, a.iiif_base, only)
-    console.rule("[green]Done")
+    console.rule("[bold green]Done, nice work")
     for k, v in out.items():
-        console.print(f"  {k:14} {v}")
+        console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
     if a.seal:
         from ..output import provenance
         try:
@@ -1394,7 +1394,7 @@ def cmd_menu(_a=None):
         elif act == "export":
             from ..output.export import export
             for k, v in export(p).items():
-                console.print(f"  {k:14} {v}")
+                console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
         elif act == "pages":
             cmd_pages(argparse.Namespace(project=str(p.root)))
         elif act == "meta":

@@ -8,6 +8,7 @@ import threading
 import time
 
 from ..core.log import swallowed
+from ..core.term import paint
 
 WAIT_S = 90          # longest wait for one step; after that closing goes on (worker processes are ended at the next start)
 
@@ -20,9 +21,10 @@ def bar(done: int, total: int, text: str, width: int = 28) -> None:
     """One line in the terminal that fills up; a new line when it is full. A terminal that is gone is no error."""
     try:
         filled = round(width * done / max(1, total))
-        line = f"[{'#' * filled}{'.' * (width - filled)}] {100 * done // max(1, total):3d} %  {text}"
+        blue = "1;32" if done >= total else "1;36"
+        line = f"{paint('[', '2')}{paint('█' * filled, blue)}{paint('░' * (width - filled), '2')}{paint(']', '2')} {paint(f'{100 * done // max(1, total):3d} %', '1')}  {paint(text, '32' if done >= total else '0')}"
         tty = sys.stdout.isatty()
-        print(("\r" if tty else "") + line.ljust(72), end="\n" if done >= total or not tty else "", flush=True)
+        print(("\r" if tty else "") + line + " " * 6, end="\n" if done >= total or not tty else "", flush=True)
     except (OSError, ValueError):
         pass
 

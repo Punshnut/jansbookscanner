@@ -12,7 +12,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 from rich.console import Console
-from rich.progress import Progress
 
 from . import geometry as G
 from . import light as Lt
@@ -37,6 +36,7 @@ from ..core.system import available_gb, keeps_awake, worker_init
 from ..core.utils import GEOMETRY_VERSION, MEASURE_VERSION, MEASURED, PARAMS_VERSION, stable_hash, workers
 from ..core.log import swallowed
 
+from ..core import term  # noqa: E402
 console = Console()
 
 
@@ -752,7 +752,7 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
         todo[cid] = (args, h)
     if not todo:
         return
-    with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, Progress(console=console, disable=not progress) as prog:
+    with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, term.progress(console, disable=not progress) as prog:
         t = prog.add_task(label, total=len(todo))
         done_n = 0
         wt = lambda cid: (weight or {}).get(cid, 1)             # progress counts pages (a capture is one or two), like the other stages  # noqa: E731
@@ -954,7 +954,7 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 continue
         todo.append((p, f, pl, h, base, man, ctx))
     if todo:
-        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, Progress(console=console, disable=not progress) as prog:
+        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, term.progress(console, disable=not progress) as prog:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))

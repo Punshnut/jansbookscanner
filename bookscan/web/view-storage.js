@@ -16,7 +16,7 @@ function storeRow(n, depth, book) {
   const label = n.kind === "more" ? t("… {n} more", { n: n.count }) : STORE_NAMES()[n.name] || n.name;
   const tag = KIND()[n.kind] ? `<span class="stag ${n.kind}">${esc(KIND()[n.kind])}</span>` : "";
   const clear = n.kind === "rebuild" && n.key ? `<button class="b" data-sclear="${esc(n.key)}" data-book="${esc(book)}" title="${esc(n.note || "")}">${esc(t("Clear"))}</button>` : "";
-  const aside = n.kind === "aside" && depth === 0 && n.mb > 0 && ["duplicates", "alternates"].includes(n.name) ? `<button class="b" data-saside="${esc(n.name)}" data-book="${esc(book)}" data-mb="${n.mb}">${esc(t("Delete for good"))}</button>` : "";
+  const aside = n.kind === "aside" && depth === 0 && n.mb > 0 && ["duplicates", "alternates"].includes(n.name) ? `<button class="b ic sm" data-saside="${esc(n.name)}" data-book="${esc(book)}" data-mb="${n.mb}" title="${esc(t("Delete for good"))}" aria-label="${esc(t("Delete for good"))}">${ico("trash")}</button>` : "";
   const open = n.children && n.children.length ? `<button class="stog" data-stog aria-expanded="false" aria-label="${esc(t("Show what is inside"))}">▸</button>` : `<span class="stog"></span>`;
   return `<div class="srow2 d${depth}"><div class="sl">${open}<span class="snm">${esc(label)}${n.dir || n.kind === "more" ? "" : ""}</span>${tag}${n.note ? `<small class="hint">${esc(t(n.note))}</small>` : ""}</div><span class="smb">${fmtMB(n.mb)}</span><span class="sact">${clear}${aside}</span></div>
     ${n.children && n.children.length ? `<div class="skids hidden">${n.children.map((c) => storeRow(c, depth + 1, book)).join("")}</div>` : ""}`;

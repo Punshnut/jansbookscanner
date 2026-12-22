@@ -30,7 +30,7 @@ function queueRow(j, waiting) {
   const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s ? t("{m} left", { m: mins(j.left_s) }) : "";
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
-    <span class="qt"><span class="qh"><b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small>${j.state === "running" && j.total ? `<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>` : ""}</span>
+    <span class="qt"><span class="qh"><b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small>${j.state === "running" && j.total ? `${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>` : ""}</span>
     <span class="qa">${move}${act}</span></div>`;
 }
 

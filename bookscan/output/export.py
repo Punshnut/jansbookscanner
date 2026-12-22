@@ -20,7 +20,6 @@ from PIL import Image
 import numpy as np
 import pikepdf
 from rich.console import Console
-from rich.progress import Progress
 
 from ..text import clean_read
 from ..text import figures_text
@@ -47,6 +46,7 @@ from ..capture.identity import repeated_pages_of
 from ..core.log import swallowed
 from ..core.memo import Memo
 
+from ..core import term  # noqa: E402
 console = Console()
 PT = 72.0
 RUNNING = "export.running"      # file in cache/ while an export is under way
@@ -504,7 +504,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
     outputs = {}
     for v in variants:
         parts = []
-        with Progress(console=console) as prog:
+        with term.progress(console) as prog:
             t = prog.add_task(f"PDF {v}", total=len(entries))
             starts = {e.target for e in toc.entries if e.level == 0 and e.target is not None} | {i for _, i in outline}
             PG.report(f"PDF {v}", 0, len(entries))

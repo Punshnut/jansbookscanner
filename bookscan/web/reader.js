@@ -284,7 +284,7 @@ function editTable(f) {
   const draw = () => {
     box.innerHTML = `<div class="row" style="gap:8px;margin-bottom:8px"><b>${esc(t("Correct the table"))}</b><span class="hint">${esc(t("Changes are kept and put on this table at every export."))}</span><span class="sp"></span>
       <button class="b" id="teRow">${esc(t("Add row"))}</button><button class="b" id="teCol">${esc(t("Add column"))}</button><button class="b" id="teCancel">${esc(t("Cancel"))}</button><button class="b pri" id="teSave">${esc(t("Save"))}</button></div>
-      <div class="tescroll"><table>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td><input data-r="${i}" data-c="${j}" value="${esc(c)}"></td>`).join("")}<td><button class="b" data-del="${i}" aria-label="${esc(t("Delete row"))}">×</button></td></tr>`).join("")}</table></div>`;
+      <div class="tescroll"><table>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td><input data-r="${i}" data-c="${j}" value="${esc(c)}"></td>`).join("")}<td><button class="b ic sm" data-del="${i}" aria-label="${esc(t("Delete row"))}" title="${esc(t("Delete row"))}">${ico("close")}</button></td></tr>`).join("")}</table></div>`;
     box.querySelectorAll("input").forEach((x) => (x.oninput = () => { rows[Number(x.dataset.r)][Number(x.dataset.c)] = x.value; }));
     box.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { if (rows.length > 1) { rows.splice(Number(b.dataset.del), 1); draw(); } }));
     $("#teRow", box).onclick = () => { rows.push(rows[0].map(() => "")); draw(); };

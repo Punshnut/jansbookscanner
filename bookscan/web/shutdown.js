@@ -13,7 +13,11 @@ async function askShutdown() {
   $("#sdYes").focus();                                    // Enter confirms, Esc keeps it running: no mouse needed
 }
 
-async function shutDown() {
+/** Closing can also start in the terminal (Ctrl+C, kill): the same screen then appears by itself. */
+let closingShown = false;
+async function shutDown(fromTerminal = false) {
+  if (closingShown) return;
+  closingShown = true;
   closeModal(); stopPreview();
   const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="card"><div class="big" id="sdTitle">${esc(t("Shutting down"))}</div>
     <div class="bar"><i id="sdBar"></i></div><div class="hint" id="sdStep"></div></div></div>`);
@@ -24,8 +28,8 @@ async function shutDown() {
     $("#sdTitle").textContent = t("jbs is shutting down");
     if (window.liveEvents) window.liveEvents.close();               // no "connection lost": it was wanted
   };
-  let state = await api("shutdown", "POST", {}).catch(() => null);
-  if (!state) return cover.remove();
+  let state = fromTerminal === true ? await fetch("/api/shutdown").then((r) => r.json()).catch(() => null) : await api("shutdown", "POST", {}).catch(() => null);
+  if (!state) { closingShown = false; return cover.remove(); }
   while (state) {
     show(Math.max(6, Math.round((100 * state.done) / Math.max(1, state.total))), (CLOSE_STEP()[state.step] || state.step) + " …");
     if (state.done >= state.total) break;
@@ -34,6 +38,20 @@ async function shutDown() {
   }
   done();
 }
+
+let gone = 0;
+setInterval(async () => {
+  if (closingShown) return;
+  const st = await fetch("/api/shutdown", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+  if (st && st.closing) return void shutDown(true);
+  gone = st ? 0 : gone + 1;
+  if (gone === 3 && !closingShown) {                              // closed in the terminal faster than the poll could see: the same end screen
+    closingShown = true; stopPreview();
+    if (window.liveEvents) window.liveEvents.close();
+    document.body.append(el(`<div class="closing" role="alertdialog"><div class="card"><div class="big">${esc(t("jbs is shutting down"))}</div>
+      <div class="bar"><i style="width:100%"></i></div><div class="hint">${esc(t("You can close the browser now. The terminal may need a few more seconds."))}</div></div></div>`));
+  }
+}, 700);
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "q" && e.key !== "Q") return;

@@ -84,6 +84,7 @@ from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates, paper_mask
 from ..imaging.objects import mat_grid_period
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
+from ..core.term import paint
 from .shutdown import Shutdown
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
@@ -2201,7 +2202,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
         """Ctrl+C (or a closed terminal): the same step by step closing as from the menu; a second one ends at once."""
         if CLOSE.closing:
             os._exit(130)
-        print("\nClosing - press Ctrl+C again to end at once")
+        print(paint("\nClosing", "1;33") + " - press Ctrl+C again to end at once")
         CLOSE.begin(shutdown_steps(), srv.shutdown)
     if threading.current_thread() is threading.main_thread():
         for name in ("SIGINT", "SIGTERM", "SIGHUP"):
@@ -2209,13 +2210,13 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
             if number is not None and signal.getsignal(number) != signal.SIG_IGN:
                 signal.signal(number, interrupted)
     typed = bool(sys.stdin and sys.stdin.isatty())
-    print(f"jansbookscanner running at {url}")
-    print("To quit: " + ("type q and press Enter, or " if typed else "") + "press Ctrl+C, or use the menu at the top right in the browser")
+    print(paint("jbs", "1;36") + " " + paint("is running", "1") + "  " + paint(url, "4;36") + paint("   (your books stay on this machine)", "2"))
+    print(paint("To quit:", "2") + " " + ("type " + paint("q", "1") + " and press Enter, or " if typed else "") + "press " + paint("Ctrl+C", "1") + ", or use the menu at the top right in the browser")
     if typed:
         def listen():
             for line in sys.stdin:                    # ends with the terminal
                 if line.strip().lower() == "q" and not CLOSE.closing:
-                    print("Closing ...")
+                    print(paint("Closing ...", "1;33"))
                     CLOSE.begin(shutdown_steps(), srv.shutdown)
                     return
         threading.Thread(target=listen, daemon=True).start()

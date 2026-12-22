@@ -11,11 +11,11 @@ from pathlib import Path
 
 import numpy as np
 from rich.console import Console
-from rich.progress import Progress
 
 from ..core import progress as PG
 from ..core.system import tool
 
+from ..core import term  # noqa: E402
 console = Console()
 
 ROMAN = re.compile(r"^(?=[ivxlc]+$)c{0,3}(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$")
@@ -170,7 +170,7 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
         if prepare:
             prep[key] = prepare
     if todo:
-        with ThreadPoolExecutor(workers) as ex, Progress(console=console, disable=quiet) as prog:
+        with ThreadPoolExecutor(workers) as ex, term.progress(console, disable=quiet) as prog:
             t = prog.add_task(f"OCR ({langs})", total=len(todo))
             odone = 0
             quiet or PG.report("OCR", 0, len(todo))
