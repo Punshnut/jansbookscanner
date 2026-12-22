@@ -157,6 +157,7 @@ async function viewExport() {
      <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
+     <button class="b" data-job="export" data-trial="1" title="${esc(t("Ten pages from the body of the book as PDFs, to judge the look in a minute. The files of the whole book stay as they are."))}">${esc(t("Trial: 10 pages"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button>
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
      <label style="flex-direction:row;align-items:center;gap:6px" title="${esc(t("Off: they are shrunk onto the page size of the book"))}"><input type="checkbox" id="xOwn" ${i.settings.own_page_sizes === false ? "" : "checked"}> ${esc(t("Fold-outs and maps keep their own size"))}</label>
@@ -175,7 +176,7 @@ async function viewExport() {
   $("#xPdf").onchange = () => { const ids = [...v.querySelectorAll("#xPdf input:checked")].map((x) => x.value); if (ids.length) api(P(), "PATCH", { settings: { variants: ids } }); };
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");
-  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
+  v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && !b.dataset.trial && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined, trial: b.dataset.trial ? true : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
   $("#xRepair").onclick = openRepair; $("#xQueue").onclick = () => go("queue");
   v.querySelectorAll("[data-gostore]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); go("storage"); }));
   $("#xHand").onclick = () => showHandover(S.project);
@@ -229,9 +230,10 @@ async function paintChapters() {
   box.innerHTML = `<div class="row" style="margin-bottom:8px"><select id="chVar"><option value="gray">${esc(t("gray"))}</option><option value="color">${esc(t("color"))}</option><option value="bw">${esc(t("b/w"))}</option></select>
     <button class="b pri" id="chAll">${esc(t("Cut out all chapters"))}</button></div>
     <table>${list.map((c) => `<tr><td>${esc(c.title)}</td><td class="hint">${esc(t("pages {a}-{b}", { a: c.from, b: c.to }))}${c.label_from ? " · " + esc(t("printed {a}-{b}", { a: c.label_from, b: c.label_to || "?" })) : ""}</td>
-      <td><button class="b" data-ch="${c.n}">${esc(t("Cut out"))}</button> ${c.files.map((f) => `<a href="/api/${P("files/chapters/" + encodeURIComponent(f))}" target="_blank">${esc(f.split("_").pop().replace(".pdf", ""))}</a>`).join(" ")}</td></tr>`).join("")}</table>`;
+      <td><button class="b" data-ch="${c.n}">${esc(t("Cut out"))}</button> <button class="b" data-chredo="${c.n}" title="${esc(t("Forget what was made of the pages of this chapter and make them again from the raw pictures."))}">${esc(t("Make again"))}</button> ${c.files.map((f) => `<a href="/api/${P("files/chapters/" + encodeURIComponent(f))}" target="_blank">${esc(f.split("_").pop().replace(".pdf", ""))}</a>`).join(" ")}</td></tr>`).join("")}</table>`;
   const cut = async (body) => { const r = await api(P("chapters"), "POST", { variant: $("#chVar", box).value, ...body }); toast(t("{n} PDF(s) written to pdf/chapters", { n: r.files.length }), "ok"); paintChapters(); };
   $("#chAll", box).onclick = () => cut({ all: true });
+  box.querySelectorAll("[data-chredo]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(P("jobs"), "POST", { kind: "process", redo: { chapter: Number(b.dataset.chredo), from: "geometry" } }); toast(t("The chapter is made again"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } b.disabled = false; }));
   box.querySelectorAll("[data-ch]").forEach((b) => (b.onclick = () => { const c = list[Number(b.dataset.ch) - 1]; cut({ from: c.from, to: c.to, title: c.title }); }));
 }
 // Detected table of contents (from the last export): nested list, entries with a target page are clickable

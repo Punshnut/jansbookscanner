@@ -49,5 +49,15 @@ try:
     check("raw cannot be cleared", False)
 except ValueError:
     check("raw cannot be cleared", True)
+(root / "duplicates").mkdir(exist_ok=True)
+(root / "duplicates" / "d.jpg").write_bytes(b"x" * 1048576)
+freed_ = storage.empty_aside(root, "duplicates")
+check("doubles can be emptied", freed_ >= 1.0 and not list((root / "duplicates").iterdir()), freed_)
+check("and the raw pictures stay", (root / "raw").exists())
+try:
+    storage.empty_aside(root, "raw")
+    check("only the set-aside folders", False)
+except ValueError:
+    check("only the set-aside folders", True)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

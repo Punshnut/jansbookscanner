@@ -22,13 +22,11 @@ N_BASIS = 7            # spline basis functions for k(t)
 def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
     inner = np.linspace(0, 1, n - deg + 1)
     knots = np.r_[[0] * deg, inner, [1] * deg]
-    t = np.clip(t, 0, 1 - 1e-9)
-    B = np.zeros((len(t), n))
-    for j in range(n):
-        c = np.zeros(n)
-        c[j] = 1
-        B[:, j] = BSpline(knots, c, deg, extrapolate=False)(t)
-    return np.nan_to_num(B)
+    t = np.clip(np.asarray(t, float), 0, 1 - 1e-9)
+    bad = ~np.isfinite(t)
+    B = BSpline.design_matrix(np.where(bad, 0.0, t), knots, deg).toarray()          # all basis functions in one call
+    B[bad] = 0.0
+    return B
 
 
 @dataclass
@@ -661,6 +659,30 @@ def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None =
 
 # ---------------------------------------------------------------- model fitting
 
+def _grouped_jacobian(resid, n_data: int, cid: np.ndarray, nb: int, n_curves: int, n_par: int):
+    """Finite-difference Jacobian of fit_model's residuals that perturbs the heights of all curves at once: a point depends on
+    the shape of the page, the tilt and the height of its own curve only, so those columns share evaluations (about
+    a third of the calls, the same numbers). "2-point" and the default step are what least_squares itself would use."""
+    try:
+        from scipy.optimize._numdiff import approx_derivative
+        from scipy.sparse import lil_matrix
+    except ImportError:
+        return "2-point"
+    cache: dict = {}
+
+    def jac(p):
+        f0 = resid(p)
+        if "S" not in cache or cache["S"].shape[0] != len(f0):
+            S = lil_matrix((len(f0), n_par), dtype=int)
+            S[:, :nb] = 1                                         # the shape of the page: everything depends on it
+            S[:, n_par - 1] = 1                                   # the tilt
+            S[np.arange(n_data), nb + cid] = 1                    # height of the curve a point belongs to
+            cache["S"] = S.tocsc()
+        return approx_derivative(resid, p, method="2-point", f0=f0, sparsity=cache["S"]).toarray()
+
+    return jac
+
+
 def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: list | None = None) -> PageModel:
     """Fit k(t) and the flat y0 of the lines (robust least squares)."""
     cx, cy = model.cx, model.cy
@@ -723,12 +745,13 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
 
     pr = np.asarray(prior) if prior is not None and len(prior) == NB else np.zeros(NB)
     p0 = np.r_[pr, y0_init, 0.0]
+    jac = _grouped_jacobian(resid, len(X), cid, NB, len(curves), len(p0))
     try:
         # two passes: free first (finds the right scale), then stiff over the height - without text near the outer edge
         # a free height term bends the lines into stairs; starting stiff can end in a squeezed solution
-        res = least_squares(resid, p0, loss="soft_l1", f_scale=2.0, max_nfev=300)
+        res = least_squares(resid, p0, loss="soft_l1", f_scale=2.0, max_nfev=300, jac=jac)
         stiff[0] = 2.0
-        res = least_squares(resid, res.x, loss="soft_l1", f_scale=2.0, max_nfev=300)
+        res = least_squares(resid, res.x, loss="soft_l1", f_scale=2.0, max_nfev=300, jac=jac)
         coef, y0 = unpack(res.x)
         model._dtheta = float(np.degrees(res.x[-1]))   # type: ignore[attr-defined]
         r = resid(res.x)[: len(X)] / W8

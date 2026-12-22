@@ -30,8 +30,9 @@ def alto_page(hocr, page_id: str) -> str:
 
     block, k = None, 0
     for n, line in enumerate(hocr.lines):
-        words = hocr.words[k: k + len(line["words"])]
-        k += len(line["words"])
+        at = line.get("at", k)
+        words = hocr.words[at: at + len(line["words"])]
+        k = at + len(line["words"])
         if line.get("par") != block:
             out.append(("</TextBlock>" if block is not None else "") + f'<TextBlock ID="{page_id}_b{n}">')
             block = line.get("par")

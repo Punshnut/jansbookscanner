@@ -23,9 +23,15 @@ PUBLISHERS = {                      # a word on the page -> the publisher's name
     "dpunkt": "dpunkt.verlag", "rheinwerk": "Rheinwerk", "mitp": "mitp", "vandenhoeck": "Vandenhoeck & Ruprecht", "transcript": "transcript",
     "campus verlag": "Campus", "s. fischer": "S. Fischer", "kiepenheuer": "Kiepenheuer & Witsch", "piper": "Piper", "kohlhammer": "Kohlhammer",
     "oxford university press": "Oxford University Press", "cambridge university press": "Cambridge University Press", "mit press": "MIT Press",
+    "propyläen": "Propyläen", "propylaeen": "Propyläen", "ullstein": "Ullstein", "droemer": "Droemer Knaur", "heyne": "Heyne", "goldmann": "Goldmann",
+    "thieme": "Thieme", "beltz": "Beltz", "herder": "Herder", "mohr siebeck": "Mohr Siebeck", "böhlau": "Böhlau", "cornelsen": "Cornelsen",
+    "brockhaus": "Brockhaus", "insel verlag": "Insel", "harpercollins": "HarperCollins", "macmillan": "Macmillan",
+    "mcgraw": "McGraw Hill", "morgan kaufmann": "Morgan Kaufmann", "no starch": "No Starch Press", "packt": "Packt", "apress": "Apress",
     "penguin": "Penguin", "routledge": "Routledge", "addison-wesley": "Addison-Wesley", "pearson": "Pearson", "elsevier": "Elsevier"}
 ISBN_AFTER = re.compile(r"ISBN(?:[\s-]*1[03])?\s*[:.]?\s*([0-9OoIl][0-9OoIlXx\s\-\u2010-\u2015]{8,24})", re.I)
 EBOOK = re.compile(r"e-?book|e-?pub|\bpdf\b|online", re.I)
+NEAR_RIGHTS = re.compile(r"(?:©|\(c\)|copyright)(.{0,200})", re.I)
+YEAR = re.compile(r"(?<![\d\-/.])((?:19|20)\d{2})(?![\d\-/])")
 RIGHTS = re.compile(r"(?:©|\(c\)|copyright)\s*(?:\d{4}\s*[,/\-–]\s*)*((?:19|20)\d{2})", re.I)
 EDITION = re.compile(r"auflage|edition|édition|edición", re.I)
 NAME = re.compile(r"^(?:(?:Prof|Dr|Dipl)[.\-][\w.\- ]*?\s)?([A-ZÄÖÜ][\w'’\-]+(?:\s+(?:[A-Z]\.|von|van|de|der|[A-ZÄÖÜ][\w'’\-]+)){1,3})$")
@@ -135,6 +141,11 @@ def from_pages(pages: list[tuple[int, int, list]]) -> dict[str, list[dict]]:
             r = RIGHTS.search(text)
             if r and int(r.group(1)) <= date.today().year + 1:
                 offer("year", r.group(1), 3.0, scan, pos, "imprint")
+        if not any(f["how"] == "imprint" for _, f in found["year"] if f["scan"] == scan):
+            near = NEAR_RIGHTS.search(whole)                   # "© Ullstein Buchverlage GmbH, Berlin 2024": the year stands further off
+            y = YEAR.search(near.group(1)) if near else None
+            if y and int(y.group(1)) <= date.today().year + 1:
+                offer("year", y.group(1), 2.5, scan, pos, "imprint")
         low = whole.lower()
         for key, name in PUBLISHERS.items():
             if re.search(r"(?<![\w])" + re.escape(key) + r"(?![\w])", low):

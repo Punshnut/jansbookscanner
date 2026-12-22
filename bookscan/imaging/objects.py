@@ -350,6 +350,21 @@ def border_junk(flat: np.ndarray) -> np.ndarray:
     return cv2.dilate(out, np.ones((9, 9), np.uint8))
 
 
+def _smooth_pair(num: np.ndarray, den: np.ndarray, sigma: float) -> tuple[np.ndarray, np.ndarray]:
+    """Gaussian blur of both parts of a normalised convolution. A wide blur is smooth anyway: it is done on a smaller
+    picture (sigma about 5 px there) and scaled back, which is many times faster and the same to the eye."""
+    d = int(sigma // 5)
+    if d < 2:
+        return cv2.GaussianBlur(num, (0, 0), sigma), cv2.GaussianBlur(den, (0, 0), sigma)
+    h, w = den.shape[:2]
+    size = (max(2, w // d), max(2, h // d))
+    a = cv2.resize(num, size, interpolation=cv2.INTER_AREA)
+    b = cv2.resize(den, size, interpolation=cv2.INTER_AREA)
+    a, b = cv2.GaussianBlur(a, (0, 0), sigma / d), cv2.GaussianBlur(b, (0, 0), sigma / d)
+    return (cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR).reshape(num.shape),
+            cv2.resize(b, (w, h), interpolation=cv2.INTER_LINEAR))
+
+
 def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
     """Continue the smooth paper colour into the gap (multi-stage, normalised convolution)."""
     f = img.astype(np.float32)
@@ -357,8 +372,8 @@ def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
     out = np.zeros_like(f)
     done = np.zeros(v.shape, bool)
     for sigma in (6, 20, 60, 160):
-        num = cv2.GaussianBlur(f * v[..., None], (0, 0), sigma)
-        den = cv2.GaussianBlur(v, (0, 0), sigma)[..., None]
+        num, den = _smooth_pair(f * v[..., None], v, sigma)
+        den = den[..., None]
         est = num / np.maximum(den, 1e-3)
         ok = (den[..., 0] > 0.12) & ~done
         out[ok] = est[ok]

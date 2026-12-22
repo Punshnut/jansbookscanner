@@ -22,7 +22,7 @@ The files fall into two groups: the **PDFs** (with what is made from the page pi
 
 **Long books.** Finished work is kept between exports: dewarped pages, text, renders and the PDF blocks (`pdf_chunk`
 pages each). A second export, or one after another scanning session, only builds what changed; an interrupted export
-continues where it stopped. `jbs export <p> --pages 1-100` (or the field in the Export view) makes PDFs of a page range
+continues where it stopped. `jbs export <p> --trial` (or the button "Trial: 10 pages") makes PDFs of ten pages from the body of the book to judge the look in a minute. `jbs export <p> --pages 1-100` (or the field in the Export view) makes PDFs of a page range
 only (`<p>_p1-100_color.pdf`, no full text, EPUB or report). The export checks the free disk space first. In the web
 interface most of the work is already done while scanning, see [scanning](scanning.md).
 

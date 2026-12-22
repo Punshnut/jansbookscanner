@@ -45,7 +45,7 @@ async function viewSettings() {
   };
   const lv = localStorage.getItem("setLevel") || "basic";
   const scroll = document.scrollingElement.scrollTop;
-  const groups = [...SETDEF().map(([g, items]) => ({ g, id: "sg" + g.replace(/\W+/g, "_"), items })), { g: t("Appearance"), id: "sgLook", local: true, items: LOCALSET() }];
+  const groups = [...SETDEF().map(([g, items]) => ({ g, id: "sg" + g.replace(/\W+/g, "_"), items })), { g: t("Appearance"), id: "sgLook", local: true, items: LOCALSET() }, { g: t("Phone remote (beta)"), id: "sgRemote", remote: true, items: [] }];
   const rowHtml = (g, [k, label, ty]) => {
     const [title, desc] = splitLabel(label), mod = k in own;
     return `<div class="sr ${mod ? "changed" : ""}" data-row="${k}" data-g="${esc(g)}"><div class="srt"><div class="srn">${esc(title)}</div>${desc ? `<div class="srd">${esc(desc)}</div>` : ""}<code class="srk">${k}</code></div>
@@ -63,10 +63,11 @@ async function viewSettings() {
     <div class="sx"><nav class="sxnav" aria-label="${esc(t("Settings"))}">${groups.map((x) => `<button type="button" data-go="${x.id}"><span>${esc(x.g)}</span><em></em></button>`).join("")}</nav>
     <div class="sxbody">${profs.length ? `<h3>${esc(t("Profile"))}</h3><div class="card"><div class="row"><select id="profSel">${["material", "quality"].map((g) => `<optgroup label="${esc(t(g === "material" ? "Material" : "Quality"))}">${profs.filter((x) => x.group === g).map((x) => `<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("")}</select><button class="b" id="profGo">${esc(t("Apply"))}</button></div><div class="hint" id="profHint"></div></div>` : ""}}
     ${groups.map((x) => `<section class="sxg" id="${x.id}"><h3>${esc(x.g)}</h3><div class="sxl">${x.items.map((it) => (x.local ? localHtml(it) : rowHtml(x.g, it))).join("")}</div>
-      ${x.g === t("Storage") ? `<div id="setPlaces" class="sxplaces"></div>` : ""}</section>`).join("")}
+      ${x.g === t("Storage") ? `<div id="setPlaces" class="sxplaces"></div>` : ""}${x.remote ? `<div id="setRemote" class="sxplaces"></div>` : ""}</section>`).join("")}
     <p class="hint hidden" id="setNone">${esc(t("No setting matches"))}</p></div></div>`;
   document.scrollingElement.scrollTop = scroll;
   paintPlaces($("#setPlaces", v));
+  paintRemote($("#setRemote", v));
   const save = async (body) => {
     try { await api(level === "book" ? P() : "settings", "PATCH", body); } catch { /* the reason was shown */ }
     await refreshInfo(); viewSettings();
@@ -115,4 +116,17 @@ async function viewSettings() {
     $("#profSel").onchange = hint; hint();
     $("#profGo").onclick = async () => { const r = await api(P("profile"), "POST", { name: $("#profSel").value }); toast(r.changed._skipped ? t("Profile applied; the page layout stays, the book is already scanned") : t("Profile applied"), "ok"); viewSettings(); };
   }
+}
+
+// The phone as a remote control (beta): on and off, the address to open on the phone and the code. Off again when jbs closes.
+async function paintRemote(box) {
+  if (!box) return;
+  let r; try { r = await api("remote"); } catch (e) { box.innerHTML = `<div class="card bad">${esc(tsrv(e.message))}</div>`; return; }
+  const urls = r.urls.length ? r.urls : [`http://<${t("this computer")}>:${r.port}/`];
+  box.innerHTML = `<div class="card"><div class="row"><label class="sw"><input type="checkbox" role="switch" id="remOn" ${r.on ? "checked" : ""}><i></i></label><b>${esc(t("Control the scan from the phone"))}</b><span class="sp"></span><small class="hint">${esc(r.on ? (r.connected ? t("A phone is connected") : t("Waiting for a phone")) : t("Off"))}</small></div>
+    <p class="hint">${esc(t("A page with a few big buttons for the phone in the same network: next page, undo, pause, retake. It needs the code below, is made new at every start and stops when jbs closes. The connection is not encrypted: use it at home, not in a public network."))}</p>
+    ${r.on ? `<div class="row" style="gap:18px;align-items:baseline"><div><div class="hint">${esc(t("Open on the phone"))}</div>${urls.map((u) => `<div><b style="font-size:1.15em">${esc(u)}</b></div>`).join("")}</div><div><div class="hint">${esc(t("Code"))}</div><b style="font-size:1.6em;letter-spacing:.15em">${esc(r.pin)}</b></div>${r.qr ? `<div role="img" aria-label="${esc(t("QR code of the address"))}" style="width:150px;height:150px;border-radius:6px;overflow:hidden">${r.qr}</div>` : ""}</div>` : ""}</div>`;
+  $("#remOn", box).onchange = async (e) => { try { await api("remote", "POST", { on: e.target.checked }); } catch (err) { toast(tsrv(err.message), "bad"); } paintRemote(box); };
+  clearTimeout(window.remoteTimer);
+  if (r.on) window.remoteTimer = setTimeout(() => { if (S.view === "settings" && document.body.contains(box)) paintRemote(box); }, 4000);
 }

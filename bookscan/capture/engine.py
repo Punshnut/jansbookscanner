@@ -996,6 +996,157 @@ class ScanEngine:
         except Exception:  # noqa: BLE001
             swallowed("engine._check_setup")          # advice only: a scan never fails over it
 
+    def _prepare_run(self, p, cam):
+        """Checks before the loop: disk space, consistency of the project, the resume note, the session, the picture that already lies there, the setup check and the knock trigger."""
+        low = free_gb(p.root)
+        if low < DISK_STOP_GB:
+            raise RuntimeError(f"Disk almost full ({low:.1f} GB free) - free some space before scanning")
+        if low < DISK_WARN_GB:
+            self.event("info", {"message": f"Only {low:.1f} GB free: that is room for about {int(low * 1000 / CAPTURE_MB)} more captures"})
+        for m in p.check_consistency():
+            self.event("info", {"message": m})
+        note = p.resume_note() if self.after is None and self.replace is None else None
+        if note:
+            self.event("info", {"message": note})
+        self.sid = p.start_session(self.mode, self.layout)
+        # Auto mode: what lies under the camera when the scan starts is a page too. Remember the last stored capture so that
+        # an unchanged book (resuming) is not captured twice, but a new spread is captured right away.
+        self.initial = self.mode == "auto"
+        last = p.last_capture()
+        if last is not None:
+            try:
+                img0 = cv2.imread(str(p.root / last["file"]))
+                if img0 is not None:
+                    self.last_capture_small = Q.small_gray(img0)
+                    self.last_capture_img = img0
+            except Exception:  # noqa: BLE001
+                swallowed("engine._run")
+        self.status = "Ready - turn the page" if self.mode == "auto" else "Ready - space bar / key"
+        self.event("started", {})
+        if self.once:
+            self.status = "Capturing …"
+            self._trigger.set()
+        elif self.s.get("setup_check", True):
+            self._check_setup(cam)
+        self.knock = None
+        if self.s.get("knock_trigger") and not self.once:
+            from .audio import KnockListener
+            self.knock = KnockListener(self.trigger, ratio=float(self.s.get("knock_ratio", 6.0)))
+
+    def _auto_step(self, cam, sg, last_motion_t):
+        """One look of the automatic mode: the page turn cycle wait_turn, moving, settling, burst, driven by the motion between frames."""
+        if self.paused or self.mode != "auto":
+            return
+        if self.state == "wait_turn" and self.initial:
+            # first page of the session: capture it as soon as the scene is calm and a book is there
+            if time.time() - last_motion_t >= self._calm() and self.report and self.report.coverage >= 0.08 and time.time() >= self._initial_after:
+                self.initial = False
+                if self.last_capture_small is None or Q.motion(sg, self.last_capture_small) > self.s["duplicate_thresh"] * 2:
+                    self.state, self.status = "burst", "Capturing the first page …"
+                    self._burst(cam, "first page of the session: the scene is calm and a book lies there")
+                    if not self.burst_saved and self.state in ("wait_turn", "moving"):
+                        self.initial = True                       # refused (hand, too close): try again, do not wait for a page turn
+                        self._initial_after = time.time() + 3.0
+        elif self.state == "wait_turn":
+            moved = self.motion > self.s["motion_on"]
+            changed = (self.last_capture_small is not None and
+                       Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
+            if moved or changed:
+                self.state, self.status = "moving", "Turning the page …"
+        elif self.state == "moving":
+            if time.time() - last_motion_t > 0.15:
+                self.state, self.status = "settling", "Hold still …"
+        elif self.state == "settling":
+            if self.motion > self.s["motion_off"]:
+                self.state, self.status = "moving", "Turning the page …"
+            elif time.time() - last_motion_t >= self._calm():
+                if self.report and self.report.coverage < 0.08:
+                    if self.status != "No book detected":
+                        self._why("waiting", "no book in the picture", coverage=self.report.coverage, limit=0.08)
+                    self.status = "No book detected"
+                else:
+                    self.state, self.status = "burst", "Capturing …"
+                    self._burst(cam, f"calm for {self._calm()} s after a page turn")
+
+    def _handle_trigger(self, cam):
+        """A key, pedal, knock or button press: one picture (or a burst) taken now and stored. True when a single picture was asked for and is done."""
+        if self.kind in ("cover", "spine") or self.refocus or (self.shift_pending or {}).get("kind") == "spine":
+            self._wait_for_focus(cam)
+            self.refocus = False
+        if not self.paused:
+            self.status = "Capturing …"
+            self._hooks("before_capture", wait=HK.BEFORE_WAIT)
+            many = bool(self.s.get("burst_mode")) and self.kind == "page"
+            shots = self._collect(cam) if many else []
+            if shots:
+                f = shots[0][1]
+            else:
+                _, sq, _ = cam.latest()
+                f, _, _ = cam.wait_new(sq)
+            blurred = None
+            if f is not None and self.kind == "page" and self.s.get("blur_check", True):
+                blurred = self._assess(f)
+                for t in shots:
+                    if not blurred["soft"]:
+                        break
+                    other = self._assess(t[1])
+                    if not other["soft"]:
+                        f, blurred = t[1], other
+            if f is not None:
+                self.report = Q.analyze(f)
+                self._why("capture", "taken by hand (key, button or pedal)", score=self.report.score, sharpness=self.report.sharpness)
+                # a picture taken by hand is always kept, beside the others: it never replaces one on a guess
+                # (an unfolded flap looks like the folded one). "Retake" is there for replacing.
+                self._fp_now = None
+                before = self.last_scan_id
+                self._save(f, self.report, {"trigger": "manual"})
+                self._remember(f)
+                if blurred and self.last_scan_id != before:
+                    self._judged(blurred)
+                if shots and self.last_scan_id != before:
+                    self._keep_shots([t[1] for t in shots[1:1 + int(self.s["burst_keep"])]])
+        # a single picture: done, unless it asks for a second one (reflections, a map to shift)
+        if self.once and not self.shift_pending:
+            return True
+        return False
+
+    def _handle_undo(self, p):
+        """Undo: the last capture goes into the bin of the project and the counters go back."""
+        if self.captured:
+            cid, n = self.captured.pop()
+            self.shift_pending = None
+            p.trash_capture(cid)
+            self.pages_total -= n
+            if self.after is not None:
+                self.after -= n
+            self.last_capture_small = None
+            self.last_keys, self.last_pos = [], None
+            self.status = "Last capture discarded"
+            self.event("undone", {"scan": cid, "total": self.pages_total})
+
+    def _close_run(self, p, awake):
+        """Whatever happened, the end of the scan: camera and lock released, the session closed, the check started."""
+        awake.stop()
+        if getattr(self, "knock", None):
+            if self.knock.error:
+                self.event("info", {"message": f"Knock trigger: {self.knock.error}"})
+            self.knock.stop()
+        self.hub.release()
+        try:
+            p.end_session(self.sid)
+            p.rebuild_pages_dir()
+            p.write_json_mirror()
+        finally:
+            p.unlock()
+        self.running = False
+        self.status = "Stopped"
+        self.event("stopped", {"captures": len(self.captured)})
+        if self.on_finished and self.captured:
+            try:
+                self.on_finished(self.p.name)
+            except Exception as e:  # noqa: BLE001
+                self.event("info", {"message": f"Auto check not started: {e}"})
+
     def _run(self):
         """Body of the capture thread.
 
@@ -1014,40 +1165,7 @@ class ScanEngine:
             return
         awake = KeepAwake("jansbookscanner is scanning")
         try:
-            low = free_gb(p.root)
-            if low < DISK_STOP_GB:
-                raise RuntimeError(f"Disk almost full ({low:.1f} GB free) - free some space before scanning")
-            if low < DISK_WARN_GB:
-                self.event("info", {"message": f"Only {low:.1f} GB free: that is room for about {int(low * 1000 / CAPTURE_MB)} more captures"})
-            for m in p.check_consistency():
-                self.event("info", {"message": m})
-            note = p.resume_note() if self.after is None and self.replace is None else None
-            if note:
-                self.event("info", {"message": note})
-            self.sid = p.start_session(self.mode, self.layout)
-            # Auto mode: what lies under the camera when the scan starts is a page too. Remember the last stored capture so that
-            # an unchanged book (resuming) is not captured twice, but a new spread is captured right away.
-            self.initial = self.mode == "auto"
-            last = p.last_capture()
-            if last is not None:
-                try:
-                    img0 = cv2.imread(str(p.root / last["file"]))
-                    if img0 is not None:
-                        self.last_capture_small = Q.small_gray(img0)
-                        self.last_capture_img = img0
-                except Exception:  # noqa: BLE001
-                    swallowed("engine._run")
-            self.status = "Ready - turn the page" if self.mode == "auto" else "Ready - space bar / key"
-            self.event("started", {})
-            if self.once:
-                self.status = "Capturing …"
-                self._trigger.set()
-            elif self.s.get("setup_check", True):
-                self._check_setup(cam)
-            self.knock = None
-            if self.s.get("knock_trigger") and not self.once:
-                from .audio import KnockListener
-                self.knock = KnockListener(self.trigger, ratio=float(self.s.get("knock_ratio", 6.0)))
+            self._prepare_run(p, cam)
             prev_small, last_motion_t, last_seq, rep_t, light_warned, last_tick = None, time.time(), -1, 0.0, None, 0.0
             while not self._stop.is_set():
                 self.hub.touch()
@@ -1077,112 +1195,17 @@ class ScanEngine:
                         if self.report.light != light_warned and self.report.light != "ok":
                             self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
                         light_warned = self.report.light
-                    if not self.paused and self.mode == "auto":
-                        if self.state == "wait_turn" and self.initial:
-                            # first page of the session: capture it as soon as the scene is calm and a book is there
-                            if time.time() - last_motion_t >= self._calm() and self.report and self.report.coverage >= 0.08 and time.time() >= self._initial_after:
-                                self.initial = False
-                                if self.last_capture_small is None or Q.motion(sg, self.last_capture_small) > self.s["duplicate_thresh"] * 2:
-                                    self.state, self.status = "burst", "Capturing the first page …"
-                                    self._burst(cam, "first page of the session: the scene is calm and a book lies there")
-                                    if not self.burst_saved and self.state in ("wait_turn", "moving"):
-                                        self.initial = True                       # refused (hand, too close): try again, do not wait for a page turn
-                                        self._initial_after = time.time() + 3.0
-                        elif self.state == "wait_turn":
-                            moved = self.motion > self.s["motion_on"]
-                            changed = (self.last_capture_small is not None and
-                                       Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
-                            if moved or changed:
-                                self.state, self.status = "moving", "Turning the page …"
-                        elif self.state == "moving":
-                            if time.time() - last_motion_t > 0.15:
-                                self.state, self.status = "settling", "Hold still …"
-                        elif self.state == "settling":
-                            if self.motion > self.s["motion_off"]:
-                                self.state, self.status = "moving", "Turning the page …"
-                            elif time.time() - last_motion_t >= self._calm():
-                                if self.report and self.report.coverage < 0.08:
-                                    if self.status != "No book detected":
-                                        self._why("waiting", "no book in the picture", coverage=self.report.coverage, limit=0.08)
-                                    self.status = "No book detected"
-                                else:
-                                    self.state, self.status = "burst", "Capturing …"
-                                    self._burst(cam, f"calm for {self._calm()} s after a page turn")
+                    self._auto_step(cam, sg, last_motion_t)
                 if self._trigger.is_set():
                     self._trigger.clear()
-                    if self.kind in ("cover", "spine") or self.refocus or (self.shift_pending or {}).get("kind") == "spine":
-                        self._wait_for_focus(cam)
-                        self.refocus = False
-                    if not self.paused:
-                        self.status = "Capturing …"
-                        self._hooks("before_capture", wait=HK.BEFORE_WAIT)
-                        many = bool(self.s.get("burst_mode")) and self.kind == "page"
-                        shots = self._collect(cam) if many else []
-                        if shots:
-                            f = shots[0][1]
-                        else:
-                            _, sq, _ = cam.latest()
-                            f, _, _ = cam.wait_new(sq)
-                        blurred = None
-                        if f is not None and self.kind == "page" and self.s.get("blur_check", True):
-                            blurred = self._assess(f)
-                            for t in shots:
-                                if not blurred["soft"]:
-                                    break
-                                other = self._assess(t[1])
-                                if not other["soft"]:
-                                    f, blurred = t[1], other
-                        if f is not None:
-                            self.report = Q.analyze(f)
-                            self._why("capture", "taken by hand (key, button or pedal)", score=self.report.score, sharpness=self.report.sharpness)
-                            # a picture taken by hand is always kept, beside the others: it never replaces one on a guess
-                            # (an unfolded flap looks like the folded one). "Retake" is there for replacing.
-                            self._fp_now = None
-                            before = self.last_scan_id
-                            self._save(f, self.report, {"trigger": "manual"})
-                            self._remember(f)
-                            if blurred and self.last_scan_id != before:
-                                self._judged(blurred)
-                            if shots and self.last_scan_id != before:
-                                self._keep_shots([t[1] for t in shots[1:1 + int(self.s["burst_keep"])]])
-                    # a single picture: done, unless it asks for a second one (reflections, a map to shift)
-                    if self.once and not self.shift_pending:
+                    if self._handle_trigger(cam):
                         break
                 if self._undo.is_set():
                     self._undo.clear()
-                    if self.captured:
-                        cid, n = self.captured.pop()
-                        self.shift_pending = None
-                        p.trash_capture(cid)
-                        self.pages_total -= n
-                        if self.after is not None:
-                            self.after -= n
-                        self.last_capture_small = None
-                        self.last_keys, self.last_pos = [], None
-                        self.status = "Last capture discarded"
-                        self.event("undone", {"scan": cid, "total": self.pages_total})
+                    self._handle_undo(p)
                 time.sleep(0.04)
         except Exception as e:  # noqa: BLE001
             self.error = str(e)
             self.event("error", {"message": str(e)})
         finally:
-            awake.stop()
-            if getattr(self, "knock", None):
-                if self.knock.error:
-                    self.event("info", {"message": f"Knock trigger: {self.knock.error}"})
-                self.knock.stop()
-            self.hub.release()
-            try:
-                p.end_session(self.sid)
-                p.rebuild_pages_dir()
-                p.write_json_mirror()
-            finally:
-                p.unlock()
-            self.running = False
-            self.status = "Stopped"
-            self.event("stopped", {"captures": len(self.captured)})
-            if self.on_finished and self.captured:
-                try:
-                    self.on_finished(self.p.name)
-                except Exception as e:  # noqa: BLE001
-                    self.event("info", {"message": f"Auto check not started: {e}"})
+            self._close_run(p, awake)

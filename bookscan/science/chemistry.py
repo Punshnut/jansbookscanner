@@ -24,14 +24,18 @@ def fix(token: str) -> str:
 
 def apply(hocr) -> int:
     """Sets the known compounds right in the words of a page; returns how many were changed."""
-    changed, k = 0, 0
+    changed, run = 0, 0
     for line in hocr.lines:
+        start = line.get("at", run)
+        run = start + len(line["words"])
         for i in range(len(line["words"])):
+            k = start + i                       # words outside any line shift a running count; the line knows where it starts
+            if k >= len(hocr.words):
+                break
             word = hocr.words[k]
             new = fix(word[0])
             if new != word[0]:
                 hocr.words[k] = (new, *word[1:])
                 line["words"][i] = new
                 changed += 1
-            k += 1
     return changed

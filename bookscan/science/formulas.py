@@ -26,6 +26,8 @@ from .blocks import Block
 
 SIGNS = re.compile(r"[=≤≥≠≈≡→⇒↔∑∫∏√∂∇∞∈∉⊂⊆∪∩±×÷·∘⊕⊗<>+^]|\bmod\b|[\u0370-\u03ff]")
 TAG = re.compile(r"\(\s?\d{1,3}(?:[.\-]\d{1,3}){0,2}[a-z]?\s?\)$")
+STOP = {"ist", "es", "die", "der", "das", "und", "oder", "wenn", "falls", "mit", "dass", "wird", "man", "the", "is", "if", "and", "or", "of", "to", "we",
+        "are", "be", "may", "can", "do", "in", "für", "von", "bei", "ein", "eine", "d.h.", "z.b.", "also"}
 WORD = re.compile(r"^[^\W\d_]{4,}[.,;:]?$")
 
 
@@ -39,7 +41,8 @@ def looks_like_formula(line: dict, left: float, right: float, height: float) -> 
     words = sum(1 for w in body.split() if WORD.match(w))
     letters = sum(c.isalnum() or c.isspace() for c in body)
     strong = re.search(r"[=≤≥≈≡→⇒↔∑∫∏√∂∇∈]|\bmod\b", body)
-    if not strong or words > 1 or len(body) < 5 or letters < 0.55 * len(body):
+    plain = sum(1 for w in body.lower().split() if w.strip(".,;:()") in STOP)
+    if not strong or words > 1 or plain >= 2 or len(body) < 5 or letters < 0.55 * len(body):      # two small words of a sentence: running text
         return False
     set_in = x0 - left > 1.5 * height and (right - x1 > 1.5 * height or bool(tag))
     return set_in and (signs >= 2 or bool(tag) or "=" in body)

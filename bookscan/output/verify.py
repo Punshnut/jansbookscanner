@@ -415,8 +415,23 @@ def edge_print(render_path: str) -> str | None:
     h, w = img.shape
     dark = img[int(0.05 * h): int(0.95 * h)] < 140
     e = max(2, int(0.008 * w))
-    sides = [name for name, part in (("left", dark[:, :e]), ("right", dark[:, -e:])) if part.mean() > 0.02]
+    sides = []
+    for name, part in (("left", dark[:, :e]), ("right", dark[:, -e:])):
+        col = part.mean(axis=1) > 0.5                      # rows where the edge strip is dark
+        if part.mean() > 0.02 and _longest_run(col) >= EDGE_RUN * len(col):
+            sides.append(name)                              # a rest of the background runs along the edge; a printed bar or tab is short
     return ", ".join(sides) or None
+
+
+EDGE_RUN = 0.06
+
+
+def _longest_run(flags) -> int:
+    best = cur = 0
+    for f in flags:
+        cur = cur + 1 if f else 0
+        best = max(best, cur)
+    return best
 
 
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
@@ -483,6 +498,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
             if r["capture_id"] in firsts:
                 pos, p = firsts[r["capture_id"]]
                 params = json.loads(r["params"] or "{}")
+                if params.get("match", 1.0) < 0.25:             # advice of earlier versions: weak matches were blank shots of the same mat
+                    continue
                 msg, act = describe("duplicate_image", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "duplicate_image", msg, act, p.label,
                                     {"raw": str(project.root / p.file)}, params))

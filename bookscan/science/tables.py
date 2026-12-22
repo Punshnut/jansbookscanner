@@ -1,10 +1,12 @@
 """Tables with rules (grids and the three-line tables of scientific books): found on the page picture, read once more with
 the rules taken out, and laid into rows and columns.
 
-A table without any rule (only space or a shaded ground) is not recognised: guessing columns in ordinary text would do
-more harm than a missing table."""
+A table without any rule (only space or a shaded ground) is taken only where several lines in a row fall apart into cells by
+wide gaps and the cells stand under one another with numbers in them: guessing columns in ordinary text would do more harm
+than a missing table."""
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path
 
@@ -22,6 +24,9 @@ MIN_FILLED = 0.6         # share of cells with something in them: boxes and arro
 READABLE = 60            # mean confidence of the words: screen shots and drawings read as noise
 MAX_CELL_WORDS = 9       # on average: more is running text set in columns, not a table
 ON_PAPER = 0.75          # a table stands on paper: the middle grey of its area against that of the paper
+CELL_GAP = 2.2           # median word heights of free space between two cells of a line
+MIN_ROWS = 4             # lines of a table without rules
+NUMERIC = 0.3            # share of cells that are numbers: a list of words and their explanations is not asked for
 SURE = 45                # confidence from which a word counts when the two readings are compared
 
 
@@ -64,7 +69,10 @@ def _rows(words: list[tuple]) -> list[list[tuple]]:
     rows: list[list] = []
     for w in sorted(words, key=lambda w: (w[3] + w[5]) / 2):
         mid = (w[3] + w[5]) / 2
-        if rows and mid <= max(x[5] for x in rows[-1]) - 0.25 * (w[5] - w[3]):
+        last = rows[-1] if rows else []
+        centre = sum((x[3] + x[5]) / 2 for x in last) / len(last) if last else 0.0
+        tall = sorted(x[5] - x[3] for x in last + [w])[(len(last) + 1) // 2]          # median word height of the line
+        if rows and abs(mid - centre) <= 0.5 * tall:                # one word with a long stem or a stray box does not make a line of its own
             rows[-1].append(w)
         else:
             rows.append([w])
@@ -158,8 +166,9 @@ def _take_over(hocr, box: tuple, words: list[tuple]):
     """The words of a table replace those of the page's text in its area."""
     keep_words, keep_lines, k = [], [], 0
     for line in hocr.lines:
-        items = hocr.words[k: k + len(line["words"])]
-        k += len(line["words"])
+        at = line.get("at", k)                                  # words that stand outside any line shift a running count
+        items = hocr.words[at: at + len(line["words"])]
+        k = at + len(line["words"])
         x0, y0, x1, y1 = line["bbox"]
         if not inside(box, (x0 + x1) / 2, (y0 + y1) / 2):
             keep_words += items
@@ -175,6 +184,76 @@ def _take_over(hocr, box: tuple, words: list[tuple]):
         n += len(line["words"])
     hocr.words = [w for i in order for w in keep_words[starts[i]: starts[i] + len(keep_lines[i]["words"])]]
     hocr.lines = [keep_lines[i] for i in order]
+    n = 0
+    for line in hocr.lines:                                     # the words are in line order now, without strays
+        line["at"] = n
+        n += len(line["words"])
+
+
+def _cells(row: list[tuple], gap: float) -> list[list[tuple]]:
+    """One line of words cut into cells wherever the free space is wide."""
+    out = [[row[0]]]
+    for w in row[1:]:
+        if w[2] - out[-1][-1][4] > gap:
+            out.append([w])
+        else:
+            out[-1].append(w)
+    return out
+
+
+def _is_number(text: str) -> bool:
+    if re.fullmatch(r"\(\d+\.\d+\)", text):                     # the number of an equation, not a value
+        return False
+    t = text.strip("()[]%$€±≈<>~").replace(",", ".").replace("−", "-").replace("–", "-")
+    t = t.rstrip(".")
+    try:
+        float(t)
+        return True
+    except ValueError:
+        return t.count("-") == 1 and all(p.replace(".", "").isdigit() for p in t.split("-") if p)
+
+
+def unruled(hocr, taken: list[tuple], size: tuple[int, int]) -> list[tuple]:
+    """Boxes of tables set without rules: at least MIN_ROWS lines in a row that fall apart into two or more cells, with
+    numbers among them. Areas of ruled tables (taken) are left out; size is (width, height) of the picture."""
+    words = [w for w in hocr.words if w[1] >= SURE and w[4] <= size[0] and w[5] <= size[1] and any(c.isalnum() for c in w[0])
+             and not any(inside(b, (w[2] + w[4]) / 2, (w[3] + w[5]) / 2) for b in taken)]
+    if len(words) < 12 or sum(1 for w in hocr.words if w[0].count(".") >= 6) >= 3:       # a contents page runs on dot leaders
+        return []
+    heights = sorted(w[5] - w[3] for w in words)
+    height = heights[len(heights) // 2]
+    rows = _rows(words)
+    cells = [_cells(r, CELL_GAP * height) for r in rows]
+    mid = [(min(w[3] for w in r) + max(w[5] for w in r)) / 2 for r in rows]
+    pitch = float(np.median(np.diff(mid))) if len(mid) > 2 else 2 * height
+    out, run = [], []
+
+    def close():
+        if len(run) >= MIN_ROWS:
+            span = [w for i in run for c in cells[i] for w in c]
+            number = [c for i in run for c in cells[i] if all(_is_number(w[0]) for w in c)]
+            total = sum(len(cells[i]) for i in run)
+            sure = sum(w[1] for w in span) / len(span)
+            lists = sum(1 for i in run if len(cells[i][-1]) >= 2 and cells[i][-1][0][0].rstrip().endswith(",")
+                        and all(_is_number(w[0]) for w in cells[i][-1]))
+            if lists >= 0.4 * len(run) or sum(1 for w in span if w[0].endswith(",")) >= 0.25 * len(span):                                           # "Walchner, Kasimir 245, 292": an index
+                run.clear()
+                return
+            doubt = sum(1 for w in span if w[1] < 80) / len(span)
+            if len(number) >= NUMERIC * total and sure >= 70 and doubt <= 0.5:                      # the garbage of a drawing reads with doubt
+                out.append((min(w[2] for w in span), min(w[3] for w in span), max(w[4] for w in span), max(w[5] for w in span)))
+        run.clear()
+
+    for i, row in enumerate(cells):
+        short = len(row) >= 2 and all(len(c) <= 6 for c in row)
+        if short and (not run or mid[i] - mid[run[-1]] <= 2.2 * max(pitch, 1.6 * height)):
+            run.append(i)
+        else:
+            close()
+            if short:
+                run.append(i)
+    close()
+    return out
 
 
 def find(page: str, gray: np.ndarray, hocr, langs: str, memo: Memo | None = None) -> list[Block]:
@@ -189,6 +268,15 @@ def find(page: str, gray: np.ndarray, hocr, langs: str, memo: Memo | None = None
         words = _better(hocr, box, again)
         cells = grid(words, box, vertical)
         if cells:                              # only a table changes the page's text: what was not one keeps its first reading
+            _take_over(hocr, box, words)
+            out.append(Block("table", page, box, rows=cells, text=" ".join(c for r in cells for c in r if c)))
+    for box in unruled(hocr, [b.box for b in out], (gray.shape[1], gray.shape[0])):                  # tables that are only set in space
+        pad = 12
+        box = (max(0, box[0] - pad), max(0, box[1] - pad), min(gray.shape[1], box[2] + pad), min(gray.shape[0], box[3] + pad))
+        again = _read_again(gray, np.zeros_like(gray), box, langs, memo or Memo(None)) if langs else []
+        words = _better(hocr, box, again)
+        cells = grid(words, box, [])
+        if cells and sum(1 for r in cells for c in r if c) >= 6:
             _take_over(hocr, box, words)
             out.append(Block("table", page, box, rows=cells, text=" ".join(c for r in cells for c in r if c)))
     return out

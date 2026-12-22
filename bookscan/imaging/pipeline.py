@@ -161,7 +161,11 @@ def _try_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
             stage.append(None)
             continue
         ext = EXT if layout == "double" else 0.0
-        flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
+        try:
+            flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
+        except cv2.error:                      # a degenerate model asks for a huge or empty page: this page fails, the capture goes on
+            stage.append(None)
+            continue
         ext_px = m.pose.get("fold_px", 0) if ext else 0
         flat, skew = G.residual_deskew(flat)
         if skew:
@@ -492,7 +496,9 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
     lst["edge_covered"] = round(band_cover(obj), 3)
     meas = measure_page(corr)
     ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
-    meas["margin_slope"] = round(max([abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)], default=0.0), 4)
+    sl = [abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)]
+    # a page that came out crooked has both margins slanted; one slanted margin is an indent, a list or a figure caption
+    meas["margin_slope"] = round(min(sl) if len(sl) == 2 else 0.5 * max(sl, default=0.0), 4)
     meas["pictures"] = round(float((figure_mask(corr) > 0).mean()), 3)
     sq = gutter_squeeze(corr, m.part)
     meas["gutter_squeeze"] = None if sq is None else round(sq, 3)

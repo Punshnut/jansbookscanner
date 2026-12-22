@@ -407,7 +407,7 @@ class Background:
         """The same page captured twice (also covers and pictures, which carry no text): compared by content with ALL other
         captures through their fingerprints, wherever they lie in the book."""
         import cv2
-        from ..capture.identity import FingerprintStore, fingerprint
+        from ..capture.identity import SURE, FingerprintStore, fingerprint
         store = FingerprintStore(p.root)
         files = {}
         for pg in p.pages():
@@ -421,7 +421,7 @@ class Background:
                     store.put(other, fingerprint(img))
         other, score = store.find(store.get(cid), cids=[c for c in files if c != cid])
         items = []
-        if other is not None:
+        if other is not None and score >= SURE:                   # between SAME and SURE the mat grid of two blank shots matches
             msg, act = V.describe("duplicate_image", {"other": other})
             items.append({"part": "", "code": "duplicate_image", "severity": "warn", "message": msg, "action": act, "params": {"other": other, "match": round(score, 2)}})
         self._store(p, cid, "dup", items)

@@ -147,3 +147,25 @@ def remove_parts(root: Path, keys: list[str]) -> float:
         (Path(root) / d).mkdir(parents=True, exist_ok=True)
     forget(root)
     return round(freed, 1)
+
+
+def empty_aside(root: Path, which: str) -> float:
+    """Deletes what was set aside ("duplicates" or "alternates"): only the pictures and their notes in that one folder, nothing else
+    of the book. Returns the megabytes freed. The caller asks the user first: the next export would have looked at the doubles again."""
+    if which not in ASIDE:
+        raise ValueError("Only doubles and second shots can be emptied")
+    folder = Path(root) / which
+    freed = 0
+    if folder.is_dir():
+        for f in folder.iterdir():
+            if f.is_file() and not f.is_symlink() and f.suffix.lower() in (".jpg", ".jpeg", ".json", ".png"):
+                try:
+                    freed += f.stat().st_size
+                    f.unlink()
+                except OSError:
+                    pass
+            elif f.is_dir() and not f.is_symlink():        # second shots lie in a folder per capture
+                freed += _walk(f, set())
+                shutil.rmtree(f, ignore_errors=True)
+    forget(root)
+    return round(freed / 2**20, 1)

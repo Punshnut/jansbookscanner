@@ -15,6 +15,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{p}/restore` `{scan}` · `GET …/trash` | restore · trash |
 | `GET /api/projects/{p}/issues` · `GET …/toc` | findings · table of contents |
 | `POST /api/projects/{p}/jobs` `{kind: process\|check\|export, force, ocr, variants}` | background job |
+| `GET /api/remote` · `POST /api/remote {on}` | the phone remote (beta): state, addresses and code; switch it, see [phone-remote.md](phone-remote.md) |
 | `GET /api/jobs[/{id}]` | job progress |
 | `GET/POST /api/shutdown` | POST closes the program like Ctrl+C, GET says how far that is |
 | `GET/PATCH /api/settings` | settings for all books; `{settings: {...}, reset: [keys] or "all"}` (a project takes the same `reset`) |
@@ -32,7 +33,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{p}/jobs` also takes `only: ["pdf"\|"text"]`, `redo_ocr` | renew only one group of the export |
 | `POST /api/jobs/batch` `{kind, projects: [...], force, ocr, variants, only, redo_ocr}` · `GET /api/jobs/candidates` | several books into the queue · every book with what its files lack and an estimate |
 | `POST /api/jobs/{id}/move` `{to: first\|up\|down}` · `POST /api/jobs/resume\|dismiss` | change the place of a waiting job · start or drop what was unfinished at the last end |
-| `GET /api/storage` · `GET /api/projects/{p}/storage` · `POST /api/projects/{p}/cleanup` `{level}` or `{parts: [...]}` | space per book · the folders and files of one book · clear work files |
+| `GET /api/storage` · `GET /api/projects/{p}/storage` · `POST /api/projects/{p}/cleanup` `{level}`, `{parts: [...]}` or `{aside: ["duplicates"]}` | space per book · the folders and files of one book · clear work files |
 | `GET /api/bin` · `POST /api/projects/{p}/bin` · `POST /api/bin/{name}/restore\|purge` · `POST /api/bin/empty` `{confirm, names}` | the bin for books: list (with `days` and `purge_at`) · put a book in · take out or delete for good · empty (only the books named, none that is busy) |
 | `GET /api/search?q=&limit=` | full-text search |
 | `POST /api/scan/start` `{project, mode, after, replace, layout}` · `GET /api/scan` | start · state |

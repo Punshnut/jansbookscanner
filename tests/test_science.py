@@ -56,6 +56,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check("and its cells", rows[:1] == [["Metal", "Density", "Melting"]] and rows[-1:] == [["Gold", "19300", "1064"]], rows)
     check("the words stay in the page's text", "Copper" in [w[0] for w in hocr.words] and sum(len(x["words"]) for x in hocr.lines) == len(hocr.words))
     check("plain text is no table", not tables.find("s2", page[:450], hocr, "eng"))
+    # the same table without any rule
+    bare = table_page()
+    bare[500:1000] = 255
+    for i, (a, b, c) in enumerate([("Metal", "Density", "Melting"), ("Iron", "7874", "1538"), ("Copper", "8960", "1085"), ("Silver", "10490", "962"), ("Gold", "19300", "1064")]):
+        text(bare, a, 140, 585 + i * 80)
+        text(bare, b, 560, 585 + i * 80)
+        text(bare, c, 930, 585 + i * 80)
+    cv2.imwrite(f"{tmp}/b.png", bare)
+    _tess(Path(tmp) / "b.png", Path(tmp) / "b", "eng", 300)
+    bhocr = parse_hocr(Path(tmp) / "b.hocr")
+    bfound = tables.find("s3", bare, bhocr, "eng")
+    brows = bfound[0].rows if bfound else []
+    check("a table without rules is found", len(bfound) == 1 and len(brows) == 5 and all(len(r) == 3 for r in brows), brows)
+    check("a page of text only has none", not tables.find("s4", page[:450], parse_hocr(Path(tmp) / "p.hocr"), "eng"))
     if found:
         md = markdown(found[0])
         check("markdown table", md.splitlines()[:2] == ["| Metal | Density | Melting |", "| --- | --- | --- |"], md)
@@ -84,6 +98,20 @@ check("latex in markdown with its number", markdown(block) == "$$ E = mc^2 \\tag
 os.environ["JBS_FORMULA_CMD"] = f"{sys.executable} -c \"print('$x^2$')\""
 check("an engine of your own is used", formulas.read(block, np.full((50, 50), 255, np.uint8), formulas.engine()) == "x^2")
 del os.environ["JBS_FORMULA_CMD"]
+# a table that goes on over the foot of a page
+from types import SimpleNamespace as NS
+pg = lambda k: NS(key=k)      # noqa: E731
+hp = NS(page=(0, 0, 1000, 1000))
+found = {"a": [Block("table", "a", (50, 700, 900, 980), rows=[["h1", "h2"], ["1", "2"]], number=1)],
+         "b": [Block("table", "b", (50, 20, 900, 300), rows=[["h1", "h2"], ["3", "4"]], number=2)]}
+analyse._join_across_pages([pg("a"), pg("b")], {"a": hp, "b": hp}, found)
+check("the table goes on at the head of the next page", found["b"][0].joins == 1, found["b"][0])
+with tempfile.TemporaryDirectory() as tmp2:
+    (Path(tmp2) / "cache").mkdir()
+    outs = analyse.write(Path(tmp2), Path(tmp2), "bk", found, [pg("a"), pg("b")], {}, {}, {"a": "12", "b": "13"})
+    md = outs["tables"].read_text()
+    check("one table in the list, rows of both parts, the repeated head line once",
+          md.count("## Table") == 1 and "page 12-13" in md and md.count("| h1 | h2 |") == 1 and "| 3 | 4 |" in md, md)
 check("nothing to save for an unread book", analyse.saved(Path("/nonexistent")) == [])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

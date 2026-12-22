@@ -60,7 +60,7 @@ The Check view is an inbox. It counts the open findings, **Next problem** (or th
 
 ## Sorting through the pages
 
-Open a page in the Pages view and sort like photos in a photo library: **P** keeps it, **X** marks it for retaking, **U** clears the mark - and the next page opens by itself. The filter **Retake** shows only the marked pages, and the grid names the mark on each card. A mark only sorts: it changes no picture and does not make the page be processed again. Retaking a page (Rescan) replaces it; the mark stays with the old capture.
+Open a page in the Pages view and sort like photos in a photo library: **P** keeps it, **X** marks it for retaking, **U** clears the mark - and the next page opens by itself. The filter **Retake** shows only the marked pages, and the grid names the mark on each card. A mark only sorts: it changes no picture and does not make the page be processed again. Retaking a page (Rescan) replaces it; the mark stays with the old capture. "Make this page again" in the page dialog forgets what was made of that page (straightening, rendering, text) and makes it anew from the raw picture, without a new shot (the same as `jbs redo <book> --pages N --from geometry`).
 
 ## The page editor
 

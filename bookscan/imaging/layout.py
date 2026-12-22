@@ -46,6 +46,12 @@ def _line_sides(text: np.ndarray, segs: list, tb: list) -> tuple[int, int] | Non
     return int(np.percentile(lefts, 8)), int(np.percentile(rights, 94))
 
 
+def _edge_to_edge(rows: np.ndarray) -> bool:
+    """Ink from one side of the picture to the other: print leaves a margin on both sides, a strip of the underlay does not."""
+    cols = np.nonzero(rows.sum(axis=0))[0]
+    return bool(len(cols)) and cols[-1] - cols[0] > 0.9 * rows.shape[1]
+
+
 def measure_page(flat: np.ndarray) -> dict:
     """Text box, header/footer, folio area and page type of a flat, corrected page.
 
@@ -79,7 +85,10 @@ def measure_page(flat: np.ndarray) -> dict:
     img_frac = max(img_frac, float(img_box_area / (h * w)) * 0.8)
     text = np.isin(lab, np.nonzero(small)[0]).astype(np.uint8)
     rows = text.sum(axis=1)
-    rows_on = rows > max(2, 0.004 * w)
+    # a bar of the mat (ruler, clamp) that the retouching left stands out as rows dark over most of their width: print never is
+    bars = np.convolve((bw > 0).mean(axis=1) > 0.45, np.ones(5), mode="same") > 0
+    bars[: h // 2] = False                       # the lower half only: a dark running head belongs to the page
+    rows_on = (rows > max(2, 0.004 * w)) & ~bars
     res = {"W": W, "H": H, "ink": ink, "image_frac": img_frac, "text_box": None, "folio": None,
            "header": None, "pitch": None, "ptype": "blank",
            "image_boxes": [[int(st[i, 0] * f), int(st[i, 1] * f), int((st[i, 0] + st[i, 2]) * f), int((st[i, 1] + st[i, 3]) * f)]
@@ -102,6 +111,10 @@ def measure_page(flat: np.ndarray) -> dict:
         segs.append([start, len(rows_on)])
     # discard disturbances (single dots, dirt): too flat or too little ink
     segs = [sg for sg in segs if sg[1] - sg[0] >= 3 and text[sg[0]:sg[1]].sum() >= 0.01 * w]
+    if not segs:
+        res["ptype"] = "blank" if img_frac < 0.2 else "image"
+        return res
+    segs = [sg for sg in segs if not (sg[0] > 0.8 * h and _edge_to_edge(text[sg[0]:sg[1]]))]      # rests of the mat at the foot
     if not segs:
         res["ptype"] = "blank" if img_frac < 0.2 else "image"
         return res
@@ -137,8 +150,10 @@ def measure_page(flat: np.ndarray) -> dict:
     boxes = [bx(b) for b in blocks]
     items = [(b, x) for b, x in zip(blocks, boxes) if x]
     body = []
-    for b, x in items:
+    for k, (b, x) in enumerate(items):
         bwid = x[2] - x[0]
+        if k and k == len(items) - 1 and x[3] > h * 0.88 and b[1] - b[0] < pitch * 1.8 and b[0] - items[k - 1][0][1] > 3 * pitch:
+            continue                      # one lone line far below the text: a foot line or a rest of the underlay; print_box keeps it on the page
         bh = b[1] - b[0]
         is_edge = x[1] < h * 0.12 or x[3] > h * 0.88
         if is_edge and bwid < w * 0.2 and bh < pitch * 1.8:
@@ -212,13 +227,14 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
     """Scale and shift of every page of one side (left, right or single), so that the text blocks lie on one another."""
     place: dict = {}
     n = len(plist)
-    scale, tx, ty, ty2 = [], [], [], []
+    scale, base_scale, tx, ty, ty2 = [], [], [], [], []
     for p in plist:
         m = feats[p.key]["measure"]
         edges = feats[p.key]["model"]["edges"]
         sc = 1.0
         if edges.get("top") and edges.get("bottom"):
             sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
+        base = sc
         # both halves of a double page are set with the same line spacing: a smaller one was dewarped too small
         other = feats.get(p.key[:-1] + {"L": "R", "R": "L"}.get(p.part, "?"), {}).get("measure", {})
         if m["ptype"] == "text" and other.get("ptype") == "text" and m.get("pitch") and other.get("pitch"):
@@ -226,6 +242,7 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
             if 1.05 < ratio < 1.25:
                 sc *= ratio
         scale.append(sc)
+        base_scale.append(base)
         tb = m.get("text_box")
         if tb and m["ptype"] in ("text", "mixed"):
             tx.append(tb[0] * sc)
@@ -235,6 +252,18 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
             tx.append(None)
             ty.append(None)
             ty2.append(None)
+    # The line-spacing match may enlarge a page, but never beyond the usual height of the type area: a contents page or a
+    # page of small type has its own spacing, and a page blown up 20 % would stretch the canvas of the whole book.
+    heights = [(feats[p.key]["measure"]["text_box"][3] - feats[p.key]["measure"]["text_box"][1]) * base_scale[i]
+               for i, p in enumerate(plist) if feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"]["ptype"] == "text"]
+    if len(heights) >= 5:
+        top = 1.04 * float(np.median(heights))
+        for i, p in enumerate(plist):
+            tb = feats[p.key]["measure"].get("text_box")
+            if tb and scale[i] > base_scale[i] and (tb[3] - tb[1]) * scale[i] > top:
+                scale[i] = max(base_scale[i], top / max(1, tb[3] - tb[1]))
+                if tx[i] is not None:
+                    tx[i], ty[i], ty2[i] = tb[0] * scale[i], tb[1] * scale[i], tb[3] * scale[i]
     # target = rolling median (slow trends allowed, outliers ignored)
     gx = [v for v in tx if v is not None]
     gy = [v for v in ty if v is not None]

@@ -75,9 +75,57 @@ def _variant_b(src: Path, dst: Path) -> None:
     cv2.imwrite(str(dst), out)
 
 
+def erase_leaders(img, dpi: float):
+    """Table-of-contents dot leaders ("Kette ......... 161") are read as "nennen" and "eeeee" and spoil the text layer. Rows of at
+    least six small, evenly spaced dots are painted over in a copy for recognition. Returns (picture, dots erased)."""
+    import cv2
+    import numpy as np
+    k = dpi / 272.0
+    bw = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+    n, lab, st, cen = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    ok = [i for i in range(1, n) if 2 * k <= st[i, 2] <= 14 * k and 2 * k <= st[i, 3] <= 14 * k and 0.5 <= st[i, 2] / st[i, 3] <= 2.0]
+    rows: dict[int, list[int]] = {}
+    for i in sorted(ok, key=lambda i: cen[i][1]):
+        y = int(cen[i][1])
+        key = next((r for r in rows if abs(r - y) <= 3 * k), y)
+        rows.setdefault(key, []).append(i)
+    drop = []
+    for members in rows.values():
+        members.sort(key=lambda i: cen[i][0])
+        run = [members[0]]
+        for i in members[1:] + [None]:
+            if i is not None and 6 * k <= cen[i][0] - cen[run[-1]][0] <= 40 * k:
+                run.append(i)
+                continue
+            if len(run) >= 6:
+                gaps = np.diff([cen[j][0] for j in run])
+                if gaps.std() <= 0.35 * gaps.mean():
+                    drop += run
+            run = [i] if i is not None else []
+    if not drop:
+        return img, 0
+    out = img.copy()
+    out[np.isin(lab, drop)] = int(np.percentile(img, 90))            # the paper tone
+    return out, len(drop)
+
+
 def ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
     """Tesseract (LSTM) on the page. If recognition is uncertain a second variant (contrast/binarisation) is run
     and the better one is kept. The chosen variant is stored in <base>.variant."""
+    import cv2
+    gray = cv2.imread(str(image), cv2.IMREAD_GRAYSCALE)
+    clean, dots = erase_leaders(gray, dpi) if gray is not None else (None, 0)
+    if dots:
+        image = out_base.with_name(out_base.name + "_nl.png")
+        cv2.imwrite(str(image), clean)
+    try:
+        return _ocr_page(image, out_base, langs, dpi)
+    finally:
+        if dots:
+            image.unlink(missing_ok=True)
+
+
+def _ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
     import shutil
     _tess(image, out_base, langs, dpi)
     score, n = _score(out_base)
@@ -176,7 +224,7 @@ class _Hocr(HTMLParser):
         if cls == "ocr_par":
             self.pars += 1
         if cls in ("ocr_line", "ocr_header", "ocr_caption", "ocr_textfloat") and m:
-            self._line = {"bbox": tuple(map(int, m.groups())), "words": [], "confs": [], "par": self.pars}
+            self._line = {"bbox": tuple(map(int, m.groups())), "words": [], "confs": [], "par": self.pars, "at": len(self.words)}
             self.lines.append(self._line)
         if cls == "ocrx_word" and m:
             c = re.search(r"x_wconf (\d+)", title)

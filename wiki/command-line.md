@@ -75,10 +75,15 @@ Long jobs (`jbs export`, `jbs process`, `jbs export-all`) say up front how long 
 | Command | Shows |
 |---|---|
 | `jbs list` | every book with its size and whether its files are up to date, behind (PDF, text) or never exported |
-| `jbs storage [BOOK]` | where the space goes: kept, can be made again, the rest; with a book its folders. `--clear light\|all\|render,pdfparts` removes work files |
+| `jbs storage [BOOK]` | where the space goes: kept, can be made again, the rest; with a book its folders. `--clear light\|all\|render,pdfparts` removes work files; `--clear duplicates` or `--clear alternates` deletes the doubles or second shots set aside (asks first) |
 | `jbs bin list\|put\|restore\|purge BOOK` | the bin for books; `purge` asks you to type the name, `--yes` skips that |
 | `jbs bin empty` | deletes everything in the bin for good: shows every book with its size and the total first, asks for `yes` (`--yes` skips that) |
 | `jbs bin auto` | deletes what has been in the bin longer than the setting `bin_days` allows (the web interface does this by itself every few hours) |
 | `jbs queue` | the queue of the running web UI with the time left for all of it; `--resume` / `--forget` for what was left unfinished |
 | `jbs export-all [BOOKS] --dry-run` | the line with the time for each book and for all; `--only stale`, `--force`, `--redo-ocr` as for `jbs export` |
 | `jbs check` | also what was repaired by itself and how many findings wait for `jbs repair` |
+
+
+While `jbs export`, `jbs process` and other long jobs run in a terminal, **p** (or the space bar) pauses the job at the next small step and goes on with the same key; Ctrl+C still ends it. Nothing is read when the input is not a terminal.
+
+`jbs start --remote` also switches on the phone remote (beta) and prints its address and code, see [phone-remote.md](phone-remote.md).

@@ -18,6 +18,7 @@ class Block:
     tag: str = ""                 # the number the book gives it, such as "(3.14)"
     number: int = 0               # counted through the book, by kind
     image: str = ""               # formula: file name of its picture, relative to the export folder
+    joins: int = 0                # table: the number of the table on the page before that this one goes on from
 
     def to_dict(self) -> dict:
         return asdict(self)

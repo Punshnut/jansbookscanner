@@ -50,6 +50,7 @@ from ..core import flight as FR
 from ..core import burn as BURN
 from ..core import repair as REPAIR
 from ..core import storage as STORAGE
+from .remote import Remote
 from ..core import trash as BIN
 from ..core import estimate as ESTIMATE
 from ..output.export import BLOCKS as EXPORT_BLOCKS
@@ -97,6 +98,7 @@ PORT = 8765
 HUB = CameraHub()
 ENGINE: ScanEngine | None = None
 ENGINE_LOCK = threading.Lock()
+REMOTE = Remote(lambda: ENGINE, PORT)               # the phone as a remote control (beta): off until it is switched on
 
 
 # ---------------------------------------------------------------- jobs (process / check / export)
@@ -118,6 +120,25 @@ def copy_exports(files: dict, folder: Path, name: str) -> Path:
 TOC_SEEN: dict[str, tuple] = {}       # project folder -> (what the answer depends on, the list)
 
 
+HOCR_PARSED: dict[str, tuple] = {}     # file -> (modified, size, parsed): a list is looked at far more often than a page is read again
+
+
+def _parsed_hocr(f: Path):
+    """The parsed text of a page for reading only; read again when the file changed."""
+    try:
+        st = f.stat()
+    except OSError:
+        return None
+    seen = HOCR_PARSED.get(str(f))
+    if seen and seen[:2] == (st.st_mtime_ns, st.st_size):
+        return seen[2]
+    h = O.parse_hocr(f)
+    if len(HOCR_PARSED) > 3000:
+        HOCR_PARSED.clear()
+    HOCR_PARSED[str(f)] = (st.st_mtime_ns, st.st_size, h)
+    return h
+
+
 def current_toc(p: Project, cached: dict) -> dict:
     """The stored contents list with today's page order (cached: reading the text of a whole book takes a moment)."""
     pages = p.pages()
@@ -130,7 +151,7 @@ def current_toc(p: Project, cached: dict) -> dict:
     for pg in ordered:
         f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
         try:
-            hocrs.append(O.parse_hocr(f) if f.exists() else None)
+            hocrs.append(_parsed_hocr(f))
         except Exception:  # noqa: BLE001
             hocrs.append(None)
     found = T.refresh(cached, hocrs, [pg.label for pg in ordered])
@@ -191,7 +212,7 @@ class Jobs:
 
     def _persist(self):
         """Writes the jobs that are waiting or running (and those that were stopped only because jbs closed) to disk."""
-        keep = [{"project": j["project"], "kind": j["kind"], "params": j["params"], "ts": j["started"]} for j in sorted(self.items.values(), key=lambda x: x["started"])
+        keep = [{"project": j["project"], "kind": j["kind"], "params": j["params"], "ts": j["started"]} for j in sorted(self.items.values(), key=lambda x: (x.get("order", 0), x["started"]))
                 if j["kind"] not in self.NO_RESUME and (j["state"] in ("queued", "running") or (j["state"] == "cancelled" and j.get("closing")) or j["state"] == "interrupted")]
         try:
             f = self._queue_file()
@@ -217,12 +238,12 @@ class Jobs:
                 self.counter += 1
                 jid = f"j{self.counter:04d}"
                 self.items[jid] = {"id": jid, "project": str(r["project"]), "kind": r["kind"], "params": r.get("params") or {}, "state": "interrupted", "stage": "interrupted",
-                                   "done": 0, "total": 0, "started": float(r.get("ts") or time.time()), "ended": None, "result": None, "error": None, "order": float(self.counter)}
+                                   "done": 0, "total": 0, "started": float(r.get("ts") or time.time()), "ended": None, "result": None, "error": None, "order": float(self.counter)}      # the file lists the line in order
 
     def resume(self, ids=None) -> list[dict]:
         """Starts the interrupted jobs again, in the order they were first given (all of them, or the ones with these ids)."""
         with self.lock:
-            old = sorted((j for j in self.items.values() if j["state"] == "interrupted" and (not ids or j["id"] in ids)), key=lambda j: j["started"])
+            old = sorted((j for j in self.items.values() if j["state"] == "interrupted" and (not ids or j["id"] in ids)), key=lambda j: (j.get("order", 0), j["started"]))
             for j in old:
                 self.items.pop(j["id"], None)
         return [self.create(j["project"], j["kind"], j["params"]) for j in old]
@@ -241,7 +262,9 @@ class Jobs:
             ids.insert(j, ids.pop(i))
             for n, x in enumerate(ids):
                 self.items[x]["order"] = float(n)
-            return [self.items[x] for x in ids]
+            moved = [self.items[x] for x in ids]
+        self._persist()                                # the new order survives a restart
+        return moved
 
     def dismiss(self, ids=None):
         with self.lock:
@@ -341,6 +364,10 @@ class Jobs:
                         if prm.get("redo_ocr"):
                             shutil.rmtree(p.root / "cache" / "ocr", ignore_errors=True)
                         rng = prm.get("pages")
+                        if rng is None and prm.get("trial"):
+                            from ..core import trial
+                            a_, b_ = trial.trial_range(p)
+                            rng = f"{a_}-{b_}"
                         if rng is not None:
                             a, _, b = str(rng).partition("-")
                             rng = (int(a), int(b or a))
@@ -393,7 +420,7 @@ class Jobs:
 JOBS = Jobs()
 JOBS.load()
 BURNS: dict[str, tuple] = {}                     # final blacking out that was shown and waits for the second yes: token -> (project, plan, when)
-JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only")
+JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only", "trial")
 IMPORT_FILES: dict[str, set[str]] = {}          # files of the last import plan per project (thumbnails are served for these only)
 
 
@@ -886,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
     G_ROUTES = {"bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places",
                 "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels",
-                "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan",
+                "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
 
     def _api(self, method: str, seg: list[str], q: dict):
@@ -1040,6 +1067,20 @@ class Handler(BaseHTTPRequestHandler):
             info = project_info(p)
             p.db.close()
             return self._json(info, 201)
+        raise KeyError("Unknown endpoint")
+
+    def _g_remote(self, method: str, seg: list[str], q: dict):
+        """The phone as a remote control (beta). GET: whether it is on, the address and the code. POST {on: true|false}: switch it."""
+        if method == "GET":
+            return self._json(REMOTE.status())
+        if method == "POST":
+            if self.headers.get("X-JBS") != "1":
+                return self._err(403, "This request has to come from the program's own page")
+            on = bool(self._body().get("on"))
+            try:
+                return self._json(REMOTE.start() if on else REMOTE.stop())
+            except OSError as e:
+                raise ValueError(f"The remote could not start (port {REMOTE.port}): {e}") from None
         raise KeyError("Unknown endpoint")
 
     def _g_report(self, method: str, seg: list[str], q: dict):
@@ -1715,6 +1756,8 @@ class Handler(BaseHTTPRequestHandler):
             if busy:
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
             b = self._body()
+            if b.get("aside"):                                  # doubles / second shots, after the question in the browser
+                return self._json({"freed_mb": sum(STORAGE.empty_aside(p.root, str(w)) for w in b["aside"])})
             if b.get("parts"):                                  # chosen parts of the storage view (names as in core/clean.py)
                 parts = [str(x) for x in b["parts"]]
                 return self._json({"freed_mb": STORAGE.remove_parts(p.root, parts), "after": CL.summary(p.root)})
@@ -1992,7 +2035,7 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
+def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remote: bool = False):
     """Start the web UI on localhost and block until it is stopped.
 
     Registers the instance, starts the background processor and a delayed clean-up sweep; on exit it stops a
@@ -2007,6 +2050,12 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     if left:
         print(f"ended {left} worker processes that an earlier run had left behind")
     register(port)
+    if remote:                                                                      # on purpose, with the flag: the phone as a remote control
+        try:
+            info = REMOTE.start()
+            print(f"Phone remote (beta) on: open {info['urls'][0] if info['urls'] else 'http://<this computer>:%d/' % info['port']}  code {info['pin']}")
+        except OSError as e:
+            print(f"The phone remote could not start: {e}")
     FR.start()                                                                      # FLIGHT
     BG.start()
     FR.watch(lambda: ENGINE, BG.status)                                              # FLIGHT
@@ -2064,6 +2113,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False):
     finally:
         if CLOSE.thread:
             CLOSE.thread.join(timeout=10)
+        REMOTE.stop()
         BG.stop()
         if ENGINE and ENGINE.running:
             ENGINE.stop()

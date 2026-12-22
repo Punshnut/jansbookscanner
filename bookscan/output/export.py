@@ -10,6 +10,7 @@ import shutil
 from collections import Counter
 import subprocess
 import time
+import types
 from datetime import datetime
 from pathlib import Path
 
@@ -680,17 +681,9 @@ def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, 
     return outputs
 
 
-def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
-           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None, only=None) -> dict:
-    """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
-    full text, EPUB or report then.
-
-    only: a set of groups to renew, "pdf" (the PDFs and what is made from the page pictures) and/or "text" (full text, table
-    of contents, EPUB, tables, lists, extras). The files of the other group stay as they are. Default: both."""
-    groups = {g for g in (only or stale.GROUPS) if g in stale.GROUPS} or set(stale.GROUPS)
-    do_pdf, do_text = "pdf" in groups, "text" in groups
-    t0 = time.time()
-    s = project.settings()
+def _prepare(project: Project, page_range) -> "P.ProcessResult":
+    """Before anything is written: room on the disk, refused pictures that show missing pages taken over, shots with a hand over the
+    print set aside, the pictures processed, covers told apart, files of blacked-out pages removed. Returns the result of processing."""
     n_pages = len(project.pages())
     need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
     if free_gb(project.root) < need_gb:
@@ -705,11 +698,144 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     res = P.run(project)
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
         res = P.run(project)
-    root = project.root
     if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
-        gone = redact.clear_outputs(root, project.name)
+        gone = redact.clear_outputs(project.root, project.name)
         if gone:
             console.print(f"[yellow]Blacked-out pages: {len(gone)} earlier export files removed before writing new ones")
+    return res
+
+
+def _optional_outputs(run, outputs: dict, want_master: bool, wanted: set, want_cbz: bool, want_proof: bool, keep_parts) -> None:
+    """What the book gets besides the PDFs and the text: the master copy, ALTO, marked passages, the record, the time-lapse, CBZ,
+    the list files and the correction package; then the PDF blocks that are no longer used are removed. Each one may fail alone."""
+    (
+        project, s, pages, entries, hocrs, labels, reg_plan, meta, root, pdf_dir, name, res, do_pdf, do_text
+    ) = (
+        run.project, run.s, run.pages, run.entries, run.hocrs, run.labels, run.reg_plan, run.meta, run.root,
+        run.pdf_dir, run.name, run.res, run.do_pdf, run.do_text
+    )
+    if want_master and do_pdf:
+        if any((p.overrides or {}).get("redact") for p in pages):
+            console.print("[yellow]Master copy skipped: it shows the untouched captures, and this book has blacked-out pages")
+        else:
+            outputs["master"] = write_master(pdf_dir / f"{name}_master.pdf", project, pages)
+    for kind in sorted(wanted):
+        if (kind == "timelapse" and not do_pdf) or (kind != "timelapse" and not do_text):
+            continue
+        try:
+            if kind == "alto":
+                outputs["alto"] = extras.write_alto(pdf_dir / f"{name}_alto.zip", pages, hocrs, labels, meta.get("title") or name)
+            elif kind == "marks":
+                from . import marks
+                quotes = marks.harvest([(labels[n][0] or str(n + 1), Path(res.feats[p.key]["flat"])) for n, p in enumerate(pages)
+                                        if not (p.overrides or {}).get("redact") and res.feats[p.key]["measure"].get("mode") == "normal"], project.setting("ocr_langs"))   # maps and full pictures are not read for marks
+                (pdf_dir / f"{name}_marks.md").write_text(marks.markdown(meta.get("title") or name, quotes), encoding="utf-8")
+                (pdf_dir / f"{name}_marks.tsv").write_text(marks.anki(meta.get("title") or name, quotes), encoding="utf-8")
+                (pdf_dir / f"{name}_marks.json").write_text(json.dumps(quotes, ensure_ascii=False), encoding="utf-8")
+                outputs["marks"] = pdf_dir / f"{name}_marks.md"
+            elif kind == "protocol":
+                outputs["protocol"] = extras.write_protocol(pdf_dir / f"{name}_protocol.json", project, pages, res, labels)
+            elif any((p.overrides or {}).get("redact") for p in pages):
+                console.print("[yellow]Time-lapse skipped: it shows the untouched captures, and this book has blacked-out pages")
+            else:
+                outputs["timelapse"] = extras.write_timelapse(pdf_dir / f"{name}_timelapse.mp4", list(dict.fromkeys(project.root / p.file for p in pages)))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]{kind} skipped: {e}")
+    if want_cbz and do_pdf:
+        try:
+            from . import cbz
+            outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
+                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]CBZ skipped: {e}")
+    if reg_plan and do_text:
+        try:
+            outputs.update(_write_list_files(pdf_dir, name, reg_plan, [l for l, _ in labels]))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]List files skipped: {e}")
+    if want_proof and do_pdf:
+        try:
+            from . import ocrpack
+            outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Correction package skipped: {e}")
+    if keep_parts is not None:
+        for old in (root / "cache" / "pdfparts").glob("*.pdf"):
+            if old.name not in keep_parts:
+                old.unlink(missing_ok=True)
+        for old in (root / "cache" / "pdfparts").glob("*.tmp"):
+            old.unlink(missing_ok=True)
+
+
+
+def _finish(run, outputs: dict) -> dict:
+    """The last small pieces (tables and formulas, full text, pictures, the folder to hand on, the flipbook, companion files, the
+    report), then the record of what is up to date. Returns the files."""
+    (
+        project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta, root, pdf_dir, name, canvas,
+        res, vitrine, iiif_base, do_pdf, do_text, flipbook, page_range, t0, left_out, groups, marker
+    ) = (
+        run.project, run.s, run.pages, run.entries, run.hocrs, run.labels, run.ocr_out, run.toc, run.reg_plan,
+        run.outline, run.meta, run.root, run.pdf_dir, run.name, run.canvas, run.res, run.vitrine, run.iiif_base,
+        run.do_pdf, run.do_text, run.flipbook, run.page_range, run.t0, run.left_out, run.groups, run.marker
+    )
+    steps = 6                        # the small pieces at the end: files for programs, text, pictures, shelf files, report
+    PG.report("Full text and extras", 0, steps)
+    if ocr_out and do_text:
+        try:
+            outputs.update(science.write(root, pdf_dir, name, getattr(project, "science", {}), pages, hocrs, res.feats,
+                                         {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Tables and formulas skipped: {e}")
+    PG.report("Full text and extras", 1, steps)
+    if do_text:
+        outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+    PG.report("Full text and extras", 2, steps)
+    try:
+        found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
+        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range and do_text else None
+        if listed:
+            outputs["figures"] = listed
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Pictures skipped: {e}")
+    if (vitrine or iiif_base) and do_text:
+        outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
+    # flipbook + overlay
+    if flipbook and do_pdf:
+        try:
+            outputs.update(_flipbook(root, pages, res.renders))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Flipbook skipped: {e}")
+
+    PG.report("Full text and extras", 4, steps)
+    if do_text:
+        outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
+    PG.report("Full text and extras", 5, steps)
+    rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
+    outputs["report"] = rep
+    project.write_json_mirror()
+    if left_out:
+        outputs["left_out"] = ", ".join(map(str, left_out))
+    if not page_range:
+        stale.record(project, groups)
+    marker.unlink(missing_ok=True)
+    PG.report("Full text and extras", steps, steps)
+    return outputs
+
+
+def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
+           page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None, only=None) -> dict:
+    """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
+    full text, EPUB or report then.
+
+    only: a set of groups to renew, "pdf" (the PDFs and what is made from the page pictures) and/or "text" (full text, table
+    of contents, EPUB, tables, lists, extras). The files of the other group stay as they are. Default: both."""
+    groups = {g for g in (only or stale.GROUPS) if g in stale.GROUPS} or set(stale.GROUPS)
+    do_pdf, do_text = "pdf" in groups, "text" in groups
+    t0 = time.time()
+    s = project.settings()
+    res = _prepare(project, page_range)
+    root = project.root
     marker = root / "cache" / RUNNING            # stays behind if the export is cut off; the web UI says so
     marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
     canvas = res.layout["canvas"]
@@ -772,100 +898,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if page_range:                                  # only the PDFs: no full text, EPUB or report
         marker.unlink(missing_ok=True)
         return outputs
-    if want_master and do_pdf:
-        if any((p.overrides or {}).get("redact") for p in pages):
-            console.print("[yellow]Master copy skipped: it shows the untouched captures, and this book has blacked-out pages")
-        else:
-            outputs["master"] = write_master(pdf_dir / f"{name}_master.pdf", project, pages)
-    for kind in sorted(wanted):
-        if (kind == "timelapse" and not do_pdf) or (kind != "timelapse" and not do_text):
-            continue
-        try:
-            if kind == "alto":
-                outputs["alto"] = extras.write_alto(pdf_dir / f"{name}_alto.zip", pages, hocrs, labels, meta.get("title") or name)
-            elif kind == "marks":
-                from . import marks
-                quotes = marks.harvest([(labels[n][0] or str(n + 1), Path(res.feats[p.key]["flat"])) for n, p in enumerate(pages)
-                                        if not (p.overrides or {}).get("redact") and res.feats[p.key]["measure"].get("mode") == "normal"], project.setting("ocr_langs"))   # maps and full pictures are not read for marks
-                (pdf_dir / f"{name}_marks.md").write_text(marks.markdown(meta.get("title") or name, quotes), encoding="utf-8")
-                (pdf_dir / f"{name}_marks.tsv").write_text(marks.anki(meta.get("title") or name, quotes), encoding="utf-8")
-                (pdf_dir / f"{name}_marks.json").write_text(json.dumps(quotes, ensure_ascii=False), encoding="utf-8")
-                outputs["marks"] = pdf_dir / f"{name}_marks.md"
-            elif kind == "protocol":
-                outputs["protocol"] = extras.write_protocol(pdf_dir / f"{name}_protocol.json", project, pages, res, labels)
-            elif any((p.overrides or {}).get("redact") for p in pages):
-                console.print("[yellow]Time-lapse skipped: it shows the untouched captures, and this book has blacked-out pages")
-            else:
-                outputs["timelapse"] = extras.write_timelapse(pdf_dir / f"{name}_timelapse.mp4", list(dict.fromkeys(project.root / p.file for p in pages)))
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]{kind} skipped: {e}")
-    if want_cbz and do_pdf:
-        try:
-            from . import cbz
-            outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
-                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]CBZ skipped: {e}")
-    if reg_plan and do_text:
-        try:
-            outputs.update(_write_list_files(pdf_dir, name, reg_plan, [l for l, _ in labels]))
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]List files skipped: {e}")
-    if want_proof and do_pdf:
-        try:
-            from . import ocrpack
-            outputs["proof_pack"] = ocrpack.proof_zip(pdf_dir / f"{name}_proof.zip", pages, entries, hocrs, labels)
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Correction package skipped: {e}")
-    if keep_parts is not None:
-        for old in (root / "cache" / "pdfparts").glob("*.pdf"):
-            if old.name not in keep_parts:
-                old.unlink(missing_ok=True)
-        for old in (root / "cache" / "pdfparts").glob("*.tmp"):
-            old.unlink(missing_ok=True)
-
-    steps = 6                        # the small pieces at the end: files for programs, text, pictures, shelf files, report
-    PG.report("Full text and extras", 0, steps)
-    if ocr_out and do_text:
-        try:
-            outputs.update(science.write(root, pdf_dir, name, getattr(project, "science", {}), pages, hocrs, res.feats,
-                                         {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}))
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Tables and formulas skipped: {e}")
-    PG.report("Full text and extras", 1, steps)
-    if do_text:
-        outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
-    PG.report("Full text and extras", 2, steps)
-    try:
-        found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
-        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range and do_text else None
-        if listed:
-            outputs["figures"] = listed
-    except Exception as e:  # noqa: BLE001
-        console.print(f"[yellow]Pictures skipped: {e}")
-    if (vitrine or iiif_base) and do_text:
-        outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
-    # flipbook + overlay
-    if flipbook and do_pdf:
-        try:
-            outputs.update(_flipbook(root, pages, res.renders))
-        except Exception as e:  # noqa: BLE001
-            console.print(f"[yellow]Flipbook skipped: {e}")
-
-    PG.report("Full text and extras", 4, steps)
-    if do_text:
-        outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
-    PG.report("Full text and extras", 5, steps)
-    rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
-    outputs["report"] = rep
-    project.write_json_mirror()
-    if left_out:
-        outputs["left_out"] = ", ".join(map(str, left_out))
-    if not page_range:
-        stale.record(project, groups)
-    marker.unlink(missing_ok=True)
-    PG.report("Full text and extras", steps, steps)
-    return outputs
+    run = types.SimpleNamespace(project=project, s=s, pages=pages, entries=entries, hocrs=hocrs, labels=labels, ocr_out=ocr_out, toc=toc,
+                                reg_plan=reg_plan, outline=outline, meta=meta, root=root, pdf_dir=pdf_dir, name=name, canvas=canvas, res=res,
+                                vitrine=vitrine, iiif_base=iiif_base, do_pdf=do_pdf, do_text=do_text, flipbook=flipbook, page_range=page_range,
+                                t0=t0, left_out=left_out, groups=groups, marker=marker)
+    _optional_outputs(run, outputs, want_master, wanted, want_cbz, want_proof, keep_parts)
+    return _finish(run, outputs)
 
 
 def _flipbook(root: Path, pages, renders) -> dict:

@@ -30,7 +30,7 @@ def workers(settings: dict) -> int:
     w = int(settings.get("workers") or 0)
     if w > 0:
         return w
-    n = max(1, min((os.cpu_count() or 4) - 2, int(memory_gb() // 2.5)))       # each worker needs about 2 GB
+    n = max(1, min((os.cpu_count() or 4) - 2, int(memory_gb() // 2.0)))       # a worker peaks at about 1.2 GB on a 16-megapixel photo (measured); 2 GB leaves room for the system
     free = available_gb()                                                     # and what is free right now: other programs are open too
     if free is not None:
         n = max(1, min(n, int(free // 1.6)))

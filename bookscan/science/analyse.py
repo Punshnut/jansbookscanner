@@ -54,8 +54,28 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
                 out.setdefault(p.key, []).append(b)
         except Exception:  # noqa: BLE001
             swallowed("science.analyse")                     # one page that trips a recogniser never stops the export
+    _join_across_pages(pages, hocrs, out)
     PG.report("Tables and formulas", len(pages), len(pages))
     return out
+
+
+def _join_across_pages(pages: list, hocrs: dict, found: dict) -> None:
+    """A table that runs over the foot of a page and goes on at the head of the next: the second part is marked as the
+    continuation (joins = number of the first), the same number of columns and the place at the edges are the signs."""
+    def tables_of(key):
+        return [b for b in found.get(key, []) if b.kind == "table"]
+
+    for a, b in zip(pages, pages[1:]):
+        first, second = tables_of(a.key), tables_of(b.key)
+        ha, hb = hocrs.get(a.key), hocrs.get(b.key)
+        if not first or not second or ha is None or hb is None:
+            continue
+        tail = max(first, key=lambda t: t.box[3])
+        head = min(second, key=lambda t: t.box[1])
+        def width(t):
+            return max(len(r) for r in t.rows)
+        if tail.box[3] >= 0.8 * ha.page[3] and head.box[1] <= 0.25 * hb.page[3] and width(tail) == width(head) and not head.joins:
+            head.joins = tail.joins or tail.number           # a table over three pages stays one
 
 
 def write(root: Path, pdf_dir: Path, name: str, found: dict, pages: list, hocrs: dict, feats: dict, labels: dict) -> dict:
@@ -65,13 +85,30 @@ def write(root: Path, pdf_dir: Path, name: str, found: dict, pages: list, hocrs:
     for folder in folders.values():
         shutil.rmtree(folder, ignore_errors=True)
     listing, table_list = [], []
+    whole: dict[int, Block] = {}              # the first part of a table that goes on over the page: with all its rows
+    last_page: dict[int, str] = {}
+    for p in pages:
+        for b in found.get(p.key, []):
+            if b.kind == "table" and b.joins and b.joins in whole:
+                rows = b.rows[1:] if b.rows and whole[b.joins].rows and b.rows[0] == whole[b.joins].rows[0] else b.rows    # a repeated head line
+                whole[b.joins] = Block(**{**whole[b.joins].to_dict(), "rows": whole[b.joins].rows + rows})
+                last_page[b.joins] = labels.get(p.key, "-")
+            elif b.kind == "table":
+                whole[b.number] = b
+    first_page = {}
     for p in pages:
         for b in found.get(p.key, []):
             folder = folders[b.kind]
             folder.mkdir(parents=True, exist_ok=True)
             if b.kind == "table":
-                (folder / f"table{b.number:03d}.csv").write_text(table_csv(b), encoding="utf-8")
-                table_list.append(f"## Table {b.number}, page {labels.get(p.key, '-')}\n\n[{folder.name}/table{b.number:03d}.csv]({folder.name}/table{b.number:03d}.csv)\n\n{markdown(b)}\n")
+                if b.joins and b.joins in whole:               # its rows are in the table it goes on from: only recorded
+                    rows.append({**b.to_dict(), "label": labels.get(p.key, "")})
+                    continue
+                first_page[b.number] = labels.get(p.key, "-")
+                whole_b = whole.get(b.number, b)
+                span = first_page[b.number] + (f"-{last_page[b.number]}" if b.number in last_page else "")
+                (folder / f"table{b.number:03d}.csv").write_text(table_csv(whole_b), encoding="utf-8")
+                table_list.append(f"## Table {b.number}, page {span}\n\n[{folder.name}/table{b.number:03d}.csv]({folder.name}/table{b.number:03d}.csv)\n\n{markdown(whole_b)}\n")
             else:
                 gray = _gray(feats[p.key]["flat"], hocrs[p.key])
                 if gray is not None:

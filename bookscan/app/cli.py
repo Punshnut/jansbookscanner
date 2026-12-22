@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
 
+from ..core.keys import pause_key
 from ..core.system import end_orphaned_workers, exit_cleanly_on_signals
 from ..core import prefs
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
@@ -570,7 +571,8 @@ def cmd_process(a):
     say = _Say(units)
     progress.callback = say
     try:
-        res = pipeline.run(p, only_new=not a.force)
+        with pause_key(lambda m: console.print(f"[dim]{m}[/]")):
+            res = pipeline.run(p, only_new=not a.force)
     finally:
         progress.callback = None
         progress.keep(p.root)
@@ -633,6 +635,7 @@ def cmd_repair(a):
         for d in r["failed"]:
             print("FAILED ", d["text"], "-", d["error"])
         print("Out of date now:", ", ".join(x["kind"] for x in r["stale"]) or "nothing (or never exported)")
+        _say_export_time(p, [x["kind"] for x in r["stale"]])
         return
     r = RP.plan(p)
     if a.json:
@@ -640,6 +643,20 @@ def cmd_repair(a):
     for f in r["findings"]:
         print(f"{'sure' if f['certain'] else 'ask '}  {f['id']:<28} {f['text']}  ({f['why']})")
     print(f"{len(r['findings'])} findings, {r['sure']} sure (mode: {r['mode']}). Apply: jbs repair {p.name} --apply sure | --apply ID,ID")
+    if r["findings"]:
+        _say_export_time(p, ["pdf", "text"], "Applying is quick; the next export then takes about")
+
+
+def _say_export_time(p: Project, kinds: list, lead: str = "The next export takes about") -> None:
+    """How long the export that follows will take, from this computer's own times (nothing is said when there is no estimate)."""
+    from ..core import estimate
+    try:
+        only = sorted({"pdf" if k == "pdf" else "text" for k in kinds if k in ("pdf", "text")}) or None
+        sec = estimate.seconds(estimate.units_for(p, "export", {"only": only}))
+    except Exception:  # noqa: BLE001
+        return
+    if sec:
+        print(f"{lead} {estimate.minutes_text(sec) if sec >= 90 else f'{sec:.0f} s'}.")
 
 
 def _parse_range(text: str | None):
@@ -704,7 +721,8 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
     progress.callback = say
     EX.BLOCKS.update(built=0, reused=0)
     try:
-        out = EX.export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base, only=only)
+        with pause_key(lambda m: console.print(f"[dim]{m}[/]")):
+            out = EX.export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base, only=only)
     finally:
         progress.callback = None
         progress.keep(p.root)                    # also of a run broken off: what was measured is measured
@@ -736,7 +754,12 @@ def cmd_export(a):
             console.print(f"[dim]Renewing only: {', '.join(sorted(only))}[/]")
         elif not only:
             raise SystemExit("--only: pdf, text, pdf,text or stale")
-    out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, _parse_range(a.pages), a.vitrine, a.iiif_base, only)
+    pages = _parse_range(a.pages)
+    if a.trial and not pages:
+        from ..core import trial
+        pages = trial.trial_range(p)
+        console.print(f"[dim]Trial export: pages {pages[0]}-{pages[1]} as PDFs only; the files of the whole book stay as they are[/]")
+    out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, pages, a.vitrine, a.iiif_base, only)
     console.rule("[green]Done")
     for k, v in out.items():
         console.print(f"  {k:14} {v}")
@@ -766,7 +789,7 @@ def cmd_export(a):
 def cmd_export_all(a):
     """Batch mode: export several projects one after another (e.g. overnight); a failing project does not stop the run.
     Says up front how long it will take about, and for each book how long is left for the rest."""
-    from ..core import estimate, storage
+    from ..core import estimate
     from ..output import stale
     names = a.projects or [path.name for path in Project.list_all()]
     plan = []
@@ -837,7 +860,12 @@ def cmd_storage(a):
         p = _open(a.project)
         if a.clear:
             keys = [k for k in a.clear.split(",") if k]
-            if keys == ["light"] or keys == ["all"]:
+            if keys and all(k in storage.ASIDE for k in keys):              # doubles and second shots: only these, named on purpose
+                if sys.stdin.isatty() and input(f"Delete {', '.join(keys)} of {p.name} for good? The next export will not look at them again. [y/N] ").strip().lower() not in ("y", "yes", "j", "ja"):
+                    console.print("Nothing deleted.")
+                    return 0
+                freed = sum(storage.empty_aside(p.root, k) for k in keys)
+            elif keys == ["light"] or keys == ["all"]:
                 freed = clean.run(p.root, keys[0])
             else:
                 freed = storage.remove_parts(p.root, keys)
@@ -854,7 +882,7 @@ def cmd_storage(a):
         for n in t["parts"]:
             add(n, 0)
         console.print(table)
-        console.print(f"[dim]kept {_mb(t['kept_mb'])} · can be made again {_mb(t['rebuild_mb'])} · other {_mb(t['other_mb'])}. Clear with `--clear light|all|render,pdfparts,...`[/]")
+        console.print(f"[dim]kept {_mb(t['kept_mb'])} · can be made again {_mb(t['rebuild_mb'])} · other {_mb(t['other_mb'])}. Clear with `--clear light|all|render,pdfparts,...`; `--clear duplicates|alternates` (asks first)[/]")
         return 0
     rows = []
     for path in Project.list_all():
@@ -1205,7 +1233,7 @@ def cmd_ui(a):
         if not a.no_browser:
             webbrowser.open(url)
         return 0
-    serve(port=a.port, open_browser=not a.no_browser, keep=a.keep)
+    serve(port=a.port, open_browser=not a.no_browser, keep=a.keep, remote=a.remote)
 
 
 def cmd_cameras(_a):
@@ -1310,7 +1338,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("menu", cmd_menu, "terminal menu: pick a project, scan, export")
     cmd("start", cmd_ui, "open the web UI (http://127.0.0.1:8765) - also what plain `jbs` does",
         ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}),
-        ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}), aliases=("ui",))
+        ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}),
+        ("--remote", {"action": "store_true", "help": "also switch on the phone remote (beta): big buttons for the phone, behind a code"}), aliases=("ui",))
     cmd("version", cmd_version, "show the version; --check asks GitHub for a newer release", ("--check", {"action": "store_true"}))
     cmd("stop", cmd_stop, "stop all running web UI servers")
     cmd("status", cmd_status, "show running web UI servers")
@@ -1350,6 +1379,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--redo-ocr", {"action": "store_true", "help": "read the text of every page again (pictures stay as they are), e.g. after changing ocr_langs"}),
         ("--force", {"action": "store_true", "help": "recompute geometry and render"}),
         ("--pages", {"help": "only these pages as PDFs, e.g. 1-100 (no full text, EPUB or report)"}),
+        ("--trial", {"action": "store_true", "help": "a trial: ten pages from the body of the book as PDFs, to judge the look before the whole book is made"}),
         ("--only", {"metavar": "pdf|text|stale", "help": "renew only the PDFs, or only the text files (full text, contents, EPUB ...), or only what is out of date; the other files stay"}),
         ("--no-ask", {"action": "store_true", "help": "do not offer to rescan"}))
     cmd("export-all", cmd_export_all, "batch: export several projects one after another (default: all); says how long it takes", ("projects", {"nargs": "*"}),

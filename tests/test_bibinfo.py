@@ -30,5 +30,11 @@ check("with the scan it comes from", got["isbn"][0]["scan"] == 8 and got["title"
 check("O read for 0", B.from_pages([(1, 1, [("ISBN 978-3-446-45468-2".replace("446", "446").replace("0", "O"), 30, 90)])])["isbn"][0]["value"] == "978-3-446-45468-2")
 check("capitals are written normally", B.clean("  ANGEWANDTE |KRYPTOGRAPHIE_ ") == "Angewandte Kryptographie")
 check("nothing from running text", not any(B.from_pages([(1, 1, [("Das ist ein Satz wie jeder andere.", 40, 95)] * 30)]).values()))
+far = [("Propyläen ist ein Verlag der Ullstein Buchverlage GmbH.", 40, 90), ("© Ullstein Buchverlage GmbH, Berlin 2024", 41, 90), ("ISBN 978-3-549-10051-6", 42, 90)]
+got2 = B.from_pages([(9, 9, far)])
+check("a year that stands further from the copyright sign", got2["year"] and got2["year"][0]["value"] == "2024", got2["year"])
+check("a publisher that was not in the list", got2["publisher"] and got2["publisher"][0]["value"] == "Propyläen", got2["publisher"])
+nothing = B.from_pages([(9, 9, [("© Verlag, ISBN 978-3-8362-2018-4", 40, 90), ("Der Aufbau des Buches", 41, 90)])])
+check("no year from the digits of an ISBN, no publisher from a common word", not nothing["year"] and not nothing["publisher"], nothing)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)
