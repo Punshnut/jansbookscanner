@@ -8,6 +8,24 @@ from PIL import Image
 from .light import head_strip
 
 
+def _above_head_band(g: np.ndarray, paper: float) -> np.ndarray:
+    """What lies above a printed head band is no print: the page begins with the band. Marks of the underlay and bits of its edge stand
+    there where the paper edge was cut. Per column: the band is a run of grey (darker than paper, lighter than the mat) at least a
+    quarter of a percent of the page high at the very top; everything above it in that column becomes paper."""
+    H, W = g.shape
+    top = g[: int(0.1 * H)]
+    grey = cv2.medianBlur(((top < 0.75 * paper) & (top > 0.2 * paper)).astype(np.uint8) * 255, 5) > 0
+    need = max(12, int(0.0045 * H))
+    out = np.zeros(g.shape, bool)
+    cum = np.cumsum(np.vstack([np.zeros((1, W), np.int32), grey.astype(np.int32)]), axis=0)
+    run = cum[need:] - cum[:-need] == need                       # a window of `need` rows that is all grey starts here
+    has = run.any(axis=0)
+    first = np.argmax(run, axis=0)
+    for x in np.nonzero(has & (first > 4))[0]:
+        out[: first[x] - 3, x] = True          # a little room: the edge of the band is never touched
+    return out
+
+
 def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     """Black rests in the margin (the mat's grid and lettering pulled in by the straightening, a sliver of the page stack,
     a shadow of a clamp) become paper. Only solid or long dark shapes outside the column of print are taken: letters,
@@ -44,7 +62,9 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     tone = np.median(flat[g > 0.9 * paper].reshape(-1, 3), axis=0) if (g > 0.9 * paper).any() else (245, 245, 245)
     out = flat.copy()
     gone = (mask > 0) | (cv2.dilate(solid[blab].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
-    gone &= head_strip(flat) == 0                  # a printed grey head band with the page number stays
+    strip = head_strip(flat)
+    gone |= _above_head_band(g, paper)
+    gone &= strip == 0                             # a printed grey head band with the page number stays
     out[gone] = tone
     return out
 
@@ -228,6 +248,20 @@ def unsharp(img: np.ndarray, sigma: float, amount: float, thresh: float = 2.0) -
     return np.clip(f + amount * d, 0, 255).astype(np.uint8)
 
 
+def paper_level(color: np.ndarray, imgmask: np.ndarray | None = None) -> float:
+    """The brightness of this page's own paper (grey, 0..255), so that every page of a book comes out with the same white: the light
+    of one capture is a little different from the next. The 90th percentile of what is not picture stands on the margins and between
+    the lines. Out of reach of reasonable paper (a dark picture page, an unusual stock) the usual 245 is kept."""
+    g = cv2.cvtColor(cv2.resize(color, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    if imgmask is not None and imgmask.any():
+        m = cv2.resize((imgmask > 0).astype(np.uint8), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_NEAREST) == 0
+        if m.mean() < 0.4:
+            return 245.0
+        g = g[m]
+    level = float(np.percentile(g, 90))
+    return level if 228.0 <= level <= 252.0 else 245.0
+
+
 def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, black: float, q: dict) -> dict:
     """Modern scan post-processing per variant, at target resolution.
 
@@ -249,7 +283,8 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     # tones: book-wide black point -> 12, paper -> 252
     f = den.astype(np.float32)
     if not q.get("picture"):                        # covers, maps, posters keep their own tones
-        f = np.clip((f - black) / (245.0 - black), 0, 1.1) * 240.0 + 12.0
+        white = paper_level(den, imgmask)
+        f = np.clip((f - black) / (white - black), 0, 1.1) * 240.0 + 12.0
     # picture areas: a little more colour
     if imgmask.any():
         hsv = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)

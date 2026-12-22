@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import webbrowser
@@ -72,7 +73,12 @@ def cmd_probe(a):
 
 def cmd_new(a):
     p = Project.create(a.name, Path(a.base) if a.base else None, layout=a.layout)
-    if a.profile:
+    if a.like:
+        model = _open(a.like)
+        taken = p.copy_setup_from(model)
+        model.db.close()
+        console.print(f"[dim]Settings of {model.name} taken over ({len(taken)}).[/]")
+    elif a.profile:
         from ..core import profiles
         try:
             profiles.apply(p, a.profile)
@@ -568,13 +574,14 @@ def cmd_process(a):
     progress.meter.reset()
     units = estimate.units_for(p, "process", {"force": a.force})
     console.print(f"[dim]About {estimate.minutes_text(estimate.seconds(units))} for what is still to do (an estimate).[/]")
-    say = _Say(units)
+    say = _Say(units, live=p.root / "cache" / "live.json")
     progress.callback = say
     try:
-        with pause_key(lambda m: console.print(f"[dim]{m}[/]")):
+        with pause_key(lambda m: console.print(f"[dim]{m}[/]"), flag=p.root / "cache" / "pause.flag"):
             res = pipeline.run(p, only_new=not a.force)
     finally:
         progress.callback = None
+        say.end()
         progress.keep(p.root)
     console.print(f"[green]Took {say.finish()}[/]")
     lay = res.layout
@@ -680,13 +687,31 @@ class _Say:
     how long the whole job still takes (an estimate that gets better as it runs). A line when a step begins and at most one
     every 20 seconds within it."""
 
-    def __init__(self, units: dict, every: float = 20.0):
+    def __init__(self, units: dict, every: float = 20.0, live: Path | None = None):
         from ..core import progress
         self.PG, self.units, self.past, self.every = progress, units, progress.history(), every
         self.stage, self.last, self.t0 = None, 0.0, time.monotonic()
+        self.live, self.live_at = live, 0.0                  # cache/live.json: what `jbs watch` shows from a second window
+
+    def _publish(self, stage: str, done: int, total: int, pct: float, left: float | None):
+        now = time.monotonic()
+        if not self.live or (now - self.live_at < 1.0 and done < total):
+            return
+        self.live_at = now
+        try:
+            self.live.write_text(json.dumps({"stage": stage, "step": self.PG.phase_of(stage), "steps": self.PG.PHASES_TOTAL, "done": done, "total": total,
+                                             "pct": round(pct, 1), "left_s": round(left) if left else None, "at": time.time(), "pid": os.getpid()}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def end(self):
+        if self.live:
+            self.live.unlink(missing_ok=True)
 
     def __call__(self, stage: str, done: int, total: int):
         now = time.monotonic()
+        left_now, pct_now = self.PG.estimate(stage, done, total, self.units, self.past)
+        self._publish(stage, done, total, pct_now, left_now)
         new = stage != self.stage
         if not new and done < total and now - self.last < self.every:
             return
@@ -715,16 +740,17 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
             (p.root / sub).mkdir(parents=True, exist_ok=True)
     progress.meter.reset()
     units = estimate.units_for(p, "export", {"variants": list(variants), "only": sorted(only) if only else None})
-    say = _Say(units)
+    say = _Say(units, live=p.root / "cache" / "live.json")
     if not quiet:
         console.print(f"[dim]About {estimate.minutes_text(estimate.seconds(units))} for what is still to do (an estimate; it gets better as it runs).[/]")
     progress.callback = say
     EX.BLOCKS.update(built=0, reused=0)
     try:
-        with pause_key(lambda m: console.print(f"[dim]{m}[/]")):
+        with pause_key(lambda m: console.print(f"[dim]{m}[/]"), flag=p.root / "cache" / "pause.flag"):
             out = EX.export(p, variants=variants, ocr=ocr, page_range=page_range, vitrine=vitrine, iiif_base=iiif_base, only=only)
     finally:
         progress.callback = None
+        say.end()
         progress.keep(p.root)                    # also of a run broken off: what was measured is measured
     if not quiet:
         blocks = EX.BLOCKS
@@ -1056,6 +1082,70 @@ def cmd_mode(a):
     console.print(f"Position {', '.join(map(str, pos))}: {MODE_TEXT[a.mode]} - takes effect on the next `export`.")
 
 
+def cmd_links(a):
+    """The addresses and texts of the QR codes the last export found; --check asks each address once (only on request)."""
+    from ..text import qrcodes
+    p = _open(a.project)
+    rows = qrcodes.saved(p.root)
+    if not rows:
+        console.print("No QR codes found yet (export the book once; setting qr_codes must be on).")
+        return 0
+    table = Table(title=f"QR codes in {p.name}")
+    for c in ("Page", "Content") + (("Answer", "Title") if a.check else ()):
+        table.add_column(c)
+    if a.check:
+        web = [r for r in rows if r["text"].lower().startswith(("http://", "https://"))]
+        if not web:
+            console.print("No web addresses among them.")
+            return 0
+        if sys.stdin.isatty() and input(f"Ask {len(web)} web address(es) once each? Only a request is sent, nothing of the book. [y/N] ").strip().lower() not in ("y", "yes", "j", "ja"):
+            console.print("Nothing asked.")
+            return 0
+    for r in rows:
+        extra = ()
+        if a.check:
+            got = qrcodes.look_at(r["text"]) if r["text"].lower().startswith(("http://", "https://")) else {"status": "-", "title": ""}
+            extra = (got["status"], got["title"])
+        table.add_row(str(r["page"]), r["text"], *extra)
+    console.print(table)
+    return 0
+
+
+def cmd_watch(a):
+    """`jbs watch BOOK`: the progress of an export or process that runs in another window: stage, how far, how long it takes still; p pauses it
+    and lets it go on, q leaves (the job goes on)."""
+    from ..core.keys import watch_keys
+    p = _open(a.project)
+    live, flag = p.root / "cache" / "live.json", p.root / "cache" / "pause.flag"
+    console.print("[dim]p pauses or goes on, q leaves (the job is not stopped)[/]")
+    gone = 0
+    for key in watch_keys(1.0):
+        if key and key.lower() == "q":
+            break
+        if key and key.lower() in ("p", " "):
+            if flag.exists():
+                flag.unlink(missing_ok=True)
+            else:
+                flag.write_text("", encoding="utf-8")
+        try:
+            d = json.loads(live.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            gone += 1
+            console.print("\r[dim]Nothing runs for this book right now" + " " * 20, end="")
+            if gone > 5 and a.once:
+                break
+            continue
+        gone = 0
+        age = time.time() - d["at"]
+        left = f" · about {d['left_s'] // 60} min {d['left_s'] % 60} s left" if d.get("left_s") else ""
+        state = "PAUSED" if flag.exists() else (f"no news for {age:.0f} s" if age > 15 else "running")
+        console.print(f"\r[bold]Step {d['step']} of {d['steps']}[/] {d['stage']} {d['done']}/{d['total']} · {d['pct']} % of the job{left} · {state}" + " " * 10, end="")
+        if a.once:
+            break
+    console.print()
+    return 0
+
+
 def cmd_toc(a):
     """Show the detected table of contents of the last export (page, printed number, target)."""
     p = _open(a.project)
@@ -1346,7 +1436,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("cameras", cmd_cameras, "list the cameras that can be used as a scanner")
     cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
     cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
-    cmd("new", cmd_new, "create a project", ("name", {}), ("--layout", {"choices": ["double", "single"], "default": None}),
+    cmd("new", cmd_new, "create a project", ("name", {}), ("--like", {"help": "take the settings (and language, rights) of this book: the next book of a series"}), ("--layout", {"choices": ["double", "single"], "default": None}),
         ("--profile", {"help": "start with a profile, e.g. magazine, notebook, sheet, album, comic (`jbs profile --list`)"}), ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k}", {}) for k in META_KEYS])
     cmd("list", cmd_list, "list projects")
     cmd("info", cmd_info, "project information", project)
@@ -1452,6 +1542,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))
     cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed | spread (picture across the gutter) | glossy | cover",
         project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"]}))
+    cmd("watch", cmd_watch, "the progress of an export or process that runs in another window (p pauses it, q leaves)", project, ("--once", {"action": "store_true", "help": "show the state once and leave"}))
+    cmd("links", cmd_links, "the QR codes of the book with their page (after an export); --check asks each web address once", project, ("--check", {"action": "store_true"}))
     cmd("toc", cmd_toc, "show the detected table of contents (after export)", project, ("--json", {"action": "store_true"}))
     cmd("components", cmd_components, "what is installed, and install or update optional parts", ("--install", {"metavar": "ID"}))
     cmd("bib", cmd_bib, "ISBN, title, author ... as read off the book", project,

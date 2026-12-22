@@ -146,3 +146,20 @@ An ISBN is only offered, and only accepted when typed, if its check digit is rig
 
 On the command line: `jbs bib <project>` shows the findings, `--take` fills the empty fields. For programs: `GET /api/projects/{name}/bibliography`.
 
+
+
+## QR codes in the book
+
+Books carry QR codes more and more (a video, a download, an online appendix). With the setting **Read QR codes (links)** (on by default) the export reads them on the straightened pages and keeps them:
+
+- in the PDFs, an address (web, mail, phone) becomes a clickable area over the code;
+- in the full text, the EPUB and the plain text, a line `QR code: <address>` stands where the code was on the page; a code that holds other text gives `QR code: the text`;
+- the address is part of the searchable text layer, so a search finds it;
+- `<book>_links.md` lists every code with its page.
+
+The program only reads the codes. It never opens an address by itself. In the Export view the list **QR codes in the book** shows them; a click asks first ("Go to this address?", with the web site named) and then offers **Open in a new tab**, and, only on a further click, **Info about the page**: jbs asks that one page once and shows whether it is there and what it is called. Addresses in your own network are never asked, not even through a redirect. `jbs links <book>` shows the list of the last export; `jbs links <book> --check` asks each web address once (after you say yes) and shows the answer code and the title of the page, which tells a dead link from a living one. Only an ordinary request goes out, nothing of the book.
+
+
+## Pictures in the PDFs and in the reader
+
+The PDFs get a bookmark group **Figures** (German: Abbildungen) with every picture of the book, named by its own number and caption, each leading to its page (setting "Bookmarks for the pictures in the PDFs"). The pictures also come as files in `<book>_figures/` with `<book>_figures.md`. Rests of the underlay and hands that the cleaning left are not taken for pictures. In the Read view a click on a picture, table or formula enlarges it, see [web-ui.md](web-ui.md).

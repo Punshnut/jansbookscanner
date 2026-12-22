@@ -12,6 +12,7 @@ from ..core import progress as PG
 from ..core.log import swallowed
 from ..core.memo import Memo
 from . import chemistry, formulas, tables
+from . import table_edits
 from .blocks import Block, inside, markdown, table_csv
 
 VERSION = 1
@@ -25,12 +26,13 @@ def _gray(flat: str, hocr):
     return img if (img.shape[1], img.shape[0]) == (w, h) else cv2.resize(img, (w, h), interpolation=cv2.INTER_CUBIC)
 
 
-def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | None = None) -> dict[str, list[Block]]:
+def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | None = None, root: Path | None = None) -> dict[str, list[Block]]:
     """pages in book order; may correct words in `hocrs`. Returns the blocks by page key, numbered through the book."""
     langs = settings.get("ocr_langs", "")
     how = formulas.engine() if settings.get("formulas", True) else None
     out: dict[str, list[Block]] = {}
     count = {"table": 0, "formula": 0}
+    edits = table_edits.load(root) if root else []
     for n, p in enumerate(pages):
         PG.report("Tables and formulas", n, len(pages))
         h, f = hocrs.get(p.key), feats.get(p.key)
@@ -47,6 +49,10 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
                 found += [b for b in formulas.candidates(p.key, h)
                           if not any(inside(t.box, (b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2) for t in found)]
             for b in sorted(found, key=lambda b: b.box[1]):
+                if b.kind == "table" and edits:                           # a table corrected by hand keeps the correction
+                    rows = table_edits.for_table(edits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
+                    if rows:
+                        b.rows, b.text = rows, " ".join(c for r in rows for c in r if c)
                 count[b.kind] += 1
                 b.number = count[b.kind]
                 if b.kind == "formula" and how:
@@ -102,7 +108,7 @@ def write(root: Path, pdf_dir: Path, name: str, found: dict, pages: list, hocrs:
             folder.mkdir(parents=True, exist_ok=True)
             if b.kind == "table":
                 if b.joins and b.joins in whole:               # its rows are in the table it goes on from: only recorded
-                    rows.append({**b.to_dict(), "label": labels.get(p.key, "")})
+                    rows.append({**b.to_dict(), "label": labels.get(p.key, ""), "size": list(hocrs[p.key].page[2:]) if p.key in hocrs else None})
                     continue
                 first_page[b.number] = labels.get(p.key, "-")
                 whole_b = whole.get(b.number, b)
@@ -115,7 +121,7 @@ def write(root: Path, pdf_dir: Path, name: str, found: dict, pages: list, hocrs:
                     cv2.imwrite(str(folder / f"formula{b.number:03d}.png"), formulas.picture(gray, b.box))
                     b.image = f"{folder.name}/formula{b.number:03d}.png"
                 listing.append(f"## Formula {b.number}{' ' + b.tag if b.tag else ''}, page {labels.get(p.key, '-')}\n\n{markdown(b)}\n")
-            rows.append({**b.to_dict(), "label": labels.get(p.key, "")})
+            rows.append({**b.to_dict(), "label": labels.get(p.key, ""), "size": list(hocrs[p.key].page[2:]) if p.key in hocrs else None})
     if table_list:
         outputs["tables"] = pdf_dir / f"{name}_tables.md"
         outputs["tables"].write_text("# Tables\n\n" + "\n".join(table_list), encoding="utf-8")

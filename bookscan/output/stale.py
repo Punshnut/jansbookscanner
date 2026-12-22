@@ -23,12 +23,13 @@ SETTINGS_OF = {"pdf": OUTPUT, "text": ("ocr", "ocr_langs", "reading_direction")}
 
 def snapshot(project, group: str | None = None) -> dict:
     pages = project.pages()
-    files = {f: (project.root / f) for f in ("corrections.json", "toc_edits.json")}
+    files = {f: (project.root / f) for f in ("corrections.json", "toc_edits.json", "table_edits.json")}
     notes = project.db.execute("SELECT name FROM sqlite_master WHERE name='notes'").fetchone()
     return {"order": [p.key for p in pages],
             "pages": {p.key: {k: v for k, v in (p.overrides or {}).items() if k in ZONES} for p in pages},
             "meta": stable_hash(project.metadata()), "settings": stable_hash({k: project.setting(k) for k in SETTINGS_OF.get(group, OUTPUT)}),
-            "text": stable_hash(files["corrections.json"].read_text() if files["corrections.json"].is_file() else ""),
+            "text": stable_hash((files["corrections.json"].read_text() if files["corrections.json"].is_file() else "")
+                                + (files["table_edits.json"].read_text() if files["table_edits.json"].is_file() else "")),
             "toc": stable_hash(files["toc_edits.json"].read_text() if files["toc_edits.json"].is_file() else ""),
             "notes": stable_hash([list(r) for r in project.db.execute("SELECT * FROM notes")]) if notes else ""}
 

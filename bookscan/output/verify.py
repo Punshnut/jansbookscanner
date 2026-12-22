@@ -190,14 +190,17 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     if me["ptype"] in ("text", "mixed", "chapter") and not pictures:
         if m["n_lines"] < 5:
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
-        elif m["rms"] > 2.8:
-            out.append(("warn", "wavy_lines", {"rms": m["rms"]}))
+        elif (m.get("rms_typical") or m["rms"]) > 2.8:                       # the typical line, not the sum: a listing or a diagram on the page is no waviness
+            out.append(("warn", "wavy_lines", {"rms": m.get("rms_typical") or m["rms"]}))
     if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank":     # an empty page has no text box to size it by
         w, h = me["W"], me["H"]
         tb = me.get("text_box")
         # a sheet cut wider than the others is harmless (the margin is trimmed to the book page) unless its print is wider too
         wide = w > 1.18 * size_ref[0] and (not tb or tb[2] - tb[0] > 0.98 * size_ref[0])
-        if w < 0.82 * size_ref[0] or wide or abs(h - size_ref[1]) / size_ref[1] > 0.12:
+        # the height of a sheet whose top or foot edge was not found is a guess, and the layout sets the print on the page of the book
+        # anyway: only a height that was measured counts
+        measured = bool((m.get("edges") or {}).get("top") and (m.get("edges") or {}).get("bottom"))
+        if w < 0.82 * size_ref[0] or wide or (measured and abs(h - size_ref[1]) / size_ref[1] > 0.12):
             out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
     # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}

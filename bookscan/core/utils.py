@@ -19,7 +19,7 @@ PARAMS_VERSION = _version(_FILES)
 # not straighten every book again. Changes to the measuring (layout.py) only measure the straightened pages again.
 GEOMETRY_VERSION = _version([f for f in _FILES if f.name not in ("layout.py", "render.py", "composite.py")])
 MEASURE_VERSION = _version([f for f in _FILES if f.name == "layout.py"])
-MEASURED = ("text_box", "print_box", "pitch", "folio", "header")        # what a new measuring may replace
+MEASURED = ("text_box", "print_box", "pitch", "folio", "header", "body_box", "phase")        # what a new measuring may replace
 
 
 def workers(settings: dict) -> int:

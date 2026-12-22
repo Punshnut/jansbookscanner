@@ -8,17 +8,19 @@ async function viewRead() {
   const v = $("#v-read"); if (!need()) { v.innerHTML = ""; return; }
   const d = await api(P("read")).catch(() => null);
   if (!d || !d.pages.length) return emptyBook(v, t("Nothing to read before the first pages are processed."));
-  READ.pages = d.pages; READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.at = Math.min(READ.at, d.pages.length - 1);
+  READ.pages = d.pages; await loadFigures(); READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.at = Math.min(READ.at, d.pages.length - 1);
   v.innerHTML = `<div class="row readbar"><button class="b" id="rPrev" aria-label="${esc(t("Previous page"))}">‹</button><button class="b" id="rNext" aria-label="${esc(t("Next page"))}">›</button>
       <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span><span class="sp"></span>
       <label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label>
-      <button class="b" id="rView"></button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
+      <button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rGallery">${esc(t("All pictures"))}</button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
     <div class="spread" id="rPages"></div>`;
   $("#rPrev").onclick = () => turn(-1); $("#rNext").onclick = () => turn(1);
   $("#rView").onclick = () => { READ.single = !READ.single; localStorage.setItem("readSingle", READ.single ? "1" : "0"); paintRead(); };
   $("#rCopy").onclick = copyCited;
   $("#rShot").onclick = copyPicture;
   $("#rBib").onclick = async () => { await navigator.clipboard.writeText(READ.bibtex); toast(t("Copied"), "ok"); };
+  $("#rLoupe").onclick = () => toggleLoupe();
+  $("#rGallery").classList.toggle("hidden", !READ.figList.length); $("#rGallery").onclick = openGallery;
   $("#rSpeak").classList.toggle("hidden", !window.speechSynthesis);
   $("#rSpeak").onclick = () => (SPEAK.on ? hush() : readAloud());
   $("#rGo").onchange = () => {
@@ -28,7 +30,7 @@ async function viewRead() {
     READ.at = i; paintRead();
   };
   $("#rFollow").onclick = (e) => { READ.follow = e.target.checked; readOn(); };
-  paintRead(); readOn();
+  paintRead(); readOn(); toggleLoupe(LOUPE.on);
 }
 /** New pages appear while the book is still being scanned: look again every few seconds, without losing the place. */
 function readOn() {
@@ -38,7 +40,7 @@ function readOn() {
     const d = S.view === "read" && !document.hidden ? await api(P("read")).catch(() => null) : null;
     if (d && d.pages.length && d.pages.map((p) => p.key).join() !== READ.pages.map((p) => p.key).join()) {
       const here = READ.pages[READ.at] && READ.pages[READ.at].key;
-      READ.pages = d.pages;
+      READ.pages = d.pages; await loadFigures();
       READ.at = READ.follow ? d.pages.length - 1 : Math.max(0, d.pages.findIndex((p) => p.key === here));
       if (!String(window.getSelection())) paintRead();              // never pull the page away under a selection
     }
@@ -64,10 +66,16 @@ function paintRead() {
   $("#rWhere").textContent = ids.map((i) => READ.pages[i].label || "-").join(" · ") + `  (${ids[0] + 1}/${READ.pages.length})`;
   box.replaceChildren(...ids.map((i) => {
     const pg = READ.pages[i];
-    const sheet = el(`<figure class="sheet" data-label="${esc(pg.label || "")}"><img alt="${esc(t("Page {n}", { n: pg.label || i + 1 }))}" src="/api/${P("images/render/" + pg.key)}?w=1200"><div class="words"></div></figure>`);
+    const sheet = el(`<figure class="sheet" data-key="${esc(pg.key)}" data-label="${esc(pg.label || "")}"><img alt="${esc(t("Page {n}", { n: pg.label || i + 1 }))}" src="/api/${P("images/render/" + pg.key)}?w=1200"><div class="words"></div></figure>`);
     const img = sheet.querySelector("img");
-    img.onerror = () => { img.onerror = null; img.src = `/api/${P("images/page/" + pg.key)}?w=1200`; };
+    img.onerror = () => { img.onerror = null; sheet.dataset.flat = "1"; sheet.querySelectorAll(".figspot").forEach((x) => x.remove()); img.src = `/api/${P("images/page/" + pg.key)}?w=1200`; };
     img.onload = () => layWords(sheet, pg);
+    for (const f of (READ.figs && READ.figs[pg.key]) || []) {                     // the pictures of the page: a click enlarges them
+      const [x0, y0, x1, y1] = onScreen(pg.geo, ...f.share), label = f.caption || (f.own ? f.own : kindName(f));
+      const b = el(`<button type="button" class="figspot" style="left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%" aria-label="${esc(t("Enlarge: {what}", { what: label }))}" title="${esc(t("Enlarge: {what}", { what: label }))}"></button>`);
+      b.onclick = () => openFigure(READ.figList.indexOf(f));
+      sheet.appendChild(b);
+    }
     return sheet;
   }));
 }
@@ -79,12 +87,15 @@ async function layWords(sheet, pg) {
   layer.replaceChildren(...d.words.flatMap((w) => {
     const s = document.createElement("span");
     s.textContent = w[1];
-    Object.assign(s.style, { left: `${w[3] * 100}%`, top: `${w[4] * 100}%`, fontSize: `${(w[6] - w[4]) * H}px` });
-    s.dataset.w = (w[5] - w[3]) * W;
+    const [a0, b0, a1, b1] = onScreen(sheet.dataset.flat ? null : pg.geo, w[3], w[4], w[5], w[6]);                 // the words are placed on the straightened page, the picture shows the rendering
+    Object.assign(s.style, { left: `${a0 * 100}%`, top: `${b0 * 100}%`, fontSize: `${(b1 - b0) * H}px` });
+    s.dataset.w = (a1 - a0) * W;
     return [s, document.createTextNode(" ")];
   }));
   layer.querySelectorAll("span").forEach((s) => { if (s.offsetWidth) s.style.transform = `scaleX(${Number(s.dataset.w) / s.offsetWidth})`; });
 }
+/** A place given in shares of the straightened page, as shares of the page picture on screen (the rendering has the page set into the canvas of the book). */
+const onScreen = (geo, x0, y0, x1, y1) => { const g = geo || [1, 1, 0, 0]; return [g[2] + x0 * g[0], g[3] + y0 * g[1], g[2] + x1 * g[0], g[3] + y1 * g[1]]; };
 const sourceOf = (label) => (label ? READ.cite.replace("{p}", label) : READ.cite.replace(/\s*(S\.|p\.) \{p\}\./, ""));
 /** The part of the page around the selected lines as a picture, with a margin and the source written underneath. */
 async function copyPicture() {
@@ -137,3 +148,152 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") turn(1); else if (e.key === "ArrowLeft") turn(-1); else return;
   e.preventDefault();
 });
+
+// ---- the pictures of the book, enlarged: wheel or pinch to zoom, drag to move, double click for full size, arrows for the next picture
+const kindName = (f) => (f.kind === "table" ? t("Table {n}", { n: f.number }) : f.kind === "formula" ? t("Formula {n}", { n: f.number }) : t("Picture {n}", { n: f.number }));
+async function loadFigures() {
+  const d = await api(P("figures")).catch(() => ({ figures: [] }));
+  const order = new Map((READ.pages || []).map((p, i) => [p.key, i]));
+  READ.figList = d.figures.slice().sort((a, b) => (order.get(a.page) ?? 1e9) - (order.get(b.page) ?? 1e9) || a.share[1] - b.share[1]); READ.figs = {};
+  for (const f of READ.figList) (READ.figs[f.page] = READ.figs[f.page] || []).push(f);
+}
+const FIG = { i: -1, k: 1, x: 0, y: 0, pts: new Map(), pinch: 0 };
+function openFigure(i) {
+  const f = READ.figList[i]; if (!f) return;
+  FIG.i = i;
+  let box = $("#figBox");
+  if (!box) {
+    box = el(`<div id="figBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b id="figTitle"></b><span class="sp"></span>
+      <button class="b" id="figPrev" aria-label="${esc(t("Previous picture"))}">‹</button><button class="b" id="figNext" aria-label="${esc(t("Next picture"))}">›</button>
+      <button class="b" id="figOut" aria-label="${esc(t("Zoom out"))}">−</button><button class="b" id="figIn" aria-label="${esc(t("Zoom in"))}">+</button>
+      <button class="b" id="figFit">${esc(t("Fit"))}</button><button class="b" id="fig1">1:1</button><button class="b hidden" id="figEdit">${esc(t("Correct the table"))}</button><a class="b hidden" id="figCsv" download>CSV</a><button class="b hidden" id="figTex">${esc(t("Copy LaTeX"))}</button><button class="b" id="figPage">${esc(t("Go to the page"))}</button><button class="b pri" id="figClose">${esc(t("Close"))}</button></div>
+      <div class="figstage" id="figStage"><img id="figImg" alt="" draggable="false"></div><div class="figcap" id="figCap"></div></div>`);
+    document.body.appendChild(box);
+    $("#figClose").onclick = closeFigure; $("#figPrev").onclick = () => stepFigure(-1); $("#figNext").onclick = () => stepFigure(1);
+    $("#figIn").onclick = () => zoomFigure(1.4); $("#figOut").onclick = () => zoomFigure(1 / 1.4); $("#figFit").onclick = fitFigure; $("#fig1").onclick = () => fullFigure();
+    $("#figPage").onclick = () => { const f2 = READ.figList[FIG.i], at = READ.pages.findIndex((p) => p.key === f2.page); closeFigure(); if (at >= 0) { READ.at = at; paintRead(); } };
+    const stage = $("#figStage");
+    stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomFigure(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY); }, { passive: false });
+    stage.addEventListener("dblclick", (e) => { const full = Math.abs(FIG.k - naturalScale()) < 0.02; if (full) fitFigure(); else fullFigure(e.clientX, e.clientY); });
+    stage.addEventListener("pointerdown", (e) => { stage.setPointerCapture(e.pointerId); FIG.pts.set(e.pointerId, [e.clientX, e.clientY]); FIG.pinch = 0; stage.classList.add("grab"); });
+    stage.addEventListener("pointermove", (e) => {
+      if (!FIG.pts.has(e.pointerId)) return;
+      const old = FIG.pts.get(e.pointerId); FIG.pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (FIG.pts.size === 2) {                                                       // two fingers: pinch
+        const [a, b] = [...FIG.pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (FIG.pinch) zoomFigure(d / FIG.pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        FIG.pinch = d;
+      } else { FIG.x += e.clientX - old[0]; FIG.y += e.clientY - old[1]; placeFigure(); }
+    });
+    const up = (e) => { FIG.pts.delete(e.pointerId); FIG.pinch = 0; if (!FIG.pts.size) stage.classList.remove("grab"); };
+    stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+    window.addEventListener("resize", () => { if ($("#figBox")) fitFigure(); });
+  }
+  box.classList.remove("hidden");
+  const img = $("#figImg"); img.onload = fitFigure;
+  img.src = `/api/${P(f.src)}`;
+  const lab = (READ.pages.find((p) => p.key === f.page) || {}).label;
+  $("#figTitle").textContent = (f.own || kindName(f)) + (lab ? " · " + t("page {n}", { n: lab }) : "") + `  (${i + 1}/${READ.figList.length})`;
+  $("#figCap").textContent = f.caption || "";
+  $("#figCsv").classList.toggle("hidden", f.kind !== "table");
+  if (f.kind === "table") $("#figCsv").href = `/api/${P(`science/table/${f.number}.csv`)}`;
+  $("#figEdit").classList.toggle("hidden", !(f.kind === "table" && f.rows));
+  $("#figEdit").onclick = () => editTable(f);
+  $("#figTex").classList.toggle("hidden", !(f.kind === "formula" && f.latex));
+  $("#figTex").onclick = async () => { await navigator.clipboard.writeText(f.latex); toast(t("Copied"), "ok"); };
+  $("#figPrev").disabled = i <= 0; $("#figNext").disabled = i >= READ.figList.length - 1;
+  $("#figClose").focus();
+}
+function closeFigure() { const b = $("#figBox"); if (b) b.classList.add("hidden"); FIG.i = -1; }
+function stepFigure(d) { const i = FIG.i + d; if (i >= 0 && i < READ.figList.length) openFigure(i); }
+function naturalScale() { return 1; }
+function placeFigure() { const img = $("#figImg"); img.style.transform = `translate(${FIG.x}px, ${FIG.y}px) scale(${FIG.k})`; }
+function fitFigure() {
+  const img = $("#figImg"), st = $("#figStage"); if (!img.naturalWidth) return;
+  FIG.k = Math.min(st.clientWidth / img.naturalWidth, st.clientHeight / img.naturalHeight, 1.6);
+  FIG.x = (st.clientWidth - img.naturalWidth * FIG.k) / 2; FIG.y = (st.clientHeight - img.naturalHeight * FIG.k) / 2; placeFigure();
+}
+function zoomFigure(factor, cx, cy) {
+  const st = $("#figStage"), r = st.getBoundingClientRect(); cx = cx == null ? r.left + r.width / 2 : cx; cy = cy == null ? r.top + r.height / 2 : cy;
+  const k = Math.max(0.05, Math.min(12, FIG.k * factor)), real = k / FIG.k;
+  FIG.x = cx - r.left - (cx - r.left - FIG.x) * real; FIG.y = cy - r.top - (cy - r.top - FIG.y) * real; FIG.k = k; placeFigure();
+}
+function fullFigure(cx, cy) { zoomFigure(1 / FIG.k, cx, cy); }
+document.addEventListener("keydown", (e) => {
+  if (FIG.i < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") closeFigure(); else if (e.key === "ArrowRight") stepFigure(1); else if (e.key === "ArrowLeft") stepFigure(-1);
+  else if (e.key === "+" || e.key === "=") zoomFigure(1.4); else if (e.key === "-") zoomFigure(1 / 1.4); else if (e.key === "0") fitFigure(); else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+
+// ---- all pictures, tables and formulas of the book as a grid; a click enlarges one
+function openGallery(kind) {
+  kind = typeof kind === "string" ? kind : "all";
+  let box = $("#galBox");
+  if (!box) { box = el(`<div id="galBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b>${esc(t("All pictures"))}</b><span class="sp"></span><div class="seg" id="galKind"></div><button class="b pri" id="galClose">${esc(t("Close"))}</button></div><div class="galgrid" id="galGrid"></div></div>`); document.body.appendChild(box); $("#galClose").onclick = () => box.classList.add("hidden"); }
+  box.classList.remove("hidden");
+  const kinds = [["all", t("All")], ["figure", t("Pictures")], ["table", t("Tables")], ["formula", t("Formulas")]].filter(([k]) => k === "all" || READ.figList.some((f) => f.kind === k));
+  $("#galKind").innerHTML = kinds.map(([k, label]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${esc(label)}</button>`).join("");
+  $("#galKind").onclick = (e) => { const b = e.target.closest("[data-k]"); if (b) openGallery(b.dataset.k); };
+  $("#galGrid").innerHTML = READ.figList.map((f, i) => [f, i]).filter(([f]) => kind === "all" || f.kind === kind).map(([f, i]) => {
+    const lab = (READ.pages.find((p) => p.key === f.page) || {}).label;
+    return `<button type="button" class="galitem" data-i="${i}" title="${esc(f.caption || kindName(f))}"><img loading="lazy" alt="" src="/api/${P(`images/crop/${f.page}?w=360&b=${f.share.join(",")}`)}"><span>${esc(f.own || kindName(f))}${lab ? " · " + esc(t("page {n}", { n: lab })) : ""}</span></button>`;
+  }).join("");
+  $("#galGrid").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) openFigure(Number(b.dataset.i)); };
+  $("#galClose").focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && FIG.i < 0 && $("#galBox") && !$("#galBox").classList.contains("hidden")) $("#galBox").classList.add("hidden"); });
+
+// ---- the magnifier: a round glass over the page, the page picture in a larger size inside it
+const LOUPE = { on: localStorage.getItem("readLoupe") === "1", zoom: 2.6, size: 230, big: new Map(), glass: null, hold: 0 };
+function toggleLoupe(on) {
+  LOUPE.on = on == null ? !LOUPE.on : on; localStorage.setItem("readLoupe", LOUPE.on ? "1" : "0");
+  const b = $("#rLoupe"); if (b) { b.classList.toggle("pri", LOUPE.on); b.setAttribute("aria-pressed", LOUPE.on); }
+  if (!LOUPE.on && LOUPE.glass) LOUPE.glass.classList.add("hidden");
+  const box = $("#rPages"); if (box) box.classList.toggle("loupe", LOUPE.on);
+}
+function loupeAt(sheet, x, y) {
+  const img = sheet.querySelector("img"); if (!img || !img.complete) return;
+  const r = img.getBoundingClientRect(); if (x < r.left || x > r.right || y < r.top || y > r.bottom) { if (LOUPE.glass) LOUPE.glass.classList.add("hidden"); return; }
+  const key = sheet.dataset.key;
+  if (!LOUPE.big.has(key)) { const im = new Image(); im.src = `/api/${P("images/" + (sheet.dataset.flat ? "page" : "render") + "/" + key)}?w=${Math.min(3200, Math.round(r.width * LOUPE.zoom * (window.devicePixelRatio || 1)))}`; LOUPE.big.set(key, im.src); if (LOUPE.big.size > 12) LOUPE.big.delete(LOUPE.big.keys().next().value); }
+  if (!LOUPE.glass) { LOUPE.glass = el(`<div class="loupe-glass hidden" aria-hidden="true"></div>`); document.body.appendChild(LOUPE.glass); }
+  const g = LOUPE.glass, S_ = LOUPE.size, z = LOUPE.zoom, fx = (x - r.left) / r.width, fy = (y - r.top) / r.height;
+  Object.assign(g.style, { width: `${S_}px`, height: `${S_}px`, left: `${x - S_ / 2}px`, top: `${y - S_ / 2}px`, backgroundImage: `url("${LOUPE.big.get(key)}")`,
+    backgroundSize: `${r.width * z}px ${r.height * z}px`, backgroundPosition: `${S_ / 2 - fx * r.width * z}px ${S_ / 2 - fy * r.height * z}px` });
+  g.classList.remove("hidden");
+}
+document.addEventListener("pointermove", (e) => {
+  if (!LOUPE.on || S.view !== "read" || (e.pointerType !== "mouse" && !LOUPE.hold)) return;
+  const sheet = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".sheet");
+  if (sheet) loupeAt(sheet, e.clientX, e.clientY); else if (LOUPE.glass) LOUPE.glass.classList.add("hidden");
+});
+document.addEventListener("pointerdown", (e) => {            // a finger: press and hold brings the glass, lifting it takes it away
+  if (!LOUPE.on || e.pointerType === "mouse") return;
+  LOUPE.hold = setTimeout(() => { LOUPE.hold = -1; const sheet = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".sheet"); if (sheet) loupeAt(sheet, e.clientX, e.clientY); }, 350);
+});
+const loupeLift = () => { clearTimeout(LOUPE.hold); LOUPE.hold = 0; if (LOUPE.glass) LOUPE.glass.classList.add("hidden"); };
+document.addEventListener("pointerup", loupeLift); document.addEventListener("pointercancel", loupeLift);
+document.addEventListener("keydown", (e) => { if (S.view === "read" && (e.key === "l" || e.key === "L") && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleLoupe(); e.preventDefault(); } });
+
+// ---- a table as a grid of cells to correct; kept with the book and put on the table at every export
+function editTable(f) {
+  const rows = f.rows.map((r) => r.slice());
+  const box = $("#figEditor") || el(`<div id="figEditor" class="figeditor"></div>`);
+  $("#figBox").appendChild(box);
+  const draw = () => {
+    box.innerHTML = `<div class="row" style="gap:8px;margin-bottom:8px"><b>${esc(t("Correct the table"))}</b><span class="hint">${esc(t("Changes are kept and put on this table at every export."))}</span><span class="sp"></span>
+      <button class="b" id="teRow">${esc(t("Add row"))}</button><button class="b" id="teCol">${esc(t("Add column"))}</button><button class="b" id="teCancel">${esc(t("Cancel"))}</button><button class="b pri" id="teSave">${esc(t("Save"))}</button></div>
+      <div class="tescroll"><table>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td><input data-r="${i}" data-c="${j}" value="${esc(c)}"></td>`).join("")}<td><button class="b" data-del="${i}" aria-label="${esc(t("Delete row"))}">×</button></td></tr>`).join("")}</table></div>`;
+    box.querySelectorAll("input").forEach((x) => (x.oninput = () => { rows[Number(x.dataset.r)][Number(x.dataset.c)] = x.value; }));
+    box.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { if (rows.length > 1) { rows.splice(Number(b.dataset.del), 1); draw(); } }));
+    $("#teRow", box).onclick = () => { rows.push(rows[0].map(() => "")); draw(); };
+    $("#teCol", box).onclick = () => { rows.forEach((r) => r.push("")); draw(); };
+    $("#teCancel", box).onclick = () => box.remove();
+    $("#teSave", box).onclick = async () => {
+      try { const r = await api(P("tables/edit"), "POST", { page: f.page, share: f.share, rows }); f.rows = r.rows; box.remove(); toast(t("Saved. The files are made anew with the next export."), "ok"); }
+      catch (e) { toast(tsrv(e.message), "bad"); }
+    };
+  };
+  draw();
+}

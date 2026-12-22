@@ -123,6 +123,7 @@ async function viewProjects() {
     <div class="row">
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
     <label class="hidden"><select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
+    ${list.length ? `<label title="${esc(t("The settings of an earlier book (light, layout, languages, output) are taken over; title, author and year are not."))}">${esc(t("Settings like"))}<select id="npLike"><option value="">${esc(t("(from the material above)"))}</option>${list.map((x) => `<option value="${esc(x.name)}">${esc(x.title || x.name)}</option>`).join("")}</select></label>` : ""}
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
   </div>
@@ -149,7 +150,7 @@ async function viewProjects() {
   $("#npName", v).onkeydown = (e) => { if (e.key === "Enter") $("#npGo", v).click(); };
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
-    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
+    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, like: $("#npLike", v) ? $("#npLike", v).value : "", author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
     setProject(r.name); await refreshInfo(); toast(t("Project created - put the book under the scanner and start"), "ok"); go("scan");
   };
 }

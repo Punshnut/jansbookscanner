@@ -654,3 +654,23 @@ header{align-items:flex-start}
 
 .ask.wide{max-width:560px}.askl{max-height:40vh;overflow-y:auto}.rrow.total{box-shadow:none;font-weight:600;padding-top:12px}.rrow.total em{color:var(--fg);font-size:14px}
 .binhead{gap:12px;align-items:center;padding-bottom:10px;box-shadow:inset 0 -1px 0 var(--line);margin-bottom:4px}.binauto{flex-direction:row;align-items:center;gap:8px}
+
+/* pictures of the book in the reader: a click enlarges them */
+.sheet .figspot{position:absolute;padding:0;border:2px solid transparent;border-radius:3px;background:transparent;cursor:zoom-in;z-index:2}
+.sheet .figspot:hover,.sheet .figspot:focus-visible{border-color:var(--accent,#3b6fd4);background:#3b6fd414;outline:none}
+.figbox{position:fixed;inset:0;z-index:60;background:rgba(10,10,12,.94);color:#eee;display:flex;flex-direction:column}
+.figbox.hidden{display:none}
+.figbar{display:flex;gap:6px;align-items:center;padding:8px 12px;flex-wrap:wrap}.figbar .sp{flex:1}
+.figstage{position:relative;flex:1;overflow:hidden;cursor:grab;touch-action:none;user-select:none}.figstage.grab{cursor:grabbing}
+.figstage img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;background:#fff;will-change:transform}
+.figcap{padding:8px 14px;min-height:1.6em;color:#ccc;text-align:center}
+.galgrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;padding:12px;align-content:start}
+.galitem{display:flex;flex-direction:column;gap:6px;background:#1b1b1f;border:1px solid #333;border-radius:8px;padding:6px;color:#ddd;text-align:left;cursor:zoom-in}
+.galitem img{width:100%;height:150px;object-fit:contain;background:#fff;border-radius:4px}.galitem span{font-size:.85em;line-height:1.25}
+.galitem:hover,.galitem:focus-visible{border-color:#3b6fd4;outline:none}
+#figBox{z-index:70}
+.loupe-glass{position:fixed;z-index:80;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 28px #0008;pointer-events:none;background-color:#fff;background-repeat:no-repeat}
+.loupe-glass.hidden{display:none}#rPages.loupe .sheet{cursor:crosshair}
+.figeditor{position:absolute;inset:48px 0 0 0;background:#16161a;z-index:5;padding:12px 16px;overflow:hidden;display:flex;flex-direction:column}
+.figeditor .tescroll{overflow:auto;flex:1}.figeditor table{border-collapse:collapse}.figeditor td{padding:2px}
+.figeditor input{min-width:90px;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:5px 7px;font:inherit}

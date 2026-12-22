@@ -55,6 +55,7 @@ class PageModel:
     n_lines: int = 0
     edges: dict = field(default_factory=dict)  # top/bottom/outer/spine: bool
     rms: float = 0.0
+    rms_typical: float = 0.0       # the middle line's error: listings, tables and diagrams add lines that are not text and do not drag it
     source: str = "lines"          # lines | edges | prior | flat
     image_frac: float = 0.0
     curvature: float = 0.0         # max k - 1
@@ -756,6 +757,8 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
         model._dtheta = float(np.degrees(res.x[-1]))   # type: ignore[attr-defined]
         r = resid(res.x)[: len(X)] / W8
         model.rms = float(np.sqrt(np.mean(r ** 2)))
+        per = [float(np.sqrt(np.mean(r[cid == i] ** 2))) for i in range(len(lines)) if (cid == i).sum() >= 6]
+        model.rms_typical = float(np.median(per)) if len(per) >= 3 else model.rms
         model.coef = [float(v) for v in coef]
         model.source = "lines" if lines else "edges"
         ys = {}

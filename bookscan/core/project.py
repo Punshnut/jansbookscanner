@@ -211,6 +211,22 @@ class Project:
             d[r[0]] = json.loads(r[1])
         return d
 
+    PER_BOOK = ("expected_pages",)                 # what belongs to one book alone and is not handed on to the next
+    PER_BOOK_META = ("language", "rights")         # of the details of a book these hold for a series or a shelf
+
+    def copy_setup_from(self, other: "Project") -> list[str]:
+        """The next book like the one before: its own settings (light, layout, languages, output ...) and the language and rights note
+        are taken over; title, author, year and the number of pages are not. Returns the settings that were taken."""
+        taken = []
+        for key, value in other.own_settings().items():
+            if key not in self.PER_BOOK:
+                self.set_setting(key, value)
+                taken.append(key)
+        for key in self.PER_BOOK_META:
+            if other.get_meta(key):
+                self.set_meta(key, other.get_meta(key))
+        return taken
+
     def own_settings(self) -> dict:
         """What is set for this book alone."""
         return {r[0]: json.loads(r[1]) for r in self.db.execute("SELECT key, value FROM settings")}

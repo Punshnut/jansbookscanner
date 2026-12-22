@@ -520,7 +520,8 @@ def languages() -> list[dict]:
     out = []
     for f in sorted((WEB / "lang").glob("*.json")):
         try:
-            out.append({"code": f.stem, "name": json.loads(f.read_text(encoding="utf-8"))["_meta"]["name"]})
+            meta = json.loads(f.read_text(encoding="utf-8"))["_meta"]
+            out.append({"code": f.stem, "name": meta["name"], "beta": bool(meta.get("beta"))})        # beta: not read through by a native speaker yet
         except (ValueError, KeyError, OSError):
             continue                        # a broken contribution must not take the UI down
     return out
@@ -1140,7 +1141,17 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Name missing")
                 layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
                 p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
-                if b.get("profile"):
+                if b.get("like"):                                                    # the next book like an earlier one
+                    try:
+                        model = open_project(str(b["like"]))
+                    except KeyError:
+                        p.db.close()
+                        raise ValueError("The book to take the settings from does not exist") from None
+                    try:
+                        p.copy_setup_from(model)
+                    finally:
+                        model.db.close()
+                elif b.get("profile"):
                     try:
                         PR.apply(p, str(b["profile"]))
                     except KeyError as e:
@@ -1269,7 +1280,7 @@ class Handler(BaseHTTPRequestHandler):
                 "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
-                "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf",
+                "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables",
                 "bibliography": "_p_bibliography",
                 "preflight": "_p_preflight", "fsck": "_p_fsck",
                 "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
@@ -1538,12 +1549,41 @@ class Handler(BaseHTTPRequestHandler):
         out = ARCH.pack(p)
         return self._json({"file": out.name})
 
+    def _render_map(self, p: Project, keys: list[str]) -> dict[str, list[float]]:
+        """Where a page of the finished rendering shows what the recognised text and the pictures say in shares of the straightened
+        page: [sx, sy, ox, oy] with render share = o + share * s. (The text is read on the straightened page, the reader shows the
+        rendering, which has the page set into the canvas of the book.) Without a layout the two are taken as the same."""
+        try:
+            lay = json.loads((p.root / "cache" / "layout.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        from PIL import Image
+        cw, ch = lay.get("canvas") or (0, 0)
+        out = {}
+        for k in keys:
+            pl = (lay.get("place") or {}).get(k)
+            f = p.root / "cache" / "processed" / f"{k}_flat.jpg"
+            if not pl or not f.is_file():
+                continue
+            try:
+                with Image.open(f) as im:
+                    fw, fh = im.size
+            except OSError:
+                continue
+            w, h = pl.get("canvas") or (cw, ch)
+            if not w or not h:
+                continue
+            sc = pl.get("scale", 1.0)
+            out[k] = [round(fw * sc / w, 5), round(fh * sc / h, 5), round(pl.get("dx", 0.0) / w, 5), round(pl.get("dy", 0.0) / h, 5)]
+        return out
+
     def _p_read(self, p: Project, method: str, seg: list[str], q: dict):
         """The book in reading order for the reader view, and the citation with {p} standing for the page number."""
         pages = p.pages()
         pos = {pg.id: i for i, pg in enumerate(pages, 1)}
         ordered, _ = book_order(pages)
-        return self._json({"pages": [{"pos": pos[pg.id], "key": pg.key, "label": pg.label} for pg in ordered],
+        geo = self._render_map(p, [pg.key for pg in ordered])
+        return self._json({"pages": [{"pos": pos[pg.id], "key": pg.key, "label": pg.label, "geo": geo.get(pg.key)} for pg in ordered],
                            "cite": citation(p.metadata(), "{p}"), "bibtex": bibtex(p.metadata(), p.name), "lang": {"de": "de-DE", "es": "es-ES", "fr": "fr-FR", "ga": "ga-IE"}.get(
                                str(p.metadata().get("language") or "de")[:2].lower(), "en-US")})
 
@@ -1664,6 +1704,21 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "page":
             f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
             return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+        if kind == "crop":                           # a part of the straightened page at full size (a table, a formula, a picture)
+            f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
+            img = cv2.imread(str(f)) if re.fullmatch(r"[\w\-]+", key) else None
+            try:
+                x0, y0, x1, y1 = (min(1.0, max(0.0, float(v))) for v in (q.get("b", [""])[0]).split(","))
+            except ValueError:
+                raise ValueError("b: four shares x0,y0,x1,y1") from None
+            if img is None or x1 <= x0 or y1 <= y0:
+                raise KeyError("Image not found")
+            h_, w_ = img.shape[:2]
+            pad = int(0.006 * w_)
+            part = img[max(0, int(y0 * h_) - pad): int(y1 * h_) + pad, max(0, int(x0 * w_) - pad): int(x1 * w_) + pad]
+            if w and part.shape[1] > w:
+                part = cv2.resize(part, (w, int(part.shape[0] * w / part.shape[1])), interpolation=cv2.INTER_AREA)
+            return self._send(200, cv2.imencode(".jpg", part, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(), "image/jpeg")
         if kind == "render":
             f = p.root / "cache" / "render" / f"{key}_color.jpg"
             return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
@@ -1778,6 +1833,66 @@ class Handler(BaseHTTPRequestHandler):
         """Time per stage of the last runs of this book, and this computer's averages."""
         return self._json({"runs": PG.runs(p.root), "average_seconds_per_unit": PG.history()})
 
+    def _p_figures(self, p: Project, method: str, seg: list[str], q: dict):
+        """The pictures, tables and formulas of the last export with their place on the page (shares of the straightened page), for the
+        reader (a click enlarges them). "src" is where the enlarged picture comes from (below /api/projects/<name>/)."""
+        from urllib.parse import quote
+        from ..output import figures_out
+        items = [{"kind": "figure", "number": f["number"], "page": f["page"], "share": f["share"], "caption": f["caption"], "own": f["own"],
+                  "src": "files/" + "/".join(quote(x) for x in f["file"].split("/"))} for f in figures_out.saved(p.root) if not f.get("part")]
+        for b in SCI.saved(p.root):
+            size = b.get("size")
+            if b.get("kind") not in ("table", "formula") or not size or not size[0] or not size[1]:
+                continue
+            x0, y0, x1, y1 = b["box"]
+            share = [round(max(0.0, x0 / size[0]), 4), round(max(0.0, y0 / size[1]), 4), round(min(1.0, x1 / size[0]), 4), round(min(1.0, y1 / size[1]), 4)]
+            items.append({"kind": b["kind"], "number": b["number"], "page": b["page"], "share": share, "caption": b.get("tag") or "", "own": "", "latex": b.get("latex") or "",
+                          "rows": b.get("rows") if b["kind"] == "table" else None,
+                          "src": f"images/crop/{b['page']}?b={','.join(str(v) for v in share)}"})
+        return self._json({"figures": items})
+
+    def _p_tables(self, p: Project, method: str, seg: list[str], q: dict):
+        """POST /tables/edit {page, share, rows}: a table corrected by hand. It is kept (table_edits.json) and put on the table at that
+        place at every export; the last export's list (and so the CSV) shows it at once."""
+        from ..science import table_edits
+        if method != "POST" or seg[1:] != ["edit"]:
+            raise KeyError("Unknown endpoint")
+        if self.headers.get("X-JBS") != "1":
+            return self._err(403, "This request has to come from the program's own page")
+        b = self._body()
+        page = str(b.get("page", ""))
+        if not re.fullmatch(r"s\d{6}_[A-Z]", page):
+            raise ValueError("Unknown page")
+        rows = table_edits.save(p.root, page, b.get("share") or [], b.get("rows"))
+        f = p.root / "cache" / "science.json"
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            for blk in data.get("blocks", []):
+                size = blk.get("size")
+                if blk.get("kind") == "table" and blk.get("page") == page and size and size[0] and size[1]:
+                    x0, y0, x1, y1 = blk["box"]
+                    if table_edits.overlap([x0 / size[0], y0 / size[1], x1 / size[0], y1 / size[1]], [float(v) for v in b["share"]]) > 0.5:
+                        blk["rows"] = rows
+            f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+        return self._json({"ok": True, "rows": rows})
+
+    def _p_links(self, p: Project, method: str, seg: list[str], q: dict):
+        """The QR codes of the last export with what is known about their addresses. POST /links/check {address} asks that one web
+        address once, on the reader's click (only an address that a code of this book holds; one in the own network is never asked)."""
+        from ..text import qrcodes
+        rows = qrcodes.saved(p.root)
+        if method == "POST" and seg[1:] == ["check"]:
+            if self.headers.get("X-JBS") != "1":
+                return self._err(403, "This request has to come from the program's own page")
+            address = str(self._body().get("address", "")).strip()
+            if address not in {r["text"].strip() for r in rows} or not qrcodes.is_web(address):
+                raise ValueError("Not an address of a QR code in this book")
+            qrcodes.check_all(p.root, [address])
+        known = qrcodes.checked(p.root)
+        return self._json({"links": [{**r, "web": qrcodes.is_web(r["text"]), "check": known.get(r["text"].strip())} for r in rows]})
+
     def _p_science(self, p: Project, method: str, seg: list[str], q: dict):
         """Tables and formulas the last export found; /science/table/<n>.csv is one table."""
         found = SCI.saved(p.root)
@@ -1785,7 +1900,7 @@ class Handler(BaseHTTPRequestHandler):
             block = next((b for b in found if b["kind"] == "table" and str(b["number"]) == seg[2][:-4]), None)
             if block is None:
                 raise KeyError("Table not found")
-            return self._send(200, table_csv(Block(**{k: v for k, v in block.items() if k != "label"})).encode("utf-8"), "text/csv; charset=utf-8")
+            return self._send(200, table_csv(Block(**{k: v for k, v in block.items() if k in Block.__dataclass_fields__})).encode("utf-8"), "text/csv; charset=utf-8")
         engine = FORMULAS.engine() if q.get("engine") else None
         return self._json({"blocks": found, **({"formula_engine": engine[0] if engine else None} if q.get("engine") else {})})
 

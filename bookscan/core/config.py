@@ -57,6 +57,8 @@ DEFAULTS: dict = {
     "turn_content": True,       # a page printed sideways (wide table, chart) is turned upright in the finished book
     "tables": True,             # tables with rules: rows and columns in the full text, one CSV each
     "formulas": True,           # displayed formulas: pictured in the full text, as LaTeX if an engine is set up (wiki/science.md)
+    "figure_bookmarks": True,   # the PDFs get a bookmark group with every picture (number and caption)
+    "qr_codes": True,           # QR codes in the book are read (links in the PDFs, a line in the text, a list)
     "chemistry": True,          # known chemical formulas misread by the text recognition are set right
     "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
     "export_dir": "",           # after every export, also put the finished files into <this folder>/<project> (external disk, network drive)
@@ -80,6 +82,7 @@ DEFAULTS: dict = {
     "notes_in_pdf": True,       # write the page notes and markings into the PDFs as annotations
     "interactive_lists": True,  # make indexes, bibliography, lists of figures and timelines clickable in the PDFs
     "auto_clean": True,         # after an export: remove diagnostics and temporary files (PDF blocks only if the disk is getting full)
+    "snap_format": "auto",      # the sheet is set to the common book format it is nearest to (A5, A4, B5, 17x24 ...), off: as measured
     "crop_to": "text",          # text: the type area stays in the same place on every page; paper: pages follow their paper edges
     "setup_check": True,        # when a scan starts: one look at light, reflections, focus and position
     "preview_rest_min": 5,      # the preview rests after this many minutes without a scan or a touch (0 = never)
@@ -105,8 +108,15 @@ RANGES: dict[str, tuple[float, float]] = {
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "bin_days": (0, 3650), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "preview_rest_min": (0, 240), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
+SNAP_CHOICES = ("auto",
+    "off",
+    "a4",
+    "a5",
+    "a6",
+    "b5",
+    "b6", "letter", "half-letter", "legal", "17x24", "16x24", "15.5x23.5", "14x22", "13.5x21.5", "12.5x19", "12x19", "11.5x18.5")
 CHOICES = {"overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
-           "crop_to": ("text", "paper"), "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"), "repair_mode": ("auto", "ask")}
+           "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES, "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"), "repair_mode": ("auto", "ask")}
 
 
 def validate_setting(key: str, value):

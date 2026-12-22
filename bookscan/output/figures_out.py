@@ -4,6 +4,7 @@ A picture is taken from the finished page (where the text layer's coordinates fi
 directly below or above it that starts like one ("Abb. 3", "Fig. 2", "Plate IV"); without that, none is guessed."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -58,6 +59,33 @@ def drawings_of(img: np.ndarray, words: list[tuple], known: list[tuple]) -> list
     return sorted(found, key=lambda b: (b[1], b[0]))
 
 
+def litter(crop: np.ndarray) -> str:
+    """"" if the crop can be a picture of the book, else why not: "band" (all the ink lies in a strip at one end: a rest of the underlay
+    or its ruler, which the cleaning left) or "skin" (a finger or hand left on the page). Both were taken for pictures."""
+    if crop.size == 0:
+        return "empty"
+    g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    rows = (g < 120).sum(axis=1).astype(float)
+    total = rows.sum()
+    quarter = max(1, len(rows) // 4)
+    if total > 0 and max(rows[:quarter].sum(), rows[-quarter:].sum()) > 0.9 * total and total / g.size < 0.12:
+        return "band"
+    if crop.ndim == 3 and min(crop.shape[:2]) >= 40:
+        hsv = cv2.cvtColor(cv2.resize(crop, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
+        skin = (hsv[..., 0] <= 22) & (hsv[..., 1] >= 40) & (hsv[..., 1] <= 190) & (hsv[..., 2] >= 90)
+        if skin.mean() > 0.5 and float(hsv[..., 1][skin].std()) < 22:        # mostly one even skin tone: a hand (a painting of people is not)
+            return "skin"
+    return ""
+
+
+def saved(root: Path) -> list[dict]:
+    """The pictures of the last export (cache/figures.json): number, page key, place on the page as shares, file, caption."""
+    try:
+        return json.loads((Path(root) / "cache" / "figures.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
 def own_number(caption: str) -> str:
     """The number the book itself gives the picture ("Abb. 3"), or ""."""
     m = OWN_NUMBER.match(caption)
@@ -110,7 +138,7 @@ def write(pdf_dir: Path, name: str, figures: list, labels: dict[str, str]) -> Pa
     None if there are no pictures."""
     folder = pdf_dir / f"{name}_figures"
     shutil.rmtree(folder, ignore_errors=True)
-    rows = []
+    rows, index = [], []
     for fig in figures:
         img = cv2.imread(fig.flat)
         if img is None:
@@ -122,6 +150,11 @@ def write(pdf_dir: Path, name: str, figures: list, labels: dict[str, str]) -> Pa
         cv2.imwrite(str(file), img[int(y0 * h): int(y1 * h), int(x0 * w): int(x1 * w)], [cv2.IMWRITE_JPEG_QUALITY, 92])
         what = fig.part if fig.part else f"{fig.number}, page {labels.get(fig.page, '-')}"
         rows.append(f"- {what}: [{file.name}]({folder.name}/{file.name}) {fig.caption}".rstrip())
+        index.append({"number": fig.number, "part": fig.part, "page": fig.page, "share": [round(v, 4) for v in fig.share], "file": f"{folder.name}/{file.name}",
+                      "caption": fig.caption, "own": fig.own, "size": [int(x1 * w) - int(x0 * w), int(y1 * h) - int(y0 * h)]})
+    cache = pdf_dir.parent / "cache"
+    if cache.is_dir():                                              # the reader enlarges them on click: where they stand and which file shows them
+        (cache / "figures.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
     if not rows:
         return None
     out = pdf_dir / f"{name}_figures.md"

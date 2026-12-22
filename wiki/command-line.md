@@ -87,3 +87,9 @@ Long jobs (`jbs export`, `jbs process`, `jbs export-all`) say up front how long 
 While `jbs export`, `jbs process` and other long jobs run in a terminal, **p** (or the space bar) pauses the job at the next small step and goes on with the same key; Ctrl+C still ends it. Nothing is read when the input is not a terminal.
 
 `jbs start --remote` also switches on the phone remote (beta) and prints its address and code, see [phone-remote.md](phone-remote.md).
+
+`jbs links BOOK` lists the QR codes of the last export with their pages; `--check` asks each web address once (after a question) and shows the answer and the page title.
+
+`jbs watch BOOK` shows the progress of an export or `jbs process` that runs in another window (step, stage, how far, time left); **p** there pauses the job and lets it go on, **q** leaves without stopping it. `--once` shows the state once.
+
+`jbs new NAME --like BOOK` creates the next book of a series with the settings of an earlier one (light, layout, languages, output; plus language and rights note). Title, author, year and the page count are not handed on. The new-book card of the web page has the same as **Settings like**.

@@ -36,6 +36,7 @@ are rejected.
 | `match_pages` | on | evens out the whole book: a stretch scanned in other light (new day, other lamp) gets its own black point instead of being dragged along by the rest |
 | `workers` | 0 | processes; 0 = by cores and memory |
 | `out_dpi`, `bw_dpi` | 400, 600 | output resolution |
+| `snap_format` | auto | the sheet is set to the common book format it is nearest to (A4, A5, A6, B5, B6, Letter, 17x24, 15.5x23.5, 13.5x21.5 ... within 3 %), at the same pixels per millimetre: margin is added, or taken away only where the print leaves room, nothing is stretched. `off` keeps the measured size, a name (`a5`, `b5` ...) tries only that format. A scan whose sheet fits none stays as measured |
 | `crop_to` | text | where a page sits on the sheet: `text` keeps the type area in the same place on every page (calm when you flip through the PDF, the default); `paper` follows the paper edges instead (the gutter edge of a double page's halves on the gutter side, nothing of the paper cut away; the type area moves with the real margins of the print - good for archives that want the page as it is) |
 | `bw_method` | adaptive | how the black-and-white PDF (and the compact PDF's text mask) decides what is ink: `adaptive` (local mean, the default), `sauvola` and `wolf` (local mean and spread: faint ink, uneven paper), `otsu` (one threshold, flat even pages) |
 | `denoise`, `sharpen`, `jpeg_out` | 3, 0.6, 90 | output quality |

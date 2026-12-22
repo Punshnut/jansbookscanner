@@ -4,12 +4,13 @@ from __future__ import annotations
 import copy
 import csv
 import io
+import re
 from dataclasses import asdict, dataclass, field
 
 
 @dataclass
 class Block:
-    kind: str                     # "table" | "formula"
+    kind: str                     # "table" | "formula" | "qr"
     page: str                     # page key
     box: tuple                    # on the recognised page (hOCR coordinates): x0, y0, x1, y1
     rows: list = field(default_factory=list)      # table: cells row by row
@@ -28,11 +29,22 @@ def inside(box, x: float, y: float) -> bool:
     return box[0] <= x <= box[2] and box[1] <= y <= box[3]
 
 
+LINK = re.compile(r"^(https?://|mailto:|tel:)\S+$", re.I)
+
+
+def clickable(text: str) -> bool:
+    """An address a reader can follow: web, mail or phone. Other contents of a QR code are text."""
+    return bool(LINK.match(text.strip()))
+
+
 def _cell(text: str) -> str:
     return text.replace("|", "\\|").strip()
 
 
 def markdown(block: Block) -> str:
+    if block.kind == "qr":
+        t = block.text.strip().replace("\n", " ")
+        return f"QR code: <{t}>" if clickable(t) else f"QR code: {t}"
     if block.kind == "table":
         width = max(len(r) for r in block.rows)
         rows = [[_cell(c) for c in r] + [""] * (width - len(r)) for r in block.rows]

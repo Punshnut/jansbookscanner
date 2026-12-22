@@ -25,6 +25,7 @@ from rich.progress import Progress
 from ..text import clean_read
 from ..text import figures_text
 from ..science import analyse as science, blocks as sblocks
+from ..text import qrcodes as QR
 from ..text import toc_edit as TE
 from . import covers, stale
 from ..text import ocr as O
@@ -360,11 +361,17 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         around = {p.key: {"cover": "Cover", "spine": "Spine"}[outside_role(p)] for p in pages if outside_role(p)}
         around.update(outer)                                       # the front, spine and back as the book has them
         memo = Memo(root / "cache" / "reads")
-        project.science = science.analyse(pages, hocrs, res.feats, project.settings(), memo)
+        project.science = science.analyse(pages, hocrs, res.feats, project.settings(), memo, root)
         project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around, memo)
         for key, found in project.science.items():                     # a table is not also a drawing
             project.figures[key] = [f for f in project.figures.get(key, []) if not any(sblocks.inside(b.box, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2) for b in found)]
         science.search_words(project.science, hocrs)
+        project.qrs = QR.read_pages(pages, hocrs, res.feats, memo) if project.setting("qr_codes") else {}
+        QR.save(root, project.qrs, {p.key: i + 1 for i, p in enumerate(pages)})
+        for key, found in project.qrs.items():                           # the address is searchable and copyable like the rest of the text
+            for b in found:
+                x0, y0, x1, y1 = (int(v) for v in b.box)
+                hocrs[key].words.append((b.text.strip(), 100, x0, y0, x1, y1))
         for p in pages:
             if p.key in hocrs:
                 if project.figures.get(p.key):
@@ -540,6 +547,11 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
             if reg_plan and reg_plan.sections and not partial:
                 from ..text import register as RG
                 RG.apply_to_pdf(pdf, reg_plan, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi))
+            if not partial and s.get("figure_bookmarks", True):
+                _figure_bookmarks(pdf, project, pages, meta.get("language"))
+            if not partial and getattr(project, "qrs", None):
+                QR.apply_to_pdf(pdf, {i: project.qrs[pg.key] for i, pg in enumerate(pages) if pg.key in project.qrs and i < len(entries)},
+                                lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi, pad=0.0))
             if s.get("notes_in_pdf", True):
                 NT.annotate(pdf, NT.exportable(project), [x["key"] for x in entries])
             tagging.tag(pdf, [_descriptions(project, meta, x["key"]) for x in entries])
@@ -585,7 +597,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     for p, (lab, c) in zip(pages, labels):
         if p.key in hocrs:
             found = getattr(project, "figures", {}).get(p.key, [])
-            blocks = getattr(project, "science", {}).get(p.key, [])
+            blocks = sorted(getattr(project, "science", {}).get(p.key, []) + getattr(project, "qrs", {}).get(p.key, []), key=lambda b: b.box[1])
             paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks)), (p.overrides or {}).get("order"))
             pg.append((lab, sblocks.insert(figures_text.insert(paras, found, meta.get("language")), blocks)))
             whole.append(False)
@@ -705,6 +717,21 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
     return res
 
 
+def _figure_bookmarks(pdf, project: Project, pages: list, language) -> int:
+    """A bookmark group with every picture of the book (its number and caption), each leading to its page."""
+    items = [(i, f) for i, pg in enumerate(pages) for f in getattr(project, "figures", {}).get(pg.key, []) if not f.part]
+    if not items or len(items) > 400:
+        return 0
+    word = figures_text.names(language)[0]
+    group = pikepdf.OutlineItem(figures_text.PLURAL.get(str(language or "de")[:2].lower(), "Figures"), 0)
+    for i, f in items:
+        title = (f.own or f"{word} {f.number}") + (f" - {f.caption[len(f.own):].strip(' .:-')[:70]}" if f.caption and f.own and len(f.caption) > len(f.own) + 2 else (f" - {f.caption[:70]}" if f.caption and not f.own else ""))
+        group.children.append(pikepdf.OutlineItem(title.strip(), min(i, len(pdf.pages) - 1)))
+    with pdf.open_outline() as ol:
+        ol.root.append(group)
+    return len(items)
+
+
 def _optional_outputs(run, outputs: dict, want_master: bool, wanted: set, want_cbz: bool, want_proof: bool, keep_parts) -> None:
     """What the book gets besides the PDFs and the text: the master copy, ALTO, marked passages, the record, the time-lapse, CBZ,
     the list files and the correction package; then the PDF blocks that are no longer used are removed. Each one may fail alone."""
@@ -787,6 +814,14 @@ def _finish(run, outputs: dict) -> dict:
                                          {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}))
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Tables and formulas skipped: {e}")
+    if do_text and getattr(project, "qrs", None):
+        try:
+            listed = QR.listing(project.qrs, pages, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}, meta.get("title") or name)
+            if listed:
+                (pdf_dir / f"{name}_links.md").write_text(listed, encoding="utf-8")
+                outputs["links"] = pdf_dir / f"{name}_links.md"
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]List of QR codes skipped: {e}")
     PG.report("Full text and extras", 1, steps)
     if do_text:
         outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))

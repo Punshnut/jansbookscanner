@@ -32,3 +32,8 @@ It takes two steps. First the camera pictures are shown with what will be painte
 
 What the program cannot reach: Time Machine and other backups, disk snapshots, synced folders, files you passed on. On an SSD old blocks can stay behind.
 
+
+
+## QR codes in a book
+
+The export reads QR codes on the pages but never opens an address. Only `jbs links BOOK --check` asks the web addresses of the codes, once each and after you have said yes; it sends an ordinary request without any data of the book.

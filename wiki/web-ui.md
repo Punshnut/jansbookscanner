@@ -90,3 +90,16 @@ The Export view starts with a short **Before you start** card: how many pages be
 
 Set the mode and type of one page right (the first double page, a run of pictures), then choose under **Take mode and type over to** whether the same goes to *this and all following pages*, *every other page from here*, *the same side from here on* or *all pages*, and press **Apply to these**. Pages can still be changed one by one afterwards. In the terminal: `./jbs apply <project> <position> --scope following|every_other|same_side|all|selection --fields mode,type`. Cut and brightness are book-wide anyway (`crop_to`, the evening-out settings), so they need no copying.
 
+
+
+## Pictures in the reader
+
+In the Read view every picture that the export found (photos, drawings, diagrams), and every table and formula, is a button over the page: a click enlarges it in a full-screen view. Wheel or pinch zooms, dragging moves, a double click goes to full size and back, **Fit** and **1:1** do the same, the arrow keys (or the buttons) go to the previous and next picture of the book, **Go to the page** returns to it, Esc closes. The caption and the book's own number ("Abb. 3") stand above and below. The pictures are the files of `<book>_figures/`, so the finished export is needed once.
+
+**All pictures** in the Read bar opens a grid of every picture, table and formula of the book, with a filter by kind; a click enlarges one.
+
+**Magnifier** in the Read bar (or the key **L**) puts a round glass over the page that follows the mouse and shows the page in a larger size; on a touch screen press and hold. In the enlarged view of a table **CSV** downloads it, of a formula **Copy LaTeX** copies the LaTeX (when an engine has read it, see [science.md](science.md)).
+
+In the enlarged view of a table **Correct the table** opens its cells as a grid (add or delete rows, add columns). The correction is kept with the book (`table_edits.json`), shown in the CSV at once and put on the table at that place at every later export; the files are renewed with the next export.
+
+In the language list Spanish and Irish carry the note **beta**: they were written without a native speaker reading them through. Corrections are welcome (a language file is `bookscan/web/lang/<code>.json`; `"beta": true` in its `_meta` shows the note and is taken out once it was read through).

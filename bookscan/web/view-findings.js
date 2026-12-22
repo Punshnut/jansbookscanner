@@ -169,6 +169,7 @@ async function viewExport() {
    <div id="marksBox"></div>
    <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
    <h3>${esc(t("Chapters"))}</h3><div class="card" id="chBox">…</div>
+   <div id="qrWrap" class="hidden"><h3>${esc(t("QR codes in the book"))}</h3><div class="card" id="qrBox"></div></div>
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
    <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"><span class="found" data-found="${k}"></span></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
@@ -202,7 +203,7 @@ async function viewExport() {
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a>${(i.stale || []).length && /\.(pdf|epub|cbz|txt|md)$/.test(n) ? `<span class="redo" title="${esc(t("These changes are not in the files yet:") + " " + changeLines(i.stale).join(" · "))}">↻</span>` : ""}<span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
   paintJobs();
-  paintToc(); paintChapters(); paintPassages();
+  paintToc(); paintChapters(); paintPassages(); paintLinks();
 }
 // the passages harvested from the colour marks, each to copy with its page
 async function paintPassages() {
@@ -353,5 +354,39 @@ function askLibrary(v) {
       const k = b.dataset.k, val = r.found[k];
       await api(P(), "PATCH", { metadata: { [k]: val } }); v.querySelector(`[data-md="${k}"]`).value = val; b.disabled = true; toast(t("Saved"), "ok");
     }));
+  };
+}
+
+// QR codes of the book: a list; a click asks first whether to go there. Only a further click asks the page itself (once), only then a request leaves.
+async function paintLinks() {
+  const box = $("#qrBox"); if (!box) return;
+  const d = await api(P("links")).catch(() => ({ links: [] }));
+  $("#qrWrap").classList.toggle("hidden", !d.links.length);
+  if (!d.links.length) return;
+  box.innerHTML = `<table>${d.links.map((l, i) => `<tr><td class="hint">${esc(t("page {n}", { n: l.page }))}</td><td><a href="#" data-qr="${i}">${esc(l.text)}</a></td><td class="hint">${l.check ? esc(l.check.status + (l.check.title ? " · " + l.check.title : "")) : ""}</td></tr>`).join("")}</table>
+    <p class="hint">${esc(t("The program has not visited any of these addresses. A click asks you first."))}</p>`;
+  box.querySelectorAll("[data-qr]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); askLink(d.links[Number(a.dataset.qr)], paintLinks); }));
+}
+function askLink(l, done) {
+  const text = l.text.trim();
+  const host = l.web ? (() => { try { return new URL(text).hostname; } catch { return ""; } })() : "";
+  const safeHref = /^(https?:|mailto:|tel:)/i.test(text) ? text : "";
+  openModal(`<div class="ask" role="alertdialog" aria-labelledby="qlT"><h3 id="qlT" style="margin-top:0">${esc(safeHref ? t("Go to this address?") : t("QR code"))}</h3>
+    <p style="word-break:break-all"><b>${esc(text)}</b></p>
+    ${host ? `<p class="hint">${esc(t("The address belongs to the book, not to jbs. You would leave to {host}.", { host }))}</p>` : ""}
+    <div id="qlInfo" class="hint" style="min-height:1.4em"></div>
+    <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap"><button class="b" id="qlNo">${esc(t("Cancel"))}</button>
+      ${l.web ? `<button class="b" id="qlInfoBtn" title="${esc(t("jbs asks the page once: is it there, and what is it called? Only an ordinary request goes out, nothing of the book."))}">${esc(t("Info about the page"))}</button>` : ""}
+      ${safeHref ? `<a class="b pri" id="qlGo" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">${esc(t("Open in a new tab"))}</a>` : `<button class="b" id="qlCopy">${esc(t("Copy"))}</button>`}</div></div>`);
+  $("#qlNo").onclick = () => { closeModal(); done && done(); };
+  if ($("#qlGo")) $("#qlGo").onclick = () => setTimeout(() => closeModal(), 50);
+  if ($("#qlCopy")) $("#qlCopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(text); toast(t("Copied"), "ok"); };
+  if ($("#qlInfoBtn")) $("#qlInfoBtn").onclick = async () => {
+    const b = $("#qlInfoBtn"); b.disabled = true; $("#qlInfo").textContent = t("Asking the page …");
+    try {
+      const r = await api(P("links/check"), "POST", { address: text }); const c = (r.links.find((x) => x.text.trim() === text) || {}).check || {};
+      const word = c.status === "200" ? t("The page is there") : c.status === "refused" ? t("Not asked: it lies in your own network") : c.status === "no answer" ? t("No answer") : t("Answer {code}", { code: c.status });
+      $("#qlInfo").textContent = word + (c.title && c.status !== "refused" ? " · " + c.title : "") + (c.at ? " · " + c.at : "");
+    } catch (e) { $("#qlInfo").textContent = tsrv(e.message); b.disabled = false; }
   };
 }

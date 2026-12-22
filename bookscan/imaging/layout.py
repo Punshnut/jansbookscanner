@@ -121,6 +121,11 @@ def measure_page(flat: np.ndarray) -> dict:
     heights = [b - a for a, b in segs]
     pitch = float(np.median(np.diff([a for a, _ in segs]))) if len(segs) > 2 else float(np.median(heights) * 2)
     res["pitch"] = pitch * f
+    if len(segs) >= 10 and pitch > 4:                       # where the lines stand within their spacing: the baseline grid of the page
+        ang = 2 * np.pi * (np.array([a for a, _ in segs], float) % pitch) / pitch
+        c, sn = float(np.cos(ang).mean()), float(np.sin(ang).mean())
+        if np.hypot(c, sn) > 0.45:                           # the lines keep a regular spacing
+            res["phase"] = float((np.arctan2(sn, c) % (2 * np.pi)) / (2 * np.pi) * pitch * f)
     # folio: first/last line, narrow and in the header/footer area
     for seg in (segs[-1], segs[0]):
         sub = text[seg[0]:seg[1]]
@@ -172,6 +177,7 @@ def measure_page(flat: np.ndarray) -> dict:
     sides = _line_sides(text, segs, tb)
     if sides:
         tb[0], tb[2] = sides
+    res["body_box"] = [v * f for v in tb]               # the column without the running head: what the lines of print stand on
     if res["header"]:
         # the running head belongs to the text box (stable anchor, whether or not it was detected as its own block)
         tb[1] = min(tb[1], res["header"][1] // f)
@@ -213,6 +219,79 @@ def _paper_layout(ok: list, special: list, feats: dict, cw: int, ch: int, dpi: f
             "jitter_median_mm": None, "jitter_p95_mm": None, "crop_to": "paper"}
 
 
+FORMATS = {                      # trim sizes in mm (width, height), portrait
+    "a4": (210.0, 297.0), "a5": (148.0, 210.0), "a6": (105.0, 148.0), "b5": (176.0, 250.0), "b6": (125.0, 176.0),
+    "letter": (215.9, 279.4), "half-letter": (139.7, 215.9), "legal": (215.9, 355.6), "digest": (139.7, 215.9),
+    "17x24": (170.0, 240.0), "15.5x23.5": (155.0, 235.0), "13.5x21.5": (135.0, 215.0), "12.5x19": (125.0, 190.0), "12x19": (120.0, 190.0),
+    "16x24": (160.0, 240.0), "14x22": (140.0, 220.0), "11.5x18.5": (115.0, 185.0)}
+SNAP_TOLERANCE = 0.03            # of the size: a sheet this close to a common format is that format
+
+
+def snap_format(ok: list, feats: dict, place: dict, cw: int, ch: int, dpi: float, which: str) -> tuple[int, int, str]:
+    """The canvas set to the size of the common book format it is nearest to (within SNAP_TOLERANCE), at the same pixels per mm, so
+    nothing is stretched: margin is added, or taken away where the print leaves it. Returns (width, height, name); the original size
+    and "" if no format fits or taking margin away would touch the print. `which` is "auto" or the name of one format."""
+    names = list(FORMATS) if which == "auto" else [which] if which in FORMATS else []
+    mm = 25.4 / dpi
+    best = None
+    for name in names:
+        fw, fh = FORMATS[name]
+        err = max(abs(cw * mm / fw - 1), abs(ch * mm / fh - 1))
+        if err <= SNAP_TOLERANCE and (best is None or err < best[0]):
+            best = (err, name, fw, fh)
+    if best is None:
+        return cw, ch, ""
+    _, name, fw, fh = best
+    nw, nh = int(round(fw / mm)), int(round(fh / mm))
+    dx, dy = (nw - cw) / 2.0, (nh - ch) / 2.0
+    if dx < 0 or dy < 0:                      # margin goes: only as far as the print leaves room (a thin strip stays)
+        boxes = []
+        for p in ok:
+            m, pl = feats[p.key]["measure"], place.get(p.key)
+            tb = m.get("print_box") or m.get("text_box")
+            if tb and pl and m["ptype"] in ("text", "mixed", "chapter"):
+                sc = pl["scale"]
+                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+        if boxes:
+            B = np.array(boxes)
+            room = (float(np.percentile(B[:, 0], 1)), float(np.percentile(B[:, 1], 1)), cw - float(np.percentile(B[:, 2], 99)), ch - float(np.percentile(B[:, 3], 99)))
+            safe = 0.01 * cw
+            if (dx < 0 and (room[0] + dx < safe or room[2] + dx < safe)) or (dy < 0 and (room[1] + dy < safe or room[3] + dy < safe)):
+                return cw, ch, ""
+    for pl in place.values():
+        if "canvas" not in pl:
+            pl["dx"] += dx
+            pl["dy"] += dy
+    return nw, nh, name
+
+
+def baseline_grid(ok: list, feats: dict, place: dict) -> int:
+    """The lines of every page onto one baseline grid. The pages are placed by their text block, which is right to a line or less; what
+    is left is a fraction of the line spacing, and when the pages are flipped through the lines jump by it. Each page with a regular
+    grid of its own is moved (up or down, less than half a line spacing) so that its lines stand where the lines of the book stand.
+    Returns the number of pages moved."""
+    rows = []
+    for p in ok:
+        m, pl = feats[p.key]["measure"], place.get(p.key)
+        if pl and m["ptype"] == "text" and m.get("mode", "normal") == "normal" and m.get("pitch") and m.get("phase") is not None and "canvas" not in pl:
+            rows.append((p.key, m["pitch"] * pl["scale"], pl["dy"] + m["phase"] * pl["scale"]))
+    if len(rows) < 8:
+        return 0
+    pitch = float(np.median([r[1] for r in rows]))
+    use = [r for r in rows if abs(r[1] / pitch - 1) < 0.04]               # a page set in another size has a grid of its own
+    if len(use) < 8:
+        return 0
+    ang = 2 * np.pi * (np.array([r[2] for r in use]) % pitch) / pitch
+    target = (np.arctan2(np.sin(ang).mean(), np.cos(ang).mean()) % (2 * np.pi)) / (2 * np.pi) * pitch
+    moved = 0
+    for key, pg_pitch, y in use:
+        delta = ((target - y % pitch) + pitch / 2) % pitch - pitch / 2
+        if 0.03 * pitch <= abs(delta) < 0.48 * pitch:
+            place[key]["dy"] += float(delta)
+            moved += 1
+    return moved
+
+
 PAGE_TO_TEXT = 1.33      # page width over the usual width of the text lines
 MIN_TEXT_PAGES = 12      # fewer text pages do not say how wide the type area is
 
@@ -228,12 +307,22 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
     place: dict = {}
     n = len(plist)
     scale, base_scale, tx, ty, ty2 = [], [], [], [], []
+    # what the type area measures on the pages whose paper height is known: the others are brought to it where they deviate (they were
+    # dewarped at a scale that follows from a guessed paper height; the width of the lines is the same on every page of a book)
+    known = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * float(np.clip(ch / max(1, feats[p.key]["measure"]["H"]), 0.94, 1.06))
+             for p in plist if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")
+             and feats[p.key]["measure"]["ptype"] == "text" and feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"].get("mode", "normal") == "normal"]
+    ref_w = float(np.median(known)) if len(known) >= 8 else 0.0
     for p in plist:
         m = feats[p.key]["measure"]
         edges = feats[p.key]["model"]["edges"]
         sc = 1.0
         if edges.get("top") and edges.get("bottom"):
             sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
+        elif ref_w and m["ptype"] == "text" and m.get("text_box") and m.get("mode", "normal") == "normal":
+            r = ref_w / max(1.0, m["text_box"][2] - m["text_box"][0])
+            if 1.025 < r < 1.09 or 0.92 < r < 0.975:
+                sc = float(np.clip(r, 0.94, 1.06))
         base = sc
         # both halves of a double page are set with the same line spacing: a smaller one was dewarped too small
         other = feats.get(p.key[:-1] + {"L": "R", "R": "L"}.get(p.part, "?"), {}).get("measure", {})
@@ -290,11 +379,25 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
         target_y = float(np.median(gy)) if Ty is None else 0.5 * (Ty + medy)
         offs_x[i] = target_x - tx[i]
         line = feats[p.key]["measure"].get("pitch") or 0.02 * ch
-        if abs(ty[i] - medy) < max(0.8 * line, 0.01 * ch):
-            offs_y[i] = target_y - ty[i]
+        if abs(ty[i] - medy) < max(0.8 * line, 0.01 * ch) or (not feats[p.key]["model"]["edges"].get("top") and abs(ty[i] - medy) < 3.2 * line
+                                                               and feats[p.key]["measure"]["ptype"] == "text"):
+            offs_y[i] = target_y - ty[i]           # (no top edge: the text is all there is to go by, a few lines off are normal)
         elif abs(ty2[i] - medy2) < max(0.8 * line, 0.01 * ch):    # the top line is off (head line missed, a heading) but the
             offs_y[i] = target_y + (medy2 - medy) - ty2[i]        # foot is where it always is: hold the page by its foot
         kinds[i] = "text"
+    # A page whose text top is far from the usual (a heading, a figure at the top, a guessed flat edge) cannot be held by its text. Where
+    # the top edge of the paper was found, the paper itself is the anchor: the print stands on the same place of every sheet (to a
+    # millimetre or two). The place is chosen so that the usual text top lands where the text-anchored pages put it.
+    pitches = [feats[p.key]["measure"].get("pitch") for p in plist if feats[p.key]["measure"].get("pitch")]
+    line_ = float(np.median(pitches)) if pitches else 0.02 * ch
+    edge_ty = [ty[i] for i, p in enumerate(plist) if ty[i] is not None and feats[p.key]["model"]["edges"].get("top")
+               and feats[p.key]["measure"]["ptype"] == "text" and abs(ty[i] - medy) < 1.5 * line_]
+    if gx and len(edge_ty) >= 6:
+        paper_top = float(np.median(gy)) - float(np.median(edge_ty))
+        for i, p in enumerate(plist):
+            if offs_y[i] is None and feats[p.key]["model"]["edges"].get("top") and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
+                offs_y[i] = paper_top
+                kinds[i] = kinds[i] or "text"
     # pass 2: all others take over the offset of their neighbours (page-edge anchor)
     for i, p in enumerate(plist):
         m = feats[p.key]["measure"]
@@ -389,7 +492,7 @@ def _place_turned(lay: dict, turned: list, feats: dict) -> dict:
     return lay
 
 
-def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None, crop_to: str = "text") -> dict:
+def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: list | None = None, crop_to: str = "text", snap: str = "off") -> dict:
     """Compute target size and placement (scale, offset) of all pages so that nothing jumps.
     crop_to "text": the text blocks lie on the same place on every page (the type area stays put - the default).
     crop_to "paper": the pages follow their paper edges instead: the inner edge of a double page's halves sits on the gutter side of the sheet,
@@ -425,9 +528,17 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
     frozen_used = False
     if frozen:           # a canvas fixed earlier (while scanning) keeps the renders valid, as long as everything fits
         fw, fh = int(frozen[0]), int(frozen[1])
-        if cw <= fw <= 1.02 * cw and ch <= fh <= 1.02 * ch:
+        low = 0.97 if snap != "off" else 1.0           # a canvas set to a book format may be a little smaller than the measured one
+        if low * cw <= fw <= 1.02 * cw / low and low * ch <= fh <= 1.02 * ch / low:
             cw, ch, frozen_used = fw, fh, True
     _centre(ok, groups, feats, place, cw, ch)
+    format_name = ""
+    if frozen_used and snap != "off":
+        fmt = next((n for n, (a, b) in FORMATS.items() if abs(cw * 25.4 / dpi - a) < 0.6 and abs(ch * 25.4 / dpi - b) < 0.6), "")
+        format_name = fmt
+    if snap != "off" and not frozen_used:
+        cw, ch, format_name = snap_format(ok, feats, place, cw, ch, dpi, snap)
+    baseline_grid(ok, feats, place)
     # jitter (deviation of the text box from the group median, in mm)
     px_mm = dpi / 25.4
     jit = []
@@ -458,6 +569,6 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         m = feats[p.key]["measure"]
         if m.get("text_box") and m["ptype"] in ("text", "chapter"):
             place[p.key]["keep"] = m.get("print_box") or m["text_box"]
-    return _place_turned({"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used,
+    return _place_turned({"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used, "format": format_name,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
             "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}, turned, feats)

@@ -108,7 +108,7 @@ function languagePicker(onPick) {
       const li = document.createElement("li");
       li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(x.code === LANG)); li.dataset.code = x.code;
       const name = document.createElement("span"), code = document.createElement("small");
-      name.textContent = x.name; name.lang = x.code; code.textContent = x.code;
+      name.textContent = x.name; name.lang = x.code; code.textContent = x.beta ? `${x.code} · beta` : x.code; if (x.beta) li.title = t("Not read through by a native speaker yet: wording may be off. Corrections are welcome.");
       li.append(name, code); li.onclick = () => pick(x.code);
       return li;
     }));

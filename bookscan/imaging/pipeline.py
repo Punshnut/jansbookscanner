@@ -881,7 +881,7 @@ def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: 
             frozen = None
     if frozen and abs(frozen["dpi"] / dpi - 1) <= 0.03:
         dpi = float(frozen["dpi"])
-    lay = book_layout(pages, feats, dpi, frozen["canvas"] if frozen else None, s.get("crop_to", "text"))
+    lay = book_layout(pages, feats, dpi, frozen["canvas"] if frozen else None, s.get("crop_to", "text"), s.get("snap_format", "auto"))
     if frozen and not lay.get("frozen"):
         frozen = None                     # something no longer fits: back to the layout of the whole book
         frozen_path.unlink(missing_ok=True)
@@ -901,8 +901,9 @@ def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: 
     n_text = sum(1 for p in pages if feats.get(p.key, {}).get("ok") and feats[p.key]["measure"]["ptype"] == "text")
     if freeze and not frozen and n_text >= FREEZE_PAGES:
         cw0, ch0 = lay["canvas"]
-        frozen = {"canvas": [int(np.ceil(cw0 * 1.01)), int(np.ceil(ch0 * 1.01))], "dpi": dpi, "black": black, "pages": n_text}
-        lay = book_layout(pages, feats, dpi, frozen["canvas"], s.get("crop_to", "text"))
+        grow = 1.0 if lay.get("format") else 1.01                 # a canvas of a book format is kept exactly
+        frozen = {"canvas": [int(np.ceil(cw0 * grow)), int(np.ceil(ch0 * grow))], "dpi": dpi, "black": black, "pages": n_text}
+        lay = book_layout(pages, feats, dpi, frozen["canvas"], s.get("crop_to", "text"), s.get("snap_format", "auto"))
         if lay.get("frozen"):
             frozen_path.write_text(json.dumps(frozen))
     if not s.get("own_page_sizes", True):
