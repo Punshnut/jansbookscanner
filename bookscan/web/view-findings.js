@@ -32,6 +32,20 @@ async function paintHealth() {
   const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Health of this copy"))}</b> <span class="chip hl ${d.overall}">${esc(t(mark[d.overall]))}</span><div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${chips}</div></div>`);
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
 }
+/** Every chapter held to the same standard: where one stands out (read less surely, off its place, straightened less exactly), it is named, with a way to make those pages again. */
+async function paintPrecision() {
+  const d = await api(P("precision")).catch(() => null);
+  if (!d || !d.blocks || !d.blocks.length) return;
+  const why = { read: t("read less surely"), placed: t("type area off its usual place"), straightened: t("straightened less exactly"), findings: t("more findings than elsewhere") };
+  const odd = d.blocks.filter((b) => b.flags.length), f1 = (v, k) => (v === null || v === undefined ? "-" : Number(v).toFixed(k));
+  const rows = (odd.length ? odd : []).map((b) => `<tr><td><a href="#" data-go="${b.first}">${b.first}-${b.last}</a></td><td>${esc(b.title || "")}</td><td>${b.conf === null ? "-" : Math.round(b.conf * 100) + " %"}</td><td>${f1(b.top_dev_mm, 1)}</td><td>${f1(b.rms, 1)}</td><td>${b.flags.map((x) => esc(why[x])).join(", ")}</td><td><button class="b" data-redo="${b.first}-${b.last}">${esc(t("Make these pages again"))}</button></td></tr>`).join("");
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Equal precision"))}</b> <span class="chip hl ${odd.length ? "warn" : "ok"}">${esc(odd.length ? t("Stretches that stand out: {n}", { n: odd.length }) : t("every chapter alike"))}</span>
+    <div class="hint" style="margin:6px 0">${esc(t("Every chapter is held to the same standard: reading, placement and straightening are compared across the whole book."))}</div>
+    ${odd.length ? `<table><tr><th>${esc(t("Pages"))}</th><th>${esc(t("Chapter"))}</th><th>${esc(t("Reading"))}</th><th>${esc(t("Top offset (mm)"))}</th><th>${esc(t("Line residual (px)"))}</th><th>${esc(t("Note"))}</th><th></th></tr>${rows}</table>` : ""}</div>`);
+  box.querySelectorAll("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); go("pages"); }));
+  box.querySelectorAll("[data-redo]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(P("jobs"), "POST", { kind: "process", redo: { pages: b.dataset.redo, from: "geometry" } }); toast(t("The pages are made again - see the queue"), "ok"); } catch { b.disabled = false; } }));
+  const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
+}
 // the findings as an inbox: tick them off, jump to the next open one (N), nothing is lost when you leave the view
 const issueId = (i) => i.code + "|" + i.key;
 const doneSet = () => new Set(JSON.parse(localStorage.getItem("issues_done:" + S.project) || "[]"));
@@ -95,7 +109,7 @@ async function viewIssues() {
   if (!(S.info && S.info.pages)) { await refreshInfo(); if (!(S.info && S.info.pages)) return emptyBook(v, t("The check looks at scanned pages - there are none yet.")); }
   v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Check"))}</h2><span class="sp"></span><button class="b pri" id="chk">${esc(t("Check pages"))}</button></div><div id="ibody" style="margin-top:14px"></div>`;
   $("#chk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); };
-  paintHealth(); paintEven(); paintCommon(issues); paintRetakes(issues); paintOffer(issues);
+  paintHealth(); paintEven(); paintPrecision(); paintCommon(issues); paintRetakes(issues); paintOffer(issues);
   const b = $("#ibody");
   if (!issues.length) { b.innerHTML = `<div class="card">${esc(t("No findings (or not checked yet - “Check pages”)."))}</div>`; return; }
   const fl = { sev: "warn", q: "", limit: 150, done: false, rest: false };
@@ -312,7 +326,8 @@ async function viewLibrary() {
 const STATUS = () => [["", t("Not set")], ["unread", t("To read")], ["reading", t("Reading")], ["read", t("Finished")]];
 async function paintShelf() {
   const box = $("#shelf"); if (!box) return;
-  const books = await api("projects").catch(() => []);
+  const all = await api("projects").catch(() => []);
+  const books = groupBooks(all).map((items) => ({ ...items[0], _items: items }));             // the scans of one book are one entry
   if (!books.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="shFind" type="search" size="30" placeholder="${esc(t("Title, author, series or tag"))}">
       <select id="shStatus"><option value="all">${esc(t("Everything"))}</option>${STATUS().slice(1).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join("")}</select><a class="b" target="_blank" href="/api/labels">${esc(t("Print shelf labels"))}</a></div>
@@ -325,10 +340,12 @@ async function paintShelf() {
       const card = el(`<figure class="book" data-proj="${esc(b.name)}">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
         <figcaption><b>${esc(b.title || niceName(b.name))}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}${b.size_mb ? `<span class="hint sz" title="${esc(t("Space on the disk"))}">${fmtMB(b.size_mb)}</span>` : ""}
         <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
-        <span class="row" style="gap:6px"><button class="b" data-a="edit">${esc(t("Series and tags"))}</button><button class="b ic sm" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button></span></figcaption></figure>`);
+        <span class="row" style="gap:6px"><button class="b" data-a="edit">${esc(t("Series and tags"))}</button>${b._items.length > 1 ? "" : `<button class="b ic sm" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button>`}</span>
+        ${b._items.length > 1 ? `<span class="chips" role="group" aria-label="${esc(t("Scans of this book"))}">${b._items.map((q) => `<button class="b sm" data-open="${esc(q.name)}" title="${esc(t("{n} pages", { n: q.pages }))}">${esc(q._label)}</button>`).join("")}</span>` : ""}</figcaption></figure>`);
+      card.querySelectorAll("[data-open]").forEach((x) => (x.onclick = async () => { setProject(x.dataset.open); await refreshInfo(); go("pages"); }));
       const save = (metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata });
       card.querySelector("select").onchange = async (e) => { b.status = e.target.value; await save({ status: b.status }); };
-      card.querySelector("[data-a=bin]").onclick = async () => { if (await binBook(b.name, b.title)) paintShelf(); };
+      const bin = card.querySelector("[data-a=bin]"); if (bin) bin.onclick = async () => { if (await binBook(b.name, b.title)) paintShelf(); };
       card.querySelector("[data-a=edit]").onclick = async () => {
         const series = prompt(t("Series"), b.series); if (series === null) return;
         const tags = prompt(t("Tags, separated by commas"), b.keywords); if (tags === null) return;

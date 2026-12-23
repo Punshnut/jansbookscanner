@@ -292,6 +292,7 @@ def run_checks(c: Client, tmp: Path):
     st, th = c.get(f"{base}/import/thumb?file=" + urllib.parse.quote(pl["items"][0]["file"]))
     check("import thumbnail of a planned file", st == 200 and isinstance(th, bytes) and th[:2] == b"\xff\xd8", st)
     check("import thumbnail refuses other files", c.get(f"{base}/import/thumb?file=%2Fetc%2Fpasswd")[0] == 404)
+    c.patch(base, {"settings": {"repair_mode": "ask"}})            # the picture is the same one as the pages before: only asking keeps it from being made once by itself
     n0 = len(c.get(f"{base}/pages")[1])
     st, job = c.post(f"{base}/jobs", {"kind": "import", "paths": [up["path"]]})
     done = wait_for(lambda: next((j for j in c.get("/api/jobs")[1] if j["id"] == job["id"] and j["state"] in ("done", "error")), None), 120)

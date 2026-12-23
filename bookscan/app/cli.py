@@ -636,6 +636,81 @@ def cmd_check(a):
         _rescan_loop(str(p.root), issues)
 
 
+def cmd_headings(a):
+    """`jbs headings <project>`: the headings found in the book (from the last export), indented by depth, with the printed page."""
+    import json as _json
+    from ..text import heading_edits as HE
+    p = _open(a.project)
+    if a.drop or a.level or a.reset:
+        ed = HE.load(p.root) if not a.reset else {"drop": [], "level": {}}
+        ed["drop"] += [x for x in (a.drop or []) if x not in ed["drop"]]
+        for item in a.level or []:
+            text, _, n = item.rpartition("=")
+            if not text or not n.strip().isdigit() or not 1 <= int(n) <= 5:
+                raise SystemExit("--level TEXT=N with N from 1 (chapter) to 5")
+            ed["level"][text.strip()] = int(n)
+        HE.save(p.root, ed)
+        console.print("[green]Saved.[/] The next export writes the headings that way (`jbs export` with --only text, or the export view).")
+        return
+    f = p.root / "cache" / "outline.json"
+    if not f.is_file():
+        console.print("No outline yet: export the project first (jbs export).")
+        return
+    rows = _json.loads(f.read_text(encoding="utf-8"))
+    if a.json:
+        print(_json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    for r in rows:
+        console.print(f"{'  ' * (r['level'] - 1)}[bold]{r['text']}[/] [dim]p. {r['label'] or '-'}[/]")
+    console.print(f"[dim]{len(rows)} headings[/]")
+
+
+def cmd_scans(a):
+    """`jbs scans <project>`: the separate scans of the book this project belongs to; --add starts another one (a project of its own with the
+    same details and setup; scan it or import into it), --label names it, --detach makes this project a book of its own again."""
+    from ..core import scans
+    p = _open(a.project)
+    if a.detach:
+        scans.detach(p)
+        console.print(f"[green]{p.name} is a book of its own again[/]")
+        return
+    if a.add:
+        new = scans.add_scan(p, a.label, "import" if a.source == "import" else "scan")
+        console.print(f"[green]New scan of the book:[/] {new.name} ({scans.label_of(new)}) - `jbs scan {new.name}` or `jbs import {new.name} <files>`")
+        return
+    t = Table("Name", "Scan", "Pages", "Captures", "Last")
+    for m in scans.members(p):
+        t.add_row(m["name"] + (" *" if m["name"] == p.name else ""), m["label"], str(m["pages"]), str(m["captures"]), m["last"] or "-")
+    console.print(t)
+
+
+def cmd_log(a):
+    """`jbs log <project>`: what the scan engine decided, read from events.jsonl: saved pages, refusals and why, identity matches, bursts."""
+    import json as _json
+    import time as _time
+    p = _open(a.project)
+    f = p.root / "events.jsonl"
+    if not f.is_file():
+        console.print("No protocol yet: events.jsonl is written while scanning.")
+        return
+    rows = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        try:
+            r = _json.loads(line)
+        except ValueError:
+            continue
+        what = r.get("what") or r.get("kind")
+        if a.kind and a.kind not in (r.get("kind"), what):
+            continue
+        if r.get("kind") in ("tick", "state", "status") and not a.kind:
+            continue                                   # the noise: one line every moment
+        rows.append(r)
+    for r in rows[-a.last:]:
+        when = _time.strftime("%m-%d %H:%M:%S", _time.localtime(r.get("t", 0)))
+        detail = {k: v for k, v in r.items() if k not in ("t", "session", "id", "kind", "what", "reason", "state", "motion")}
+        console.print(f"[dim]{when}[/] [cyan]{r.get('kind', '')}[/] [bold]{r.get('what') or ''}[/] {r.get('reason') or ''} [dim]{_json.dumps(detail, ensure_ascii=False)[:150]}[/]")
+
+
 def cmd_repair(a):
     """Check and repair: what would change (default), or apply the sure findings, or all, or take the last run back."""
     import json as _json
@@ -1499,6 +1574,15 @@ def build_parser() -> argparse.ArgumentParser:
         ("--forget", {"action": "store_true", "help": "drop what was left unfinished"}))
     cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers - with an option to rescan", project,
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
+    cmd("log", cmd_log, "the scan protocol: what the engine decided and why (saved, refused, identity, bursts)", project,
+        ("--last", {"type": int, "default": 40, "help": "how many entries (default 40)"}), ("--kind", {"help": "only this kind or decision, e.g. decision, saved, identity, refused"}))
+    cmd("headings", cmd_headings, "the headings of the book (from the last export), indented, with the printed page", project, ("--json", {"action": "store_true"}),
+        ("--drop", {"action": "append", "metavar": "TEXT", "help": "this heading is none: it becomes text again"}), ("--level", {"action": "append", "metavar": "TEXT=N", "help": "this heading has depth N (1 chapter ... 5)"}),
+        ("--reset", {"action": "store_true", "help": "forget all corrections to the headings"}))
+    cmd("scans", cmd_scans, "several separate scans of one book: list them, --add another one, --detach this one", project,
+        ("--add", {"action": "store_true", "help": "start another scan of the book (a project of its own with the same details and setup)"}),
+        ("--label", {"help": "name of the new scan"}), ("--source", {"choices": ["scan", "import"], "help": "where the pictures will come from"}),
+        ("--detach", {"action": "store_true", "help": "make this project a book of its own again"}))
     cmd("repair", cmd_repair, "check and repair: doubles, page numbers, order - shows the plan; --apply does it, --undo takes it back", project,
         ("--apply", {"metavar": "sure|ID,ID", "help": "apply the sure findings, or the ones with these ids"}),
         ("--undo", {"action": "store_true", "help": "take the last run back"}), ("--json", {"action": "store_true"}))

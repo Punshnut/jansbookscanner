@@ -603,8 +603,37 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
             whole.append(False)
     pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
                       [p.key for p in pages if p.key in hocrs], [p.key for p in pages])
-    md = O.fulltext_markdown(meta.get("title", name), pg)
+    toc_by_key: dict = {}
+    for e_ in toc.entries:                                            # the headings of the book are headings of the text
+        if e_.target is not None and 0 <= e_.target < len(pages):
+            toc_by_key.setdefault(pages[e_.target].key, []).append(e_)
+    pg = O.mark_headings(pg, [p.key for p in pages if p.key in hocrs], toc_by_key)
+    from ..text import heading_edits as HE
+    pg = HE.apply(pg, HE.load(project.root))                        # what was corrected by hand wins
+    try:                                                              # the outline of the book (headings with their page): reader, command line
+        at = {p.key: i for i, p in enumerate(pages, 1)}
+        outline_rows = [{"level": q["level"], "text": q["text"], "label": lab, "pos": at.get(k)} for (lab, ps), k in zip(pg, [p.key for p in pages if p.key in hocrs])
+                        for q in ps if q["kind"] == "heading"]
+        (project.root / "cache" / "outline.json").write_text(json.dumps(outline_rows, ensure_ascii=False), encoding="utf-8")
+    except Exception as e_:  # noqa: BLE001
+        console.print(f"[yellow]Outline skipped: {e_}")
+    md = O.fulltext_markdown(meta.get("title", name), pg, meta.get("language"), bool(s.get("fulltext_page_marks", False)))
+    if s.get("fulltext_frontmatter", True):
+        from . import fulltext_extras as FX
+        from .. import __version__ as jbs_version
+        md = FX.front_matter(meta, len(pg), jbs_version) + md
     (pdf_dir / f"{name}_fulltext.md").write_text(md)
+    try:
+        from . import fulltext_extras as FX
+        if s.get("fulltext_chunks", True):
+            FX.write_chunks(md, meta.get("title", name), pdf_dir / f"{name}_chunks.jsonl")
+            outputs["chunks"] = pdf_dir / f"{name}_chunks.jsonl"
+        if s.get("fulltext_chapters", False):
+            made = FX.split_chapters(md, pdf_dir / f"{name}_chapters_md", meta.get("title", name))
+            if made:
+                outputs["chapters_md"] = pdf_dir / f"{name}_chapters_md"
+    except Exception as e_:  # noqa: BLE001
+        console.print(f"[yellow]Text extras skipped: {e_}")
     outputs["fulltext"] = pdf_dir / f"{name}_fulltext.md"
     if toc.entries:
         (pdf_dir / f"{name}_toc.md").write_text(T.markdown(toc, [l for l, _ in labels]))
@@ -637,7 +666,9 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
                                       chapters=epub_chapters, cover=cover, rtl=s.get("reading_direction") == "rtl")
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]EPUB skipped: {e}")
-    plain = "\n\n".join(re.sub(r"<!--.*?-->|\*\*|^> |  $", "", b, flags=re.M).strip() for b in md.split("\n\n") if not b.startswith("#") and b.strip())
+    body_md = re.sub(r"\A---\n.*?\n---\n", "", md, flags=re.S)                  # no front matter in the plain text
+    plain = "\n\n".join(re.sub(r'<!--.*?-->|<a id="[\w-]+"></a>\n?|\*\*|^> |^#{2,6} |  $', "", b, flags=re.M).strip() for b in body_md.split("\n\n")
+                         if not b.startswith("# ") and b.strip() and b.strip() not in {f"## {w}" for w in O.CONTENTS.values()} and not re.match(r"^\s*(?:- )?\[.*\]\(#[\w-]+\)", b))
     (pdf_dir / f"{name}_fulltext.txt").write_text(re.sub(r"\n{3,}", "\n\n", plain))
     return outputs
 
@@ -707,6 +738,16 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
     if aside:
         console.print(f"[yellow]{len(aside)} shots with a hand over the print set aside, a free shot of the same page is in the book "
                       f"(scans {', '.join(map(str, aside))}; in the bin, can be restored)")
+    if project.setting("drop_duplicates"):                # the same pages photographed twice: the sharper shot stays, the other goes to the bin
+        from ..core import repair
+        fixed = repair.auto_apply(project, only=("doubles", "repeats"))
+        if fixed.get("asked"):
+            console.print("[yellow]Duplicate shots are left in (repair mode ask): `jbs repair` shows them")
+        elif fixed["applied"]:
+            project.duplicates_set_aside = [d["text"] for d in fixed["applied"]]
+            console.print(f"[yellow]{len(fixed['applied'])} pages photographed twice: the sharper shot stays, the other is in the bin (`jbs repair --undo` takes it back)")
+        for d in fixed["failed"]:
+            console.print(f"[yellow]Duplicate not removed: {d['text']}: {d['error']}")
     res = P.run(project)
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
         res = P.run(project)
@@ -1077,6 +1118,8 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
           f"- Check: **{n_err} errors, {n_warn} warnings**"]
+    for line in getattr(project, "duplicates_set_aside", []):
+        md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
     md += _list_lines(project)
@@ -1108,9 +1151,22 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md += cite.methods(project, res, pages, project.settings().get("ocr_langs"))
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Methods text skipped: {e}")
-    md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     chapters = [(i, O.first_line(hocrs[p.key])) for i, p in enumerate(pages, 1)
                 if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and O.first_line(hocrs[p.key])]
+    try:
+        from . import precision
+        pr = precision.measure(pages, res.feats, lay, res.dpi, hocrs, issues, precision.chapters_of(project.root) or chapters)
+        precision.save(project.root, pr)
+        extra = precision.as_issues(pr, pages, project.root, V.describe, V.Issue)
+        if extra:
+            from dataclasses import asdict
+            issues.extend(extra)
+            issues.sort(key=lambda i: (V.SEV_ORDER[i.severity], i.pos))
+            (project.root / "cache" / "issues.json").write_text(json.dumps([asdict(i) for i in issues], indent=1, ensure_ascii=False))
+        md += precision.markdown(pr)
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]Equal-precision look skipped: {e}")
+    md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     md += V.issues_markdown(issues, project.name, chapters)
     path = project.root / "pdf" / f"{project.name}_report.md"
     path.write_text("\n".join(md) + "\n")

@@ -6,7 +6,7 @@ const el = (h) => { const t = document.createElement("template"); t.innerHTML = 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 /** Small line icons for square buttons (drawn in the text colour); the button itself keeps an aria-label and a title. */
 const ICONS = { trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
-  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
+  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const S = { project: localStorage.getItem("project") || null, view: "home", scan: { running: false }, jobs: [], pages: [], issues: [],
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
@@ -36,12 +36,21 @@ const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad")
 const scanId = (n) => "s" + String(n).padStart(6, "0");
 /** The title of a book as people know it (not the folder name with its underscores); until the list is there, the folder name with spaces. */
 const niceName = (n) => String(n || "").replace(/_/g, " ");
-const bookTitle = (name) => (S.titles && S.titles[name]) || niceName(name);
+const bookTitle = (name) => ((S.titles && S.titles[name]) || niceName(name)) + (S.scanTag && S.scanTag[name] ? " · " + S.scanTag[name] : "");
+/** The label of a scan as people read it: "Scan 2" the program made up is translated, a name somebody gave stays. */
+const scanLabel = (label, n) => { const m = /^Scan (\d+)$/.exec(label || ""); return m ? t("Scan {n}", { n: m[1] }) : label || t("Scan {n}", { n }); };
+/** The projects of a list as books: the scans that belong together (same group) in one entry, oldest first. */
+function groupBooks(list) {
+  const g = new Map();
+  for (const p of list) { const k = p.group || p.name; if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+  return [...g.values()].map((items) => { items.sort((a, b) => (a.created || "").localeCompare(b.created || "") || a.name.localeCompare(b.name)); items.forEach((p, i) => { p._label = scanLabel(p.scan_label, i + 1); }); return items; });
+}
 async function fillProjSel() {
-  const list = await api("projects"); const sel = $("#projSel");
+  const list = await api("projects");
   S.titles = Object.fromEntries(list.map((p) => [p.name, p.title || niceName(p.name)]));
-  sel.innerHTML = `<option value="">${esc(t("- choose project -"))}</option>` + list.map((p) => `<option value="${esc(p.name)}" ${p.name === S.project ? "selected" : ""}>${esc(p.title || niceName(p.name))} (${p.pages})</option>`).join("");
-  sel.onchange = async () => { if (sel.value) { setProject(sel.value); await refreshInfo(); go(S.view === "projects" || S.view === "home" ? "scan" : S.view); } };
+  S.scanTag = {};
+  for (const items of groupBooks(list)) if (items.length > 1) items.forEach((p) => (S.scanTag[p.name] = p._label));
+  if (typeof tabPaint === "function") tabPaint();                      // the tabs show the titles
 }
 /** Another book: everything on screen that belongs to the one before goes, so that no message, gap or undo reaches across. */
 let shownProject = null;
@@ -57,6 +66,7 @@ async function refreshInfo() {
   const info = await api(P()).catch(() => null);
   if (book !== S.project) return;                        // the answer for a book that is not shown any more
   S.info = info; paintScan(); tellOpen();
+  if (typeof paintScanSwitch === "function") paintScanSwitch();
 }
 function badge() { const n = S.issues.filter(needsAttention).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
 /** Headings followed by a card can be folded away; what was folded stays folded. */
@@ -99,6 +109,7 @@ function paintNav(v) {
   $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
   badge(); tellOpen(); countOpen();
+  if (typeof paintScanSwitch === "function") paintScanSwitch();
 }
 function go(v) {
   S.view = v;
@@ -111,4 +122,4 @@ function go(v) {
 }
 { const brand = $(".brand"); brand.setAttribute("role", "link"); brand.tabIndex = 0; brand.style.cursor = "pointer";       // the logo is the way home
   brand.addEventListener("click", () => go("home")); brand.addEventListener("keydown", (e) => { if (e.key === "Enter") go("home"); }); }
-for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
+for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.v) go(b.dataset.v); });

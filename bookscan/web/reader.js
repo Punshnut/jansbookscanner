@@ -13,11 +13,12 @@ async function viewRead() {
       <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span>
       <span class="row" style="gap:6px"><input id="rFind" type="search" size="11" placeholder="${esc(t("Find in this book"))}" value="${esc(READ.hl || "")}" aria-label="${esc(t("Find in this book"))}"><button class="b ic sm" id="rHitPrev" aria-label="${esc(t("Previous hit"))}" title="${esc(t("Previous hit"))}">↑</button><button class="b ic sm" id="rHitNext" aria-label="${esc(t("Next hit"))}" title="${esc(t("Next hit"))}">↓</button><span id="rHits" class="hint"></span></span><span class="sp"></span>
       <label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label>
-      <button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rGallery">${esc(t("All pictures"))}</button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
+      <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rGallery">${esc(t("All pictures"))}</button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
     <div class="spread" id="rPages"></div>`;
   $("#rPrev").onclick = () => turn(-1); $("#rNext").onclick = () => turn(1);
   $("#rView").onclick = () => { READ.single = !READ.single; localStorage.setItem("readSingle", READ.single ? "1" : "0"); paintRead(); };
   $("#rCopy").onclick = copyCited;
+  $("#rOutline").onclick = openOutline;
   $("#rShot").onclick = copyPicture;
   $("#rBib").onclick = async () => { await navigator.clipboard.writeText(READ.bibtex); toast(t("Copied"), "ok"); };
   $("#rLoupe").onclick = () => toggleLoupe();
@@ -81,6 +82,18 @@ function paintRead() {
     }
     return sheet;
   }));
+}
+/** The headings of the book (from the last export) as a list; a click turns to that page. */
+async function openOutline() {
+  const rows = await api(P("outline")).catch(() => []);
+  if (!rows.length) return toast(t("No headings yet: they are found by the next export."), "warn");
+  openModal(`<div class="outline" role="dialog" aria-label="${esc(t("Contents"))}"><h3 style="margin-top:0">${esc(t("Contents"))}</h3><div class="ol">${rows.map((r, i) => `<button type="button" class="olrow" data-i="${i}" style="padding-inline-start:${(r.level - 1) * 18 + 8}px">${esc(r.text)}<small>${esc(r.label || "")}</small></button>`).join("")}</div></div>`);
+  $("#modalBody").classList.add("wide");
+  $("#modalBody").querySelector(".ol").onclick = (e) => {
+    const b = e.target.closest("[data-i]"); if (!b) return;
+    const r = rows[Number(b.dataset.i)], at = READ.pages.findIndex((p) => p.pos === r.pos);
+    closeModal(); if (at >= 0) { READ.at = at; paintRead(); window.scrollTo(0, 0); }
+  };
 }
 /** Search in the open book: the hits are marked on the pages and the arrows jump from page to page (Enter again: next). */
 async function findInBook(q) {

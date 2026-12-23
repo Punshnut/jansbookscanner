@@ -87,6 +87,14 @@ DEFAULTS: dict = {
     "setup_check": True,        # when a scan starts: one look at light, reflections, focus and position
     "preview_rest_min": 5,      # the preview rests after this many minutes without a scan or a touch (0 = never)
     "battery_slow": True,       # on battery the background work uses one worker
+    "fulltext_frontmatter": True,   # the full-text Markdown starts with a YAML front matter (title, author, year, pages ...)
+    "fulltext_page_marks": False,   # also write the printed page visibly in the full text (*[S. 114]*), not only as a comment
+    "fulltext_chunks": True,    # a file of text chunks (one JSON line per paragraph: chapter, section, page, text) next to the full text
+    "fulltext_chapters": False, # one Markdown file per chapter in <name>_chapters_md/
+    "multi_scan": False,        # this book may have several separate scans (shown under one tab and one library entry)
+    "drop_duplicates": True,    # at export: pages photographed twice are made once (the sharper shot stays, the other goes to the bin, restorable)
+    "orientation": "short",     # the path "jbs > book > view": short, long (whole folder), held / held_long (only while Ctrl or Option is held), off
+    "orientation_place": "tabbar",   # where it is shown: tabbar (right in the tab bar) or corner (bottom left of each pane)
     "overlay_style": "calm",    # the lines drawn over the live picture: calm, hud or minimal
     "overlay_book": True,
     "overlay_objects": True,
@@ -115,7 +123,7 @@ SNAP_CHOICES = ("auto",
     "a6",
     "b5",
     "b6", "letter", "half-letter", "legal", "17x24", "16x24", "15.5x23.5", "14x22", "13.5x21.5", "12.5x19", "12x19", "11.5x18.5")
-CHOICES = {"overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
+CHOICES = {"orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
            "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
            "repair_mode": ("auto", "ask")}

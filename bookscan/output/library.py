@@ -124,6 +124,10 @@ def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> li
                 out.append("<table><thead><tr>" + "".join(f"<th>{c}</th>" for c in head) + "</tr></thead><tbody>"
                            + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in body) + "</tbody></table>")
                 continue
+            hm = re.match(r'(?:<a id="([\w-]+)"></a>\n)?(#{2,6}) (.+)$', para, re.S)
+            if hm:                                                     # a heading of the book
+                out.append(f'<h{len(hm.group(2))}{f" id=\"{hm.group(1)}\"" if hm.group(1) else ""}>{html.escape(hm.group(3).strip())}</h{len(hm.group(2))}>')
+                continue
             esc = html.escape(para)
             for rx, anchor in cite_rx:                         # a short reference such as "Meier 2011" leads to its entry
                 esc = rx.sub(lambda m, a=anchor: f'<a href="text.xhtml#{a}">{m.group(0)}</a>', esc)

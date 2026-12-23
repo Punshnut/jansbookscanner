@@ -87,7 +87,7 @@ async function viewHome() {
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
     <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
       ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}" data-proj="${esc(p.name)}">${thumb(p)}<div><b>${esc(p.title || niceName(p.name))}</b>
-        <div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>`).join("")}</div>
+        <div class="m">${multi ? esc(t("{n} scans of this book", { n: items.length })) : esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>`).join("")}</div>
         ${list.length > 6 ? `<p><a href="#" id="hAll">${esc(t("All projects"))}</a></p>` : ""}` : `<div class="card empty">${esc(t("Nothing scanned yet - create your first book"))}</div>`}</div>
       <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
   const open = async (p, view) => { setProject(p.name); await refreshInfo(); go(view); };
@@ -139,12 +139,23 @@ async function viewProjects() {
   pick("book");
   $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
   const pl = $("#plist", v);
-  (list || []).forEach((p) => {
+  groupBooks(list || []).forEach((items) => {
+    const p = items[0], multi = items.length > 1 || p.multi_scan;
     const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${p.front || p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.front || p.last_scan}">` : '<img alt="">'}
       <div><b>${esc(p.title || niceName(p.name))}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>
-      <div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b ic" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button><button class="b ic" data-a="move" title="${esc(t("Move…") + (p.folder ? " · " + p.folder : ""))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div></div>`);
-    c.onclick = async (e) => { const a = e.target.closest("[data-a]"); if (a && a.dataset.a === "move") return moveBook(p.name, p.folder); if (a && a.dataset.a === "bin") { if (await binBook(p.name, p.title)) viewProjects(); return; } setProject(p.name); await refreshInfo(); go(a ? a.dataset.a : "scan"); };
-    if (p.name === S.project) c.style.borderColor = "var(--acc)";
+      ${multi ? scanRowsHtml(items) + `<div class="acts"><button class="b" data-a="addscan">+ ${esc(t("Add another scan"))}</button><button class="b" data-a="exportall" title="${esc(t("Queue an export of every scan of this book"))}">${esc(t("Export all scans"))}</button><button class="b ic" data-a="move" title="${esc(t("Move…"))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>` : `<div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b ic" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button><button class="b ic" data-a="move" title="${esc(t("Move…") + (p.folder ? " · " + p.folder : ""))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>`}</div>`);
+    c.onclick = async (e) => {
+      const a = e.target.closest("[data-a]"), name = (a && a.dataset.p) || p.name, item = items.find((q) => q.name === name) || p;
+      if (a && a.dataset.a === "addscan") return addScan("scan", p.name);
+      if (a && a.dataset.a === "exportall") {
+        let n = 0; for (const q of items) { try { await api(`projects/${encodeURIComponent(q.name)}/jobs`, "POST", { kind: "export" }); n++; } catch {} }
+        return toast(t("{n} exports are queued - see the queue", { n }), "ok");
+      }
+      if (a && a.dataset.a === "move") return moveBook(item.name, item.folder);
+      if (a && a.dataset.a === "bin") { if (await binBook(item.name, item.title)) viewProjects(); return; }
+      setProject(name); await refreshInfo(); go(a ? a.dataset.a : "scan");
+    };
+    if (items.some((q) => q.name === S.project)) c.style.borderColor = "var(--acc)";
     pl.append(c);
   });
   $("#npName", v).onkeydown = (e) => { if (e.key === "Enter") $("#npGo", v).click(); };

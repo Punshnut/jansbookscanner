@@ -11,6 +11,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import cv2
+
 JOURNAL = Path("cache") / "repair" / "journal.json"
 KEEP_RUNS = 20
 SPECIAL = ("cover", "spine", "back", "flap")           # pages whose "label" is a name, not a number
@@ -165,6 +167,63 @@ def find_doubles(p) -> list[Finding]:
     return out
 
 
+REPEAT = 0.30           # share of image features found again at consistent places: the same pages photographed twice (other pages stay below 0.1)
+REPEAT_MAX_SHARE = 0.15  # more than this share of the captures found twice: nothing is done by itself, the repairer only asks
+REPEAT_NEAR = 8         # a second shot lies within this many captures of the first
+
+
+def find_repeats(p) -> list[Finding]:
+    """The same pages photographed twice in a row, also where no page number is read (front matter, blank pages, drawings): the pictures
+    agree clearly and the shots lie close to each other. Sure, because the better shot stays and the other is only put into the bin."""
+    from ..capture import fill
+    from ..capture.identity import FingerprintStore, fingerprint, match, other_view
+    pages = [q for q in p.pages() if not _special(q)]
+    order: list[int] = []
+    parts: dict[int, list] = {}
+    for q in pages:
+        if q.capture_id not in parts:
+            order.append(q.capture_id)
+        parts.setdefault(q.capture_id, []).append(q.part)
+    store, infos = FingerprintStore(p.root), fill._infos(p)
+    numbered = {(f.data["capture"], f.data["other"]) for f in find_doubles(p)}            # pairs with the same numbers: the doubles repairer's
+    where = {cid: [i + 1 for i, q in enumerate(p.pages()) if q.capture_id == cid] for cid in order}
+    out, gone = [], set()
+    for n, cid in enumerate(order):
+        for other in order[max(0, n - REPEAT_NEAR): n]:
+            if other in gone or parts[other] != parts[cid] or (cid, other) in numbered:
+                continue
+            for c in (cid, other):
+                if store.get(c) is None:
+                    file = next((q.file for q in pages if q.capture_id == c), None)
+                    img = cv2.imread(str(p.root / file)) if file else None
+                    if img is not None:
+                        store.put(c, fingerprint(img))
+            a, b = store.get(cid), store.get(other)
+            if not a or not b or match(a, b) < REPEAT:
+                continue
+            cov = lambda c: ((infos.get(c) or {}).get("report") or {}).get("coverage")           # noqa: E731
+            if other_view(cov(cid), cov(other)):
+                continue                                                    # an unfolded flap is not a second shot
+            gone.add(cid)
+            out.append(Finding(f"repeats:{cid}:{other}", "repeats", "Capture {a} shows the same pages as capture {b}",
+                               "places {pa} and {pb}: the sharper picture stays, the other goes to the bin (it can be taken back)",
+                               where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other},
+                               {"a": cid, "b": other, "pa": where[other][0], "pb": where[cid][0]}))
+            break
+    if len(out) > max(5, REPEAT_MAX_SHARE * len(order)):
+        for f_ in out:                                                  # this many at once is more likely a mistake of the matching than 'a shot too many'
+            f_.certain = False
+    return out
+
+
+def apply_repeats(p, f: Finding) -> dict:
+    from ..capture import fill
+    kept = fill.settle_pair(p, f.data["capture"], {}, f.data["other"])
+    if not kept:
+        raise ValueError("The two pictures are no longer the same - nothing was removed")
+    return {"restore": kept[1]}
+
+
 def apply_doubles(p, f: Finding) -> dict:
     from ..capture import fill
     kept = fill.settle_pair(p, f.data["capture"], f.data["numbers"], f.data["other"])
@@ -270,7 +329,7 @@ def undo_order(p, u: dict):
 
 # order matters: doubles first (they change what the others see), then the numbers, then the order
 FIXERS = {"stitches": (find_stitches, apply_stitches, undo_stitches), "covers": (find_covers, apply_covers, undo_covers),
-          "doubles": (find_doubles, apply_doubles, undo_doubles), "labels": (find_labels, apply_labels, undo_labels),
+          "doubles": (find_doubles, apply_doubles, undo_doubles), "repeats": (find_repeats, apply_repeats, undo_doubles), "labels": (find_labels, apply_labels, undo_labels),
           "runs": (find_runs, apply_runs, undo_runs),
           "order": (find_order, apply_order, undo_order)}
 
@@ -300,11 +359,13 @@ def _journal(p) -> list[dict]:
         return []
 
 
-def apply(p, ids: list[str] | str) -> dict:
+def apply(p, ids: list[str] | str, only: tuple | None = None) -> dict:
     """Applies the findings with these ids ("sure" = all the sure ones). A finding that is no longer there is skipped,
     one that fails is reported and does not stop the others. Writes the journal for undo."""
     done, failed, undo = [], [], []
     for name, (find, do, _u) in FIXERS.items():
+        if only is not None and name not in only:
+            continue
         for f in find(p):                                       # looked at again: the state may have moved on
             if not (f.certain if ids == "sure" else f.id in ids):
                 continue
@@ -347,8 +408,8 @@ def _stale_by(p) -> dict:
     return stale.by_group(p)
 
 
-def auto_apply(p) -> dict:
-    """The "auto" mode: apply what is sure; the rest stays a proposal."""
+def auto_apply(p, only: tuple | None = None) -> dict:
+    """The "auto" mode: apply what is sure (only these repairers, if given); the rest stays a proposal."""
     if p.setting("repair_mode") == "ask":
         return {"applied": [], "failed": [], "stale": _stale(p), "asked": True}
-    return apply(p, "sure")
+    return apply(p, "sure", only)

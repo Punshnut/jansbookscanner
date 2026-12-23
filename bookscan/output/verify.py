@@ -95,6 +95,10 @@ TEXT: dict[str, tuple[str, str]] = {
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing pages (Scan view, or: scan --after {pos})"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
     "folio_backwards": ("Folio jumps backwards ({a} -> {b}).", "Check the order"),
+    "uneven_read": ("Pages {first}-{last} were read less surely than the rest of the book ({value} % against {book} %).", "Check the light and focus there, or make these pages again"),
+    "uneven_placed": ("Pages {first}-{last}: the type area stands {value} mm away from its usual place.", "Make these pages again (the check view has a button)"),
+    "uneven_straightened": ("Pages {first}-{last} were straightened less exactly than the rest ({value} px against {book} px).", "Make these pages again or retake the worst ones"),
+    "uneven_findings": ("Pages {first}-{last} have more findings than the rest of the book ({value} per page against {book}).", "Look at the findings of this stretch first"),
     "qr_dead": ("The address in a QR code on this page does not answer ({url}: {status}).", "Open the QR list and look at the address; the book may be older than the page"),
 }
 
@@ -531,6 +535,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 pos, p = firsts[r["capture_id"]]
                 params = json.loads(r["params"] or "{}")
                 if params.get("match", 1.0) < 0.25:             # advice of earlier versions: weak matches were blank shots of the same mat
+                    continue
+                if params.get("other") not in {q.capture_id for q in pages}:        # the other shot is gone (set aside or in the bin): settled
                     continue
                 msg, act = describe("duplicate_image", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "duplicate_image", msg, act, p.label,

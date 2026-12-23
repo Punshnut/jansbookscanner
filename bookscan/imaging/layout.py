@@ -52,6 +52,32 @@ def _edge_to_edge(rows: np.ndarray) -> bool:
     return bool(len(cols)) and cols[-1] - cols[0] > 0.9 * rows.shape[1]
 
 
+BAND_DARK = 170                # grey level below which a row of the band counts as dark
+BAND_SHARE = 0.55              # of the width
+BAND_MAX = 0.07                # a dark stretch taller than this share of the page is a picture, not a band
+
+
+def _head_band(g: np.ndarray) -> tuple[int, int] | None:
+    """(first row, last row) of a printed head band at the top: rows dark over most of the width, a thin stretch in the top sixth. Looked
+    at on the whole grey picture (not only below the border that is ignored), so that the page edge cutting into the band changes nothing."""
+    h, w = g.shape
+    top = int(h * 0.17)
+    if top < 4 or w < 4:
+        return None
+    dark = (g[:top] < BAND_DARK).mean(axis=1) > BAND_SHARE
+    ys = np.nonzero(np.convolve(dark.astype(float), np.ones(3), mode="same") >= 2)[0]
+    if not len(ys):
+        return None
+    runs, start = [], ys[0]
+    for a, b in zip(ys, ys[1:]):
+        if b - a > 3:
+            runs.append((start, a))
+            start = b
+    runs.append((start, ys[-1]))
+    a, b = max(runs, key=lambda r: r[1] - r[0])
+    return (int(a), int(b)) if max(4, 0.01 * h) <= b - a + 1 <= BAND_MAX * h else None
+
+
 def measure_page(flat: np.ndarray) -> dict:
     """Text box, header/footer, folio area and page type of a flat, corrected page.
 
@@ -84,6 +110,9 @@ def measure_page(flat: np.ndarray) -> dict:
         img_box_area += ww[i] * hh[i]
     img_frac = max(img_frac, float(img_box_area / (h * w)) * 0.8)
     text = np.isin(lab, np.nonzero(small)[0]).astype(np.uint8)
+    band = _head_band(g)
+    if band:                                     # a printed head band (grey bar with the running head) is no text, whether or not the page edge cuts into it
+        text[: band[1] + 2] = 0
     rows = text.sum(axis=1)
     # a bar of the mat (ruler, clamp) that the retouching left stands out as rows dark over most of their width: print never is
     bars = np.convolve((bw > 0).mean(axis=1) > 0.45, np.ones(5), mode="same") > 0

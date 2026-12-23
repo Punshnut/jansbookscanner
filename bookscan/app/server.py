@@ -49,6 +49,7 @@ from ..core import clean as CL
 from ..core import flight as FR
 from ..core import burn as BURN
 from ..core import repair as REPAIR
+from ..core import scans as BOOKSCANS
 from ..core import storage as STORAGE
 from .remote import Remote
 from ..core import trash as BIN
@@ -474,6 +475,7 @@ def project_info(p: Project) -> dict:
     s["metadata"] = p.metadata()
     s["settings"] = p.settings()
     s["defaults"] = DEFAULTS
+    s["scans"] = BOOKSCANS.members(p)                       # the scans of this book (one entry for a book with a single scan)
     s["own"] = p.own_settings()
     s["global"] = PREFS.load()
     pdfs = {}
@@ -732,9 +734,9 @@ def system_check() -> dict:
 # ---------------------------------------------------------------- HTTP
 
 # the page loads nothing from elsewhere and may not be put into a frame of another one
-SAFETY_HEADERS = (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+SAFETY_HEADERS = (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "SAMEORIGIN"), ("Referrer-Policy", "no-referrer"),
                   ("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                                              "script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
+                                              "script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"),
                   ("Cross-Origin-Resource-Policy", "same-origin"))
 
 class Handler(BaseHTTPRequestHandler):
@@ -1286,7 +1288,9 @@ class Handler(BaseHTTPRequestHandler):
                 "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables",
                 "bibliography": "_p_bibliography",
                 "preflight": "_p_preflight", "fsck": "_p_fsck",
-                "evenness": "_p_evenness", "health": "_p_health", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
+                "evenness": "_p_evenness",
+                "scans": "_p_scans",
+                "outline": "_p_outline", "health": "_p_health", "precision": "_p_precision", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
 
     def _p_hit(self, p: Project, method: str, seg: list[str], q: dict):
         """GET hit?n=<page of the export, from 0>&q=<words>: a picture of the place."""
@@ -1320,11 +1324,15 @@ class Handler(BaseHTTPRequestHandler):
                 p.reset_settings(reset)
                 for k, v in checked.items():
                     p.set_setting(k, v)
+                label = meta.pop("scan_label", None)                                   # the name of this scan: its own, not shared
+                if label is not None:
+                    BOOKSCANS.rename_scan(p, str(label))
                 if any(k not in META_KEYS for k in meta):
                     raise ValueError(f"Unknown metadata field: {next(k for k in meta if k not in META_KEYS)}")
                 meta = {k: BIB.checked(k, str(v)[:500]) for k, v in meta.items()}       # all checked before any is stored
                 for k, v in meta.items():
                     p.set_meta(k, v)
+                BOOKSCANS.share_details(p, meta)                                              # title, author ... are the book's: its other scans get them too
                 came = b.get("from") if isinstance(b.get("from"), dict) else {}
                 if meta:
                     BIB.note_sources(p, {k: {"value": meta[k], "scan": int(h.get("scan", 0)), "page": int(h.get("page", 0)), "how": str(h.get("how", ""))[:40]}
@@ -1928,6 +1936,39 @@ class Handler(BaseHTTPRequestHandler):
             rows = evenness_rows(p)
             return self._json({"summary": V.evenness([x for x in rows]), "captures": rows})
         raise KeyError("Unknown endpoint")
+
+    def _p_scans(self, p: Project, method: str, seg: list[str], q: dict):
+        """Several separate scans of one book: GET lists them, POST {"action": "add", "label", "source": "scan"|"import"} starts another one
+        (a project of its own, same details and setup), {"action": "detach"} makes this project a book of its own again."""
+        if method == "GET":
+            return self._json(BOOKSCANS.members(p))
+        b = self._body()
+        action = b.get("action", "add")
+        if action == "add":
+            new = BOOKSCANS.add_scan(p, b.get("label"), b.get("source", "scan"))
+            try:
+                return self._json(project_info(new), 201)
+            finally:
+                new.db.close()
+        if action == "detach":
+            BOOKSCANS.detach(p)
+            return self._json(project_info(p))
+        raise ValueError("Unknown action")
+
+    def _p_outline(self, p: Project, method: str, seg: list[str], q: dict):
+        """The headings of the book of the last export: [{level, text, label (printed page), pos (place in the book)}]."""
+        try:
+            return self._json(json.loads((p.root / "cache" / "outline.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return self._json([])
+
+    def _p_precision(self, p: Project, method: str, seg: list[str], q: dict):
+        """The equal-precision table of the last export (cache/precision.json): per chapter reading, placement, straightening, findings."""
+        f = p.root / "cache" / "precision.json"
+        try:
+            return self._json(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return self._json({"book": {}, "blocks": []})
 
     def _p_health(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "GET":

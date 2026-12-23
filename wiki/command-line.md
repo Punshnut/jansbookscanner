@@ -22,6 +22,9 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
 | `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
 | `lang [check\|tidy]` | check the interface translations against English (missing texts, texts translated differently in two sections, file order); `tidy` writes the language files in their canonical order |
+| `log <p> [--last N] [--kind K]` | the scan protocol (`events.jsonl`): what the engine decided and why: saved, refused, identity matches, bursts |
+| `headings <p> [--json] [--drop TEXT] [--level TEXT=N] [--reset]` | the headings of the book found by the last export, indented by depth, with the printed page; `--drop` turns a wrong one back into text, `--level` sets its depth (kept in `heading_edits.json`, used by every export) |
+| `scans <p> [--add] [--label L] [--source scan\|import] [--detach]` | the separate scans of one book: list them, start another (a project of its own with the same details and setup), make this one a book of its own again |
 | `preflight <p>` | before a whole book: camera, OCR languages, disk space, length, metadata |
 | `report [project] [--out dir]` | diagnostic package for a bug report (no book content) |
 | `fsck <p> [--deep] [--seal]` | check a project; `--seal` records checksums of the raw pictures |

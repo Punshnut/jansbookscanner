@@ -795,13 +795,155 @@ def assemble_fulltext(pages: list[tuple[str | None, list[dict]]]) -> list[dict]:
     return result
 
 
-def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) -> str:
+NUM_HEAD = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+\S")
+HEAD_RATIO = 1.12            # a heading is set larger than the running text (height of a line against the median of the book's paragraphs)
+CONTENTS = {"de": "Inhaltsübersicht", "en": "Contents", "es": "Contenido", "fr": "Sommaire", "ga": "Clár"}
+
+
+def _depth(title: str, level: int = 0) -> int:
+    """How deep a heading stands: "8" 1, "8.2" 2, "8.2.1" 3; without a number the level of the table of contents entry plus one."""
+    m = re.match(r"^\s*(\d{1,2}(?:\.\d{1,2})*)", title or "")
+    return len(m.group(1).split(".")) if m else level + 1
+
+
+def _same_title(text: str, title: str) -> bool:
+    import difflib
+
+    def norm(x):
+        return re.sub(r"[^\w]+", "", x.lower())
+    a, b = norm(text), norm(title)
+    return bool(b) and len(b) >= 3 and difflib.SequenceMatcher(None, a[:len(b) + 4], b).ratio() >= 0.82
+
+
+def _mixed(token: str) -> bool:
+    """A capital after a small letter inside a word, or a bar inside it: noise ("MOAS|YRJaQ"), not a word."""
+    return bool(re.search(r"[a-zäöüß][A-ZÄÖÜ]|\|", token))
+
+
+def _headlike(text: str) -> bool:
+    """Whether the words after the number read like a title and not like noise: a capital, mostly letters, few one-letter bits."""
+    rest = NUM_HEAD.sub("", text, count=1) if NUM_HEAD.match(text) else text
+    m = re.match(r"^\s*(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+(.*)$", text)
+    rest = m.group(2) if m else rest
+    toks = rest.split()
+    if not toks or not rest[:1].isupper() or len(toks) > 14:
+        return False
+    letters = sum(ch.isalpha() for ch in rest.replace(" ", ""))
+    return (letters >= 0.7 * len(rest.replace(" ", "")) and sum(len(t_) <= 1 for t_ in toks) <= max(1, len(toks) // 5)
+            and any(sum(ch.isalpha() for ch in t_) >= 4 for t_ in toks) and not any(_mixed(t_) for t_ in toks))
+
+
+def _trim_to_title(text: str, title: str) -> str:
+    """Noise in front of a heading (a bit of the head band) goes: the text starts where the title's number starts."""
+    m = re.match(r"\s*(\d{1,2}(?:\.\d{1,2})*\.?)\s", title or "")
+    if m:
+        i = text.find(m.group(1))
+        if 0 < i <= 6:
+            return text[i:].strip()
+    return text
+
+
+CAPTION = re.compile(r"^\s*(?:(?:Abb|Tab|Fig)\.|(?:Abbildung|Tabelle|Figure|Table|Bild)\b)", re.I)      # a caption is no heading
+SIZE_GAP = 0.08              # sizes of title lines closer than this (as a share of the body line) belong to one class
+MAX_CLASS_SHARE = 0.12       # a size class that holds more of the paragraphs than this is not made of titles
+
+
+def _titlelike(text: str) -> bool:
+    """A title without a number: short, a capital or all capitals, mostly letters, no sentence end."""
+    t_ = text.strip()
+    toks = t_.split()
+    if not toks or len(toks) > 10 or not t_[:1].isupper() or t_.endswith((".", ",", ";", ":")) and not t_.isupper():
+        return False
+    letters = sum(ch.isalpha() for ch in t_.replace(" ", ""))
+    return (letters >= 0.85 * len(t_.replace(" ", "")) and any(sum(ch.isalpha() for ch in k) >= 4 for k in toks)
+            and not any(_mixed(k) for k in toks) and sum(len(k) <= 2 for k in toks) <= max(1, len(toks) // 5))
+
+
+def _classes(ratios: list[float]) -> list[list[int]]:
+    """Indexes of `ratios` in size classes, the largest class first."""
+    order = sorted(range(len(ratios)), key=lambda k: -ratios[k])
+    out: list[list[int]] = []
+    for k in order:
+        if out and ratios[out[-1][-1]] - ratios[k] <= SIZE_GAP:
+            out[-1].append(k)
+        else:
+            out.append([k])
+    return out
+
+
+def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None) -> list:
+    """Headings of the book as headings of the text. Three sources: a paragraph that is a table of contents entry of its page (by its words);
+    a short numbered paragraph set larger than the running text ("8.2 Title"); and, for titles without a number ("EINFÜHRUNG", "Vorwort"),
+    the size classes of the whole book: lines set larger than the text fall into a few sizes, the largest is the highest level. Where a
+    book has such unnumbered titles above its numbered chapters (parts), the chapters stand one level lower.
+    pg: [(folio, paragraphs)] with `keys` for the pages; toc_by_key: {page key: [entries with title and level]}."""
+    import statistics
+    sizes = [(p["box"][3] - p["box"][1]) / max(1, p["lines"]) for _, paras in pg for p in paras if p["kind"] == "body" and p.get("box") and p["lines"] >= 3]
+    body_h = statistics.median(sizes) if sizes else None
+    seen: dict[str, int] = {}
+    for _, paras in pg:
+        for p in paras:
+            seen[p["text"]] = seen.get(p["text"], 0) + 1
+    found: dict[tuple[int, int], dict] = {}
+    loose: list[tuple[tuple[int, int], float]] = []
+    for pi, ((label, paras), key) in enumerate(zip(pg, keys)):
+        entries = list((toc_by_key or {}).get(key, []))
+        if str(label or "").lower().startswith(("cover", "spine", "back", "flap")):
+            continue                                                  # a cover, a spine, a flap: no headings of the text
+        for qi, p in enumerate(paras):
+            if not (p["kind"] == "body" and p["lines"] <= 3 and len(p["text"]) <= 120) or CAPTION.match(p["text"]):
+                continue
+            ratio = ((p["box"][3] - p["box"][1]) / max(1, p["lines"]) / body_h) if body_h and p.get("box") else None
+            hit = next((e for e in entries if _headlike(e.title) and _same_title(p["text"], e.title)), None)
+            if hit is not None:
+                entries.remove(hit)
+                cut = _trim_to_title(p["text"], hit.title)
+                found[(pi, qi)] = {"depth": _depth(hit.title, hit.level), "text": cut[:len(hit.title) + 8].rstrip() if len(cut) > 1.3 * len(hit.title) + 8 else cut, "numbered": True}
+            elif ratio and ratio >= HEAD_RATIO:
+                if NUM_HEAD.match(p["text"]):
+                    if _headlike(p["text"]) and not p["text"].rstrip().endswith((",", ";", ":")) and (p["lines"] == 1 or not p["text"].rstrip().endswith(".")):
+                        found[(pi, qi)] = {"depth": _depth(p["text"]), "text": p["text"], "numbered": True}
+                elif _titlelike(p["text"]) and seen.get(p["text"], 0) < 4:
+                    loose.append(((pi, qi), ratio))
+    n_paras = sum(1 for _, paras in pg for p in paras if p["kind"] == "body") or 1
+    ranked = 0
+    for rank, members in enumerate(_classes([r for _, r in loose]), 1):
+        if rank > 3 or len(members) < 2 or len(members) > max(8, MAX_CLASS_SHARE * n_paras):
+            continue
+        ranked += 1
+        for k in members:
+            (pi, qi), _ = loose[k]
+            found[(pi, qi)] = {"depth": rank, "text": pg[pi][1][qi]["text"], "numbered": False}
+    parts = any(not v["numbered"] and v["depth"] == 1 for v in found.values()) and any(v["numbered"] for v in found.values())
+    out = []
+    for pi, (label, paras) in enumerate(pg):
+        new = []
+        for qi, p in enumerate(paras):
+            m = found.get((pi, qi))
+            if m:
+                depth = m["depth"] + (1 if parts and m["numbered"] else 0)
+                p = dict(p, kind="heading", text=m["text"], level=min(5, depth))
+            new.append(p)
+        out.append((label, new))
+    return out
+
+
+def _slug(text: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:48] or "part"
+
+
+def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], language: str | None = None, page_marks: bool = False) -> str:
     """Markdown with page markers as HTML comments (<!-- Page 114 -->) and flowing paragraphs."""
     lines = [f"# {title}", ""]
     carry_open = None
+    contents: list[tuple[int, str, str, str | None]] = []
     for label, paras in pages:
         lines.append(f"<!-- Page {label or '?'} -->")
-        body = [p for p in paras if p["kind"] in ("body", "figure")]
+        if page_marks and label:                                     # also visible, to quote by: *[S. 114]* (p. in other languages)
+            lines += [f"*[{'S.' if (language or 'de')[:2].lower() == 'de' else 'p.'} {label}]*", ""]
+        body = [p for p in paras if p["kind"] in ("body", "figure", "heading")]
         run = [p["text"] for p in paras if p["kind"] == "running"]
         if run:
             lines.append(f"<!-- Header: {' | '.join(run)} -->")
@@ -809,6 +951,12 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
             t = p["text"]
             if p["kind"] == "figure":
                 lines += [t, ""]
+                continue
+            if p["kind"] == "heading":                                # an anchor first, so that the contents (and other texts) can link to it
+                anchor = f"{_slug(t)}-{len(contents) + 1}"
+                contents.append((p["level"], t, anchor, label))
+                lines += [f'<a id="{anchor}"></a>', f'{"#" * (p["level"] + 1)} {t}', ""]
+                carry_open = None
                 continue
             # a sentence that goes on: lower case after an unfinished line (also within a page, where a slanted
             # margin looks like an indent); a number only counts as continuation across the page break
@@ -833,6 +981,11 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]]) ->
             lines += [f"> {note['text']}", ""]
         if text and text[-1]["text"].rstrip().endswith(END_PUNCT):
             carry_open = None
+    if len(contents) >= 3:                                            # a clickable overview of the chapters at the start
+        word = CONTENTS.get((language or "de")[:2].lower(), "Contents")
+        top = min(c[0] for c in contents)
+        block = [f"## {word}", ""] + [f"{'  ' * (lv - top)}- [{t}](#{a}){f' ({lab})' if lab else ''}" for lv, t, a, lab in contents if lv <= top + 1] + [""]
+        lines[2:2] = block
     return "\n".join(lines).replace("\n\n\n", "\n\n")
 
 

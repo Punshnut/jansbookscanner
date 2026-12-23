@@ -11,7 +11,7 @@ from pathlib import Path
 from . import clean
 
 KEEP = {"raw", "pdf", "backup", "calibration", "project.db", "project.db-wal", "project.db-shm", "project.json", "events.jsonl",
-        "corrections.json", "toc_edits.json", "table_edits.json", "fill_wanted.json", "notes", "metadata.json"}
+        "corrections.json", "toc_edits.json", "table_edits.json", "heading_edits.json", "fill_wanted.json", "notes", "metadata.json"}
 ASIDE = {"duplicates", "alternates"}                     # shots that were set aside (a double, a second shot): listed, never removed by the program
 MAX_CHILDREN = 30
 

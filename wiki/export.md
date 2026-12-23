@@ -12,6 +12,8 @@ The files fall into two groups: the **PDFs** (with what is made from the page pi
 | `<p>_color.pdf`, `_gray.pdf`, `_bw.pdf` | searchable PDFs with identical metadata, bookmarks and page labels |
 | `<p>_compact.pdf` | (on request: `--variants compact` or the profile `small`) the text of every plain text page as a sharp 1-bit mask (CCITT) over a small paper picture, about a tenth of the size of the grey PDF; pages with pictures keep their colour image |
 | `<p>_fulltext.md` / `.txt` | text in paragraphs, hyphenation resolved, joined across pages |
+| `<p>_chunks.jsonl` | the text in chunks for search, notes and language models: one JSON line per paragraph with book, chapter, section, printed page and text (setting `fulltext_chunks`) |
+| `<p>_chapters_md/` | one Markdown file per chapter, `01_Title.md` ... (setting `fulltext_chapters`, off by default) |
 | `<p>.epub` | EPUB from the OCR text: a file per chapter, the scanned cover as cover image, the printed page numbers as page list, right-to-left if the setting `reading_direction` is `rtl` |
 | `<p>_vitrine/` | (on request: `--vitrine`, or the tick box in the Export view) a folder to hand on: open `index.html` in any browser, no server and no internet needed. Turn the pages (or two at a time), search the whole text with the hits marked on the page, copy a citation of the page. Pictures are reduced to screen size |
 | `<p>.cbz` | (on request: `--variants cbz`, or the profile `comic`) the page pictures in book order and `ComicInfo.xml` (title, author, year, language, reading direction) for Kavita, Komga and reader apps |
@@ -163,3 +165,16 @@ The program only reads the codes. It never opens an address by itself. In the Ex
 ## Pictures in the PDFs and in the reader
 
 The PDFs get a bookmark group **Figures** (German: Abbildungen) with every picture of the book, named by its own number and caption, each leading to its page (setting "Bookmarks for the pictures in the PDFs"). The pictures also come as files in `<book>_figures/` with `<book>_figures.md`. Rests of the underlay and hands that the cleaning left are not taken for pictures. In the Read view a click on a picture, table or formula enlarges it, see [web-ui.md](web-ui.md).
+
+
+## The full text as a document
+
+`<p>_fulltext.md` is a document, not a dump of lines:
+
+- **Headings.** Chapter and section titles are Markdown headings (`##` chapter, `###` section, `####` subsection). They are found by the table of contents (a paragraph on the target page that reads like the entry) and, where the book has no usable one, by numbered short lines that are set larger than the running text. The depth follows the number: `8` is a chapter, `8.2` a section, `8.2.1` a subsection. Noise in front of a heading (a bit of the head band) is cut away; a line that only looks like a heading but is noise (misread digits) is left alone.
+- **A clickable contents at the start** (*Contents*, in the language of the book): chapters with their sections nested below, each a link to the heading (`<a id=...>` anchors, so it works in any viewer), with the printed page in brackets.
+- **Front matter.** The file starts with a YAML block (title, author, year, publisher, ISBN, language, pages, source, date) that Obsidian, Pandoc and most editors understand (setting `fulltext_frontmatter`, on). The plain text `.txt` leaves it out.
+- **Page markers** stay as comments (`<!-- Page 114 -->`), so a quotation can still be given with its page.
+- **EPUB:** the headings become heading elements (`h2`, `h3` ...) with their anchors.
+
+Further ideas for the text exports are on the roadmap (X-1 to X-8).

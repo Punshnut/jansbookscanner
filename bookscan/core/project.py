@@ -716,6 +716,7 @@ class Project:
             "last_file": str(self.root / last["file"]) if last else None,
             "last_scan": last["id"] if last else None,
             "layout": self.setting("layout"), "title": self.get_meta("title"),
+            "group": self.get_meta("group") or self.name, "scan_label": self.get_meta("scan_label") or "", "multi_scan": bool(self.setting("multi_scan")), "created": self.get_meta("created") or "",
             **{k: self.get_meta(k) or "" for k in ("author", "year", "series", "keywords", "status")},
             "front": next((q.capture_id for q in pages if q.overrides.get("mode") == "cover"), pages[0].capture_id if pages else None),
             "exported": any((self.root / "pdf").glob("*.pdf")) if (self.root / "pdf").is_dir() else False,

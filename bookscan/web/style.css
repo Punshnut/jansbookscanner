@@ -53,7 +53,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px
 kbd{background:var(--panel2);border-radius:2px;padding:1px 6px;font-size:12px}
 .set{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 
-#projSel{border:0;color:var(--fg);max-width:170px;cursor:pointer}
+
 .errbar{background:var(--err);color:var(--errfg);padding:10px 18px;display:flex;gap:12px;align-items:center}
 .errbar b{color:var(--errfg)}
 .hero{border-radius:var(--r);padding:16px 20px;margin-bottom:14px;display:flex;align-items:center;gap:16px;background:var(--panel)}
@@ -703,7 +703,7 @@ label:not(.chk):not(.sw):has(>input[type=checkbox]),label:not(.chk):not(.sw):has
 /* the top bar: one height for every chip, the long book title is cut with dots, never pushes its neighbours */
 .status{align-items:center;gap:8px}
 .status .chip,.status select.chip,.status #langBtn{min-height:32px;display:inline-flex;align-items:center;border-radius:var(--r)}
-#projSel{width:190px;max-width:190px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-inline:10px 6px}
+
 .status .menuBtn{min-height:32px;align-items:center}
 #motto{opacity:.85;pointer-events:none}
 
@@ -734,7 +734,7 @@ label:not(.chk):not(.sw):has(>input[type=checkbox]),label:not(.chk):not(.sw):has
   #nav,#subnav{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;max-width:100%}
   #nav::-webkit-scrollbar,#subnav::-webkit-scrollbar{display:none}
   #nav button,#subnav button{white-space:nowrap;flex:none}
-  .status{gap:6px;flex-wrap:wrap}#projSel{width:150px;max-width:150px}
+  .status{gap:6px;flex-wrap:wrap}
   .cols2,.cols3,.qgrid{grid-template-columns:minmax(0,1fr)}
   .row{gap:var(--u)}h2{font-size:23px}
   .card{padding:calc(var(--u)*2)}
@@ -823,3 +823,55 @@ label.sw{display:block;margin:0;padding:0;border:0;border-radius:0;line-height:0
 .tabmenu{position:fixed;z-index:30;top:calc(var(--hdr,64px) - 4px);left:18px;min-width:260px;max-width:min(420px,calc(100vw - 36px));max-height:60vh;overflow:auto;background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:6px;display:flex;flex-direction:column;gap:2px}
 .tabmenu .hint{padding:4px 8px}.tabmenu button{display:flex;justify-content:space-between;gap:12px;text-align:start;padding:8px 10px;border:0;border-radius:3px;background:none;color:var(--fg);font:inherit;cursor:pointer}
 .tabmenu button:hover,.tabmenu button:focus-visible{background:var(--panel2)}.tabmenu small{color:var(--dim)}
+
+/* tabs v2: search menu, path, right-click menu, second pane */
+.tabs{align-items:center}
+.tab{align-self:flex-end}.tplus{align-self:flex-end}
+.crumb{margin-inline-start:auto;display:flex;align-items:center;gap:7px;padding:0 4px 4px;font-size:13px;color:var(--dim);white-space:nowrap}
+.crumb i{font-style:normal;opacity:.55}.crumb span:last-child{color:var(--fg);font-weight:600}
+.tabmenu{width:min(340px,calc(100vw - 36px));padding:8px;gap:6px}.tabmenu input{width:100%;height:34px}
+.tabmenu .tlist{display:flex;flex-direction:column;gap:1px;max-height:50vh;overflow:auto}.tabmenu button.hot{background:var(--panel2)}
+.ctx{position:fixed;z-index:60;min-width:210px;background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:5px;display:flex;flex-direction:column}
+.ctx button{display:flex;justify-content:space-between;gap:18px;text-align:start;padding:7px 10px;border:0;border-radius:3px;background:none;color:var(--fg);font:inherit;cursor:pointer}
+.ctx button:hover,.ctx button:focus-visible{background:var(--panel2)}.ctx button:disabled{opacity:.4;cursor:default}.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 2px}.ctx kbd{color:var(--dim)}
+:root{--pane:46vw}
+body.split header,body.split main,body.split #banner,body.split footer{margin-right:var(--pane)}
+body.split .drawer{right:calc(var(--pane) + 10px)}
+.pdrag{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2}.pdrag:hover,.pdrag:focus-visible{background:var(--acc);opacity:.35}
+body.dragging{user-select:none}body.dragging iframe{pointer-events:none}
+/* the second pane shows the interface without the outer frame: no logo, status or tabs */
+html.embed header .brand,html.embed header .status,html.embed header #motto,html.embed footer,html.embed #work{display:none!important}
+html.embed .tabs{margin:0;border:0;padding:0;min-height:0}html.embed .tabs .tab,html.embed .tabs .tplus{display:none}
+html.embed header{padding:8px 14px}
+@media(max-width:899px){body.split header,body.split main,body.split #banner,body.split footer{margin-right:0}#panes-old{display:none}}
+body.split #sys,body.split #updChip{display:none}body.split header{gap:4px 12px}
+
+/* the path: held = only while Ctrl or Option is down; corner = fixed at the bottom left of the pane */
+.crumb{transition:opacity .15s}.crumb.held{opacity:0}html.mods .crumb.held{opacity:1}
+.crumb.corner{position:fixed;left:12px;bottom:10px;z-index:7;margin:0;padding:5px 10px;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+body.split .crumb.corner{max-width:calc(100vw - var(--pane) - 24px)}.crumb.corner.held{pointer-events:none}
+.crumb span:first-child{color:var(--acc);font-weight:700}
+
+/* several panes */
+#panes{position:fixed;top:0;right:0;bottom:0;width:var(--pane);z-index:6;display:flex;flex-direction:row;background:var(--bg);box-shadow:-2px 0 10px #3b2f1a1f}
+#panes .pane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;border-inline-start:1px solid var(--line)}#panes .pane:first-of-type{border:0}
+#panes .pbar{display:flex;align-items:center;gap:6px;height:36px;padding:0 8px 0 12px;background:var(--panel);flex:none;min-width:0}#panes .ptitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;min-width:0}
+#panes .pbar .plink{flex:none}#panes iframe{flex:1;border:0;width:100%;background:var(--bg)}
+body.split .drawer{right:calc(var(--pane) + 10px)}
+/* tab groups */
+.grp{flex:none;align-self:flex-end;height:24px;margin:0 2px 4px 8px;padding:0 9px;border:0;border-radius:12px;background:var(--g);color:#fff;font:600 12px var(--sans,inherit);cursor:pointer;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab.grouped{box-shadow:inset 0 3px 0 var(--g)}
+.plink[aria-pressed=true]{background:var(--acc);color:var(--accfg)}
+
+/* several scans of one book */
+.scansw{display:inline-flex;gap:2px;margin-inline-start:auto;align-self:center;background:var(--panel2);border-radius:var(--r);padding:2px}
+.scansw button{border:0;background:none;color:var(--dim);padding:3px 10px;border-radius:3px;font:inherit;font-size:13.5px;cursor:pointer;white-space:nowrap}.scansw button:hover{color:var(--fg)}
+.scansw button.on{background:var(--acc);color:var(--accfg);font-weight:600}.scansw .plus{font-size:16px;padding:1px 9px}
+#subnav{display:flex;flex-wrap:wrap;align-items:center}
+.scanrows{display:flex;flex-direction:column;margin-top:10px;border-top:1px solid var(--line)}
+.scanrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 0;border-bottom:1px solid var(--line)}.scanrow .btns{display:flex;gap:6px;margin-inline-start:auto;align-items:center}.scanrow .sl{font-weight:600;min-width:84px}.scanrow .sl small{font-weight:400;color:var(--dim);margin-inline-start:4px}
+.scanrow .hint{white-space:nowrap}.scanrow .b.sm{padding:3px 10px;font-size:13px;min-height:28px}
+.book .chips{display:flex;flex-wrap:wrap;gap:4px}.book .chips .b{padding:2px 8px;font-size:12px}
+@media(max-width:700px){.scansw{margin-inline-start:0}}
+.grp.folded{opacity:.85;box-shadow:inset 0 0 0 2px #fff6}
+.outline .ol{display:flex;flex-direction:column;max-height:70vh;overflow:auto}.olrow{display:flex;justify-content:space-between;gap:14px;text-align:start;border:0;background:none;color:var(--fg);font:inherit;padding:6px 8px;border-radius:3px;cursor:pointer}.olrow:hover,.olrow:focus-visible{background:var(--panel2)}.olrow small{color:var(--dim);flex:none}

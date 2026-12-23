@@ -204,6 +204,9 @@ class OverlayWorker:
             self.busy_ms = int((time.time() - t0) * 1000)
 
 
+REPEAT_NOTE = 0.30          # a hand shot that matches this much of a page already in the book is announced (same as repair.REPEAT)
+
+
 class ScanEngine:
     """The live scanning state machine, shared by the web UI and the terminal preview.
 
@@ -942,6 +945,30 @@ class ScanEngine:
                 swallowed("engine._remember")
         self._fp_now = None
 
+    def _coverage_of(self, cid: int):
+        row = self.p.db.execute("SELECT info FROM captures WHERE id=?", (cid,)).fetchone()
+        try:
+            return (json.loads(row["info"] or "{}").get("report") or {}).get("coverage") if row else None
+        except (ValueError, TypeError):
+            return None
+
+    def _note_repeat(self, img: np.ndarray, rep) -> None:
+        """A picture taken by hand is always kept. But when it shows pages that are already in the book, say so now (the export keeps the
+        sharper of the two and puts the other into the bin), and write it down: this is the case that used to pass without a trace."""
+        if self.kind != "page" or self.shift_pending or not self.s.get("page_identity", True):
+            return
+        try:
+            fp = fingerprint(img)
+            self._fp_now = fp
+            cid, score = self.ident.find(fp)
+            if cid is None or score < REPEAT_NOTE or other_view(self._coverage_of(cid), getattr(rep, "coverage", None)):
+                return
+            pos = next((i for i, q in enumerate(self.p.pages(), 1) if q.capture_id == cid), None)
+            self._why("identity", "taken by hand: the pages are already in the book (kept; the export keeps the sharper shot)", same_as_scan=cid, position=pos, match=score)
+            self.event("info", {"message": f"These pages are already in the book (position {pos}): both are kept, the export uses the sharper one"})
+        except Exception:  # noqa: BLE001
+            swallowed("engine._note_repeat")
+
     def _identify(self, img: np.ndarray, rep) -> bool:
         """By content: is this page already in the book (anywhere, not only the last capture)? A better shot replaces the old
         one, a worse one is not kept. Returns False if the capture should not be saved."""
@@ -1098,6 +1125,7 @@ class ScanEngine:
                 # a picture taken by hand is always kept, beside the others: it never replaces one on a guess
                 # (an unfolded flap looks like the folded one). "Retake" is there for replacing.
                 self._fp_now = None
+                self._note_repeat(f, self.report)
                 before = self.last_scan_id
                 self._save(f, self.report, {"trigger": "manual"})
                 self._remember(f)

@@ -15,6 +15,7 @@
 | [command-line.md](command-line.md) | All commands and options |
 | [web-ui.md](web-ui.md) | Views (also queue, storage, bin), buttons, keyboard shortcuts |
 | [phone-remote.md](phone-remote.md) | The phone as a remote control while scanning (beta) |
+| [several-scans.md](several-scans.md) | Several separate scans of one book: one tab, one library entry, separate files |
 | [scanning.md](scanning.md) | Capture modes, light, insert/replace, maps, covers, reflections |
 | [processing.md](processing.md) | Pipeline stages from raw image to page |
 | [page-modes.md](page-modes.md) | Normal, full page, double page, glossy, cover, stitching |
