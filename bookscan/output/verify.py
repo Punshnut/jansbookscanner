@@ -46,7 +46,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
     "few_lines": ("Only {n} text lines detected - dewarping is estimated.", "Check"),
     "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
-    "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Check edges/corners"),
+    "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Make this page again (page view); if it stays odd, check edges and corners"),
     "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
                           "Check the page image in case something is missing there"),
     "fragments_left": ("{n} larger fragment(s) outside text/picture not removed ({area:.1f} % of the page) - object or edge shadow?",
@@ -95,6 +95,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "page_missing": ("{gap} page(s) missing between page {a} and {b}.", "Scan the missing pages (Scan view, or: scan --after {pos})"),
     "folio_jump": ("The order between page {a} and {b} does not fit.", "Check the order"),
     "folio_backwards": ("Folio jumps backwards ({a} -> {b}).", "Check the order"),
+    "qr_dead": ("The address in a QR code on this page does not answer ({url}: {status}).", "Open the QR list and look at the address; the book may be older than the page"),
 }
 
 
@@ -135,6 +136,13 @@ def _page_cut(model: dict, touched: list) -> bool:
     sides = SIDES.get(model.get("part"), {s: "outer" if s in ("left", "right") else s for s in touched})
     known = edges.get("from_partner") or []          # not seen on this page, but the other one says where it ends
     return any(not edges.get(sides[s], True) and sides[s] not in known for s in touched if s in sides)
+
+
+def band_like(box, W: float, H: float) -> bool:
+    """A wide, flat dark shape in the head or foot zone: a printed head band (many books print the running head on one), not an object.
+    Such a page only gets a note, not a warning."""
+    x0, y0, x1, y1 = box
+    return (x1 - x0) > 0.5 * W and (y1 - y0) < 0.07 * H and (y0 < 0.14 * H or y1 > 0.86 * H)
 
 
 def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
@@ -207,7 +215,9 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     if fr.get("removed") and fr.get("removed_area", 0) >= 0.0015:          # a few specks are the normal clean-up, not worth a note
         out.append(("info", "fragments_removed", {"n": fr["removed"], "area": fr["removed_area"] * 100}))
     if fr.get("left"):
-        out.append(("warn", "fragments_left", {"n": fr["left"], "area": fr["left_area"] * 100}))
+        W, H = me.get("W") or 0, me.get("H") or 0
+        bars = bool(W and H and fr.get("boxes")) and all(band_like(b, W, H) for b in fr["boxes"])
+        out.append(("info" if bars else "warn", "fragments_left", {"n": fr["left"], "area": fr["left_area"] * 100}))
     mode = me.get("mode", "normal")
     part_single = f.get("partner_not_spread", True)
     if me.get("mode_auto") == "spread?" and mode != "spread":
@@ -437,6 +447,25 @@ def _longest_run(flags) -> int:
     return best
 
 
+def dead_links(root, keys: list[str]) -> list[tuple[int, dict]]:
+    """QR addresses that the last link check (asked for by hand, "check all") found dead: (position, {url, status}). Reads the saved
+    answers only; it never asks the network itself."""
+    from ..text import qrcodes
+    answers = qrcodes.checked(root)
+    if not answers:
+        return []
+    at = {k: i for i, k in enumerate(keys, 1)}
+    out, seen = [], set()
+    for row in qrcodes.saved(root):
+        a = answers.get(row["text"].strip())
+        status = (a or {}).get("status", "")
+        if not a or row["key"] not in at or row["text"] in seen or status in ("-", "refused") or status[:1] in ("2", "3"):
+            continue
+        seen.add(row["text"])
+        out.append((at[row["key"]], {"url": row["text"][:70], "status": status}))
+    return out
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
@@ -554,6 +583,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label,
                                 {"raw": str(project.root / p.file)}, params))
+    for pos, params in dead_links(project.root, [p.key for p in pages]):
+        p = pages[pos - 1]
+        msg, act = describe("qr_dead", params)
+        issues.append(Issue(pos, p.key, p.capture_id, "info", "qr_dead", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
     issues.sort(key=lambda i: (SEV_ORDER[i.severity], i.pos))
     (project.root / "cache" / "issues.json").write_text(json.dumps([asdict(i) for i in issues], indent=1, ensure_ascii=False))
     return issues

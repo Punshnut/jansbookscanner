@@ -2,6 +2,10 @@
 
 `jbs` opens **http://127.0.0.1:8765** (local only). The interface is available in English, German, Spanish and Irish; the  button opens a searchable language list.
 
+**Navigation.** The top bar has five groups, the second row shows their views: **Start** (overview, projects, library, bin: the books as objects), **Scan** (scan, import), **Book** (pages, read, check, export: work on the open book), **Tasks** (to do, queue: what waits across all books) and **Settings** (settings, storage). The logo leads home; the badges on *Book* and *Tasks* count findings and open items.
+
+**Tabs.** Under the navigation every open book has a tab (book title and the view it shows). *+* opens another book in a new tab; a tab keeps its view, its place (page, scroll, search hits in the reader) and survives a reload; the cross on a tab closes it, a middle click too. The arrow on a tab opens it in a window of its own, for two books side by side. **Alt+Left/Right** (or **Alt+1** to **Alt+9**) change tabs. The tabs belong to the window: a second window starts with its own.
+
 - **Projects:** create and choose projects.
 - **Scan:** live preview with overlay (book green, objects magenta, gutter orange), large status field, light
   indicator, auto/manual, page /  glossy /  cover, append / insert after / replace, latest captures, monitor mode.
@@ -13,6 +17,7 @@
 - **Check:** findings with explanation, suggestion and links.
 - **Export:** background job with progress, downloads, metadata, detected table of contents.
 - **Library:** search across all exported books.
+- **Find in this book** (page overview): finds words in the page text and also in the cells of recognised tables and in the LaTeX of formulas; the hit list says which kind it is.
 - **Check and repair** (buttons in the page overview and in the export view): shows doubles, wrong page numbers and a wrong order as a list. Sure findings are ticked, the others wait for you; nothing moves without a tick when the setting *Check and repair* is `ask`. Afterwards it says which parts of the export are out of date, offers *Export again* and *Take back*.
 - **Bin** (tab under *Start*; the button *Bin* on every book in the project overview and the library, after a small question): a book in the bin only drops out of all lists, its folder stays where it is on the disk and can be taken out again (*Take out*, or *Undo* right after). *Delete for good …* asks once more and then removes the folder; it only works for books that are in the bin. *Empty the bin …* deletes all of them: the question lists every book with its size and what the whole bin frees. The menu *Empty by itself after* (never, 7, 14, 30, 90 days; the setting `bin_days`, off by default) lets the bin delete what has been in it that long; the list says on which day each book goes. A book that is busy (scanning, a job waiting or running) can neither be put in the bin nor deleted from it.
 - **Page overview**: the size of the pictures can be switched (S, M, L); the printed page number is a badge on each picture (colour = how sure), the place in the book stays in the bar below.
@@ -97,6 +102,8 @@ Set the mode and type of one page right (the first double page, a run of picture
 In the Read view every picture that the export found (photos, drawings, diagrams), and every table and formula, is a button over the page: a click enlarges it in a full-screen view. Wheel or pinch zooms, dragging moves, a double click goes to full size and back, **Fit** and **1:1** do the same, the arrow keys (or the buttons) go to the previous and next picture of the book, **Go to the page** returns to it, Esc closes. The caption and the book's own number ("Abb. 3") stand above and below. The pictures are the files of `<book>_figures/`, so the finished export is needed once.
 
 **All pictures** in the Read bar opens a grid of every picture, table and formula of the book, with a filter by kind; a click enlarges one.
+
+**Find** in the Read bar searches the whole book (page text, table cells, LaTeX of formulas), marks the hits on the pages and jumps from hit to hit with the arrows (Enter again goes on, Shift+Enter goes back).
 
 **Magnifier** in the Read bar (or the key **L**) puts a round glass over the page that follows the mouse and shows the page in a larger size; on a touch screen press and hold. In the enlarged view of a table **CSV** downloads it, of a formula **Copy LaTeX** copies the LaTeX (when an engine has read it, see [science.md](science.md)).
 

@@ -1032,6 +1032,7 @@ def _ocr_lines(pages: list, res, hocrs: dict) -> tuple[list[str], list]:
         low = sorted(confs)[:5]
         md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
                   + ", ".join(f"{i} ({c * 100:.0f} %)" for c, i in low))
+        md.append(f"- Pages read below 80 %: {sum(1 for c, _ in confs if c < 0.8)} of {len(confs)}")
     return md, confs
 
 

@@ -6,7 +6,7 @@ const el = (h) => { const t = document.createElement("template"); t.innerHTML = 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 /** Small line icons for square buttons (drawn in the text colour); the button itself keeps an aria-label and a title. */
 const ICONS = { trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
-  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>' };
+  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const S = { project: localStorage.getItem("project") || null, view: "home", scan: { running: false }, jobs: [], pages: [], issues: [],
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
@@ -88,13 +88,14 @@ $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") clos
 // ---------------------------------------------------------------- navigation
 const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
-const GROUPS = [["Start", ["home", "todo", "projects", "library", "queue", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Settings", ["settings", "storage"]]];
+// by what it is about: books as objects (Start), getting pages in (Scan), working on the open book (Book), what waits across books (Tasks), setup
+const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Tasks", ["todo", "queue"]], ["Settings", ["settings", "storage"]]];
 const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", storage: "Storage", queue: "Queue", bin: "Bin", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge todoBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
   $("#nav").setAttribute("aria-label", t("Main navigation")); $("#subnav").setAttribute("aria-label", t("Sections"));
-  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : ""}</button>`).join("");
+  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : name === "Tasks" ? bad("todo") : ""}</button>`).join("");
   $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
   badge(); tellOpen(); countOpen();
@@ -108,4 +109,6 @@ function go(v) {
   if (v !== "scan") stopPreview();
   VIEWS()[v]();
 }
+{ const brand = $(".brand"); brand.setAttribute("role", "link"); brand.tabIndex = 0; brand.style.cursor = "pointer";       // the logo is the way home
+  brand.addEventListener("click", () => go("home")); brand.addEventListener("keydown", (e) => { if (e.key === "Enter") go("home"); }); }
 for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });

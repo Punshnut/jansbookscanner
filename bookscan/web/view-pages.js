@@ -68,7 +68,7 @@ async function viewPages() {
     const q = e.target.value.trim(); S.hl = q.length >= 2 ? q : null;
     if (!S.hl) { $("#findRes").innerHTML = ""; return; }
     const rows = await api(P("find") + "?q=" + encodeURIComponent(q)).catch(() => []);
-    $("#findRes").innerHTML = `<div class="card" style="margin-top:10px">${rows.length ? `<div class="hint">${esc(t("{n} pages contain it", { n: rows.length }))}</div><div class="row" style="gap:6px;margin-top:6px">${rows.slice(0, 80).map((r) => `<button class="b" data-fp="${r.pos}">${esc(t("Page {n}", { n: r.pos }))}${r.label ? " (" + esc(r.label) + ")" : ""} ×${r.count}</button>`).join("")}</div>` : esc(t("Nothing found (the text comes from the last export with OCR)."))}</div>`;
+    $("#findRes").innerHTML = `<div class="card" style="margin-top:10px">${rows.length ? `<div class="hint">${esc(t("{n} pages contain it", { n: rows.length }))}</div><div class="row" style="gap:6px;margin-top:6px">${rows.slice(0, 80).map((r) => `<button class="b" data-fp="${r.pos}">${esc(t("Page {n}", { n: r.pos }))}${r.label ? " (" + esc(r.label) + ")" : ""}${r.count ? " ×" + r.count : ""}${r.tables ? " · " + esc(t("Tables")) : ""}${r.formulas ? " · " + esc(t("Formulas")) : ""}</button>`).join("")}</div>` : esc(t("Nothing found (the text comes from the last export with OCR)."))}</div>`;
     $("#findRes").querySelectorAll("[data-fp]").forEach((b) => (b.onclick = () => { const pg = S.pages[Number(b.dataset.fp) - 1]; if (pg) pageDetail(pg, "render"); }));
   };
   let kind = "thumb", flt = "all";
@@ -207,7 +207,7 @@ function pageDetail(p, view) {
   ${iss.length ? `<h3>${esc(t("Findings"))}</h3>${iss.map((i) => { const x = issueText(i); return `<div><span class="sev ${i.severity}"></span> ${esc(x.message)} <span style="color:var(--dim)">${esc(x.action)}</span></div>`; }).join("")}${iss.some((i) => i.code === "duplicate_image" && i.params && i.params.other) ? `<div style="margin-top:8px"><button class="b pri" id="dDup">${esc(t("Compare with the duplicate"))}</button></div>` : ""}` : ""}
   <div id="dShots"></div>
   <h3>${esc(t("Actions"))}</h3><div class="row">
-    <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="auto"></label>
+    <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="${esc(t("auto"))}"></label>
     <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>

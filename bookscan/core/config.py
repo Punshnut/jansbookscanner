@@ -116,7 +116,9 @@ SNAP_CHOICES = ("auto",
     "b5",
     "b6", "letter", "half-letter", "legal", "17x24", "16x24", "15.5x23.5", "14x22", "13.5x21.5", "12.5x19", "12x19", "11.5x18.5")
 CHOICES = {"overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
-           "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES, "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"), "repair_mode": ("auto", "ask")}
+           "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
+           "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
+           "repair_mode": ("auto", "ask")}
 
 
 def validate_setting(key: str, value):

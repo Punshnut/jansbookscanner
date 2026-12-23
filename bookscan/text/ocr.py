@@ -13,6 +13,7 @@ import numpy as np
 from rich.console import Console
 
 from ..core import progress as PG
+from ..core.log import swallowed
 from ..core.system import tool
 
 from ..core import term  # noqa: E402
@@ -145,8 +146,100 @@ def _ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
             for ext in (".hocr", ".txt", ".pdf"):
                 b_base.with_suffix(ext).unlink(missing_ok=True)
             b_img.unlink(missing_ok=True)
+    if n >= SIDEWAYS_MIN_CHARS and score < SIDEWAYS_BELOW:
+        try:
+            if _sideways_pass(image, out_base, langs, dpi):
+                variant += "+S"
+        except Exception:  # noqa: BLE001 - a failed extra pass must never lose the page that was read
+            swallowed("ocr sideways")
     out_base.with_suffix(".variant").write_text(f"{variant} {score:.3f}")
     return out_base
+
+
+SIDEWAYS_MIN_CHARS = 40       # a page with hardly any text is no table
+SIDEWAYS_BELOW = 0.78         # only pages that were read badly are tried turned
+SIDEWAYS_GAIN = 1.5           # the turned reading must find this many times more good words (plus 15)
+
+
+def _good_words(h: "_Hocr") -> list[int]:
+    return [i for i, w in enumerate(h.words) if w[1] >= 75 and len(w[0]) >= 3 and w[0].isalpha()]
+
+
+def _unturn(box: tuple, turn: int, W: int, H: int) -> tuple[int, int, int, int]:
+    """A box found in the picture turned by `turn` (90 clockwise or 270), in the coordinates of the picture as it is."""
+    x0, y0, x1, y1 = box
+    if turn == 90:                                     # turned clockwise: (x, y) of the original became (H - y, x)
+        return y0, H - x1, y1, H - x0
+    return W - y1, x0, W - y0, x1                      # turned counter-clockwise: (x, y) became (y, W - x)
+
+
+def _sideways_pass(image: Path, out_base: Path, langs: str, dpi: float) -> bool:
+    """Tables printed sideways on an upright page are read as noise. Turn the page both ways, and where one turn reads clearly more
+    words, add those lines (with their angle) to the reading and drop the noise they replace. Returns whether the reading changed."""
+    import cv2
+    img = cv2.imread(str(image), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return False
+    orig = parse_hocr(out_base.with_suffix(".hocr"))
+    base_good = len(_good_words(orig))
+    best = None
+    for turn, code in ((90, cv2.ROTATE_90_CLOCKWISE), (270, cv2.ROTATE_90_COUNTERCLOCKWISE)):
+        tmp_img = out_base.with_name(out_base.name + f"_r{turn}.png")
+        tmp = out_base.with_name(out_base.name + f"_r{turn}")
+        try:
+            cv2.imwrite(str(tmp_img), cv2.rotate(img, code))
+            _tess(tmp_img, tmp, langs, dpi)
+            h = parse_hocr(tmp.with_suffix(".hocr"))
+        finally:
+            for ext in (".hocr", ".txt", ".pdf"):
+                tmp.with_suffix(ext).unlink(missing_ok=True)
+            tmp_img.unlink(missing_ok=True)
+        good = len(_good_words(h))
+        if good > SIDEWAYS_GAIN * base_good + 15 and (best is None or good > best[0]):
+            best = (good, turn, h)
+    if best is None:
+        return False
+    _, turn, h = best
+    W, H = orig.page[2], orig.page[3]
+    keep = [i for i, w in enumerate(h.words) if w[1] >= 60]
+    new = {i: _unturn(h.words[i][2:], turn, W, H) for i in keep}
+
+    def covered(box) -> bool:
+        a = max(1, (box[2] - box[0]) * (box[3] - box[1]))
+        for nb in new.values():
+            iw, ih = min(box[2], nb[2]) - max(box[0], nb[0]), min(box[3], nb[3]) - max(box[1], nb[1])
+            if iw > 0 and ih > 0 and iw * ih > 0.3 * a:
+                return True
+        return False
+
+    lines = []
+    for ln in orig.lines:                                # what stays of the upright reading (headings, folio, running head)
+        ws = [orig.words[ln["at"] + j] for j in range(len(ln["words"])) if ln["at"] + j < len(orig.words)]
+        ws = [w for w in ws if w[1] >= 50 and not covered(w[2:])]        # the noise the sideways text made goes with it
+        if ws:
+            lines.append({"angle": 0, "words": ws})
+    for ln in h.lines:
+        ws = [(*h.words[ln["at"] + j][:2], *new[ln["at"] + j]) for j in range(len(ln["words"])) if ln["at"] + j in new]
+        if ws:
+            lines.append({"angle": 90 if turn == 90 else 270, "words": ws})
+    _write_hocr(out_base.with_suffix(".hocr"), W, H, lines)
+    out_base.with_suffix(".txt").write_text("\n".join(" ".join(w[0] for w in ln["words"]) for ln in lines) + "\n", encoding="utf-8")
+    return True
+
+
+def _write_hocr(path: Path, W: int, H: int, lines: list[dict]) -> None:
+    """A small hOCR file: one paragraph per line, lines with their text angle."""
+    from html import escape
+    out = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<html><body>", f"<div class='ocr_page' title='bbox 0 0 {W} {H}'>"]
+    for i, ln in enumerate(lines):
+        ws = ln["words"]
+        bb = (min(w[2] for w in ws), min(w[3] for w in ws), max(w[4] for w in ws), max(w[5] for w in ws))
+        ang = f"; textangle {ln['angle']}" if ln["angle"] else ""
+        out.append(f"<p class='ocr_par'><span class='ocr_line' title='bbox {bb[0]} {bb[1]} {bb[2]} {bb[3]}{ang}'>")
+        out += [f"<span class='ocrx_word' title='bbox {w[2]} {w[3]} {w[4]} {w[5]}; x_wconf {w[1]}'>{escape(w[0])}</span>" for w in ws]
+        out.append("</span></p>")
+    out.append("</div></body></html>")
+    path.write_text("\n".join(out), encoding="utf-8")
 
 
 def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: int, quiet: bool = False) -> dict[str, Path]:
@@ -162,7 +255,7 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
         src, prepare = (it[2], it[3]) if len(it) > 2 else (None, None)
         base = ocr_dir / key
         hp = ocr_dir / f"{key}.hash"
-        h = (file_hash(src) + f"@{dpi:g}" if src else file_hash(img)) + langs + ("v3" if src else "v2")
+        h = (file_hash(src) + f"@{dpi:g}" if src else file_hash(img)) + langs + ("v4" if src else "v3")
         if hp.exists() and hp.read_text() == h and base.with_suffix(".pdf").exists() and base.with_suffix(".hocr").exists():
             out[key] = base
             continue
@@ -208,6 +301,7 @@ class _Hocr(HTMLParser):
     def __init__(self):
         super().__init__()
         self.words = []          # (text, conf, x0, y0, x1, y1)
+        self.angles = []         # per word: 0, 90 (reads upwards) or 270 (reads downwards), from the hOCR "textangle" of its line
         self.page = (0, 0, 1, 1)
         self.lines = []          # {"bbox", "words", "par"}
         self.pars = 0
@@ -224,7 +318,9 @@ class _Hocr(HTMLParser):
         if cls == "ocr_par":
             self.pars += 1
         if cls in ("ocr_line", "ocr_header", "ocr_caption", "ocr_textfloat") and m:
-            self._line = {"bbox": tuple(map(int, m.groups())), "words": [], "confs": [], "par": self.pars, "at": len(self.words)}
+            ang = re.search(r"textangle (\d+)", title)
+            self._line = {"bbox": tuple(map(int, m.groups())), "words": [], "confs": [], "par": self.pars, "at": len(self.words),
+                          "angle": int(ang.group(1)) % 360 if ang else 0}
             self.lines.append(self._line)
         if cls == "ocrx_word" and m:
             c = re.search(r"x_wconf (\d+)", title)
@@ -238,6 +334,7 @@ class _Hocr(HTMLParser):
         if tag == "span" and self._cur is not None:
             if self._cur[0]:
                 self.words.append(tuple(self._cur))
+                self.angles.append(self._line["angle"] if self._line is not None else 0)
                 if self._line is not None:
                     self._line["words"].append(self._cur[0])
                     self._line["confs"].append(self._cur[1])
@@ -869,13 +966,25 @@ def text_layer_pdf(h: _Hocr, out: Path, dpi: float) -> None:
     k = 72.0 / dpi
     cmds = ["BT", "3 Tr"]
     from pikepdf import Pdf, Name, Dictionary
-    for text, conf, x0, y0, x1, y1 in h.words:
+    for wi, (text, conf, x0, y0, x1, y1) in enumerate(h.words):
         try:
             t = text.encode("cp1252", errors="replace").decode("cp1252")
         except Exception:  # noqa: BLE001
             t = text
         bw = max(1.0, (x1 - x0) * k)
         bh = max(1.0, (y1 - y0) * k)
+        ang = h.angles[wi] if wi < len(h.angles) else 0
+        if ang in (90, 270):                                   # sideways text: the box is as wide as the text is high
+            size = max(2.0, bw * 0.85)
+            nat = max(0.1, 0.5 * size * max(1, len(t)))
+            tz = min(400.0, max(20.0, bh / nat * 100.0))
+            esc = t.encode("cp1252", errors="replace").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+            if ang == 90:                                      # reads upwards: from the bottom of the box
+                tm = f"0 1 -1 0 {x1 * k - bw * 0.2:.2f} {(PH - y1) * k:.2f}"
+            else:                                              # reads downwards: from the top of the box
+                tm = f"0 -1 1 0 {x0 * k + bw * 0.2:.2f} {(PH - y0) * k:.2f}"
+            cmds.append(f"/F1 {size:.2f} Tf {tz:.1f} Tz {tm} Tm ({esc.decode('latin-1')} ) Tj")
+            continue
         size = max(2.0, bh * 0.85)
         # natural width in Helvetica ≈ 0.5*size per character -> scale horizontally so the word fits exactly
         nat = max(0.1, 0.5 * size * max(1, len(t)))

@@ -2,7 +2,7 @@
 // Reading the finished book: the page pictures with an invisible layer of the recognised words on top, so that text can be
 // selected like in any document and copied together with its source.
 
-const READ = { pages: [], cite: "", at: 0, follow: new URLSearchParams(location.hash.slice(1)).get("follow") === "1", timer: 0, single: localStorage.getItem("readSingle") === "1" };
+const READ = { hl: null, hits: [], pages: [], cite: "", at: 0, follow: new URLSearchParams(location.hash.slice(1)).get("follow") === "1", timer: 0, single: localStorage.getItem("readSingle") === "1" };
 
 async function viewRead() {
   const v = $("#v-read"); if (!need()) { v.innerHTML = ""; return; }
@@ -10,7 +10,8 @@ async function viewRead() {
   if (!d || !d.pages.length) return emptyBook(v, t("Nothing to read before the first pages are processed."));
   READ.pages = d.pages; await loadFigures(); READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.at = Math.min(READ.at, d.pages.length - 1);
   v.innerHTML = `<div class="row readbar"><button class="b" id="rPrev" aria-label="${esc(t("Previous page"))}">‹</button><button class="b" id="rNext" aria-label="${esc(t("Next page"))}">›</button>
-      <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span><span class="sp"></span>
+      <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span>
+      <span class="row" style="gap:6px"><input id="rFind" type="search" size="11" placeholder="${esc(t("Find in this book"))}" value="${esc(READ.hl || "")}" aria-label="${esc(t("Find in this book"))}"><button class="b ic sm" id="rHitPrev" aria-label="${esc(t("Previous hit"))}" title="${esc(t("Previous hit"))}">↑</button><button class="b ic sm" id="rHitNext" aria-label="${esc(t("Next hit"))}" title="${esc(t("Next hit"))}">↓</button><span id="rHits" class="hint"></span></span><span class="sp"></span>
       <label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label>
       <button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rGallery">${esc(t("All pictures"))}</button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
     <div class="spread" id="rPages"></div>`;
@@ -29,6 +30,8 @@ async function viewRead() {
     if (i < 0) return toast(t("No page with this number"), "bad");
     READ.at = i; paintRead();
   };
+  $("#rFind").onkeydown = (e) => { if (e.key === "Enter") e.shiftKey ? stepHit(-1) : findInBook($("#rFind").value.trim()); };
+  $("#rHitPrev").onclick = () => stepHit(-1); $("#rHitNext").onclick = () => stepHit(1);
   $("#rFollow").onclick = (e) => { READ.follow = e.target.checked; readOn(); };
   paintRead(); readOn(); toggleLoupe(LOUPE.on);
 }
@@ -69,7 +72,7 @@ function paintRead() {
     const sheet = el(`<figure class="sheet" data-key="${esc(pg.key)}" data-label="${esc(pg.label || "")}"><img alt="${esc(t("Page {n}", { n: pg.label || i + 1 }))}" src="/api/${P("images/render/" + pg.key)}?w=1200"><div class="words"></div></figure>`);
     const img = sheet.querySelector("img");
     img.onerror = () => { img.onerror = null; sheet.dataset.flat = "1"; sheet.querySelectorAll(".figspot").forEach((x) => x.remove()); img.src = `/api/${P("images/page/" + pg.key)}?w=1200`; };
-    img.onload = () => layWords(sheet, pg);
+    img.onload = () => { layWords(sheet, pg); markHits(sheet, pg); };
     for (const f of (READ.figs && READ.figs[pg.key]) || []) {                     // the pictures of the page: a click enlarges them
       const [x0, y0, x1, y1] = onScreen(pg.geo, ...f.share), label = f.caption || (f.own ? f.own : kindName(f));
       const b = el(`<button type="button" class="figspot" style="left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%" aria-label="${esc(t("Enlarge: {what}", { what: label }))}" title="${esc(t("Enlarge: {what}", { what: label }))}"></button>`);
@@ -78,6 +81,32 @@ function paintRead() {
     }
     return sheet;
   }));
+}
+/** Search in the open book: the hits are marked on the pages and the arrows jump from page to page (Enter again: next). */
+async function findInBook(q) {
+  if (q.length < 2) { READ.hl = null; READ.hits = []; $("#rHits").textContent = ""; return paintRead(); }
+  if (q === READ.hl && READ.hits.length) return stepHit(1);
+  const rows = await api(P("find") + "?q=" + encodeURIComponent(q)).catch(() => []);
+  READ.hl = q; READ.hits = rows.map((r) => READ.pages.findIndex((p) => p.pos === r.pos)).filter((i) => i >= 0);
+  $("#rHits").textContent = READ.hits.length ? t("{n} pages contain it", { n: READ.hits.length }) : t("No hits");
+  const from = shown()[0], first = READ.hits.find((i) => i >= from);
+  if (READ.hits.length) READ.at = first ?? READ.hits[0];
+  paintRead();
+}
+function stepHit(d) {
+  if (!READ.hits || !READ.hits.length) return;
+  const now = shown(), cur = d > 0 ? now[now.length - 1] : now[0];
+  const next = d > 0 ? READ.hits.find((i) => i > cur) ?? READ.hits[0] : [...READ.hits].reverse().find((i) => i < cur) ?? READ.hits[READ.hits.length - 1];
+  READ.at = next; paintRead();
+}
+async function markHits(sheet, pg) {
+  if (!READ.hl) return;
+  const r = await api(P("hits") + "?key=" + encodeURIComponent(pg.key) + "&q=" + encodeURIComponent(READ.hl)).catch(() => ({ boxes: [] }));
+  if (!sheet.isConnected) return;
+  for (const b of r.boxes) {
+    const [a0, b0, a1, b1] = onScreen(sheet.dataset.flat ? null : pg.geo, ...b);
+    sheet.insertAdjacentHTML("beforeend", `<i class="hit" style="left:${a0 * 100}%;top:${b0 * 100}%;width:${(a1 - a0) * 100}%;height:${(b1 - b0) * 100}%"></i>`);
+  }
 }
 /** Each word as transparent text where it is printed; the size follows the picture, the width is stretched to fit. */
 async function layWords(sheet, pg) {

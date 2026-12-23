@@ -81,6 +81,11 @@ def main() -> int:
     miss = sorted(x for x in texts if x not in srv and x != "Light OK")
     print(("OK  " if not miss else "FAIL"), f"{len(texts)} server status texts translated", miss[:8])
     bad += bool(miss)
+    from bookscan.app import langcheck
+    off, diff = langcheck.tidy(), {c: k for c, k in langcheck.disagree().items() if k}
+    print(("OK  " if not off else "FAIL"), "language files in the canonical order and format", off)
+    print(("OK  " if not diff else "FAIL"), "texts in ui and server translated alike", diff)
+    bad += bool(off) + bool(diff)
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

@@ -30,5 +30,7 @@ Processing and export are many small steps: a capture straightened, a page rende
 
 Pages are not split further for text recognition: reading a page paragraph by paragraph was measured slower and no better than reading it whole.
 
+**Sideways tables.** A table printed sideways on an upright page used to be read as noise. A page that was read badly (average confidence below about 78 %) is read once more turned a quarter each way; where one turn finds clearly more words, those lines are added to the reading with their text angle, and the noise they replace is dropped. The invisible text layer of the PDF writes them rotated, so search and copy work. Measured on two sideways table pages of the Assembler book: confidence 43 % and 46 % became 90 % and 92 %. Pages that read well never pay for the extra passes.
+
 For programs: `POST /api/jobs/{id}/pause` and `/resume`; `POST /api/projects/{name}/jobs` accepts `"redo": {"pages": "3-5", "from": "ocr"}` (or `"chapter": 2`).
 

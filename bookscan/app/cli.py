@@ -308,7 +308,11 @@ def cmd_verify_copy(a):
 
 
 def cmd_lang(a):
-    from .langcheck import check
+    from .langcheck import check, disagree, tidy
+    if getattr(a, "action", "check") == "tidy":
+        off = tidy(write=True)
+        console.print(f"[green]Rewrote {len(off)} language file(s): {', '.join(off)}[/]" if off else "[green]All language files are tidy.[/]")
+        return 0
     res = check()
     bad = 0
     for code, r in res.items():
@@ -317,6 +321,14 @@ def cmd_lang(a):
         console.print(f"[bold]{code}[/bold]: {r['total'] - n} of {r['total']} texts, {n} missing, {len(r['extra'])} not in English, {r['same_as_english']} identical to English")
         for k in r["missing"][:10]:
             console.print(f"   missing: {k[:100]}")
+    for code, keys in disagree().items():
+        bad += len(keys)
+        for k in keys[:5]:
+            console.print(f"[yellow]{code}: translated differently in ui and server:[/] {k[:80]}")
+    off = tidy()
+    if off:
+        bad += len(off)
+        console.print(f"[yellow]Not written in the canonical way: {', '.join(off)} - run `jbs lang tidy`[/]")
     return 1 if bad else 0
 
 
@@ -902,7 +914,8 @@ def cmd_storage(a):
         for c in ("What", "Size", "Class", "Costs to make again"):
             table.add_column(c, justify="right" if c == "Size" else "left")
         def add(n, depth):
-            table.add_row("  " * depth + (n["name"] or f"... {n.get('count', 0)} more"), _mb(n["mb"]), {"keep": "kept", "rebuild": "can be made again", "aside": "set aside", "links": "no space of its own"}.get(n["kind"], ""), n.get("note", ""))
+            kinds = {"keep": "kept", "rebuild": "can be made again", "aside": "set aside", "links": "no space of its own"}
+            table.add_row("  " * depth + (n["name"] or f"... {n.get('count', 0)} more"), _mb(n["mb"]), kinds.get(n["kind"], ""), n.get("note", ""))
             for c in n.get("children", [])[: (12 if depth == 0 else 0)]:
                 add(c, depth + 1)
         for n in t["parts"]:
@@ -1479,7 +1492,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("--dry-run", {"action": "store_true", "help": "only say what would run and how long it takes"}))
     cmd("storage", cmd_storage, "where the space goes: per book, or with a book its folders; --clear removes parts that can be made again", ("project", {"nargs": "?"}),
         ("--clear", {"metavar": "light|all|PART,PART", "help": "remove what can be made again (names as in the storage view, e.g. render,pdfparts)"}))
-    cmd("bin", cmd_bin, "the bin for books: list | put | restore | purge | empty (all, shown first) | auto (what bin_days allows)", ("action", {"nargs": "?", "choices": ["list", "put", "restore", "purge", "empty", "auto"]}), ("project", {"nargs": "?"}),
+    cmd("bin", cmd_bin, "the bin for books: list | put | restore | purge | empty (all, shown first) | auto (what bin_days allows)", ("action", {"nargs": "?", "choices": ["list", "put", "restore", "purge", "empty", "auto"]}),
+        ("project", {"nargs": "?"}),
         ("--yes", {"action": "store_true", "help": "purge or empty without asking"}))
     cmd("queue", cmd_queue, "the queue of the running web UI: what runs and waits, with the time left for all", ("--resume", {"action": "store_true", "help": "start what was left unfinished again"}),
         ("--forget", {"action": "store_true", "help": "drop what was left unfinished"}))
@@ -1517,7 +1531,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("provenance", cmd_provenance, "write a seal that ties the exported files to the raw pictures (checksums); --sign KEY signs it with gpg", project,
         ("--sign", {"help": "gpg key id or e-mail to sign with"}))
     cmd("verify-copy", cmd_verify_copy, "check the exported files and the raw pictures against the seal", project)
-    cmd("lang", cmd_lang, "check the interface translations against English (for contributors)", ("action", {"nargs": "?", "choices": ["check"]}))
+    cmd("lang", cmd_lang, "check the interface translations against English, or write the language files in their canonical order (tidy)", ("action", {"nargs": "?", "choices": ["check", "tidy"]}))
     cmd("camera-card", cmd_camera_card, "a few lines about your camera and what the program measured, to paste into an issue or the compatibility list",
         ("project", {"nargs": "?"}))
     cmd("preflight", cmd_preflight, "before a whole book: camera, text languages, disk space, length, metadata - what to do first", project)

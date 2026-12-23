@@ -1277,7 +1277,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "pages": "_p_pages", "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "acceptance": "_p_acceptance",
+    P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "pages": "_p_pages",
+           "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover",
+           "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
@@ -1946,14 +1948,33 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"boxes": []})
                 return self._json({"boxes": O.find_boxes(O.parse_hocr(h), query)})
             rows = []
+            extra = self._find_in_science(p, query)             # tables and formulas: their cells and LaTeX are not in the page text
             for pos, pg in enumerate(p.pages(), 1):
                 h = odir / f"{pg.key}.hocr"
-                if h.exists():
-                    n = len(O.find_boxes(O.parse_hocr(h), query))
-                    if n:
-                        rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n})
+                n = len(O.find_boxes(O.parse_hocr(h), query)) if h.exists() else 0
+                tb, fm = extra.get(pg.key, (0, 0))
+                if n or tb or fm:
+                    rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n, "tables": tb, "formulas": fm})
             return self._json(rows)
         raise KeyError("Unknown endpoint")
+
+    @staticmethod
+    def _find_in_science(p: Project, query: str) -> dict[str, tuple[int, int]]:
+        """{page key: (tables, formulas)} whose cells, text or LaTeX contain the query (case ignored). Nothing when the book has none."""
+        f = p.root / "cache" / "science.json"
+        if not f.is_file():
+            return {}
+        try:
+            blocks = json.loads(f.read_text(encoding="utf-8")).get("blocks", [])
+        except (OSError, ValueError):
+            return {}
+        q = query.casefold()
+        out: dict[str, list[int]] = {}
+        for b in blocks:
+            hay = " ".join(" ".join(map(str, r)) for r in b.get("rows") or []) if b.get("kind") == "table" else f"{b.get('latex', '')} {b.get('text', '')}"
+            if q in hay.casefold():
+                out.setdefault(b.get("page", ""), [0, 0])[0 if b.get("kind") == "table" else 1] += 1
+        return {k: (v[0], v[1]) for k, v in out.items()}
 
     def _p_chapters(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "GET":

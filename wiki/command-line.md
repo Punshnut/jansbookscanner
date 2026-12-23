@@ -21,6 +21,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `pdfa <p> [--convert]` | check the PDFs for PDF/A-2b; `--convert` writes archive copies with Ghostscript |
 | `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
 | `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
+| `lang [check\|tidy]` | check the interface translations against English (missing texts, texts translated differently in two sections, file order); `tidy` writes the language files in their canonical order |
 | `preflight <p>` | before a whole book: camera, OCR languages, disk space, length, metadata |
 | `report [project] [--out dir]` | diagnostic package for a bug report (no book content) |
 | `fsck <p> [--deep] [--seal]` | check a project; `--seal` records checksums of the raw pictures |
