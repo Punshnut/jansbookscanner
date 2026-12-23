@@ -874,4 +874,15 @@ body.split .drawer{right:calc(var(--pane) + 10px)}
 .book .chips{display:flex;flex-wrap:wrap;gap:4px}.book .chips .b{padding:2px 8px;font-size:12px}
 @media(max-width:700px){.scansw{margin-inline-start:0}}
 .grp.folded{opacity:.85;box-shadow:inset 0 0 0 2px #fff6}
-.outline .ol{display:flex;flex-direction:column;max-height:70vh;overflow:auto}.olrow{display:flex;justify-content:space-between;gap:14px;text-align:start;border:0;background:none;color:var(--fg);font:inherit;padding:6px 8px;border-radius:3px;cursor:pointer}.olrow:hover,.olrow:focus-visible{background:var(--panel2)}.olrow small{color:var(--dim);flex:none}
+.outline .ol{display:flex;flex-direction:column;max-height:70vh;overflow:auto}.olrow{display:flex;align-items:center;gap:8px;border-radius:3px;padding-block:1px}.olrow:hover{background:var(--panel2)}.olgo{flex:1;display:flex;justify-content:space-between;gap:14px;text-align:start;border:0;background:none;color:var(--fg);font:inherit;padding:5px 0;cursor:pointer;min-width:0}.olgo small{color:var(--dim);flex:none}.olc{display:flex;gap:3px;flex:none;opacity:.35}.olrow:hover .olc,.olrow:focus-within .olc{opacity:1}.olrow.gone .olgo{text-decoration:line-through;color:var(--dim)}
+.olgo{align-items:center}
+
+/* the options of the export: presets, groups, search */
+.xpanel{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.xhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:8px}.xchips{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto}
+.chipb{border:0;border-radius:14px;background:var(--panel2);color:var(--fg);padding:4px 12px;font:inherit;font-size:13.5px;cursor:pointer}.chipb:hover{background:var(--line)}.chipb.on{background:var(--acc);color:var(--accfg)}.chipb:disabled{cursor:default}
+#xSearch{flex:0 1 240px;height:32px}
+.xg{border-bottom:1px solid var(--line)}.xg>summary{display:flex;align-items:baseline;gap:10px;padding:8px 2px;cursor:pointer;list-style:none}.xg>summary::-webkit-details-marker{display:none}
+.xg>summary::before{content:"\203A";color:var(--dim);transition:transform .15s;width:10px;display:inline-block}.xg[open]>summary::before{transform:rotate(90deg)}
+.xg>summary small{color:var(--dim);font-size:12.5px}.xgb{padding:2px 0 10px 18px;display:flex;flex-direction:column;gap:8px}.xrow{gap:8px 18px;align-items:center}
+.xo.hidden,.xg.hidden{display:none}.xpanel.searching .xg>summary small{display:none}

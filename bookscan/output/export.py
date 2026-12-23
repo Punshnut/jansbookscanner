@@ -43,6 +43,7 @@ from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
 from ..core.project import Project, OUTSIDE
 from ..capture.identity import repeated_pages_of
+from ..text import outline as OL
 from ..core.log import swallowed
 from ..core.memo import Memo
 
@@ -487,7 +488,7 @@ BLOCKS = {"built": 0, "reused": 0}       # PDF blocks made / found again by the 
 
 
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
-                hocrs: dict, canvas, dpi: float, meta: dict, suffix: str) -> tuple[dict, set]:
+                hocrs: dict, canvas, dpi: float, meta: dict, suffix: str, heads: list | None = None) -> tuple[dict, set]:
     """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
 
     A `suffix` marks a page range: those PDFs get no links. Returns (outputs, names of the blocks in use).
@@ -537,10 +538,13 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
             _set_metadata(pdf, meta, v, len(entries))
             _labels_to_pdf(pdf, labels_pdf)
             linked = any(e.target is not None for e in toc.entries) and not partial
-            if linked:                 # clickable table of contents: nested bookmarks + link rectangles on the TOC pages
-                T.apply_to_pdf(pdf, toc, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi),
-                               "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents")
-            elif outline:
+            tree = bool(heads) and len(heads) >= 3 and not partial        # the bookmarks are the headings of the book, nested (the same as in the text)
+            toc_name = "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents"
+            if linked:                 # clickable table of contents: link rectangles on the TOC pages (and bookmarks, where there are no headings)
+                T.apply_to_pdf(pdf, toc, lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi), toc_name, bookmarks=not tree)
+            if tree:
+                OL.apply_to_pdf(pdf, heads, (toc_name, toc.pages[0]) if linked and toc.pages else None)
+            elif not linked and outline:
                 with pdf.open_outline() as ol:
                     for title, idx in outline:
                         ol.root.append(pikepdf.OutlineItem(title, idx))
@@ -610,13 +614,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     pg = O.mark_headings(pg, [p.key for p in pages if p.key in hocrs], toc_by_key)
     from ..text import heading_edits as HE
     pg = HE.apply(pg, HE.load(project.root))                        # what was corrected by hand wins
-    try:                                                              # the outline of the book (headings with their page): reader, command line
-        at = {p.key: i for i, p in enumerate(pages, 1)}
-        outline_rows = [{"level": q["level"], "text": q["text"], "label": lab, "pos": at.get(k)} for (lab, ps), k in zip(pg, [p.key for p in pages if p.key in hocrs])
-                        for q in ps if q["kind"] == "heading"]
-        (project.root / "cache" / "outline.json").write_text(json.dumps(outline_rows, ensure_ascii=False), encoding="utf-8")
-    except Exception as e_:  # noqa: BLE001
-        console.print(f"[yellow]Outline skipped: {e_}")
+    project._reflow = {"pg": pg, "keys": [p.key for p in pages if p.key in hocrs]}        # the paragraphs, for the reflowed PDF (after the pictures are written)
     md = O.fulltext_markdown(meta.get("title", name), pg, meta.get("language"), bool(s.get("fulltext_page_marks", False)))
     if s.get("fulltext_frontmatter", True):
         from . import fulltext_extras as FX
@@ -758,6 +756,75 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
     return res
 
 
+def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, meta: dict, pdf_dir: Path, name: str) -> dict:
+    """The reflowed PDF (`<name>_reflow.pdf`: pages of the chosen format) and/or the long-page one (`<name>_long.pdf`), plus a list of the references
+    that were followed to the new pages (`<name>_reflow_refs.md`). Pictures come from the files of the pictures, tables and formulas are cut from the pages."""
+    import cv2
+
+    from . import reflow as RFL
+    st = project._reflow
+    pg, keys = st["pg"], st["keys"]
+    cache = project.root / "cache" / "reflow"
+    cache.mkdir(parents=True, exist_ok=True)
+    fig_dir = pdf_dir / f"{name}_figures"
+    lang = (meta.get("language") or "de")[:2]
+    word = {"table": "Tabelle" if lang == "de" else "Table", "formula": "Formel" if lang == "de" else "Formula"}
+    n_cut = 0
+    for (label, paras), key in zip(pg, keys):
+        for p in paras:
+            obj = p.get("obj")
+            if p["kind"] != "figure" or obj is None:
+                continue
+            if hasattr(obj, "number"):                                  # a picture of the book: its file
+                f = fig_dir / (f"{obj.part.lower()}.jpg" if obj.part else f"figure{obj.number:03d}.jpg")
+                if f.is_file():
+                    p["obj_path"] = str(f)
+            else:                                                       # a table or a formula: cut out of the straightened page
+                flat = (res.feats.get(obj.page) or {}).get("flat")
+                size = getattr(obj, "size", None)
+                img = cv2.imread(flat) if flat else None
+                if img is not None and size and size[0] and size[1]:
+                    h, w = img.shape[:2]
+                    x0, y0, x1, y1 = (int(max(0, v)) for v in (obj.box[0] / size[0] * w, obj.box[1] / size[1] * h, obj.box[2] / size[0] * w, obj.box[3] / size[1] * h))
+                    if x1 - x0 > 8 and y1 - y0 > 8:
+                        f = cache / f"{key}_{n_cut:04d}.jpg"
+                        cv2.imwrite(str(f), img[y0:y1, x0:x1], [cv2.IMWRITE_JPEG_QUALITY, 90])
+                        p["obj_path"] = str(f)
+                        n_cut += 1
+                p["text"] = word.get(getattr(obj, "kind", ""), "")
+    mode = s.get("reflow", "pages")
+    covers = {}
+    for x, p_ in zip(entries, pages):
+        role = outside_role(p_)
+        img = (x.get("renders") or {}).get("color") or (x.get("renders") or {}).get("gray")
+        if role in ("cover", "back") and img and not covers.get("front" if role == "cover" else "back"):
+            covers["front" if role == "cover" else "back"] = img
+    out, rows = {}, []
+    for which in ("pages", "long"):
+        if mode not in (which, "both"):
+            continue
+        o = RFL.Opts(mode=which, format=str(s.get("reflow_format", "a5")), margin=float(s.get("reflow_margin", 16)), size=float(s.get("reflow_size", 10.5)),
+                     justify=bool(s.get("reflow_justify", True)), hyphenate=bool(s.get("reflow_hyphenate", True)), marks=bool(s.get("reflow_marks", True)), lang=lang,
+                     title=meta.get("title", ""), author=meta.get("author", ""))
+        f = pdf_dir / (f"{name}_reflow.pdf" if which == "pages" else f"{name}_long.pdf")
+        r = RFL.write(pg, f, o, covers, meta)
+        out["reflow" if which == "pages" else "long"] = f
+        rows = r["changes"] or rows
+        console.print(f"[green]Reflowed PDF:[/] {f.name}: {r['pages']} pages, {len(r['changes'])} references looked at")
+    if rows:
+        lines = [f"# References in the reflowed PDF - {meta.get('title') or name}", "", "| Was | Now | Kind | State |", "| --- | --- | --- | --- |"]
+        seen = set()
+        for c in rows:
+            key = (c["old"], c["new"], c["state"])
+            if key in seen:
+                continue
+            seen.add(key)
+            lines.append(f"| {c['old']} | {c['new'] or '-'} | {c['kind']} | {c['state']} ({c['why']}) |")
+        (pdf_dir / f"{name}_reflow_refs.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out["reflow_refs"] = pdf_dir / f"{name}_reflow_refs.md"
+    return out
+
+
 def _figure_bookmarks(pdf, project: Project, pages: list, language) -> int:
     """A bookmark group with every picture of the book (its number and caption), each leading to its page."""
     items = [(i, f) for i, pg in enumerate(pages) for f in getattr(project, "figures", {}).get(pg.key, []) if not f.part]
@@ -874,6 +941,12 @@ def _finish(run, outputs: dict) -> dict:
             outputs["figures"] = listed
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Pictures skipped: {e}")
+    if do_text and not page_range and s.get("reflow", "off") != "off" and getattr(project, "_reflow", None):
+        try:
+            outputs.update(_write_reflow(project, s, pages, entries, res, meta, pdf_dir, name))
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[yellow]Reflowed PDF skipped: {e}")
+            swallowed("export.reflow")
     if (vitrine or iiif_base) and do_text:
         outputs.update(_write_vitrine(pdf_dir, name, s, meta, pages, entries, hocrs, labels, canvas, outline, reg_plan, iiif_base))
     # flipbook + overlay
@@ -950,6 +1023,15 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
             if t:
                 outline.append((t, i))
     labels_pdf = [l for l, _ in labels]
+    heads = []
+    if hocrs:                                                         # the headings of the book: bookmarks of the PDFs, contents of the reader
+        try:
+            from ..text import heading_edits as HE
+            raw = OL.detect(pages, hocrs, labels_pdf, toc)
+            OL.save(root, raw)
+            heads = OL.effective(raw, HE.load(root))
+        except Exception as e_:  # noqa: BLE001
+            console.print(f"[yellow]Headings for the bookmarks skipped: {e_}")
     suffix = ""
     if page_range:
         a, b = max(1, int(page_range[0])), min(len(entries), int(page_range[1]))
@@ -962,7 +1044,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     wanted = set(variants) & {"alto", "protocol", "timelapse", "marks"}
     variants = [v for v in variants if v not in ("cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")]
     if do_pdf:
-        outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix)
+        outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix, heads)
     else:                                           # the PDFs stay; the report and the list of files still name them
         outputs, keep_parts = {v: pdf_dir / f"{name}_{v}.pdf" for v in variants if (pdf_dir / f"{name}_{v}.pdf").is_file()}, None
     if not page_range and do_pdf:

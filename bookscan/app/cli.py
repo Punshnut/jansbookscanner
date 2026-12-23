@@ -853,6 +853,8 @@ def cmd_export(a):
     """
     from ..output import verify as V
     p = _open(a.project)
+    if getattr(a, "reflow", None):
+        p.set_setting("reflow", a.reflow)                   # the reflowed PDF from now on (setting `reflow`)
     if a.redo_ocr:
         _redo_ocr(p)
     only = None
@@ -1547,6 +1549,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--variant", {"choices": list(("color", "gray", "bw")), "default": "gray"}), ("--level", {"type": int}))
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
+        ("--reflow", {"choices": ["off", "pages", "long", "both"], "help": "also set the text anew as a reflowed PDF (pages of the chosen format, or one long page per chapter); keeps the setting"}),
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
         ("--then", {"help": "after the export run this command (it gets JBS_PROJECT, JBS_PDF, JBS_OUTPUTS ...); files ~/Scans/hooks/after_export* run too"}),
         ("--seal", {"action": "store_true", "help": "also write the provenance seal (checksums of the raw pictures and the files)"}),

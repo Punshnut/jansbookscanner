@@ -15,7 +15,7 @@
   comparison; edit number, type and mode; move, delete, rescan. Drag and drop reorders. *Select* stitches several
   captures into one image.
 - **Check:** findings with explanation, suggestion and links.
-- **Export:** background job with progress, downloads, metadata, detected table of contents.
+- **Export:** background job with progress, downloads, metadata, detected table of contents. The options are one panel: presets on top (*Archive*, *Reading on screen*, *Phone*, *Text only*), groups below (files, quality and text recognition, text files, reflowed PDF, more files) each with a one-line summary; clicking into the search opens the list of all options with their groups, typing narrows it.
 - **Library:** search across all exported books.
 - **Find in this book** (page overview): finds words in the page text and also in the cells of recognised tables and in the LaTeX of formulas; the hit list says which kind it is.
 - **Check and repair** (buttons in the page overview and in the export view): shows doubles, wrong page numbers and a wrong order as a list. Sure findings are ticked, the others wait for you; nothing moves without a tick when the setting *Check and repair* is `ask`. Afterwards it says which parts of the export are out of date, offers *Export again* and *Take back*.
@@ -103,7 +103,7 @@ In the Read view every picture that the export found (photos, drawings, diagrams
 
 **All pictures** in the Read bar opens a grid of every picture, table and formula of the book, with a filter by kind; a click enlarges one.
 
-**Contents** in the Read bar lists the headings of the book (found by the last export) with their printed page; a click turns to that page. `jbs headings` prints the same list.
+**Contents** in the Read bar lists the headings of the book (found by the last export) with their printed page; a click turns to that page. At the right of each line: *higher / lower level* and *this is no heading* (shown struck through, with a way back); *Back to what was found* forgets all corrections. The corrections are kept in the book (`heading_edits.json`) and the next export writes the full text, the EPUB and the PDF bookmarks that way. `jbs headings` prints the same list and takes the same corrections.
 
 **Find** in the Read bar searches the whole book (page text, table cells, LaTeX of formulas), marks the hits on the pages and jumps from hit to hit with the arrows (Enter again goes on, Shift+Enter goes back).
 

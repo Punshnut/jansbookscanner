@@ -81,6 +81,19 @@ r2 = subprocess.run([sys.executable, "-m", "bookscan", "headings", p.name, "--dr
 attempt("the command saves them", lambda: r2.returncode == 0 and HE.load(p.root) == {"drop": ["x", "Falsch"], "level": {"z": 3, "1.1 Tief": 3}})
 HE.save(p.root, {"drop": [], "level": {}})
 attempt("no edits, no file", lambda: not (p.root / HE.FILE).exists())
+from bookscan.core import fonts as FNT  # noqa: E402
+from bookscan.output import reflow as RFL  # noqa: E402
+attempt("an empty book is an empty layout", lambda: RFL.typeset([], RFL.Opts(), "Inhalt", set()).pages == [])
+real_find = FNT.find
+FNT.find = lambda family="serif", style="": None                           # no fonts at all: the standard PDF fonts
+try:
+    pgx = [("1", [{"text": "1 Überschrift „mit“ Zeichen ł und – Strich", "kind": "heading", "level": 1}, {"text": "Ein Absatz mit „Anführungszeichen“, Ł und … Auslassung. " * 12, "kind": "body", "lines": 4, "indent": True}])]
+    r3 = RFL.write(pgx, Path(tempfile.mkdtemp()) / "core.pdf", RFL.Opts(lang="de"))
+    attempt("without fonts the standard fonts set it, odd characters are replaced", lambda: r3["pages"] >= 1 and r3["path"].is_file())
+finally:
+    FNT.find = real_find
+attempt("a heading alone is a book", lambda: RFL.write([("1", [{"text": "Nur", "kind": "heading", "level": 1}])], Path(tempfile.mkdtemp()) / "h.pdf", RFL.Opts())["pages"] >= 1)
+attempt("a figure without a file is a caption", lambda: RFL.write([("1", [{"text": "> **Abbildung 1**  \n> x", "kind": "figure", "lines": 2, "indent": False}])], Path(tempfile.mkdtemp()) / "f.pdf", RFL.Opts())["pages"] >= 1)
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

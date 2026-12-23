@@ -81,7 +81,7 @@ def insert(paragraphs: list[dict], found: list[Block]) -> list[dict]:
     """Puts each block before the first paragraph that starts below its upper edge."""
     out = list(paragraphs)
     for b in found:
-        entry = {"text": markdown(b), "kind": "figure", "lines": 2, "indent": False, "y": b.box[1]}       # "figure": taken over as it is
+        entry = {"text": markdown(b), "kind": "figure", "lines": 2, "indent": False, "y": b.box[1], "obj": b}       # "figure": taken over as it is
         at = next((i for i, p in enumerate(out) if p["kind"] != "running" and p.get("y", 0) > b.box[1]), len(out))
         out.insert(at, entry)
     return out

@@ -647,7 +647,7 @@ def build(hocrs: list, labels: list[str | None], forced: set[int] | None = None,
 
 
 # ---------------------------------------------------------------- stage 4: PDF
-def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents") -> tuple[int, int]:
+def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents", bookmarks: bool = True) -> tuple[int, int]:
     """Add nested bookmarks and link annotations to an open pikepdf document.
 
     rect_for(page_index, bbox) -> (llx, lly, urx, ury) in PDF points for a hOCR box on that page.
@@ -669,7 +669,7 @@ def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents") -> tupl
         page.obj.Annots.append(annot)
         links += 1
     count = 0
-    if linked:
+    if linked and bookmarks:
         with pdf.open_outline() as ol:
             root = pikepdf.OutlineItem(title, toc.pages[0]) if toc.pages else None
             if root is not None:

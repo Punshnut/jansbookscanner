@@ -204,7 +204,7 @@ def insert(paragraphs: list[dict], figures: list[Figure], language: str | None) 
     """Puts the block of each picture before the first paragraph that starts below its upper edge."""
     out = list(paragraphs)
     for fig in figures:
-        entry = {"text": block(fig, language), "kind": "figure", "lines": 2, "indent": False, "y": fig.box[1]}
+        entry = {"text": block(fig, language), "kind": "figure", "lines": 2, "indent": False, "y": fig.box[1], "obj": fig}
         at = next((i for i, p in enumerate(out) if p["kind"] != "running" and p.get("y", 0) > fig.box[1]), len(out))
         out.insert(at, entry)
     return out

@@ -88,6 +88,13 @@ DEFAULTS: dict = {
     "preview_rest_min": 5,      # the preview rests after this many minutes without a scan or a touch (0 = never)
     "battery_slow": True,       # on battery the background work uses one worker
     "fulltext_frontmatter": True,   # the full-text Markdown starts with a YAML front matter (title, author, year, pages ...)
+    "reflow": "off",            # the reflowed PDF: off | pages (a format of your choice) | long (one long page per chapter) | both
+    "reflow_format": "a5",      # a4 | a5 | a6 | b5 | b6 | letter | pocket | screen
+    "reflow_margin": 16.0,      # mm
+    "reflow_size": 10.5,        # pt
+    "reflow_marks": True,       # the old printed page in the margin
+    "reflow_justify": True,
+    "reflow_hyphenate": True,
     "fulltext_page_marks": False,   # also write the printed page visibly in the full text (*[S. 114]*), not only as a comment
     "fulltext_chunks": True,    # a file of text chunks (one JSON line per paragraph: chapter, section, page, text) next to the full text
     "fulltext_chapters": False, # one Markdown file per chapter in <name>_chapters_md/
@@ -111,6 +118,7 @@ META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywor
 
 # Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default
 RANGES: dict[str, tuple[float, float]] = {
+    "reflow_margin": (6, 40), "reflow_size": (7, 18),
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "burst_frames": (3, 15), "burst_keep": (0, 2), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
     "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "bin_days": (0, 3650), "dpi": (50, 1200), "field_width_mm": (50, 2000),
@@ -123,7 +131,9 @@ SNAP_CHOICES = ("auto",
     "a6",
     "b5",
     "b6", "letter", "half-letter", "legal", "17x24", "16x24", "15.5x23.5", "14x22", "13.5x21.5", "12.5x19", "12x19", "11.5x18.5")
-CHOICES = {"orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
+CHOICES = {"reflow": ("off", "pages", "long", "both"),
+           "reflow_format": ("a4", "a5", "a6", "b5", "b6", "letter", "pocket", "screen"),
+           "orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
            "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
            "repair_mode": ("auto", "ask")}

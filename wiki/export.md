@@ -176,5 +176,29 @@ The PDFs get a bookmark group **Figures** (German: Abbildungen) with every pictu
 - **Front matter.** The file starts with a YAML block (title, author, year, publisher, ISBN, language, pages, source, date) that Obsidian, Pandoc and most editors understand (setting `fulltext_frontmatter`, on). The plain text `.txt` leaves it out.
 - **Page markers** stay as comments (`<!-- Page 114 -->`), so a quotation can still be given with its page.
 - **EPUB:** the headings become heading elements (`h2`, `h3` ...) with their anchors.
+- **PDF bookmarks** are the same headings, nested by depth (a chapter holds its sections), with the printed table of contents as a bookmark in front and its entries still clickable on the contents pages. Without at least three headings the bookmarks stay as before (the entries of the table of contents, or the chapter pages).
 
 Further ideas for the text exports are on the roadmap (X-1 to X-8).
+
+## Fonts of the reflowed PDF
+
+The reflowed PDF (in preparation, roadmap R-1 to R-12) is set in **Libertinus** (Serif for the text, Sans for small print), SIL Open Font License 1.1.
+The OFL lets fonts be bundled and embedded with software; the program stays under the AGPL, the font files keep their own free licence (`bookscan/fonts/OFL.txt`).
+No fonts from Google are used. `python3 scripts/fetch_fonts.py` fetches the release and its licence texts once (`--check` says what is there); your own
+`fonts/` folder inside the Scans folder, with the same file names, is used first. Without any font the typesetting falls back to the standard PDF fonts
+(Latin only, not embedded). Details: `bookscan/fonts/README.md`.
+
+## The reflowed PDF (beta)
+
+Setting `reflow` (`off`, `pages`, `long`, `both`; command line `jbs export <p> --reflow pages`): the text of the book is set anew from the recognised text.
+
+- **`<p>_reflow.pdf`** - pages of a format of your choice (`reflow_format`: a4, a5, a6, b5, b6, letter, pocket, screen), margin (`reflow_margin`), type size
+  (`reflow_size`), justified text with hyphenation (pyphen), paragraphs with indent, no single lines at the top or foot of a page, headings kept with their text,
+  chapters on a new page. **`<p>_long.pdf`** - one long page per chapter (no page break in a sentence), for the screen and the phone.
+- **New page numbers everywhere:** the book is laid out, the places of the old printed pages, headings and figures are noted, and the contents (with dotted leaders and
+  links), the bookmarks (nested headings) and the references in the text ("see page 47", "Figure 3.2", "Chapter 4") point to the new places; the book is laid out again
+  until the numbers no longer move. A reference to another work ("Meier 2011, p. 45") is left alone. `<p>_reflow_refs.md` lists every reference with what became of it
+  (`done`, `ask` for the nearly sure ones, `skip`).
+- **Old pages:** a small mark in the margin (`[S. 114]`) where the printed page began (`reflow_marks`); the front and back cover stay the scans.
+- **Pictures, tables, formulas** are cut from the scan and set in; replacing them by newly set ones comes later (roadmap R-9).
+- Needs `pip install "jansbookscanner[reflow]"` (fpdf2, pyphen) and the fonts (`python3 scripts/fetch_fonts.py`); without the fonts the standard PDF fonts are used.

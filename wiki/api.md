@@ -7,7 +7,8 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 |---|---|
 | `GET /api/projects/{name}/scans` | the separate scans of the book this project belongs to (name, label, pages, last) |
 | `POST /api/projects/{name}/scans` | `{"action": "add", "label", "source": "scan"\|"import"}` starts another scan of the book (a project of its own with the same details and setup); `{"action": "detach"}` makes this project a book of its own again |
-| `GET /api/projects/{name}/outline` | the headings of the book of the last export: level, text, printed page, place in the book |
+| `GET /api/projects/{name}/outline` | the headings of the book of the last export: level, text, printed page, place in the book, `dropped`, `original` depth |
+| `GET/POST /api/projects/{name}/headings` | the corrections to the headings; POST `{"action": "level"\|"drop"\|"restore"\|"original"\|"reset", "text", "level"}` |
 | `GET /api/projects/{name}/precision` | the equal-precision table of the last export (per chapter) |
 | `GET /api/health` | tools, OCR languages, free space |
 | `GET /api/projects` · `POST /api/projects` `{name, layout, title, …}` | list · create |

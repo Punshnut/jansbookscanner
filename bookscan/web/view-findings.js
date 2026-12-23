@@ -188,7 +188,8 @@ async function viewExport() {
    <h3>${esc(t("Table of contents"))}</h3><div class="card" id="tocBox">…</div></div>
    <div><h3 style="margin-top:0">${esc(t("Metadata (in all PDFs)"))}</h3><div class="card"><div class="set">${["title", "author", "year", "publisher", "isbn", "language", "keywords", "rights"].map((k) => `<label>${esc(t(k))}<input data-md="${k}" value="${esc(md[k] || "")}"><span class="found" data-found="${k}"></span></label>`).join("")}</div>
    <div class="row" style="margin-top:10px"><button class="b" id="mdSave">${esc(t("Save"))}</button></div></div></div></div>`;
-  const chosen = () => [...v.querySelectorAll("#xPdf input:checked, #xMore input:checked")].map((x) => x.value);
+  refineExportOptions(v, i);                                          // presets, groups and the search arrange the options
+  const chosen = () => [...v.querySelectorAll("#xPdf input:checked, .xpanel [data-slot=extras] input[value]:checked")].map((x) => x.value);
   $("#xPdf").onchange = () => { const ids = [...v.querySelectorAll("#xPdf input:checked")].map((x) => x.value); if (ids.length) api(P(), "PATCH", { settings: { variants: ids } }); };
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");

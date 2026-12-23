@@ -83,17 +83,29 @@ function paintRead() {
     return sheet;
   }));
 }
-/** The headings of the book (from the last export) as a list; a click turns to that page. */
-async function openOutline() {
+/** The headings of the book (from the last export): a click turns to the page; the controls correct them (depth, "not a heading"); the next
+ * export writes the text and the PDF bookmarks that way. */
+async function openOutline(keepScroll) {
   const rows = await api(P("outline")).catch(() => []);
   if (!rows.length) return toast(t("No headings yet: they are found by the next export."), "warn");
-  openModal(`<div class="outline" role="dialog" aria-label="${esc(t("Contents"))}"><h3 style="margin-top:0">${esc(t("Contents"))}</h3><div class="ol">${rows.map((r, i) => `<button type="button" class="olrow" data-i="${i}" style="padding-inline-start:${(r.level - 1) * 18 + 8}px">${esc(r.text)}<small>${esc(r.label || "")}</small></button>`).join("")}</div></div>`);
-  $("#modalBody").classList.add("wide");
-  $("#modalBody").querySelector(".ol").onclick = (e) => {
-    const b = e.target.closest("[data-i]"); if (!b) return;
-    const r = rows[Number(b.dataset.i)], at = READ.pages.findIndex((p) => p.pos === r.pos);
-    closeModal(); if (at >= 0) { READ.at = at; paintRead(); window.scrollTo(0, 0); }
+  const edited = rows.some((r) => r.dropped || r.level !== r.original);
+  const html = `<div class="outline" role="dialog" aria-label="${esc(t("Contents"))}"><div class="row"><h3 style="margin:0">${esc(t("Contents"))}</h3><span class="sp"></span>${edited ? `<button class="b sm" id="olReset">${esc(t("Back to what was found"))}</button>` : ""}</div>
+    <div class="hint" style="margin:6px 0 8px">${esc(t("Wrong depth or no heading at all? Correct it here; the next export writes the text and the PDF bookmarks that way."))}</div>
+    <div class="ol">${rows.map((r, i) => `<div class="olrow ${r.dropped ? "gone" : ""}" style="padding-inline-start:${(r.level - 1) * 18 + 8}px"><button type="button" class="olgo" data-go="${i}">${esc(r.text)}<small>${esc(r.label || "")}</small></button>
+      <span class="olc">${r.dropped ? `<button type="button" class="b ic sm" data-do="restore" data-i="${i}" title="${esc(t("It is a heading after all"))}" aria-label="${esc(t("It is a heading after all"))}">${ico("undo")}</button>`
+        : `<button type="button" class="b ic sm" data-do="up" data-i="${i}" ${r.level <= 1 ? "disabled" : ""} title="${esc(t("Higher level"))}" aria-label="${esc(t("Higher level"))}">‹</button><button type="button" class="b ic sm" data-do="down" data-i="${i}" ${r.level >= 5 ? "disabled" : ""} title="${esc(t("Lower level"))}" aria-label="${esc(t("Lower level"))}">›</button><button type="button" class="b ic sm" data-do="drop" data-i="${i}" title="${esc(t("This is no heading"))}" aria-label="${esc(t("This is no heading"))}">${ico("trash")}</button>`}</span></div>`).join("")}</div></div>`;
+  const top = keepScroll && $("#modalBody .ol") ? $("#modalBody .ol").scrollTop : 0;
+  openModal(html); $("#modalBody").classList.add("wide");
+  const list = $("#modalBody .ol"); list.scrollTop = top;
+  list.onclick = async (e) => {
+    const go_ = e.target.closest("[data-go]");
+    if (go_) { const r = rows[Number(go_.dataset.go)], at = READ.pages.findIndex((p) => p.pos === r.pos); closeModal(); if (at >= 0) { READ.at = at; paintRead(); window.scrollTo(0, 0); } return; }
+    const b = e.target.closest("[data-do]"); if (!b) return;
+    const r = rows[Number(b.dataset.i)], act = b.dataset.do;
+    const body = act === "drop" ? { action: "drop", text: r.text } : act === "restore" ? { action: "restore", text: r.text } : { action: "level", text: r.text, level: r.level + (act === "down" ? 1 : -1) };
+    await api(P("headings"), "POST", body); openOutline(true);
   };
+  const rs = $("#olReset"); if (rs) rs.onclick = async () => { await api(P("headings"), "POST", { action: "reset" }); openOutline(true); };
 }
 /** Search in the open book: the hits are marked on the pages and the arrows jump from page to page (Enter again: next). */
 async function findInBook(q) {

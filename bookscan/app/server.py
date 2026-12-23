@@ -1290,7 +1290,8 @@ class Handler(BaseHTTPRequestHandler):
                 "preflight": "_p_preflight", "fsck": "_p_fsck",
                 "evenness": "_p_evenness",
                 "scans": "_p_scans",
-                "outline": "_p_outline", "health": "_p_health", "precision": "_p_precision", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
+                "outline": "_p_outline", "headings": "_p_headings",
+                "health": "_p_health", "precision": "_p_precision", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
 
     def _p_hit(self, p: Project, method: str, seg: list[str], q: dict):
         """GET hit?n=<page of the export, from 0>&q=<words>: a picture of the place."""
@@ -1956,11 +1957,42 @@ class Handler(BaseHTTPRequestHandler):
         raise ValueError("Unknown action")
 
     def _p_outline(self, p: Project, method: str, seg: list[str], q: dict):
-        """The headings of the book of the last export: [{level, text, label (printed page), pos (place in the book)}]."""
-        try:
-            return self._json(json.loads((p.root / "cache" / "outline.json").read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return self._json([])
+        """The headings of the book of the last export, with the corrections made by hand: [{level, text, label (printed page), pos (place in
+        the book), dropped, original (the depth that was found)}]."""
+        from ..text import heading_edits as HE
+        from ..text import outline as OL
+        ed = HE.load(p.root)
+        return self._json([{**r, "original": r["level"], "level": ed["level"].get(r["text"], r["level"]), "dropped": r["text"] in ed["drop"]} for r in OL.load(p.root)])
+
+    def _p_headings(self, p: Project, method: str, seg: list[str], q: dict):
+        """Corrections to the headings: GET the edits, POST {"action": "level"|"drop"|"restore"|"original"|"reset", "text", "level"}.
+        Kept in heading_edits.json; the next export writes the text and the PDF bookmarks that way."""
+        from ..text import heading_edits as HE
+        ed = HE.load(p.root)
+        if method == "GET":
+            return self._json(ed)
+        b = self._body()
+        action, text = b.get("action"), str(b.get("text", ""))[:200]
+        if action == "reset":
+            ed = {"drop": [], "level": {}}
+        elif not text:
+            raise ValueError("Say which heading")
+        elif action == "level":
+            n = b.get("level")
+            if not isinstance(n, int) or not 1 <= n <= 5:
+                raise ValueError("level: 1 (chapter) to 5")
+            ed["level"][text] = n
+        elif action == "drop":
+            if text not in ed["drop"]:
+                ed["drop"].append(text)
+        elif action == "restore":
+            ed["drop"] = [x for x in ed["drop"] if x != text]
+        elif action == "original":
+            ed["level"].pop(text, None)
+        else:
+            raise ValueError("Unknown action")
+        HE.save(p.root, ed)
+        return self._json(ed)
 
     def _p_precision(self, p: Project, method: str, seg: list[str], q: dict):
         """The equal-precision table of the last export (cache/precision.json): per chapter reading, placement, straightening, findings."""

@@ -17,14 +17,20 @@ STEPS = {"scan": "ending the scan", "jobs": "stopping running tasks", "backgroun
          "camera": "letting the camera go", "server": "closing"}
 
 
-def bar(done: int, total: int, text: str, width: int = 28) -> None:
-    """One line in the terminal that fills up; a new line when it is full. A terminal that is gone is no error."""
+def bar(done: int, total: int, text: str, width: int = 24) -> None:
+    """One quiet line in the terminal: a thin line that fills up, the step, and at the end a tick. A terminal that is gone is no error."""
     try:
-        filled = round(width * done / max(1, total))
-        blue = "1;32" if done >= total else "1;36"
-        line = f"{paint('[', '2')}{paint('█' * filled, blue)}{paint('░' * (width - filled), '2')}{paint(']', '2')} {paint(f'{100 * done // max(1, total):3d} %', '1')}  {paint(text, '32' if done >= total else '0')}"
+        pct = 100 * done // max(1, total)
+        if done >= total:
+            line = f"{paint('✓', '1;32')} {paint(text, '1')} {paint('100 %', '2')}"
+        else:
+            n = width * done / max(1, total)
+            full = int(n)
+            tip = "╸" if n - full >= 0.5 else ""
+            rest = width - full - (1 if tip else 0)
+            line = f"{paint('━' * full + tip, '36')}{paint('━' * max(0, rest), '90')} {paint(f'{pct:3d} %', '1')} {paint(text, '2')}"
         tty = sys.stdout.isatty()
-        print(("\r" if tty else "") + line + " " * 6, end="\n" if done >= total or not tty else "", flush=True)
+        print(("\r\033[K" if tty else "") + line, end="\n" if done >= total or not tty else "", flush=True)
     except (OSError, ValueError):
         pass
 

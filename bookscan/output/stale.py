@@ -31,7 +31,8 @@ def snapshot(project, group: str | None = None) -> dict:
             "text": stable_hash((files["corrections.json"].read_text() if files["corrections.json"].is_file() else "")
                                 + (files["table_edits.json"].read_text() if files["table_edits.json"].is_file() else "")
                                 + (files["heading_edits.json"].read_text() if files["heading_edits.json"].is_file() else "")),
-            "toc": stable_hash(files["toc_edits.json"].read_text() if files["toc_edits.json"].is_file() else ""),
+            "toc": stable_hash((files["toc_edits.json"].read_text() if files["toc_edits.json"].is_file() else "")
+                               + (files["heading_edits.json"].read_text() if files["heading_edits.json"].is_file() else "")),
             "notes": stable_hash([list(r) for r in project.db.execute("SELECT * FROM notes")]) if notes else ""}
 
 
