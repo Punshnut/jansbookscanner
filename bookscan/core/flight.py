@@ -50,6 +50,17 @@ def start() -> None:
     note("start", argv=sys.argv, python=sys.version.split()[0], platform=sys.platform, free_gb=round(free_gb(_dir), 1))
 
 
+def stacks(reason: str) -> None:
+    """Where every thread is right now (for a job that does not move), written to today's log."""
+    try:
+        names = {t.ident: t.name for t in threading.enumerate()}
+        out = {names.get(i, str(i)): "".join(traceback.format_stack(fr)[-12:]) for i, fr in sys._current_frames().items()}
+        note("stacks", reason=reason, threads=out)
+        log.warning("stacks (%s): %s", reason, "\n".join(f"--- {k}\n{v}" for k, v in out.items()))
+    except Exception:  # noqa: BLE001
+        swallowed("flight.stacks")
+
+
 def note(kind: str, **data) -> None:
     """Append one line to today's log. Never raises: the recorder must not disturb a scan."""
     if _dir is None:

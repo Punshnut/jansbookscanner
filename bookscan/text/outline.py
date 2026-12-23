@@ -21,7 +21,8 @@ def detect(pages: list, hocrs: dict, labels: list, toc) -> list[dict]:
     for e in getattr(toc, "entries", []) or []:
         if e.target is not None and 0 <= e.target < len(pages):
             by_key.setdefault(pages[e.target].key, []).append(e)
-    pg = O.mark_headings(pg, keys, by_key)
+    skip = {pages[i].key for i in (getattr(toc, "pages", None) or []) if 0 <= i < len(pages)}
+    pg = O.mark_headings(pg, keys, by_key, skip, O.build_vocab(hocrs.values()))
     return [{"level": q["level"], "text": q["text"], "label": lab, "pos": at[k]} for (lab, ps), k in zip(pg, keys) for q in ps if q["kind"] == "heading"]
 
 

@@ -163,7 +163,7 @@ def _try_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
         ext = EXT if layout == "double" else 0.0
         try:
             flat, (obj, pm) = G.unwrap_page(img, m, extra_small=[objmask, pagemask], ext=ext)
-        except cv2.error:                      # a degenerate model asks for a huge or empty page: this page fails, the capture goes on
+        except (cv2.error, ValueError):        # a degenerate model asks for a huge or empty page: this page fails, the capture goes on
             stage.append(None)
             continue
         ext_px = m.pose.get("fold_px", 0) if ext else 0

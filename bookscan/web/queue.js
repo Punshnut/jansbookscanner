@@ -87,7 +87,8 @@ function paintQueueForm() {
       document.querySelector(`[data-est="${CSS.escape(b.name)}"]`).textContent = est != null && o.kind !== "check" ? `≈ ${mins(est)}` : "";
       if (x.checked) { n++; total += est || 0; }
     });
-    $("#qSum").textContent = n ? t("{n} books", { n }) + (total ? " · " + t("about {m}", { m: mins(total) }) : "") : "";
+    $("#qSum").textContent = n ? t("{n} books", { n }) + (total ? " · " + t("about {m}", { m: mins(total) }) : "") : t("Tick at least one book on the left");
+    if (!$("#qGo").dataset.busy) $("#qGo").disabled = !n;                          // nothing ticked: the button says so by being off
   };
   document.querySelectorAll("#qBooks [data-ab]").forEach((b) => (b.onclick = () => { document.querySelectorAll("#qBooks input[data-book]").forEach((x) => (x.checked = b.dataset.ab === "all" ? true : b.dataset.ab === "none" ? false : QCAND.find((l) => l.name === x.dataset.book).state !== "current")); reflect(); }));
   $("#qBooks").onchange = reflect; $("#qOpts").onchange = reflect;
@@ -95,7 +96,7 @@ function paintQueueForm() {
   $("#qGo").onclick = async () => {
     reflect();
     const chosen = [...document.querySelectorAll("#qBooks input[data-book]:checked")].map((x) => QCAND.find((l) => l.name === x.dataset.book)); if (!chosen.length) return toast(t("Choose at least one book"), "warn");
-    $("#qGo").disabled = true;
+    $("#qGo").disabled = true; $("#qGo").dataset.busy = 1;
     try {
       for (const b of chosen) {                                                       // one by one: the line keeps the order of the list
         const body = { kind: o.kind, projects: [b.name] };
@@ -108,7 +109,7 @@ function paintQueueForm() {
       }
       toast(t("{n} books are in the line", { n: chosen.length }), "ok");
     } catch (e) { toast(tsrv(e.message), "bad"); }
-    $("#qGo").disabled = false; paintQueue();
+    delete $("#qGo").dataset.busy; reflect(); paintQueue();
   };
   reflect();
 }

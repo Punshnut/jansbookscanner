@@ -7,7 +7,7 @@
 const EMBED = new URLSearchParams(location.search).get("embed") === "1";
 if (EMBED) document.documentElement.classList.add("embed");
 const TABS = { list: [], active: null, seq: 0, ready: false, groups: [], gseq: 0 };
-const GCOLORS = ["#3b6fd4", "#c0562f", "#2f8f5b", "#8a4fc9", "#b8861b", "#2a8fa8"];
+const GCOLORS = ["var(--blue)", "var(--red)", "var(--green)", "var(--yellow)", "#8a4fc9", "#2a8fa8"]  // the four colour roles first (internal/farben.md), then two extra hues;
 const tabKey = "tabs", splitKey = "split";
 
 /* ------------------------------------------------------------ context menu (right click) */

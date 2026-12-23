@@ -62,7 +62,7 @@ function paintPlan(v, st, opts) {
 }
 
 // ---------------------------------------------------------------- start screen
-const NEWS = ["Profiles for reading, research, archive and small files (Settings)", "Health card of the copy in the Check view and the report", "Moving or trashing a page can be undone",
+const NEWS = ["Tabs: several books open at once, side by side, in groups", "Several separate scans of one book under one tab", "Reflowed PDF: new pages, new contents, references that follow", "Full text as a document: headings, contents, chunks for AI", "The terminal of jbs, mirrored in the browser (Ctrl+`)", "Export options as one panel with presets and search", "Equal precision on every page: uneven chapters are reported", "Doubles are found and folded before the export", "Profiles for reading, research, archive and small files (Settings)", "Health card of the copy in the Check view and the report", "Moving or trashing a page can be undone",
   "Print your own calibration mat: jbs mat", "Report a problem with one click, without sending the book", "Import existing photos as pages (Scan > Import)", "Two-column pages are read in the right order", "Saved pages are announced with their quality and a request to turn the page",
   "Pages are recognised by content - paging back creates no duplicates"];
 // first steps: four things, ticked off by what the program can see; hidden for good with one click
@@ -74,34 +74,6 @@ function startCard(list) {
   if (done === steps.length) return "";
   return `<h3>${esc(t("First steps"))} <span class="hint">${esc(t("{a} of {b} done", { a: done, b: steps.length }))}</span></h3><div class="card"><ul class="steps">${steps.map(([ok, txt]) => `<li class="${ok ? "yes" : ""}">${esc(t(txt))}</li>`).join("")}</ul><button class="b" id="gsSample">${esc(t("Try it with a sample book"))}</button> <a href="#" id="gsHide">${esc(t("Hide"))}</a></div>`;
 }
-async function viewHome() {
-  const v = $("#v-home");
-  let list = []; try { list = await api("projects"); } catch {}
-  list = list.slice().sort((a, b) => String(b.last || "").localeCompare(String(a.last || "")));
-  const cur = list.find((p) => p.name === S.project) || list[0];
-  const coverOf = (p) => p.front || p.last_scan;                     // the front cover, else the first page; never just the last shot
-  const thumb = (p) => (coverOf(p) ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${coverOf(p)}" alt="">` : '<img alt="">');
-  v.innerHTML = `<div class="home">
-    <div class="hero"><div><div class="eyebrow">jansbookscanner</div><div class="big">jbs</div></div><p>${esc(t(HEALTH ? HEALTH.motto : "Your books, searchable. On your machine."))}</p>
-      <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || niceName(cur.name) }))}</button>` : ""}
-      <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div></div>
-    <div class="homecols"><div><h3>${esc(t("Recent projects"))}</h3>
-      ${list.length ? `<div class="recent">${list.slice(0, 6).map((p, i) => `<div class="card proj rc" data-i="${i}" data-proj="${esc(p.name)}">${thumb(p)}<div><b>${esc(p.title || niceName(p.name))}</b>
-        <div class="m">${multi ? esc(t("{n} scans of this book", { n: items.length })) : esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>`).join("")}</div>
-        ${list.length > 6 ? `<p><a href="#" id="hAll">${esc(t("All projects"))}</a></p>` : ""}` : `<div class="card empty">${esc(t("Nothing scanned yet - create your first book"))}</div>`}</div>
-      <div>${startCard(list)}<h3>${esc(t("What's new"))}</h3><ul class="news">${NEWS.slice(0, 6).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></div></div></div>`;
-  const open = async (p, view) => { setProject(p.name); await refreshInfo(); go(view); };
-  if (cur) $("#hCont", v).onclick = () => open(cur, "scan");
-  $("#hNew", v).onclick = () => { S.newProject = true; go("projects"); };
-  v.querySelectorAll(".rc").forEach((c) => (c.onclick = () => open(list[+c.dataset.i], "scan")));
-  const gs = $("#gsSample", v); if (gs) gs.onclick = async () => {
-    gs.disabled = true; toast(t("Preparing the sample book …"));
-    const r = await api("sample", "POST", {}); setProject(r.name); await refreshInfo(); toast(t("The sample book is ready - open Export to see what comes out"), "ok"); go("pages");
-  };
-  const gh = $("#gsHide", v); if (gh) gh.onclick = (e) => { e.preventDefault(); localStorage.setItem("gs_hide", "1"); viewHome(); };
-  const all = $("#hAll", v); if (all) all.onclick = (e) => { e.preventDefault(); go("projects"); };
-}
-
 // ---------------------------------------------------------------- projects
 // small line drawings for the material tiles
 function tileIcon(name) {
@@ -141,7 +113,7 @@ async function viewProjects() {
   const pl = $("#plist", v);
   groupBooks(list || []).forEach((items) => {
     const p = items[0], multi = items.length > 1 || p.multi_scan;
-    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${p.front || p.last_scan ? `<img src="/api/projects/${encodeURIComponent(p.name)}/images/thumb/${p.front || p.last_scan}">` : '<img alt="">'}
+    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${coverImg(p, 200) || '<img alt="">'}
       <div><b>${esc(p.title || niceName(p.name))}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>
       ${multi ? scanRowsHtml(items) + `<div class="acts"><button class="b" data-a="addscan">+ ${esc(t("Add another scan"))}</button><button class="b" data-a="exportall" title="${esc(t("Queue an export of every scan of this book"))}">${esc(t("Export all scans"))}</button><button class="b ic" data-a="move" title="${esc(t("Move…"))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>` : `<div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b ic" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button><button class="b ic" data-a="move" title="${esc(t("Move…") + (p.folder ? " · " + p.folder : ""))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>`}</div>`);
     c.onclick = async (e) => {

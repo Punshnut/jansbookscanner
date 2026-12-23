@@ -65,7 +65,27 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     strip = head_strip(flat)
     gone |= _above_head_band(g, paper)
     gone &= strip == 0                             # a printed grey head band with the page number stays
+    lim = int(min(0.035 * H, 0.6 * y0))            # the print starts well below: the ruler of the mat along the very edge is no print
+    if lim > 0.008 * H:
+        edge = np.zeros_like(gone)
+        edge[:lim] = True
+        gone |= edge & (cv2.dilate((g < 0.85 * paper).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
     out[gone] = tone
+    return out
+
+
+def clear_empty_page(flat: np.ndarray) -> np.ndarray:
+    """A page without print that shows rests of the mat (ruler ticks along the edge) or of a clamp: everything that is clearly darker than the
+    paper becomes paper, and the outer bands at the top and foot go entirely. Only used where the measurement found nothing but such rests."""
+    H, W = flat.shape[:2]
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    paper = np.median(g[g > 150]) if (g > 150).any() else 235.0
+    mask = cv2.dilate((g < 0.93 * paper).astype(np.uint8), np.ones((15, 15), np.uint8))
+    mask[: int(0.14 * H)] = 1
+    mask[int(0.88 * H):] = 1
+    tone = np.median(flat[g > 0.95 * paper].reshape(-1, 3), axis=0) if (g > 0.95 * paper).any() else (245, 245, 245)
+    out = flat.copy()
+    out[mask > 0] = tone
     return out
 
 
@@ -170,6 +190,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     cw, ch = canvas
     if pl.get("keep") and not q.get("keep_original"):
         flat = wipe_margin_fragments(flat, pl["keep"])
+    elif pl.get("empty") and not q.get("keep_original"):
+        flat = clear_empty_page(flat)
     elif pl.get("cover") and not q.get("keep_original"):
         flat = remove_clamps(flat)
     elif pl.get("plate") and not q.get("keep_original"):
@@ -262,6 +284,26 @@ def paper_level(color: np.ndarray, imgmask: np.ndarray | None = None) -> float:
     return level if 228.0 <= level <= 252.0 else 245.0
 
 
+def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None) -> np.ndarray:
+    """The print of the other side of the sheet shows through as faint, thin grey strokes in the margins and between the lines. After the
+    tones are stretched they sit a little below the paper white; a text recognition reads them as words. Thin, faintly dark marks that are
+    far from real ink go back to paper. Kept: everything near dark print (its soft edges), large faint areas (shading of a table, a tint)
+    and picture areas. `f` is the toned float image (paper about 252)."""
+    gray = f.mean(axis=2) if f.ndim == 3 else f
+    ink = cv2.dilate((gray < 0.55 * 252).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    faint = ((gray < 0.965 * 252) & (gray > 0.62 * 252) & (ink == 0)).astype(np.uint8)
+    if imgmask is not None and imgmask.any():
+        faint[imgmask > 0] = 0
+    if not faint.any():
+        return f
+    area = cv2.morphologyEx(faint, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31)))     # a field, not a stroke: shading stays
+    lift = faint & (cv2.dilate(area, np.ones((9, 9), np.uint8)) == 0)
+    w = cv2.GaussianBlur(cv2.dilate(lift, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2.0)
+    w = np.minimum(1.0, w * 1.5) * (1.0 - np.clip(cv2.GaussianBlur(ink.astype(np.float32), (0, 0), 3.0) * 1.0, 0, 1))
+    paper = np.array([252.0, 252.0, 252.0], np.float32)
+    return f + (paper - f) * w[..., None] if f.ndim == 3 else f + (252.0 - f) * w
+
+
 def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, black: float, q: dict) -> dict:
     """Modern scan post-processing per variant, at target resolution.
 
@@ -285,6 +327,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     if not q.get("picture"):                        # covers, maps, posters keep their own tones
         white = paper_level(den, imgmask)
         f = np.clip((f - black) / (white - black), 0, 1.1) * 240.0 + 12.0
+        f = suppress_showthrough(f, imgmask)
     # picture areas: a little more colour
     if imgmask.any():
         hsv = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)

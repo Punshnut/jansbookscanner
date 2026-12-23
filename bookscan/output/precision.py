@@ -26,8 +26,21 @@ def blocks(n_pages: int, chapters: list[tuple[int, str]] | None) -> list[tuple[i
 
 
 def chapters_of(root: Path) -> list[tuple[int, str]]:
-    """The chapters of the book from its table of contents (entries that carry a whole number, "8 Title", not "8.2 Title"): (page position, title)."""
+    """The chapters of the book: the headings of the outline (the same ones as the bookmarks, top two levels), else the entries of the table
+    of contents that carry a whole number ("8 Title", not "8.2 Title"): (page position, title)."""
     import re
+    try:
+        from ..text import heading_edits as HE
+        from ..text import outline as OL
+        rows = OL.effective(OL.load(Path(root)), HE.load(Path(root)))
+        out = {}
+        for r in rows:
+            if r["level"] <= 2 and r.get("pos"):
+                out.setdefault(int(r["pos"]), r["text"].strip())
+        if len(out) >= 3:
+            return sorted(out.items())
+    except Exception:  # noqa: BLE001 - the outline is a convenience; the table of contents is the fallback
+        pass
     try:
         entries = json.loads((Path(root) / "cache" / "toc.json").read_text(encoding="utf-8")).get("entries", [])
     except (OSError, ValueError):

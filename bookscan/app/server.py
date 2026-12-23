@@ -43,6 +43,8 @@ from ..text import toc_edit as TE
 from ..output.export import book_order
 from ..output.cite import bibtex, citation
 from ..core import archive as ARCH
+from ..core import termlog as TL
+from ..core import flight as FL
 from ..core import refused as REF
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
@@ -317,15 +319,35 @@ class Jobs:
                 self._persist()
                 return
             job["state"], job["stage"] = "running", "starting …"
+            TL.say("job", job["kind"], job["project"], "started")
+            seen_stage = [None]
+
+            def watch():                              # a job that stops reporting for two minutes: say where it is (the log has the stacks)
+                warned = False
+                while job["state"] == "running":
+                    time.sleep(10)
+                    quiet = time.time() - job.get("beat", time.time())
+                    if quiet > 120 and not warned and not job.get("paused"):
+                        warned = True
+                        FL.stacks(f"{job['kind']} {job['project']}: no progress for {quiet:.0f} s at '{job.get('stage')}'")
+                        TL.say("warn", job["kind"], job["project"], f"no progress for {quiet / 60:.0f} min at '{job.get('stage')}' (stacks in the flight log)")
+                    elif quiet < 60:
+                        warned = False
 
             def cb(stage, done, total):
+                job["beat"] = time.time()
                 if job.get("cancel"):
                     raise PG.Cancelled()
+                if stage != seen_stage[0]:
+                    seen_stage[0] = stage
+                    TL.say("info", "", f"  {stage}", f"{total}" if total else "")
                 left, pct = PG.estimate(stage, done, total, units, past)
                 job.update(stage=stage, done=done, total=total, phase=PG.phase_of(stage), phases=PG.PHASES_TOTAL, overall=pct, left_s=round(left), weights=weights)
 
             units, past, weights = {}, PG.history(), []
             PG.meter.reset()
+            job["beat"] = time.time()
+            threading.Thread(target=watch, daemon=True, name="job-watch").start()
             PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")), lambda: bool(job.get("paused"))
             try:
                 if job["kind"] == "move":                # the database must be closed while its folder moves
@@ -378,6 +400,7 @@ class Jobs:
                         job["result"] = {k: str(v) for k, v in out.items()}
                         job["result"]["blocks_built"], job["result"]["blocks_reused"] = EXPORT_BLOCKS["built"], EXPORT_BLOCKS["reused"]
                         target = str(p.setting("export_dir") or "").strip()
+                        job.update(stage="Copying and tidying", beat=time.time())
                         if target:
                             try:
                                 job["result"]["copied_to"] = str(copy_exports(out, Path(target).expanduser(), p.name))
@@ -413,8 +436,10 @@ class Jobs:
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
             finally:
-                PG.callback, PG.stopped, PG.paused = None, lambda: False, lambda: False
-                job["ended"] = time.time()
+                took = time.time() - job["started"]
+                span = f"{took:.0f} s" if took < 90 else f"{took / 60:.1f} min"
+                said = {"done": f"done in {span}", "error": f"failed: {job.get('error')}", "cancelled": "cancelled"}
+                TL.say({"done": "ok", "error": "bad"}.get(job["state"], "warn"), job["kind"], job["project"], said.get(job["state"], job["state"]))
                 STORAGE.forget()
                 self._persist()
 
@@ -918,7 +943,7 @@ class Handler(BaseHTTPRequestHandler):
                 "places": "_g_places",
                 "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
-                "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events"}
+                "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events", "terminal": "_g_terminal"}
 
     def _api(self, method: str, seg: list[str], q: dict):
         """Top level of the /api routing: global endpoints and project list/create; per-project and scan routes are delegated."""
@@ -1261,6 +1286,13 @@ class Handler(BaseHTTPRequestHandler):
             job = JOBS.items[seg[1]]
             if job["state"] in ("queued", "running"):
                 job["cancel"] = True
+                if job["state"] == "running":
+                    def stuck(j=job):                         # the stop is checked at every report; if none comes, the log shows where the job sits
+                        if j["state"] == "running":
+                            FL.stacks(f"cancel not honoured after 15 s: {j['kind']} {j['project']} at '{j.get('stage')}'")
+                            TL.say("warn", j["kind"], j["project"], "still stopping after 15 s: waiting for the current step to end")
+                            j["stop_slow"] = True
+                    threading.Timer(15, stuck).start()
                 if job["state"] == "queued":                # it has not begun: nothing to wait for
                     job.update(state="cancelled", ended=time.time())
                     JOBS._persist()
@@ -1273,6 +1305,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(seg) == 1:
             return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
         return self._json(JOBS.items[seg[1]])
+
+    def _g_terminal(self, method: str, seg: list[str], q: dict):
+        """What the terminal of jbs shows, after the number the page saw last (the page mirrors it, read-only)."""
+        if method == "GET":
+            return self._json(TL.RING.since(int((q.get("since") or ["0"])[0] or 0)))
+        raise KeyError("Unknown endpoint")
 
     def _g_events(self, method: str, seg: list[str], q: dict):
         if method == "GET":
@@ -2115,6 +2153,7 @@ class Handler(BaseHTTPRequestHandler):
                 BG.watch(p.name)
                 ENGINE.on_finished = None if ENGINE.once else after_scan      # one picture: no check, no backup run after it
                 ENGINE.start()
+                TL.say("job", "scan", p.name, "started" + (" (one picture)" if ENGINE.once else ""))
                 return self._json(ENGINE.snapshot(), 202)
             if not eng or not eng.running:
                 if act == "stop":
@@ -2137,6 +2176,8 @@ class Handler(BaseHTTPRequestHandler):
             if act not in actions:
                 raise KeyError("Unknown scan action")
             actions[act]()
+            if act == "stop":
+                TL.say("warn", "scan", eng.p.name, "stopped")
             return self._json(eng.snapshot())
 
     # ---- streams
@@ -2251,6 +2292,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
     Registers the instance, starts the background processor and a delayed clean-up sweep; on exit it stops a
     running scan before the server closes.
     """
+    TL.install()                                       # the browser mirrors what this terminal shows
     srv = Server(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     if not keep:
@@ -2305,7 +2347,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
                 signal.signal(number, interrupted)
     typed = bool(sys.stdin and sys.stdin.isatty())
     print(paint("jbs", "1;36") + " " + paint("is running", "1") + "  " + paint(url, "4;36") + paint("   (your books stay on this machine)", "2"))
-    print(paint("To quit:", "2") + " " + ("type " + paint("q", "1") + " and press Enter, or " if typed else "") + "press " + paint("Ctrl+C", "1") + ", or use the menu at the top right in the browser")
+    TL.print_local(paint("To quit:", "2") + " " + ("type " + paint("q", "1") + " and press Enter, or " if typed else "") + "press " + paint("Ctrl+C", "1") + ", or use the menu at the top right in the browser")
     if typed:
         def listen():
             for line in sys.stdin:                    # ends with the terminal

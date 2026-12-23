@@ -34,16 +34,27 @@ $("#repProb").onclick = async (e) => {
   window.open("https://github.com/Punshnut/jansbookscanner/issues/new?body=" + encodeURIComponent(body), "_blank", "noopener");
 };
 $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
-(async function init() {
-  await initLanguages(); languagePicker(applyLanguage); applyStaticI18n();
-  try { HEALTH = await api("health"); paintSys(); } catch {}
-  paintUpdate(false);
-  const hp = new URLSearchParams(location.hash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
-  paintChip(); connect(); await fillProjSel().catch(() => {}); if (S.project) { setProject(S.project); await refreshInfo(); }
-  go(hp.get("view") || "home");
+/** Follow the address: a link or a pasted address with another project, view or page works without a reload. */
+async function followHash() {
+  const hp = new URLSearchParams(location.hash.slice(1)), project = hp.get("project"), view = hp.get("view") || "home";
+  if (project && project !== S.project) { setProject(project); try { await refreshInfo(); } catch {} }
+  if (view !== S.view || !document.querySelector(".view.on")) go(view);
   if (hp.get("page") && S.project) {               // a link to one page: open it
     try { S.pages = await api(P("pages")); S.issues = S.issues || []; const pg = S.pages[Number(hp.get("page")) - 1]; if (pg) pageDetail(pg); } catch {}
   }
+}
+window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
+(async function init() {
+  // each step may fail on its own (server still warming up, project gone): the start must reach the view anyway
+  try { await initLanguages(); } catch {}
+  try { languagePicker(applyLanguage); applyStaticI18n(); } catch {}
+  try { HEALTH = await api("health"); paintSys(); } catch {}
+  paintUpdate(false);
+  const hp = new URLSearchParams(location.hash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
+  paintChip(); if (!EMBED) connect();
+  try { await fillProjSel(); } catch {}
+  if (S.project) { try { setProject(S.project); await refreshInfo(); } catch {} }
+  await followHash();
 })();
 
 

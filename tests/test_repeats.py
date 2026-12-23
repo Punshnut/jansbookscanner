@@ -52,6 +52,30 @@ checks.append(("two pages less", len(p.pages()) == n_before - 2))
 checks.append(("nothing left to find", repair.find_repeats(p) == []))
 repair.undo_last(p)
 checks.append(("undo brings the shot back", soft in {q.capture_id for q in p.pages()}))
+# a second shot whose picture does not match (tilted, badly straightened) but which reads the same: found by the text
+from bookscan.text import ocr as OCR  # noqa: E402
+rng = np.random.default_rng(7)
+vocab = [f"wort{n}abc" for n in range(400)]
+def words_of(seed):
+    r = np.random.default_rng(seed)
+    return [(vocab[int(i)], 90, 10 * k, 10, 10 * k + 8, 20) for k, i in enumerate(r.integers(0, 400, 120))]
+a1 = add(31)
+b1 = add(32)                                                              # a different picture: the picture match cannot see it
+add(33)
+ocr_dir = p.root / "cache" / "ocr"
+ocr_dir.mkdir(parents=True, exist_ok=True)
+for cid, seed in ((a1, 1), (b1, 1)):
+    for q in [q for q in p.pages() if q.capture_id == cid]:
+        OCR._write_hocr(ocr_dir / f"{q.key}.hocr", 800, 600, [{"words": words_of(seed + (q.part == "R")), "angle": 0}])
+ft = repair.find_repeats(p)
+checks.append(("the same text in a different picture is found", any({f.params["a"], f.params["b"]} == {a1, b1} for f in ft)))
+done_t = repair.auto_apply(p, only=("repeats",))
+left_t = {q.capture_id for q in p.pages()}
+checks.append(("and it is folded: one of the two is gone", any(x["id"].startswith("repeats:") and {x["params"]["a"], x["params"]["b"]} == {a1, b1} for x in done_t["applied"]) and len({a1, b1} & left_t) == 1))
+repair.undo_last(p)
+for q in [q for q in p.pages() if q.capture_id == b1]:
+    OCR._write_hocr(ocr_dir / f"{q.key}.hocr", 800, 600, [{"words": words_of(99), "angle": 0}])
+checks.append(("other text is left alone", not any({f.params["a"], f.params["b"]} == {a1, b1} for f in repair.find_repeats(p))))
 many = Project.create("Viele", Path(os.environ["JBS_HOME"]), layout="double")
 for seed in range(1, 8):                                                  # every page photographed twice: that is a fault of the matching, not seven slips
     for _ in range(2):

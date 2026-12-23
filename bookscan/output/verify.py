@@ -204,7 +204,8 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif (m.get("rms_typical") or m["rms"]) > 2.8:                       # the typical line, not the sum: a listing or a diagram on the page is no waviness
             out.append(("warn", "wavy_lines", {"rms": m.get("rms_typical") or m["rms"]}))
-    if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank":     # an empty page has no text box to size it by
+    # a page set sideways (a wide table) is landscape by nature: its size is not a deviation
+    if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank" and not me.get("turned"):     # an empty page has no text box to size it by
         w, h = me["W"], me["H"]
         tb = me.get("text_box")
         # a sheet cut wider than the others is harmless (the margin is trimmed to the book page) unless its print is wider too
@@ -216,7 +217,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
     # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}
-    if fr.get("removed") and fr.get("removed_area", 0) >= 0.0015:          # a few specks are the normal clean-up, not worth a note
+    if fr.get("removed") and fr.get("removed_area", 0) >= 0.004:          # a few specks are the normal clean-up, not worth a note
         out.append(("info", "fragments_removed", {"n": fr["removed"], "area": fr["removed_area"] * 100}))
     if fr.get("left"):
         W, H = me.get("W") or 0, me.get("H") or 0

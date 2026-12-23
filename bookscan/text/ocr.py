@@ -438,6 +438,50 @@ def folio_ocr(image: Path, box: list[int], cache: Path) -> tuple[str | None, flo
     return best, bc
 
 
+def band_folio(image: Path, side: str, cache: Path) -> tuple[str | None, float]:
+    """The page number printed in white on a dark head band ("142  9 Electronic Cash" in a grey bar): the word recognition does not read
+    inverted print. The band is cut out, inverted, and the end of it where the number stands (outer end: left for a left page, right for a
+    right page; both ends when the side is not known) is read as digits. (None, 0) where the page has no such band."""
+    import cv2
+    from ..imaging.layout import _head_band
+    key = f"{file_hash(image)}:{side}:band1"
+    if cache.exists():
+        k, _, rest = cache.read_text().partition("\n")
+        if k == key:
+            t, _, c = rest.partition("\t")
+            return (t or None), float(c or 0)
+    img = cv2.imread(str(image), cv2.IMREAD_GRAYSCALE)
+    best, bc = None, 0.0
+    band = _head_band(cv2.resize(img, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)) if img is not None else None
+    if band:
+        H, W = img.shape
+        y0, y1 = max(0, band[0] * 2 - 6), min(H, band[1] * 2 + 8)
+        ends = {"L": [(0, int(0.36 * W))], "R": [(int(0.64 * W), W)]}.get(side, [(0, int(0.36 * W)), (int(0.64 * W), W)])
+        for (x0, x1), outer in zip(ends, ("L", "R") if side not in ("L", "R") else (side,)):
+            crop = 255 - img[y0:y1, x0:x1]
+            crop = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            toks = []
+            for pad in (0, 20):                          # with and without a frame: the recognition is fussy about either
+                tmp = cache.with_suffix(".band.png")
+                cv2.imwrite(str(tmp), cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255) if pad else crop)
+                r = subprocess.run([tool("tesseract"), str(tmp), "-", "--psm", "7", "-c", "tessedit_char_whitelist=0123456789", "tsv"],
+                                   capture_output=True, text=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+                tmp.unlink(missing_ok=True)
+                for line in r.stdout.splitlines()[1:]:
+                    parts = line.split("\t")
+                    if len(parts) >= 12 and re.fullmatch(r"\d{1,4}", parts[11].strip()):
+                        toks.append((int(parts[6]), parts[11].strip(), float(parts[10]) / 100.0))
+                if toks:
+                    break
+            toks.sort()
+            if toks:                                   # the number stands at the outer end of the band: the first on a left page, the last on a right page
+                _, t, c = toks[0] if outer == "L" else toks[-1]
+                if c > bc:
+                    best, bc = t, c
+    cache.write_text(f"{key}\n{best or ''}\t{bc}")
+    return best, bc
+
+
 def first_line(hocr: _Hocr, min_len: int = 3) -> str | None:
     """First meaningful line (e.g. chapter heading)."""
     _, _, W, H = hocr.page
@@ -474,6 +518,10 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
     for lab, c, man in raw:
         val = man or lab
         reads.append((int(val), 50.0 if man else c) if val and str(val).isdigit() and (man or c >= 0.2) else None)
+    # a number that stands on several pages nearby is the chapter number of a running head ("3 Cryptology" on every left page), not a page number
+    for i, r in enumerate(reads):
+        if r and not raw[i][2] and sum(1 for j in range(max(0, i - 12), min(n, i + 13)) if j != i and reads[j] and reads[j][0] == r[0] and idx[j] != idx[i]) >= 2:
+            reads[i] = None
     # a number no neighbour confirms (a year, a figure out of a table) is not allowed to move the count
     if sum(1 for r in reads if r) >= 6:
         def confirmed(i: int) -> bool:
@@ -507,7 +555,8 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
         for o in offsets:
             stay = min(((best[k], k) for k in ((o, False), (o, True)) if k in best), default=(1e9, None))
             halves = parts[i - 1] == "L" and parts[i] == "R" and idx[i] == idx[i - 1] + 1
-            jump = (best[cheapest] + change + (2.0 if halves else 0.0), cheapest)
+            back_by = max(0, cheapest[0] - o - sum(unpaged))             # labels going backwards by more than the unnumbered pages allow
+            jump = (best[cheapest] + change + (2.0 if halves else 0.0) + min(4.0, 0.25 * back_by), cheapest)
             val, prev = min(stay, jump, key=lambda t: t[0])
             cur[(o, False)], ptr[(o, False)] = val + cost(i, o), prev
             if unpaged[i] and not reads[i]:
@@ -871,13 +920,19 @@ def _classes(ratios: list[float]) -> list[list[int]]:
     return out
 
 
-def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None) -> list:
+def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None, skip_keys: set | None = None, vocab: set | None = None) -> list:
     """Headings of the book as headings of the text. Three sources: a paragraph that is a table of contents entry of its page (by its words);
     a short numbered paragraph set larger than the running text ("8.2 Title"); and, for titles without a number ("EINFÜHRUNG", "Vorwort"),
     the size classes of the whole book: lines set larger than the text fall into a few sizes, the largest is the highest level. Where a
     book has such unnumbered titles above its numbered chapters (parts), the chapters stand one level lower.
-    pg: [(folio, paragraphs)] with `keys` for the pages; toc_by_key: {page key: [entries with title and level]}."""
+    pg: [(folio, paragraphs)] with `keys` for the pages; toc_by_key: {page key: [entries with title and level]}; skip_keys: pages of the
+    contents itself, whose lines are entries and not headings. vocab: the words the book reads with confidence; a title the book does not
+    know (half of its longer words unknown) is recognition noise, not a title - only lines found by their look are asked, not contents entries."""
     import statistics
+
+    def known(text: str) -> bool:
+        words = [w.lower() for w in re.findall(r"[^\W\d_]{4,}", text)]
+        return not vocab or len(vocab) < 300 or not words or sum(w in vocab for w in words) >= 0.5 * len(words)
     sizes = [(p["box"][3] - p["box"][1]) / max(1, p["lines"]) for _, paras in pg for p in paras if p["kind"] == "body" and p.get("box") and p["lines"] >= 3]
     body_h = statistics.median(sizes) if sizes else None
     seen: dict[str, int] = {}
@@ -886,10 +941,11 @@ def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None) -> list:
             seen[p["text"]] = seen.get(p["text"], 0) + 1
     found: dict[tuple[int, int], dict] = {}
     loose: list[tuple[tuple[int, int], float]] = []
+    synth: dict[int, list] = {}          # contents entries whose page is known but whose title the OCR did not give back: the heading still belongs there
     for pi, ((label, paras), key) in enumerate(zip(pg, keys)):
         entries = list((toc_by_key or {}).get(key, []))
-        if str(label or "").lower().startswith(("cover", "spine", "back", "flap")):
-            continue                                                  # a cover, a spine, a flap: no headings of the text
+        if str(label or "").lower().startswith(("cover", "spine", "back", "flap")) or key in (skip_keys or ()):
+            continue                                                  # a cover, a spine, a flap, the contents: no headings of the text
         for qi, p in enumerate(paras):
             if not (p["kind"] == "body" and p["lines"] <= 3 and len(p["text"]) <= 120) or CAPTION.match(p["text"]):
                 continue
@@ -901,10 +957,13 @@ def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None) -> list:
                 found[(pi, qi)] = {"depth": _depth(hit.title, hit.level), "text": cut[:len(hit.title) + 8].rstrip() if len(cut) > 1.3 * len(hit.title) + 8 else cut, "numbered": True}
             elif ratio and ratio >= HEAD_RATIO:
                 if NUM_HEAD.match(p["text"]):
-                    if _headlike(p["text"]) and not p["text"].rstrip().endswith((",", ";", ":")) and (p["lines"] == 1 or not p["text"].rstrip().endswith(".")):
+                    if _headlike(p["text"]) and known(p["text"]) and not p["text"].rstrip().endswith((",", ";", ":")) and (p["lines"] == 1 or not p["text"].rstrip().endswith(".")):
                         found[(pi, qi)] = {"depth": _depth(p["text"]), "text": p["text"], "numbered": True}
-                elif _titlelike(p["text"]) and seen.get(p["text"], 0) < 4:
+                elif _titlelike(p["text"]) and known(p["text"]) and seen.get(p["text"], 0) < 4:
                     loose.append(((pi, qi), ratio))
+        left = [e for e in entries if _headlike(e.title)]
+        if left:
+            synth[pi] = left[:3]
     n_paras = sum(1 for _, paras in pg for p in paras if p["kind"] == "body") or 1
     ranked = 0
     for rank, members in enumerate(_classes([r for _, r in loose]), 1):
@@ -924,6 +983,11 @@ def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None) -> list:
                 depth = m["depth"] + (1 if parts and m["numbered"] else 0)
                 p = dict(p, kind="heading", text=m["text"], level=min(5, depth))
             new.append(p)
+        if pi in synth:                                              # from the contents: at the top of the page, before its first paragraph
+            top = next((i for i, q in enumerate(new) if q["kind"] in ("body", "figure", "heading")), len(new))
+            for e in reversed(synth[pi]):
+                depth = _depth(e.title, e.level) + (1 if parts and NUM_HEAD.match(e.title) else 0)
+                new.insert(top, {"text": e.title, "kind": "heading", "lines": 1, "indent": False, "box": None, "level": min(5, depth), "from_contents": True})
         out.append((label, new))
     return out
 
@@ -1146,7 +1210,12 @@ def text_layer_pdf(h: _Hocr, out: Path, dpi: float) -> None:
         cmds.append(f"/F1 {size:.2f} Tf {tz:.1f} Tz 1 0 0 1 {x0 * k:.2f} {(PH - y1) * k + bh * 0.2:.2f} Tm ({esc.decode('latin-1')} ) Tj")
     cmds.append("ET")
     pdf = Pdf.new()
-    font = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding))
+    try:
+        from ..output import glyphless
+        font = glyphless.make(pdf)                                 # embedded, so the PDF can be an archive copy (PDF/A)
+    except Exception:  # noqa: BLE001
+        swallowed("ocr.glyphless")
+        font = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding))
     page = pdf.add_blank_page(page_size=(wpt, hpt))
     page.Resources = Dictionary(Font=Dictionary(F1=font))
     page.Contents = pdf.make_stream("\n".join(cmds).encode("latin-1", errors="replace"))

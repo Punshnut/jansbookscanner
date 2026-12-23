@@ -82,4 +82,4 @@ def methods(project, res, pages, ocr_langs: str | None, device: str | None = Non
             f"{len(pages)} pages.",
             f"- Text recognition: Tesseract (LSTM), languages {ocr_langs or st.get('ocr_langs', '-')}; the text layer is searchable, the page image is the original.",
             "- Page numbers: printed numbers were read from the pages and are used as PDF page labels; cite by the printed number.",
-            "- Citation (adjust before use): " + citation(project.metadata(), "143")]
+            "- Citation (adjust before use; {p} is the page you cite): " + citation(project.metadata(), "{p}")]

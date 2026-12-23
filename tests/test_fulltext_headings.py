@@ -25,7 +25,19 @@ pg = O.mark_headings(pg, ["p1", "p2", "p3", "p4"], toc)
 heads = [(p["level"], p["text"]) for _, ps in pg for p in ps if p["kind"] == "heading"]
 checks = [("headings found", [t for _, t in heads] == ["1 Einleitung", "1.1 Ziel des Buches", "2 Verfahren", "2.1 Grundlagen", "2.2 Beispiele"]),
           ("depth from the number", [lv for lv, _ in heads] == [1, 2, 1, 2, 2]), ("an unnumbered large line is no heading", not any("Danach" in t for _, t in heads))]
+# a contents entry whose title the OCR garbled: the heading still stands at the top of its page
+garbled = [("7", [para("Iruchsess Siegeszug xx", 1, 20), body[0]]), ("8", [body[1]])]
+fixed = O.mark_headings(garbled, ["q7", "q8"], {"q7": [types.SimpleNamespace(title="2. Truchsess: Siegeszug (Mai/Juni 1525)", level=1)]})
+top = fixed[0][1][0]
+checks_garbled = [("a missing title is put in from the contents", top["kind"] == "heading" and top["text"].startswith("2. Truchsess") and top.get("from_contents")),
+                  ("the garbled line stays as text", any("Iruchsess" in q["text"] for q in fixed[0][1]))]
+# noise that looks like a numbered title is dropped when the book does not know its words
+vocab = {"einleitung", "verfahren", "grundlagen", "beispiele", "absatz", "worten"} | {f"wort{n}" for n in range(300)}
+noisy = [("9", [para("5 Er aa fbenfberfheendtene", 1, 34), body[0], para("6 Grundlagen der Beispiele", 1, 34), body[1]])]
+nh = [p["text"] for _, ps in O.mark_headings(noisy, ["n9"], None, None, vocab) for p in ps if p["kind"] == "heading"]
+checks_garbled.append(("a title of unknown words is no heading", nh == ["6 Grundlagen der Beispiele"]))
 md = O.fulltext_markdown("Ein Buch", pg, "de")
+checks += checks_garbled
 checks += [("markdown headings", "## 1 Einleitung" in md and "### 1.1 Ziel des Buches" in md and "## 2 Verfahren" in md),
            ("an anchor before each", md.count('<a id="') == 5), ("a clickable contents at the start", "## Inhaltsübersicht" in md and "- [1 Einleitung](#" in md and md.index("Inhaltsübersicht") < md.index("<!-- Page 1 -->")),
            ("sections are nested in the contents", "  - [1.1 Ziel des Buches](#" in md)]

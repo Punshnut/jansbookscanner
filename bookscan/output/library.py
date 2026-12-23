@@ -256,6 +256,8 @@ def find_isbns(text: str) -> list[str]:
     found: list[str] = []
     for m in ISBN_RX.finditer(text):
         digits = re.sub(r"[- ]", "", m.group(1))
-        if _isbn_ok(digits) and digits not in found:
+        marked = "ISBN" in m.group(0).upper() or bool(re.search(r"[- ]", m.group(1)))        # a bare run of digits is rarely an ISBN (2147483648 passes the sum by chance)
+        plausible = len(set(digits)) > 3 and (digits[:3] in ("978", "979") if len(digits) == 13 else marked)
+        if plausible and _isbn_ok(digits) and digits not in found:
             found.append(digits)
     return found

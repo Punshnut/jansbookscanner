@@ -299,12 +299,13 @@ def same_print(p, a: int, b: int) -> float:
 
 
 @_locked
-def settle_pair(p, capture_id: int, numbers: dict[str, int], other: int) -> tuple[int, int] | None:
-    """One pair of doubles (see _settle_duplicate), for the repair run: (kept, dropped) or None when the pictures differ."""
-    return _settle_duplicate(p, capture_id, numbers, other=other)
+def settle_pair(p, capture_id: int, numbers: dict[str, int], other: int, by_text: bool = False) -> tuple[int, int] | None:
+    """One pair of doubles (see _settle_duplicate), for the repair run: (kept, dropped) or None when the pictures differ.
+    `by_text`: the pair was found by its text (the pictures may differ in tilt and straightening), so the pictures are not asked again."""
+    return _settle_duplicate(p, capture_id, numbers, other=other, by_text=by_text)
 
 
-def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | None = None) -> tuple[int, int] | None:
+def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | None = None, by_text: bool = False) -> tuple[int, int] | None:
     """The same pages twice: the better shot stays at the pages' place, the other goes to the trash (from where it can be
     taken back). Only when the pictures themselves agree as well - a misread number alone removes nothing.
     Returns (kept, dropped) capture ids."""
@@ -316,7 +317,7 @@ def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | 
     if len(old) != 1:
         return None
     old = old.pop()
-    if same_print(p, capture_id, old) < SURE:
+    if not by_text and same_print(p, capture_id, old) < SURE:
         return None
     if _quality(p, capture_id) > _quality(p, old) + 1.0:
         mine = [pg for pg in pages if pg.capture_id == capture_id]

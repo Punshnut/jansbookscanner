@@ -338,7 +338,7 @@ async function paintShelf() {
     const shown = books.filter((b) => (st === "all" || b.status === st) && (!q || [b.title, b.name, b.author, b.series, b.keywords].join(" ").toLowerCase().includes(q)))
       .sort((a, b) => (a.series || a.title || a.name).localeCompare(b.series || b.title || b.name) || (a.title || "").localeCompare(b.title || ""));
     box.querySelector(".shelf").replaceChildren(...shown.map((b) => {
-      const card = el(`<figure class="book" data-proj="${esc(b.name)}">${b.front ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(b.name)}/images/thumb/${b.front}">` : '<div class="nocover"></div>'}
+      const card = el(`<figure class="book" data-proj="${esc(b.name)}">${coverImg(b, 300) || '<div class="nocover"></div>'}
         <figcaption><b>${esc(b.title || niceName(b.name))}</b><span class="hint">${esc([b.author, b.year].filter(Boolean).join(", "))}</span>${b.series ? `<span class="hint">${esc(b.series)}</span>` : ""}${b.size_mb ? `<span class="hint sz" title="${esc(t("Space on the disk"))}">${fmtMB(b.size_mb)}</span>` : ""}
         <select aria-label="${esc(t("Reading status"))}">${STATUS().map(([id, label]) => `<option value="${id}" ${id === b.status ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
         <span class="row" style="gap:6px"><button class="b" data-a="edit">${esc(t("Series and tags"))}</button>${b._items.length > 1 ? "" : `<button class="b ic sm" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button>`}</span>

@@ -172,6 +172,35 @@ REPEAT_MAX_SHARE = 0.15  # more than this share of the captures found twice: not
 REPEAT_NEAR = 8         # a second shot lies within this many captures of the first
 
 
+TEXT_SHARE, TEXT_WORDS, TEXT_OTHER = 0.7, 60, 0.12     # the text of two shots: this share of the words in common, at least this many words each
+
+
+def _page_words(p, q) -> set[str]:
+    """The longer words of a page as the text recognition read it (empty if it has not been read yet)."""
+    from ..text import ocr as O
+    f = p.root / "cache" / "ocr" / f"{q.key}.hocr"
+    try:
+        h = O.parse_hocr(f) if f.is_file() else None
+    except OSError:
+        return set()
+    return {w[0].lower() for w in h.words if len(w[0]) > 3} if h else set()
+
+
+def same_text(p, pages, a: int, b: int) -> bool:
+    """Whether every page of capture `a` reads like the page at the same side of capture `b` (one side clearly, the other not contradicting). Does not need the pictures to agree:
+    a second shot that is tilted or badly straightened still carries the same words."""
+    qa = {q.part: q for q in pages if q.capture_id == a}
+    qb = {q.part: q for q in pages if q.capture_id == b}
+    if not qa or set(qa) != set(qb):
+        return False
+    shares = []
+    for part, q in qa.items():
+        x, y = _page_words(p, q), _page_words(p, qb[part])
+        shares.append(len(x & y) / len(x | y) if min(len(x), len(y)) >= TEXT_WORDS else 0.0)
+    # one side reads clearly the same; the other may be badly straightened in the second shot, it only must not contradict (little in common is fine, none is not)
+    return max(shares) >= TEXT_SHARE and min(shares) >= TEXT_OTHER
+
+
 def find_repeats(p) -> list[Finding]:
     """The same pages photographed twice in a row, also where no page number is read (front matter, blank pages, drawings): the pictures
     agree clearly and the shots lie close to each other. Sure, because the better shot stays and the other is only put into the bin."""
@@ -199,7 +228,8 @@ def find_repeats(p) -> list[Finding]:
                     if img is not None:
                         store.put(c, fingerprint(img))
             a, b = store.get(cid), store.get(other)
-            if not a or not b or match(a, b) < REPEAT:
+            by_text = not (a and b and match(a, b) >= REPEAT)
+            if by_text and not same_text(p, pages, cid, other):
                 continue
             cov = lambda c: ((infos.get(c) or {}).get("report") or {}).get("coverage")           # noqa: E731
             if other_view(cov(cid), cov(other)):
@@ -207,7 +237,7 @@ def find_repeats(p) -> list[Finding]:
             gone.add(cid)
             out.append(Finding(f"repeats:{cid}:{other}", "repeats", "Capture {a} shows the same pages as capture {b}",
                                "places {pa} and {pb}: the sharper picture stays, the other goes to the bin (it can be taken back)",
-                               where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other},
+                               where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "text": by_text},
                                {"a": cid, "b": other, "pa": where[other][0], "pb": where[cid][0]}))
             break
     if len(out) > max(5, REPEAT_MAX_SHARE * len(order)):
@@ -218,7 +248,7 @@ def find_repeats(p) -> list[Finding]:
 
 def apply_repeats(p, f: Finding) -> dict:
     from ..capture import fill
-    kept = fill.settle_pair(p, f.data["capture"], {}, f.data["other"])
+    kept = fill.settle_pair(p, f.data["capture"], {}, f.data["other"], by_text=bool(f.data.get("text")))
     if not kept:
         raise ValueError("The two pictures are no longer the same - nothing was removed")
     return {"restore": kept[1]}

@@ -199,6 +199,9 @@ def measure_page(flat: np.ndarray) -> dict:
             res["header"] = [v * f for v in x]
             continue
         body.append(x)
+    if body and len(body) <= 2 and all(x[3] < 0.14 * h or x[1] > 0.88 * h for x in body) and img_frac < 0.05:
+        res["edge_only"] = True
+        body = []                         # only a strip at the very top or foot (the ruler of the mat, a rest of the underlay): the page itself is empty
     if not body:
         res["ptype"] = "blank" if img_frac < 0.2 else "image"
         return res
@@ -598,6 +601,8 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         m = feats[p.key]["measure"]
         if m.get("text_box") and m["ptype"] in ("text", "chapter"):
             place[p.key]["keep"] = m.get("print_box") or m["text_box"]
+        elif m.get("ptype") == "blank" and m.get("edge_only"):
+            place[p.key]["empty"] = True               # an empty page with rests of the mat or a clamp: they become paper
     return _place_turned({"canvas": [cw, ch], "place": place, "dpi": dpi, "frozen": frozen_used, "format": format_name,
             "jitter_median_mm": float(np.median(jit)) if jit else None,
             "jitter_p95_mm": float(np.percentile(jit, 95)) if jit else None}, turned, feats)

@@ -1011,6 +1011,8 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
     width_a = float(np.median(total)) * 0.992       # slightly inwards
     Wout = int(round(width_a / s))
     Hout = int(round(height_a / s))
+    if max(Wout, Hout) > 30000:                       # a model gone wrong (OpenCV cannot remap more than 32767 pixels a side): say so, do not crash
+        raise ValueError(f"The straightened page would be {Wout}x{Hout} px - the page model is off")
     gw, gh = Wout // grid_step + 2, Hout // grid_step + 2
     uf = np.linspace(0.004, 0.996, gw)               # fraction of the arc length (from the gutter)
     # where the fold itself lands (px from the gutter side): the arc is longer where the page is steep, so this is

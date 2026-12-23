@@ -208,7 +208,7 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
     return h.hexdigest()[:20]
 
 
-PDF_PART_VERSION = 2
+PDF_PART_VERSION = 3
 
 
 Image.MAX_IMAGE_PIXELS = 300_000_000      # our own renders: fold-outs and maps are larger than Pillow's guard expects
@@ -400,6 +400,13 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
             fl, fc = O.folio_ocr(Path(res.feats[p.key]["flat"]), folio, root / "cache" / "ocr" / f"{p.key}.folio")
             if fl and fc > c:
                 lab, c = fl, fc
+        if ocr and not man:                                               # a number in white on a dark head band is not read as a word: look at the band itself
+            try:
+                bl, bc = O.band_folio(Path(res.feats[p.key]["flat"]), p.part, root / "cache" / "ocr" / f"{p.key}.band")
+                if bl and bc >= 0.75:
+                    lab, c = bl, bc
+            except Exception:  # noqa: BLE001
+                swallowed("export.band_folio")
         raw.append((lab, c, man))
     again = repeated_pages_of(project, pages)                              # second shots of a page are not counted
     PG.report("Text and page numbers", len(pages), len(pages))
@@ -412,6 +419,12 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
     found = O.correct_labels([raw[i] for i in inner], [pos_idx[i] for i in inner], [pages[i].part for i in inner],
                              [res.feats[pages[i].key]["measure"].get("mode") == "fullbleed" or pages[i].ptype in ("image", "mixed")
                               or res.feats[pages[i].key]["measure"].get("pictures", 0.0) > 0.05 for i in inner])
+    try:                                                                  # what was read and what came out: the evidence when a number looks wrong
+        (root / "cache" / "labels_raw.json").write_text(json.dumps(
+            [{"pos": i + 1, "idx": pos_idx[i], "part": pages[i].part, "read": raw[i][0], "conf": round(raw[i][1], 2), "manual": raw[i][2], "label": f_[0], "conf_out": round(f_[1], 2)}
+             for i, f_ in zip(inner, found)], ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        swallowed("export.labels_raw")
     by_page = dict(zip(inner, found))
     labels = [by_page.get(again.get(i, i), (outer.get(p.key), 1.0)) for i, p in enumerate(pages)]
     for p, (lab, c) in zip(pages, labels):
@@ -611,7 +624,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     for e_ in toc.entries:                                            # the headings of the book are headings of the text
         if e_.target is not None and 0 <= e_.target < len(pages):
             toc_by_key.setdefault(pages[e_.target].key, []).append(e_)
-    pg = O.mark_headings(pg, [p.key for p in pages if p.key in hocrs], toc_by_key)
+    pg = O.mark_headings(pg, [p.key for p in pages if p.key in hocrs], toc_by_key, {pages[i].key for i in toc.pages if 0 <= i < len(pages)}, O.build_vocab(hocrs.values()))
     from ..text import heading_edits as HE
     pg = HE.apply(pg, HE.load(project.root))                        # what was corrected by hand wins
     project._reflow = {"pg": pg, "keys": [p.key for p in pages if p.key in hocrs]}        # the paragraphs, for the reflowed PDF (after the pictures are written)
@@ -1107,11 +1120,15 @@ def _retouch_lines(project: Project, pages: list, res) -> list[str]:
     md: list[str] = []
     try:
         occ = [(float(res.feats[p.key]["light"].get("occluded") or 0), i) for i, p in enumerate(pages, 1) if res.feats[p.key].get("ok")]
-        touched = [(o, i) for o, i in occ if o > 0.002]
+        touched = [(o, i) for o, i in occ if o > 0.01]          # under 1 % is edge residue on nearly every page: not worth a line
         if touched:
             md.append(f"- Retouching: on {len(touched)} of {len(occ)} pages areas were filled in (objects such as clamps, fingers or weights, or residue at the edge) by imitating the paper; "
                       f"most on page {max(touched)[1]} ({max(touched)[0] * 100:.1f} % of the picture). Everything else is the camera picture, straightened and evened out; "
                       "the raw pictures are untouched" + (" (paper texture off: plain paper)" if not project.settings().get("paper_texture", True) else ""))
+            big = sorted(((o, i) for o, i in touched if o > 0.05), reverse=True)
+            if big:                                           # a lot of the page is imitated paper: each such page is named, so nothing disappears unseen
+                md.append(f"- Pages with more than 5 % filled in ({len(big)}): " + ", ".join(f"{i} ({o * 100:.1f} %)" for o, i in big[:12]) + (" ..." if len(big) > 12 else "")
+                          + " - look at them against the raw picture")
         else:
             md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
     except Exception as e:  # noqa: BLE001
@@ -1237,7 +1254,8 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
                 if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and O.first_line(hocrs[p.key])]
     try:
         from . import precision
-        pr = precision.measure(pages, res.feats, lay, res.dpi, hocrs, issues, precision.chapters_of(project.root) or chapters)
+        chapters = precision.chapters_of(project.root) or chapters          # the headings of the outline, also for the findings by chapter
+        pr = precision.measure(pages, res.feats, lay, res.dpi, hocrs, issues, chapters)
         precision.save(project.root, pr)
         extra = precision.as_issues(pr, pages, project.root, V.describe, V.Issue)
         if extra:
