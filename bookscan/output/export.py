@@ -1125,10 +1125,18 @@ def _retouch_lines(project: Project, pages: list, res) -> list[str]:
             md.append(f"- Retouching: on {len(touched)} of {len(occ)} pages areas were filled in (objects such as clamps, fingers or weights, or residue at the edge) by imitating the paper; "
                       f"most on page {max(touched)[1]} ({max(touched)[0] * 100:.1f} % of the picture). Everything else is the camera picture, straightened and evened out; "
                       "the raw pictures are untouched" + (" (paper texture off: plain paper)" if not project.settings().get("paper_texture", True) else ""))
-            big = sorted(((o, i) for o, i in touched if o > 0.05), reverse=True)
-            if big:                                           # a lot of the page is imitated paper: each such page is named, so nothing disappears unseen
-                md.append(f"- Pages with more than 5 % filled in ({len(big)}): " + ", ".join(f"{i} ({o * 100:.1f} %)" for o, i in big[:12]) + (" ..." if len(big) > 12 else "")
-                          + " - look at them against the raw picture")
+            # a hand or clamp on the empty margin is the usual case and loses nothing: only a page where print went with the fill, or where
+            # a large area inside the type area was imitated, is named (and the number of the others is said once)
+            def risk(i):
+                lt = res.feats[pages[i - 1].key]["light"]
+                return float(lt.get("print_lost") or 0), float(lt.get("occluded_core") or 0)
+            big = sorted(((max(pl * 10, oc), i) for o, i in touched if o > 0.05 for pl, oc in [risk(i)] if pl > 0.002 or oc > 0.05), reverse=True)
+            wide = sum(1 for o, i in touched if o > 0.05)
+            if wide:
+                md.append(f"- Large fills ({wide} pages over 5 %): mostly hands, clamps and the mat on the empty margin"
+                          + (f"; on {len(big)} of them print may have been covered:" if big else ", with no print lost"))
+            if big:
+                md[-1] += " " + ", ".join(f"{i}" for _, i in big[:12]) + (" ..." if len(big) > 12 else "") + " - look at them against the raw picture"
         else:
             md.append("- Retouching: no objects had to be taken out; the pages are the camera pictures, straightened and evened out")
     except Exception as e:  # noqa: BLE001
@@ -1221,6 +1229,13 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
+    try:
+        from ..core import fatigue as FT
+        for h in FT.slackened(project.root / "events.jsonl"):
+            md.append(f"- Scanning: in session {h['session']} the quality slackened after capture {h['capture']} (capture score {h['drop']} points below the best stretch); "
+                      "pages scanned from there on are worth a look, and a pause may have helped")
+    except Exception:  # noqa: BLE001
+        swallowed("export._report")
     md += _list_lines(project)
     md += _pdfa_lines(outputs)
     lines, confs = _ocr_lines(pages, res, hocrs)

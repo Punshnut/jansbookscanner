@@ -43,12 +43,15 @@ const saveWP = () => { try { localStorage.setItem("workPos", JSON.stringify(WP))
 const deskBar = () => matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)").matches;
 const clampN = (n, lo, hi) => Math.min(Math.max(n, lo), Math.max(lo, hi));
 
+/** The clock time that is `seconds` from now. */
+const endAt = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 /** What the slim strip says: the running task, how far it is, how long the whole line still takes. */
 function miniSay() {
   const jobs = liveJobs(), lead = jobs.find((j) => j.state === "running") || jobs[0], bg = S.bg || {};
   if (!lead) return bg.total ? `<span class="spin"></span><b>${esc(t("Background"))}</b> ${Math.round((100 * bg.done) / bg.total)} %` : "";
   const pct = Math.round(lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0)), q = typeof queueLeft === "function" ? queueLeft() : { seconds: 0, count: jobs.length };
-  return `<span class="spin"></span><b>${esc(t(lead.kind))}</b> ${esc(bookTitle(lead.project))} <span class="wp">${pct} %</span>${q.seconds ? ` · ${esc(mins(q.seconds))}` : ""}${q.count > 1 ? ` · +${q.count - 1}` : ""}`;
+  return `<span class="spin"></span><b>${esc(t(lead.kind))}</b> ${esc(bookTitle(lead.project))} <span class="wp">${pct} %</span>${q.seconds ? ` · ${esc(t("{m} left", { m: mins(q.seconds) }))} · ${esc(t("done around {c}", { c: endAt(q.seconds) }))}` : ""}${q.count > 1 ? ` · +${q.count - 1}` : ""}`;
 }
 function workHead() {
   const open = !WP.collapsed;
@@ -93,7 +96,7 @@ document.addEventListener("click", (e) => {
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
-    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
+    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s && !j.paused ? ` · ${t("done around {c}", { c: endAt(j.left_s) })}` : "";
     return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j) + eta),
       bars: `${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>`,
       actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
@@ -155,7 +158,8 @@ document.addEventListener("click", async (e) => {
   if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }
   const b = e.target.closest("[data-cancel]"); if (!b) return;
   b.disabled = true;
-  await api(`jobs/${b.dataset.cancel}/cancel`, "POST", {}).catch(() => {});
+  const job = await api(`jobs/${b.dataset.cancel}/cancel`, "POST", {}).catch(() => null);
+  if (job && job.id && job.state !== "running" && job.state !== "queued") { S.jobs = (S.jobs || []).map((j) => (j.id === job.id ? job : j)); paintWork(); if (typeof paintJobs === "function") paintJobs(); }     // it had ended already: show that at once
   toast(t("Stopping - what is finished is kept for the next start"));
 });
 /** The chip in the header: what jbs is doing at this moment, in a picture and two words. */

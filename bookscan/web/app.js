@@ -125,3 +125,13 @@ function go(v) {
 { const brand = $(".brand"); brand.setAttribute("role", "link"); brand.tabIndex = 0; brand.style.cursor = "pointer";       // the logo is the way home
   brand.addEventListener("click", () => go("home")); brand.addEventListener("keydown", (e) => { if (e.key === "Enter") go("home"); }); }
 for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.v) go(b.dataset.v); });
+
+// Turning rings restart whenever a panel is painted anew (the bar repaints every second): pin every turn to the page clock, so a repainted ring carries on where the old one was
+{
+  let queued = false;
+  const lock = () => {
+    queued = false;
+    for (const a of document.getAnimations()) if (a.animationName === "turn" && a.startTime !== 0 && a.playState === "running") a.startTime = 0;
+  };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(lock); } }).observe(document.body, { childList: true, subtree: true });
+}

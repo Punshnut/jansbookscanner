@@ -134,7 +134,7 @@ function termToggle(on) {
     p = document.createElement("aside"); p.id = "termPanel"; p.setAttribute("aria-label", t("Terminal"));
     p.innerHTML = `<div class="thead" id="termGrip" title="${esc(t("Drag to change the height"))}"><b>${esc(t("Terminal"))}</b><span class="hint">${esc(t("a mirror of the terminal where jbs runs, read-only"))}</span><span class="sp"></span>
       <input id="termFind" type="search" placeholder="${esc(t("Filter lines"))}" aria-label="${esc(t("Filter lines"))}">
-      <button class="b sm" id="termFollow" aria-pressed="true">${esc(t("Follow"))}</button><button class="b sm" id="termCopy">${esc(t("Copy"))}</button><button class="b sm" id="termClear">${esc(t("Clear"))}</button><button class="b sm ic" id="termClose" aria-label="${esc(t("Close"))}">×</button></div>
+      <button class="b sm" id="termFollow" aria-pressed="true">${esc(t("Follow"))}</button><button class="b sm" id="termCopy">${esc(t("Copy"))}</button><button class="b sm" id="termClear">${esc(t("Clear"))}</button><button class="b sm" id="termNotes">${esc(t("Messages"))}</button><button class="b sm ic" id="termClose" aria-label="${esc(t("Close"))}">×</button></div>
       <div id="termBody" class="tbody" tabindex="0" role="log" aria-live="off"></div><div id="termEmpty" class="tempty hidden">${esc(t("Nothing printed yet in this run of jbs."))}</div><button class="b sm hidden" id="termJump">${esc(t("Jump to the end"))}</button>`;
     document.body.append(p);
     const h = +localStorage.getItem("termH") || 280; p.style.height = h + "px"; document.documentElement.style.setProperty("--termh", h + "px");
@@ -142,6 +142,7 @@ function termToggle(on) {
     body.onscroll = () => { const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 8; TERM.follow = atEnd; p.querySelector("#termFollow").setAttribute("aria-pressed", atEnd); p.querySelector("#termJump").classList.toggle("hidden", atEnd); };
     p.querySelector("#termFollow").onclick = () => { TERM.follow = true; body.scrollTop = body.scrollHeight; };
     p.querySelector("#termJump").onclick = () => { TERM.follow = true; body.scrollTop = body.scrollHeight; };
+    p.querySelector("#termNotes").onclick = () => toggleDrawer(true);
     p.querySelector("#termClose").onclick = () => termToggle(false);
     p.querySelector("#termClear").onclick = () => { TERM.lines = [[]]; TERM.row = TERM.col = 0; TERM.all = true; termDraw(); };
     p.querySelector("#termCopy").onclick = () => navigator.clipboard.writeText(TERM.lines.map((l) => l.map((c) => c[0]).join("").replace(/\s+$/, "")).join("\n").replace(/\n+$/, "\n")).then(() => toast(t("Copied"), "ok"));

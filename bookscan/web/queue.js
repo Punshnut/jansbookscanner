@@ -64,7 +64,7 @@ function paintQueueForm() {
   const GROUP = (g) => (g === "pdf" ? "PDF" : t("text"));
   const o = QOPT;
   $("#qBooks").innerHTML = QCAND.length ? `<div class="row"><b>${esc(t("Books"))}</b><span class="sp"></span><button class="b" data-ab="need">${esc(t("All that need it"))}</button><button class="b" data-ab="all">${esc(t("All"))}</button><button class="b" data-ab="none">${esc(t("None"))}</button></div>
-    <div class="rlist qlist">${QCAND.map((b) => `<label class="rrow"><input type="checkbox" data-book="${esc(b.name)}" ${(first ? b.state !== "current" : keep.has(b.name)) ? "checked" : ""}><span class="rt"><b>${esc(b.title)}</b><small>${esc(t("{n} pages", { n: b.pages }))} · ${esc(NAME()[b.state])}${b.behind.length ? ": " + esc(b.behind.map(GROUP).join(" + ")) : ""}</small></span><em class="qest" data-est="${esc(b.name)}"></em></label>`).join("")}</div>`
+    <div class="rlist qlist">${QCAND.map((b) => `<label class="rrow"><input type="checkbox" data-book="${esc(b.name)}" ${(first ? false : keep.has(b.name)) ? "checked" : ""}><span class="rt"><b>${esc(b.title)}</b><small>${esc(t("{n} pages", { n: b.pages }))} · ${esc(NAME()[b.state])}${b.behind.length ? ": " + esc(b.behind.map(GROUP).join(" + ")) : ""}</small></span><em class="qest" data-est="${esc(b.name)}"></em></label>`).join("")}</div>`
     : `<div class="empty">${esc(t("There are no books with pages yet."))}</div>`;
   $("#qOpts").innerHTML = `<b>${esc(t("What to do"))}</b>
     <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
@@ -97,6 +97,7 @@ function paintQueueForm() {
     reflect();
     const chosen = [...document.querySelectorAll("#qBooks input[data-book]:checked")].map((x) => QCAND.find((l) => l.name === x.dataset.book)); if (!chosen.length) return toast(t("Choose at least one book"), "warn");
     $("#qGo").disabled = true; $("#qGo").dataset.busy = 1;
+    let added = 0, already = 0;
     try {
       for (const b of chosen) {                                                       // one by one: the line keeps the order of the list
         const body = { kind: o.kind, projects: [b.name] };
@@ -105,9 +106,11 @@ function paintQueueForm() {
           if (!o.varsAuto && o.vars.length) body.variants = o.vars;
           if (o.part && !o.force && b.state === "behind" && b.behind.length < 2) body.only = b.behind;
         } else if (o.force) body.force = true;
-        await api("jobs/batch", "POST", body);
+        const r = await api("jobs/batch", "POST", body);
+        if (r && r[0] && r[0].already) already++; else added++;
       }
-      toast(t("{n} books are in the line", { n: chosen.length }), "ok");
+      if (added) toast(t("{n} books are in the line", { n: added }), "ok");
+      if (already) toast(t("{n} books are already in the line", { n: already }), "warn");
     } catch (e) { toast(tsrv(e.message), "bad"); }
     delete $("#qGo").dataset.busy; reflect(); paintQueue();
   };

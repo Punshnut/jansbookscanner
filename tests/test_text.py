@@ -42,6 +42,8 @@ def main() -> int:
     page = SimpleNamespace(words=[(f"wort{i}",) for i in range(80)])
     other = SimpleNamespace(words=[(f"anders{i}",) for i in range(80)])
     check("double capture found", repeated_pages([page, other, page]) == [(3, 1)])
+    from bookscan.text.ocr import fix_token
+    check("display-face T read as I is mended from the book's words", fix_token("Iruchsess", 60, {"truchsess"}) == "Truchsess" and fix_token("Ist", 60, {"ist"}) == "Ist")
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

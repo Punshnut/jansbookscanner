@@ -39,13 +39,16 @@ function connect() {
     }
   });
   es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
-  es.addEventListener("jobs", (e) => {
-    const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = JSON.parse(e.data); paintJobs(); paintWork();
+  es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
+  function takeJobs(list) {
+    const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = list; paintJobs(); paintWork();
     S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
       if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? t("{k} finished", { k: t(j.kind) }) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? "ok" : "bad"); if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
       refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); }
     });
-  });
+  }
+  // the stream is the fast way; if one report never arrives (a sleeping tab, a stalled connection) the list is asked for as well, so a finished job never stays "running"
+  setInterval(async () => { if (document.hidden || !S.jobs.some((j) => j.state === "running" || j.state === "queued")) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
   es.addEventListener("pages", (e) => {                  // a job rewrote page pictures: the open page, reader and thumbnails show the new ones
     const d = JSON.parse(e.data); if (d.project !== S.project) return;
     document.querySelectorAll('img[src*="/images/"]').forEach((img) => {

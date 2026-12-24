@@ -50,10 +50,12 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
   try { languagePicker(applyLanguage); applyStaticI18n(); } catch {}
   try { HEALTH = await api("health"); paintSys(); } catch {}
   paintUpdate(false);
-  const hp = new URLSearchParams(location.hash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
+  const startHash = location.hash;                  // setProject writes the hash (view "home"): keep the address that was opened
+  const hp = new URLSearchParams(startHash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
   paintChip(); if (!EMBED) connect();
   try { await fillProjSel(); } catch {}
   if (S.project) { try { setProject(S.project); await refreshInfo(); } catch {} }
+  history.replaceState(null, "", startHash || location.pathname + location.search);
   await followHash();
 })();
 

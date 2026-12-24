@@ -81,6 +81,7 @@ DEFAULTS: dict = {
     "bw_method": "adaptive",    # black and white: adaptive, sauvola, wolf or otsu
     "notes_in_pdf": True,       # write the page notes and markings into the PDFs as annotations
     "interactive_lists": True,  # make indexes, bibliography, lists of figures and timelines clickable in the PDFs
+    "fatigue_notice": True,     # while scanning: say so when the quality slackens (a pause may help); never stops anything
     "auto_clean": True,         # after an export: remove diagnostics and temporary files (PDF blocks only if the disk is getting full)
     "snap_format": "auto",      # the sheet is set to the common book format it is nearest to (A5, A4, B5, 17x24 ...), off: as measured
     "crop_to": "text",          # text: the type area stays in the same place on every page; paper: pages follow their paper edges

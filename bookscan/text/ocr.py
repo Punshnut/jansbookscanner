@@ -1114,6 +1114,10 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
                     t = (low[:-1] + b)
                     t = t.capitalize() if core[:1].isupper() else t
                     break
+            else:
+                # first letter: a capital T in a display face is read as I (Iruchsess → Truchsess)
+                if low[0] == "i" and ("t" + low[1:]) in vocab:
+                    t = "T" + low[1:]
     return lead + t + trail
 
 

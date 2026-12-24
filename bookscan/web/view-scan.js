@@ -85,7 +85,7 @@ function viewScan() {
     <div id="flatCard" class="hidden"><div class="flat" id="flat"></div></div>
     <div class="strip" id="strip"></div>
     <div class="notices" tabindex="0" aria-label="${esc(t("Messages"))}">
-    <div id="pinned" class="advice"></div><div id="setupCard"></div><div id="suggest"></div><div id="tips"></div>
+    <div id="tired"></div><div id="pinned" class="advice"></div><div id="setupCard"></div><div id="suggest"></div><div id="tips"></div>
     <div class="card hidden" id="retakeCard"></div>
     <div id="advice"></div>
     <div class="card hidden" id="gapCard"></div>
@@ -236,6 +236,20 @@ function paintLight() {
   $("#lightTxt").textContent = L ? tsrv(L.text) + "  " + t("(brightness {b})", { b: L.brightness }) : t("Light: measured as soon as the camera runs");
   $("#hints").textContent = L ? L.hints.filter((h) => !/^(Switch|Raise|Lower) the lamp/.test(h)).map(tsrv).join("  ·  ") : "";
 }
+/** The scanning slackens (the watch in core/fatigue.py): a notice that stays until it is clicked away, and may return every 30 minutes while it holds. */
+const TIRED_AGAIN_MS = 30 * 60 * 1000;
+function paintTired() {
+  const box = $("#tired"); if (!box) return;
+  const v = S.scan.running ? S.scan.tired : null, hidden = Date.now() < Number(localStorage.getItem("tiredHide") || 0);
+  const why = { score: t("the pictures got worse"), pace: t("turning takes longer"), trouble: t("more fingers on the page and failed shots") };
+  if (!setHtml(box, v && !hidden ? `<div class="advice"><div class="adv heavy" style="border-left-color:var(--warn);background:var(--hwait)"><div class="sp"><b>${esc(t("The scans are slipping a little"))}</b>
+    <div class="hint">${esc(t("Over the last captures: {w}. A short break often brings the quality back.", { w: (v.reasons || []).map((r) => why[r]).filter(Boolean).join(", ") }))}</div></div>
+    <div class="acts"><button class="b pri" id="tiPause">${esc(t("Pause scanning"))}</button><button class="b" id="tiNo">${esc(t("Not now"))}</button></div></div></div>` : "")) return;
+  if (v && !hidden) {
+    $("#tiPause").onclick = () => { api("scan/pause", "POST"); localStorage.setItem("tiredHide", String(Date.now() + TIRED_AGAIN_MS)); };
+    $("#tiNo").onclick = () => { localStorage.setItem("tiredHide", String(Date.now() + TIRED_AGAIN_MS)); paintTired(); };
+  }
+}
 function paintSuggest() {                  // the program thinks the last capture is a standing spine: one click decides
   const box = $("#suggest"); if (!box) return;
   const sg = S.scan.suggest;
@@ -266,7 +280,7 @@ function paintScan() {
   sayInstruction();
   paintMonitor();
   if (S.view !== "scan" || !$("#hero")) return;
-  paintTips(); paintSetup(); paintSuggest(); paintCaption();
+  paintTips(); paintSetup(); paintSuggest(); paintTired(); paintCaption();
   const s = S.scan, run = !!s.running;
   const [cls, , big, sub] = heroState();
   paintHero(s, cls, big, sub);

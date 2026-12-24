@@ -73,7 +73,7 @@ function toggleDrawer(open) {
   paintNotes();
 }
 $("#bellBtn").onclick = () => toggleDrawer();
-document.addEventListener("pointerdown", (e) => { if (!$("#drawer").classList.contains("hidden") && !e.target.closest("#drawer, #bellBtn")) toggleDrawer(false); });
+document.addEventListener("pointerdown", (e) => { if (!$("#drawer").classList.contains("hidden") && !e.target.closest("#drawer, #bellBtn, #termNotes")) toggleDrawer(false); });
 $("#drawerClose").onclick = () => toggleDrawer(false);
 $("#drawerClear").onclick = () => { NOTES.length = 0; toggleDrawer(false); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleDrawer(false); });

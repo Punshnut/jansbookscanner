@@ -21,6 +21,7 @@ import os
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
+from ..core import fatigue as FT
 from ..core import flight as FR
 from ..core import hooks as HK
 from ..core import refused
@@ -236,6 +237,8 @@ class ScanEngine:
         self.status = "Starting camera …"
         self.pages_total = len(project.pages())
         self.captured: list[tuple[int, int]] = []     # (scan id, number of pages)
+        self.fatigue = FT.Watch()                     # is the scanning slackening? (a notice, never a stop)
+        self._tired: tuple[int, dict] = (-1, {})
         self.rejected = 0
         self.report: Q.FrameReport | None = None
         self.motion = 0.0
@@ -342,6 +345,7 @@ class ScanEngine:
         if what in ("refused", "burst_aborted") and self.hub.cam is not None:           # FLIGHT
             FR.frame(self.hub.cam.latest()[0], reason)
         self.event("decision", {"what": what, "reason": reason, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in values.items()}})
+        self.fatigue.note(what, reason, values, time.time())
         self._last_why = (what, reason)
 
     def _log(self, entry: dict):
@@ -362,6 +366,16 @@ class ScanEngine:
             return
         super().__setattr__(name, value)
 
+    def tired(self) -> dict | None:
+        """The verdict of the fatigue watch, once per new capture; None when the notice is off or nothing is wrong."""
+        if not self.s.get("fatigue_notice", True):
+            return None
+        n = len(self.fatigue.rows)
+        if self._tired[0] != n:
+            self._tired = (n, self.fatigue.verdict())
+        v = self._tired[1]
+        return v if v.get("tired") else None
+
     def snapshot(self) -> dict:
         r = self.report
         dur = time.time() - self.t_start
@@ -378,6 +392,7 @@ class ScanEngine:
                       if r else None),
             "rate_per_min": round(rate, 1) if rate else None, "last_keys": self.last_keys, "settle_s": self.s["settle_s"], "elapsed_s": round(dur), "last_scan": self.last_scan_id,
             "error": self.error, "last_event": self.ev_id, "shift_pending": self.shift_pending, "suggest": self.suggest,
+            "tired": self.tired(),
         }
 
     def _hooks(self, prefix: str, extra: dict | None = None, wait: float = 0.0):

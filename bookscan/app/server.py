@@ -1260,6 +1260,8 @@ class Handler(BaseHTTPRequestHandler):
     def _g_jobs(self, method: str, seg: list[str], q: dict):
         if method == "GET" and len(seg) == 2 and seg[1] == "candidates":              # every book with what its files lack, for the line
             return self._json(export_candidates())
+        if method == "GET" and len(seg) == 2 and seg[1] == "live":                     # the same list the event stream carries, for a browser that missed an event
+            return self._json([j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < 8)])
         if method == "POST" and len(seg) == 2 and seg[1] == "batch":                  # several books one after another
             b = self._body()
             kind = b.get("kind") or "export"
@@ -2245,7 +2247,7 @@ class Handler(BaseHTTPRequestHandler):
                             last_ev = ev["id"]
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
                 jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < 8)]
-                if jobs:
+                if True:                    # an empty list too: a browser that missed the last report must not keep showing a finished job as running
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
                 if tick % 4 == 0:           # every 2 s, and only while a job works on a project (or just ended)
                     for name in {j["project"] for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 15)}:
