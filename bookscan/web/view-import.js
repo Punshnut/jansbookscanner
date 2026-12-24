@@ -96,6 +96,7 @@ async function viewProjects() {
     <label>${esc(t("Title / name"))}<input id="npName" placeholder="${esc(t("e.g. The Peasants' War"))}" size="28"></label>
     <label class="hidden"><select id="npProf">${mats.map((x) => `<option value="${esc(x.name)}" title="${esc(x.description)}">${esc(x.title)}</option>`).join("")}</select></label>
     ${list.length ? `<label title="${esc(t("The settings of an earlier book (light, layout, languages, output) are taken over; title, author and year are not."))}">${esc(t("Settings like"))}<select id="npLike"><option value="">${esc(t("(from the material above)"))}</option>${list.map((x) => `<option value="${esc(x.name)}">${esc(x.title || x.name)}</option>`).join("")}</select></label>` : ""}
+    <div id="npRegions" class="hidden" style="flex-basis:100%"></div>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
   </div>
@@ -107,7 +108,15 @@ async function viewProjects() {
   paintPlaces($("#places", v));
   $("#npGuide", v).onclick = () => guidedStart();
   if (!list.length && !localStorage.getItem("guided")) guidedStart();
-  const pick = (name) => { $("#npProf", v).value = name; v.querySelectorAll("#npTiles .tile").forEach((b) => { b.classList.toggle("on", b.dataset.k === name); b.setAttribute("aria-pressed", b.dataset.k === name); }); };
+  const DOCS = ["bulk", "document"];                    // the materials whose documents are read for dates, totals and names: where are they from?
+  let regionList = null;
+  const paintRegions = async (name) => {
+    const box = $("#npRegions", v); box.classList.toggle("hidden", !DOCS.includes(name)); if (!DOCS.includes(name)) return;
+    if (!regionList) regionList = await api("regions?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
+    const was = new Set([...box.querySelectorAll("[data-rg]:checked")].map((x) => x.dataset.rg));
+    box.innerHTML = `<div class="hint">${esc(t("Where do the documents come from? (languages, currencies, dates and VAT are read by it; none ticked: jbs tells by itself)"))}</div><div class="chips">${regionList.map((r) => `<label class="chk"><input type="checkbox" data-rg="${esc(r.id)}" ${was.has(r.id) ? "checked" : ""}> ${esc(r.title)}${r.missing && r.missing.length ? ` <span class="hint">(${esc(t("language data missing: {l}", { l: r.missing.join(", ") }))})</span>` : ""}</label>`).join("")}</div>`;
+  };
+  const pick = (name) => { paintRegions(name); $("#npProf", v).value = name; v.querySelectorAll("#npTiles .tile").forEach((b) => { b.classList.toggle("on", b.dataset.k === name); b.setAttribute("aria-pressed", b.dataset.k === name); }); };
   pick("book");
   $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
   const pl = $("#plist", v);
@@ -133,7 +142,7 @@ async function viewProjects() {
   $("#npName", v).onkeydown = (e) => { if (e.key === "Enter") $("#npGo", v).click(); };
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
-    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, like: $("#npLike", v) ? $("#npLike", v).value : "", author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name });
+    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, like: $("#npLike", v) ? $("#npLike", v).value : "", author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name, regions: [...v.querySelectorAll("#npRegions [data-rg]:checked")].map((x) => x.dataset.rg) });
     setProject(r.name); await refreshInfo(); toast(t("Project created - put the book under the scanner and start"), "ok"); go("scan");
   };
 }

@@ -1,0 +1,268 @@
+{
+ "title": {
+  "en": "Germany, Austria",
+  "de": "Deutschland, Österreich",
+  "es": "Alemania, Austria",
+  "ga": "An Ghearmáin, an Ostair"
+ },
+ "languages": [
+  "deu"
+ ],
+ "currency": "EUR",
+ "currencies": {
+  "EUR": [
+   "€",
+   "eur",
+   "euro"
+  ]
+ },
+ "decimal": ",",
+ "date_order": "dmy",
+ "months": {
+  "januar": 1,
+  "jänner": 1,
+  "jan": 1,
+  "februar": 2,
+  "feb": 2,
+  "märz": 3,
+  "mär": 3,
+  "april": 4,
+  "apr": 4,
+  "mai": 5,
+  "juni": 6,
+  "jun": 6,
+  "juli": 7,
+  "jul": 7,
+  "august": 8,
+  "aug": 8,
+  "september": 9,
+  "sep": 9,
+  "sept": 9,
+  "oktober": 10,
+  "okt": 10,
+  "november": 11,
+  "nov": 11,
+  "dezember": 12,
+  "dez": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Rechnung",
+   "words": [
+    "rechnung",
+    "rechnungsnummer"
+   ]
+  },
+  "receipt": {
+   "label": "Quittung",
+   "words": [
+    "quittung",
+    "kassenbon",
+    "kassenbeleg",
+    "zahlungsbeleg"
+   ]
+  },
+  "voucher": {
+   "label": "Beleg",
+   "words": [
+    "beleg"
+   ]
+  },
+  "contract": {
+   "label": "Vertrag",
+   "words": [
+    "vertrag",
+    "mietvertrag",
+    "arbeitsvertrag"
+   ]
+  },
+  "cancellation": {
+   "label": "Kündigung",
+   "words": [
+    "kündigung",
+    "kuendigung"
+   ]
+  },
+  "decision": {
+   "label": "Bescheid",
+   "words": [
+    "bescheid",
+    "steuerbescheid",
+    "bescheinigung"
+   ]
+  },
+  "offer": {
+   "label": "Angebot",
+   "words": [
+    "angebot"
+   ]
+  },
+  "delivery_note": {
+   "label": "Lieferschein",
+   "words": [
+    "lieferschein"
+   ]
+  },
+  "statement": {
+   "label": "Kontoauszug",
+   "words": [
+    "kontoauszug"
+   ]
+  },
+  "reminder": {
+   "label": "Mahnung",
+   "words": [
+    "mahnung",
+    "zahlungserinnerung"
+   ]
+  },
+  "order": {
+   "label": "Bestellung",
+   "words": [
+    "bestellung",
+    "auftragsbestätigung"
+   ]
+  },
+  "credit_note": {
+   "label": "Gutschrift",
+   "words": [
+    "gutschrift"
+   ]
+  },
+  "settlement": {
+   "label": "Abrechnung",
+   "words": [
+    "abrechnung",
+    "nebenkostenabrechnung",
+    "gehaltsabrechnung",
+    "lohnabrechnung"
+   ]
+  },
+  "certificate": {
+   "label": "Zeugnis",
+   "words": [
+    "zeugnis"
+   ]
+  },
+  "application": {
+   "label": "Antrag",
+   "words": [
+    "antrag"
+   ]
+  },
+  "policy": {
+   "label": "Police",
+   "words": [
+    "police",
+    "versicherungsschein"
+   ]
+  },
+  "invitation": {
+   "label": "Einladung",
+   "words": [
+    "einladung"
+   ]
+  },
+  "minutes": {
+   "label": "Protokoll",
+   "words": [
+    "protokoll"
+   ]
+  },
+  "letter": {
+   "label": "Brief",
+   "words": [
+    "schreiben",
+    "brief"
+   ]
+  }
+ },
+ "total_keys": [
+  "gesamtbetrag",
+  "rechnungsbetrag",
+  "endbetrag",
+  "gesamtsumme",
+  "zahlbetrag",
+  "zu zahlen",
+  "zu zahlender betrag",
+  "summe",
+  "gesamt",
+  "brutto",
+  "betrag"
+ ],
+ "net_keys": [
+  "netto",
+  "nettobetrag",
+  "zwischensumme"
+ ],
+ "skip_total": [
+  "rabatt",
+  "skonto"
+ ],
+ "vat_keys": [
+  "mwst",
+  "mehrwertsteuer",
+  "ust",
+  "umsatzsteuer"
+ ],
+ "vat_rates": [
+  19,
+  7,
+  20,
+  10,
+  13,
+  0
+ ],
+ "number_keys": [
+  "nr",
+  "nummer",
+  "rechnungsnummer",
+  "belegnummer",
+  "kundennummer",
+  "aktenzeichen"
+ ],
+ "subject_keys": [
+  "betreff"
+ ],
+ "due_keys": [
+  "fällig",
+  "zahlbar bis",
+  "zahlungsziel",
+  "zahlbar innerhalb"
+ ],
+ "address_words": [
+  "straße",
+  "str.",
+  "strasse",
+  "weg",
+  "platz",
+  "allee",
+  "gasse"
+ ],
+ "contact_words": [
+  "tel",
+  "telefon",
+  "fax",
+  "iban",
+  "bic",
+  "www",
+  "email",
+  "e-mail"
+ ],
+ "stopwords": [
+  "der",
+  "die",
+  "das",
+  "und",
+  "nicht",
+  "für",
+  "mit",
+  "von",
+  "ist",
+  "wir",
+  "sie",
+  "ihre",
+  "zahlung",
+  "datum"
+ ]
+}

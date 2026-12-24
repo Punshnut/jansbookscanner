@@ -1,0 +1,85 @@
+"""Helpers shared by packaging/<platform>/build.py (named pkgcommon, not a package: "packaging" would shadow the PyPI one): running commands, icons from the one logo, checksums, the bundled-tools folder."""
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOGO = ROOT / "bookscan" / "web" / "icon-512.png"      # the one logo; every platform icon is made from it
+LANGS = ("deu", "eng", "spa", "gle", "osd")             # Tesseract language data that ships inside the packages
+NAME = "jansbookscanner"
+
+
+def run(*cmd, **kw) -> subprocess.CompletedProcess:
+    """Run a command, echo it, stop the build at the first failure."""
+    print(">", " ".join(map(str, cmd)))
+    return subprocess.run(list(map(str, cmd)), check=True, **kw)
+
+
+def pyinstaller(work: Path, *extra: str, windowed: bool = False, icon: Path | None = None) -> Path:
+    """Freeze the launcher with PyInstaller (onedir) into work/dist and return the program folder (or .app)."""
+    shutil.rmtree(work, ignore_errors=True)
+    sep = ";" if sys.platform == "win32" else ":"
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", NAME,
+           "--distpath", work / "dist", "--workpath", work / "work", "--specpath", work,
+           "--add-data", f"{ROOT / 'bookscan' / 'web'}{sep}bookscan/web", "--collect-submodules", "bookscan", "--collect-data", "cv2", "--collect-data", "bookscan"]
+    if windowed:
+        cmd.append("--windowed")
+    if icon and icon.exists():
+        cmd += ["--icon", icon]
+    cmd += list(extra) + [ROOT / "packaging" / "entry.py"]
+    run(*cmd)
+    return work / "dist" / (NAME + ".app" if windowed and sys.platform == "darwin" else NAME)
+
+
+def icon_ico(target: Path) -> Path:
+    """Windows icon with all sizes, from the logo."""
+    from PIL import Image
+    Image.open(LOGO).convert("RGBA").save(target, sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    return target
+
+
+def icon_icns(target: Path) -> Path:
+    """macOS icon (needs iconutil, so only on a Mac)."""
+    from PIL import Image
+    iset = target.with_suffix(".iconset")
+    shutil.rmtree(iset, ignore_errors=True)
+    iset.mkdir(parents=True)
+    img = Image.open(LOGO).convert("RGBA")
+    for s in (16, 32, 128, 256, 512):
+        img.resize((s, s), Image.LANCZOS).save(iset / f"icon_{s}x{s}.png")
+        img.resize((s * 2, s * 2), Image.LANCZOS).save(iset / f"icon_{s}x{s}@2x.png")
+    run("iconutil", "-c", "icns", iset, "-o", target)
+    shutil.rmtree(iset)
+    return target
+
+
+def stage_tools(tesseract_src: Path, into: Path, langs=LANGS) -> Path:
+    """Copy a Tesseract folder (program + tessdata with only our languages) to into/tesseract, where core/system.py finds it."""
+    dst = into / "tesseract"
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True)
+    (dst / "tessdata").mkdir()
+    for lang in langs:
+        f = tesseract_src / "tessdata" / f"{lang}.traineddata"
+        if f.exists():
+            shutil.copy(f, dst / "tessdata")
+        else:
+            print(f"warning: language data {lang} missing in {tesseract_src / 'tessdata'}")
+    return dst
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def readme_text(how_en: str, how_de: str) -> str:
+    """The short README.txt that sits inside every package (English first, German below)."""
+    return f"jansbookscanner\n\n{how_en}\n\nDeutsch\n\n{how_de}\n\nhttps://github.com/Punshnut/jansbookscanner\n"

@@ -56,6 +56,7 @@ function viewScan() {
       <button class="b bad hidden" id="bStop">${esc(t("Stop"))} <kbd>S</kbd></button>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))} <kbd>U</kbd></button>
+      <button class="b pri hidden" id="bFinishDoc" title="${esc(t("The document in hand is complete: name it, and the next capture starts a new one"))}">${esc(t("Finish document"))} <kbd>D</kbd></button>
       <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
       <span class="sp"></span>
       <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div><kbd title="${esc(t("Scan: automatic or manual"))}">M</kbd>
@@ -82,6 +83,7 @@ function viewScan() {
     </details>
   </div>
   <div class="scanside">
+    <div id="docCard" class="hidden"></div>
     <div id="flatCard" class="hidden"><div class="flat" id="flat"></div></div>
     <div class="strip" id="strip"></div>
     <div class="notices" tabindex="0" aria-label="${esc(t("Messages"))}">
@@ -123,6 +125,7 @@ function viewScan() {
   $("#bShot").onclick = () => { $("#bShot").blur(); takeShot(); };
   $("#bBurst").onclick = async () => { const on = !((S.info || {}).settings || {}).burst_mode; await api(P(), "PATCH", { settings: { burst_mode: on } }); await refreshInfo(); if (S.scan.running) toast(t("Burst mode counts from the next start of the scan")); };
   $("#bDoc").onclick = () => api("scan/newdoc", "POST");
+  $("#bFinishDoc").onclick = finishDocument;
   $("#bUndo").onclick = () => api("scan/undo", "POST");
   $("#bMonitor").onclick = () => { S.monitor = true; paintMonitor(); };
   // the kind can be chosen before anything runs: the next single picture or scan uses it
@@ -280,7 +283,7 @@ function paintScan() {
   sayInstruction();
   paintMonitor();
   if (S.view !== "scan" || !$("#hero")) return;
-  paintTips(); paintSetup(); paintSuggest(); paintTired(); paintCaption();
+  paintTips(); paintSetup(); paintSuggest(); paintTired(); paintDocs(); paintCaption();
   const s = S.scan, run = !!s.running;
   const [cls, , big, sub] = heroState();
   paintHero(s, cls, big, sub);

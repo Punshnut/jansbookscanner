@@ -9,7 +9,7 @@ from ..core.utils import stable_hash
 
 FILE = "export_state.json"
 # page settings that change the finished page; "mark" (keep / retake) only sorts and is left out
-ZONES = ("redact", "erase", "crop", "picture", "mode", "ptype", "label", "stitch", "stitch_into", "order", "doc_start", "cover_side")
+ZONES = ("redact", "erase", "crop", "picture", "mode", "ptype", "label", "stitch", "stitch_into", "order", "doc_start", "doc_name", "cover_side")
 OUTPUT = ("out_dpi", "bw_dpi", "jpeg_out", "denoise", "sharpen", "bw_method", "keep_paper_tone", "keep_original", "crop_to", "own_page_sizes",
           "paper_texture", "ocr", "ocr_langs", "notes_in_pdf", "reading_direction", "pdfa", "volume_pages")
 

@@ -556,6 +556,10 @@ def cmd_import(a):
         console.print(f"  same page: {s_['name']} (capture {s_['scan']})")
     for f_ in res["failed"]:
         console.print(f"  [red]failed: {f_['name']}: {f_['error']}[/red]")
+    if p.setting("bulk_documents") and res["captures"]:
+        from ..capture import bulk
+        got = bulk.after_import(p, res["captures"])
+        console.print(f"Documents: {got['documents']} ({got['separators']} separator sheets, {got['named']} named)")
 
 
 def cmd_chapters(a):
@@ -739,6 +743,39 @@ def cmd_repair(a):
     print(f"{len(r['findings'])} findings, {r['sure']} sure (mode: {r['mode']}). Apply: jbs repair {p.name} --apply sure | --apply ID,ID")
     if r["findings"]:
         _say_export_time(p, ["pdf", "text"], "Applying is quick; the next export then takes about")
+
+
+def cmd_regions(a):
+    """`jbs regions`: the places whose documents jbs can read (languages, currency, kinds of documents), and which language data Tesseract is missing."""
+    from ..core import regions as RG
+    have = set(RG.installed_langs())
+    for r in RG.describe(a.lang):
+        gone = [x for x in r["languages"] if have and x not in have]
+        print(f"{r['id']:<7} {r['title']:<34} {'+'.join(r['languages']):<12} {r['currency']}  {', '.join(r['types'][:5])}" + (f"   [language data missing: {', '.join(gone)}]" if gone else ""))
+    print("Your own: a file ~/Scans/regions/<id>.json (the format of the built-in ones in bookscan/profiles/regions/). Choose per book: jbs set BOOK doc_regions '[\"fr\",\"es\"]'")
+
+
+def cmd_survey(a):
+    """The survey of the shots of one book: several shots of one page (also in the bin) are settled; --look only shows, --undo KEY takes one back."""
+    import json as _json
+    from ..capture import survey as SV
+    p = _open(a.project)
+    if a.undo:
+        g = SV.undo(p, a.undo)
+        print(f"Taken back: shots {a.undo}")
+        return print(_json.dumps(g["shots"], ensure_ascii=False)) if a.json else None
+    r = SV.run(p, act=not a.look)
+    if a.json:
+        return print(_json.dumps(r, ensure_ascii=False, indent=1))
+    for g in r["groups"]:
+        m = g["mended"]
+        what = "calculated into one" if m else "taken out of the bin" if g["restored"] else "kept" if not g["set_aside"] else "the better one stays"
+        print(f"{g['key']:<14} shot {g['keep']} - {what}" + (f" (hand area {m['filled'] * 100:.0f} %, sharper zones {m['sharpened'] * 100:.0f} %)" if m and m.get("filled") is not None else ""))
+    from ..core import autofix as AF
+    for n in AF.summary(p.root):
+        print(f"{n['count']:>4}x {n['what']} (pages {', '.join(map(str, n['pages']))}{' ...' if n['count'] > len(n['pages']) else ''})")
+    print(f"{len(r['groups'])} pages photographed more than once; {r['restored']} taken out of the bin, {r['set_aside']} put aside, {r['mended']} calculated. "
+          + ("Nothing was changed." if not r.get("acted") else "Take one back: jbs survey BOOK --undo KEY"))
 
 
 def _say_export_time(p: Project, kinds: list, lead: str = "The next export takes about") -> None:
@@ -1589,6 +1626,10 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("repair", cmd_repair, "check and repair: doubles, page numbers, order - shows the plan; --apply does it, --undo takes it back", project,
         ("--apply", {"metavar": "sure|ID,ID", "help": "apply the sure findings, or the ones with these ids"}),
         ("--undo", {"action": "store_true", "help": "take the last run back"}), ("--json", {"action": "store_true"}))
+    cmd("regions", cmd_regions, "the places whose documents can be read (languages, currencies, dates, VAT)", ("--lang", {"default": "en"}))
+    cmd("survey", cmd_survey, "several shots of one page (also in the bin): the best stays or they are calculated into one; --look only shows, --undo KEY takes one back", project,
+        ("--look", {"action": "store_true", "help": "only show, change nothing"}), ("--undo", {"metavar": "KEY", "help": "take one group back (the key is the list of shot numbers, like 10-11)"}),
+        ("--json", {"action": "store_true"}))
     cmd("search", cmd_search, "full-text search over all exported projects", ("query", {}),
         ("--limit", {"type": int, "default": 50}))
     cmd("pack", cmd_pack, "save a whole project as one file (.jbs) with checksums", project, ("--out", {"help": "target file (default: in the project's pdf folder)"}))

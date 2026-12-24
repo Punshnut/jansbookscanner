@@ -16,7 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # packaging/ itself
+from pkgcommon import ROOT, icon_ico  # noqa: E402
 LANGS = ("deu", "eng", "spa", "gle", "osd")
 
 
@@ -41,18 +42,17 @@ def main() -> int:
     web = ROOT / "bookscan" / "web"
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "jansbookscanner",
            "--distpath", str(work / "dist"), "--workpath", str(work / "work"), "--specpath", str(work),
-           "--add-data", f"{web};bookscan/web", "--collect-submodules", "bookscan", "--collect-data", "cv2"]
-    icon = ROOT / "packaging" / "windows" / "icon.ico"
-    if icon.exists():
-        cmd += ["--icon", str(icon)]
-    cmd.append(str(ROOT / "bookscan" / "app" / "launcher.py"))
+           "--add-data", f"{web};bookscan/web", "--collect-submodules", "bookscan", "--collect-data", "cv2", "--collect-data", "bookscan"]
+    work.mkdir(parents=True, exist_ok=True)
+    cmd += ["--icon", str(icon_ico(work / "jbs.ico"))]          # made from the one logo
+    cmd.append(str(ROOT / "packaging" / "entry.py"))
     run(*cmd)
     app = work / "dist" / "jansbookscanner"
 
     tess = Path(os.environ.get("JBS_TESSERACT_DIR", r"C:\Program Files\Tesseract-OCR"))
     if not (tess / "tesseract.exe").exists():
         sys.exit(f"Tesseract not found in {tess} - install it or set JBS_TESSERACT_DIR")
-    target = app / "tools" / "tesseract"
+    target = (app / "_internal" if (app / "_internal").is_dir() else app) / "tools" / "tesseract"     # bundle_dir() is _internal with PyInstaller 6
     shutil.copytree(tess, target, ignore=shutil.ignore_patterns("doc", "tessdata", "*.html"))
     (target / "tessdata").mkdir(exist_ok=True)
     for lang in LANGS:

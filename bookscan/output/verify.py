@@ -600,9 +600,40 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         p = pages[pos - 1]
         msg, act = describe("qr_dead", params)
         issues.append(Issue(pos, p.key, p.capture_id, "info", "qr_dead", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
+    from ..core import autofix as AF
+    annotate(issues, feats)
+    issues, notes = AF.split(issues)                  # what jbs settled by itself is logged, not shown as a finding
+    AF.save(project, notes)
     issues.sort(key=lambda i: (SEV_ORDER[i.severity], i.pos))
     (project.root / "cache" / "issues.json").write_text(json.dumps([asdict(i) for i in issues], indent=1, ensure_ascii=False))
     return issues
+
+
+def annotate(issues: list[Issue], feats: dict) -> None:
+    """Facts that decide whether a note needs a look (core/autofix.py): the sheet size does not matter when the type area has the usual size,
+    a cut border does not matter when the print lies well inside, few text lines do not matter on a chapter page or when all page edges
+    were found."""
+    tbs = [m["text_box"] for f in feats.values() if f.get("ok") for m in [f.get("measure") or {}]
+           if m.get("ptype") == "text" and m.get("mode") == "normal" and m.get("text_box")]
+    mw = float(np.median([b[2] - b[0] for b in tbs])) if len(tbs) >= 10 else 0.0
+    mh = float(np.median([b[3] - b[1] for b in tbs])) if len(tbs) >= 10 else 0.0
+    for i in issues:
+        me = (feats.get(i.key) or {}).get("measure") or {}
+        tb, W, H = me.get("text_box"), me.get("W"), me.get("H")
+        if i.code == "size_deviates" and tb and mw and abs((tb[2] - tb[0]) - mw) < 0.08 * mw and abs((tb[3] - tb[1]) - mh) < 0.08 * mh:
+            i.params["same_type_area"] = True
+        elif i.code == "cropped" and tb and W and H:
+            part = i.key[-1:]
+            margin = {"left": tb[0] / W, "right": (W - tb[2]) / W, "top": tb[1] / H, "bottom": (H - tb[3]) / H}
+            own = SIDES.get(part, {})
+            sides = [("left" if part == "L" else "right") if own.get(s.strip()) == "outer" else own[s.strip()]
+                     for s in str(i.params.get("sides", "")).split(",") if s.strip() in own]
+            if sides and all(margin[x] >= 0.03 for x in sides):
+                i.params["margin_ok"] = True
+        elif i.code == "few_lines":
+            edges = me.get("edges") or {}
+            if me.get("ptype") == "chapter" or (edges and all(edges.get(k) for k in ("top", "bottom", "left", "right"))):
+                i.params["lines_ok"] = True
 
 
 def print_issues(project, issues: list[Issue], title: str = "Check result", limit: int = 40) -> None:

@@ -1,0 +1,35 @@
+{
+  "group": "material",
+  "title": {
+    "en": "Many documents",
+    "de": "Viele Dokumente",
+    "es": "Muchos documentos",
+    "ga": "Neart cáipéisí"
+  },
+  "description": {
+    "en": "Letters, receipts and files in a stack: scan on without a break, finish each document with a key and a name, one PDF per document.",
+    "de": "Briefe, Belege und Akten im Stapel: ohne Pause weiterscannen, jedes Dokument mit einer Taste und einem Namen abschließen, ein PDF je Dokument.",
+    "es": "Cartas, recibos y expedientes en pila: seguir escaneando sin pausa, cerrar cada documento con una tecla y un nombre, un PDF por documento.",
+    "ga": "Litreacha, admhálacha agus comhaid i gcarn: lean ort ag scanadh gan sos, críochnaigh gach cáipéis le heochair agus ainm, PDF amháin in aghaidh na cáipéise."
+  },
+  "settings": {
+    "layout": "single",
+    "auto_spine": false,
+    "glare_second_shot": false,
+    "shift_second_shot": false,
+    "page_identity": false,
+    "keep_paper_tone": true,
+    "crop_to": "paper",
+    "interactive_lists": false,
+    "ocr": true,
+    "variants": [
+      "color",
+      "gray",
+      "compact"
+    ],
+    "sheet_format": "auto",
+    "bulk_documents": true,
+    "drop_duplicates": false,
+    "doc_folders": "type"
+  }
+}

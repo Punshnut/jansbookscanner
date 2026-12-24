@@ -1,0 +1,272 @@
+{
+ "title": {
+  "en": "United States, Canada",
+  "de": "USA, Kanada",
+  "es": "Estados Unidos, Canadá",
+  "ga": "Na Stáit Aontaithe, Ceanada"
+ },
+ "languages": [
+  "eng"
+ ],
+ "currency": "USD",
+ "currencies": {
+  "USD": [
+   "$",
+   "usd",
+   "us$"
+  ],
+  "CAD": [
+   "cad",
+   "c$"
+  ]
+ },
+ "decimal": ".",
+ "date_order": "mdy",
+ "months": {
+  "january": 1,
+  "jan": 1,
+  "february": 2,
+  "feb": 2,
+  "march": 3,
+  "mar": 3,
+  "april": 4,
+  "apr": 4,
+  "may": 5,
+  "june": 6,
+  "jun": 6,
+  "july": 7,
+  "jul": 7,
+  "august": 8,
+  "aug": 8,
+  "september": 9,
+  "sep": 9,
+  "sept": 9,
+  "october": 10,
+  "oct": 10,
+  "november": 11,
+  "nov": 11,
+  "december": 12,
+  "dec": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Invoice",
+   "words": [
+    "invoice",
+    "tax invoice"
+   ]
+  },
+  "receipt": {
+   "label": "Receipt",
+   "words": [
+    "receipt"
+   ]
+  },
+  "contract": {
+   "label": "Contract",
+   "words": [
+    "contract",
+    "agreement",
+    "tenancy agreement"
+   ]
+  },
+  "cancellation": {
+   "label": "Cancellation",
+   "words": [
+    "cancellation",
+    "notice of termination"
+   ]
+  },
+  "decision": {
+   "label": "Notice",
+   "words": [
+    "notice",
+    "assessment",
+    "tax return"
+   ]
+  },
+  "offer": {
+   "label": "Quote",
+   "words": [
+    "quote",
+    "quotation",
+    "estimate",
+    "proposal"
+   ]
+  },
+  "delivery_note": {
+   "label": "Delivery note",
+   "words": [
+    "delivery note",
+    "dispatch note"
+   ]
+  },
+  "statement": {
+   "label": "Statement",
+   "words": [
+    "statement"
+   ]
+  },
+  "reminder": {
+   "label": "Reminder",
+   "words": [
+    "reminder",
+    "final demand",
+    "overdue"
+   ]
+  },
+  "order": {
+   "label": "Order",
+   "words": [
+    "order confirmation",
+    "purchase order",
+    "order"
+   ]
+  },
+  "credit_note": {
+   "label": "Credit note",
+   "words": [
+    "credit note"
+   ]
+  },
+  "settlement": {
+   "label": "Pay stub",
+   "words": [
+    "pay stub",
+    "paystub",
+    "earnings statement"
+   ]
+  },
+  "certificate": {
+   "label": "Certificate",
+   "words": [
+    "certificate"
+   ]
+  },
+  "application": {
+   "label": "Application",
+   "words": [
+    "application"
+   ]
+  },
+  "policy": {
+   "label": "Policy",
+   "words": [
+    "policy",
+    "insurance"
+   ]
+  },
+  "invitation": {
+   "label": "Invitation",
+   "words": [
+    "invitation"
+   ]
+  },
+  "minutes": {
+   "label": "Minutes",
+   "words": [
+    "minutes"
+   ]
+  },
+  "letter": {
+   "label": "Letter",
+   "words": [
+    "letter"
+   ]
+  }
+ },
+ "total_keys": [
+  "total due",
+  "amount due",
+  "balance due",
+  "grand total",
+  "total amount",
+  "amount payable",
+  "total",
+  "amount"
+ ],
+ "net_keys": [
+  "subtotal",
+  "sub-total",
+  "net"
+ ],
+ "skip_total": [
+  "discount",
+  "deposit",
+  "tip"
+ ],
+ "vat_keys": [
+  "sales tax",
+  "tax",
+  "gst",
+  "hst",
+  "pst"
+ ],
+ "vat_rates": [
+  0,
+  5,
+  6,
+  7,
+  8,
+  8.25,
+  9,
+  10,
+  13,
+  15
+ ],
+ "number_keys": [
+  "no",
+  "number",
+  "invoice number",
+  "invoice no",
+  "invoice #",
+  "order #",
+  "po"
+ ],
+ "subject_keys": [
+  "subject",
+  "re"
+ ],
+ "due_keys": [
+  "due date",
+  "payment due",
+  "due by",
+  "pay by"
+ ],
+ "address_words": [
+  "street",
+  "st.",
+  "road",
+  "rd.",
+  "avenue",
+  "ave.",
+  "blvd",
+  "drive",
+  "dr.",
+  "lane",
+  "suite"
+ ],
+ "contact_words": [
+  "tel",
+  "phone",
+  "fax",
+  "ein",
+  "www",
+  "email",
+  "e-mail"
+ ],
+ "stopwords": [
+  "the",
+  "and",
+  "of",
+  "to",
+  "for",
+  "with",
+  "your",
+  "you",
+  "please",
+  "payment",
+  "date",
+  "account"
+ ]
+}

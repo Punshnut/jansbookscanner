@@ -338,6 +338,24 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
                 fixed += O.apply_corrections(hocrs[p.key], vocab)
         if fixed:
             console.print(f"[dim]OCR post-correction: {fixed} words adjusted[/]")
+        from ..core import autofix as AF
+        from . import verify as verify_mod
+        reread = 0
+        for p in pages:                      # a page that dives into the fold: the strip along the fold is read again, stretched sideways
+            h = hocrs.get(p.key)
+            if h is not None and p.part in ("L", "R") and verify_mod.fold_findings(h, p.part):
+                try:
+                    png = _ocr_input(res, root, p.key, ocr_dpi)
+                    n = O.reread_fold(h, png, p.part, project.settings()["ocr_langs"], ocr_dpi)
+                    png.unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001 - a try that fails leaves the first reading
+                    swallowed("export.reread_fold")
+                    continue
+                if n:
+                    reread += n
+                    AF.remember(project, {"code": "fold_reread", "pos": pages.index(p) + 1, "key": p.key, "what": "words at the fold were read again, stretched sideways", "message": f"{n} words"})
+        if reread:
+            console.print(f"[dim]Fold: {reread} words read again[/]")
         # table of contents: find its pages first (page types set by hand win), re-read the page-number column,
         # so that the recovered numbers also end up in the PDF text layer
         order = [hocrs.get(p.key) for p in pages]
@@ -1070,9 +1088,32 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         outputs, keep_parts = {v: pdf_dir / f"{name}_{v}.pdf" for v in variants if (pdf_dir / f"{name}_{v}.pdf").is_file()}, None
     if not page_range and do_pdf:
         from . import documents
-        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], [documents.is_separator(res.feats[p.key]["flat"]) for p in pages])
+        bulk = bool(project.setting("bulk_documents"))
+        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], [documents.is_separator(res.feats[p.key]["flat"]) for p in pages], force=bulk)
         pdfs = {v: outputs[v] for v in ("color", "gray", "bw", "compact") if v in outputs}
-        for n, part in enumerate(documents.split(pdf_dir / f"{name}_documents", name, pdfs, docs), 1):
+        names = [(pages[d[0]].overrides or {}).get("doc_name") or "" for d in docs] if bulk else None      # the names given while scanning
+        info = folders = None
+        if bulk:                                       # date, type, sender, number, total and VAT as far as the text says (to be looked at, not promised)
+            from ..capture import bulk as BK
+
+            def text_of(i):
+                h = hocrs.get(pages[i].key)
+                return "\n".join(" ".join(ln["words"]) for ln in h.lines) if h is not None else ""
+            regions, extra = BK._ctx(project)
+            info = [BK.fields("\n".join(text_of(i) for i in d), regions, extra) for d in docs]
+            for f, d in zip(info, docs):
+                BK.apply_learned(f)
+                own = (pages[d[0]].overrides or {}).get("doc_type")          # what was said in the mask wins
+                if own:
+                    f["type"] = own
+                f["check"] = BK.check_sums(f, BK.rates_of(f, regions))
+            mode = str(project.setting("doc_folders") or "none")
+            folders = [BK.folder_for(mode, f) for f in info] if mode != "none" else None
+            BK.save_fields(project.root, [n or "" for n in names], info)
+            off = [(k, f["check"]) for k, f in enumerate(info, 1) if f["check"].startswith("differs")]
+            if off:
+                console.print(f"[yellow]{len(off)} documents whose total does not fit net and VAT (see index.csv): " + ", ".join(str(k) for k, _ in off[:12]) + "[/]")
+        for n, part in enumerate(documents.split(pdf_dir / f"{name}_documents", name, pdfs, docs, names, info, folders), 1):
             outputs[f"document{n}"] = part
     if page_range:                                  # only the PDFs: no full text, EPUB or report
         marker.unlink(missing_ok=True)
@@ -1241,7 +1282,11 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
     from ..capture import survey as _SV
+    from ..core import autofix as _AF
     md += _SV.lines(project.root)
+    md += _AF.lines(project.root)
+    from ..capture import bulk as _BK
+    md += _BK.report_lines(project.root)
     try:
         from ..core import fatigue as FT
         for h in FT.slackened(project.root / "events.jsonl"):

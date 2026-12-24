@@ -3,6 +3,11 @@
 // built in default  <  what is set for all books  <  what is set for this book. A change is saved at once.
 
 const SETDEF = () => [
+  [t("Documents"), [["bulk_documents", t("Many documents in this project: finish each with a key and a name, one PDF per document"), "bool"],
+    ["doc_regions", t("Places whose documents are read (languages, currencies, dates, VAT; none ticked: all, the best fit is taken per document)"), "regions"],
+    ["doc_type_words", t("Your own words for kinds of documents (word=Kind; word=Kind)"), "text"],
+    ["doc_name_template", t("Name of a document: {date} {type} {sender} {subject} {number} {total} {index}"), "text"],
+    ["doc_folders", t("Documents into folders by"), ["none", "type", "year", "year/type"]]]],
   [t("Capture"), [["multi_scan", t("Several separate scans of this book (one tab, one library entry)"), "bool"], ["mode", t("Default mode"), ["auto", "manual"]], ["layout", t("Layout"), ["double", "single"]], ["auto_shots", t("Captures per page (best counts)"), 1], ["auto_shot_gap_s", t("Pause between those captures (s)"), 0.05], ["blur_check", t("Blurred check: a soft shot is retried, then reported"), "bool"], ["burst_mode", t("Burst mode: many pictures, the best one counts"), "bool"], ["burst_frames", t("Pictures per burst"), 1], ["burst_keep", t("Other shots kept (0-2)"), 1], ["settle_s", t("Calm time before capture (s)"), 0.1], ["motion_on", t("Motion above"), 0.5], ["motion_off", t("Calm below"), 0.1], ["duplicate_thresh", t("Same picture below this difference"), 0.5], ["jpeg_quality", t("JPEG quality (raw)"), 1], ["expected_pages", t("Book length (pages, 0 = unknown)"), 1], ["setup_check", t("Set-up check when a scan starts"), "bool"], ["auto_spine", t("Recognise a standing book as its spine"), "bool"], ["glare_second_shot", t("Reflections: ask for a second capture"), "bool"], ["shift_second_shot", t("Maps/posters: ask for a second, shifted capture"), "bool"], ["knock_trigger", t("Capture on a knock on the table (microphone)"), "bool"], ["knock_ratio", t("Knock sensitivity (lower = more sensitive)"), 0.5], ["auto_check_after_scan", t("Check automatically when a scan ends"), "bool"], ["page_identity", t("Recognise pages by their content (no duplicates, a better shot replaces an older one)"), "bool"]]],
   [t("Sound"), [["sound", t("Sound"), "bool"], ["speech", t("Speech output"), "bool"], ["mute", t("Mute everything (no sound, no speech)"), "bool"]]],
   [t("Camera"), [["camera_name", t("Camera"), "camera"], ["width", t("Camera resolution (width, 0 = the largest the camera offers)"), 1], ["height", t("Camera resolution (height, 0 = the largest the camera offers)"), 1], ["warmup_s", t("Warm-up of the camera (s)"), 0.5], ["field_width_mm", t("Width of the picture on the table (mm, without a mat)"), 5], ["focal_factor", t("Lens factor (focal length / picture width)"), 0.01], ["preview_rest_min", t("Preview rests after minutes without use (0 = never)"), 1], ["overlay_style", t("Look of the live overlay"), ["calm", "hud", "minimal"]], ["overlay_book", t("Outline of the book"), "bool"], ["overlay_objects", t("Objects"), "bool"], ["overlay_spine", t("Gutter"), "bool"]]],
@@ -16,7 +21,7 @@ const SETDEF = () => [
   [t("Interface"), [["orientation", t("Where you are: the path jbs › book › view"), [["short", t("short, always")], ["long", t("long (whole folder), always")], ["held", t("short, while Ctrl or Option is held")], ["held_long", t("long, while Ctrl or Option is held")], ["off", t("never")]]],
     ["orientation_place", t("Where the path is shown"), [["tabbar", t("in the tab bar")], ["corner", t("bottom left of each pane")]]]]],
 ];
-const BASIC = ["repair_mode", "mode", "layout", "sound", "speech", "mute", "page_identity", "setup_check", "camera_name", "export_dir", "backup_dir", "ocr", "ocr_langs", "keep_paper_tone", "crop_to", "own_page_sizes"];
+const BASIC = ["bulk_documents", "doc_regions", "doc_folders", "repair_mode", "mode", "layout", "sound", "speech", "mute", "page_identity", "setup_check", "camera_name", "export_dir", "backup_dir", "ocr", "ocr_langs", "keep_paper_tone", "crop_to", "own_page_sizes"];
 const EXPERT = ["motion_on", "motion_off", "settle_s", "auto_shots", "auto_shot_gap_s", "duplicate_thresh", "knock_ratio", "jpeg_quality", "jpeg_out", "denoise", "sharpen", "bw_method", "bw_dpi", "focal_factor", "field_width_mm", "warmup_s"];
 
 // the settings of this browser (not of a book): how jbs looks
@@ -41,8 +46,10 @@ async function viewSettings() {
   const ORIGIN = { book: t("this book"), all: t("all books"), default: t("default") };
   const cams = await api("cameras").catch(() => []);
   const profs = level === "book" ? await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []) : [];
+  const regions = await api("regions?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => []);
   const input = (k, ty) => {
     const val = value(k);
+    if (ty === "regions") return `<div class="chips" data-regions="${k}">${regions.map((r) => `<label class="chk" title="${esc(r.languages.join(" + ") + " · " + r.currency + " · " + r.types.slice(0, 4).join(", "))}"><input type="checkbox" data-rg="${esc(r.id)}" ${(val || []).includes(r.id) ? "checked" : ""}> ${esc(r.title)}${r.missing && r.missing.length ? ` <span class="hint">(${esc(t("language data missing: {l}", { l: r.missing.join(", ") }))})</span>` : ""}</label>`).join("")}</div>`;
     if (ty === "camera") return `<select data-k="${k}">${[...new Set([val, ...cams])].map((n) => `<option ${n === val ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
     if (Array.isArray(ty)) return `<select data-k="${k}">${ty.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
     if (ty === "bool") return `<label class="sw"><input type="checkbox" role="switch" data-k="${k}" data-b="1" ${val ? "checked" : ""}><i></i></label>`;
@@ -78,6 +85,7 @@ async function viewSettings() {
     await refreshInfo(); viewSettings();
   };
   v.querySelectorAll("[data-k]").forEach((x) => (x.onchange = () => save({ settings: { [x.dataset.k]: x.dataset.b ? (x.type === "checkbox" ? x.checked : x.value === "true") : x.type === "number" ? Number(x.value) : x.value } })));
+  v.querySelectorAll("[data-regions]").forEach((box) => (box.onchange = () => save({ settings: { [box.dataset.regions]: [...box.querySelectorAll("[data-rg]:checked")].map((x) => x.dataset.rg) } })));
   v.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); save({ reset: [b.dataset.reset] }); }));
   v.querySelectorAll("[data-lk]").forEach((seg) => (seg.onclick = (e) => {                   // looks of this browser: applied at once, no redraw
     const b = e.target.closest("[data-id]"); if (!b) return;

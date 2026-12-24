@@ -44,6 +44,20 @@ def main() -> int:
     check("double capture found", repeated_pages([page, other, page]) == [(3, 1)])
     from bookscan.text.ocr import fix_token
     check("display-face T read as I is mended from the book's words", fix_token("Iruchsess", 60, {"truchsess"}) == "Truchsess" and fix_token("Ist", 60, {"ist"}) == "Ist")
+    from bookscan.text.ocr import _Hocr, _replace_span, fold_ends
+    h = _Hocr()
+    h.page = (0, 0, 1000, 1400)
+    at = 0
+    for i in range(10):                                       # ten full lines of six words, the last piece of each read badly
+        words = [f"w{j}" for j in range(5)] + ["en"]
+        h.lines.append({"bbox": (50, 100 + i * 100, 960, 150 + i * 100), "words": words, "confs": [95] * 5 + [20], "par": 0, "at": at, "angle": 0})
+        for j, w in enumerate(words):
+            h.words.append((w, 95 if j < 5 else 20, 50 + j * 150, 100 + i * 100, 190 + j * 150, 150 + i * 100))
+            h.angles.append(0)
+        at += 6
+    check("the badly read words at the fold are found", len(fold_ends(h, "L")) == 10 and fold_ends(h, "R") == [] or len(fold_ends(h, "R")) == 0)
+    _replace_span(h, 0, 4, 5, "Verfahren", 90, (650, 100, 960, 150))
+    check("two words become one and the later lines move up", h.lines[0]["words"][-1] == "Verfahren" and len(h.lines[0]["words"]) == 5 and h.lines[1]["at"] == 5 and h.words[h.lines[1]["at"]][0] == "w0")
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

@@ -19,7 +19,7 @@ import numpy as np
 
 from ..core import mended as MD
 from ..core.log import swallowed
-from .identity import SURE, FingerprintStore, fingerprint, match
+from .identity import SAME, SURE, FingerprintStore, fingerprint, match
 from .presence import _skin_from_outside, hand_blocks
 
 NEAR = 10                # shots this close in the order of capture are compared (a retake comes right after)
@@ -76,8 +76,10 @@ def groups(project, near: int = NEAR) -> list[list[dict]]:
                     img = cv2.imread(str(project.root / x["file"]))
                     if img is not None:
                         store.put(x["id"], fingerprint(img))
-            if match(store.get(s["id"]), store.get(o["id"])) >= SURE:
+            m = match(store.get(s["id"]), store.get(o["id"]))
+            if m >= SAME:                                     # other pages stay under 0.03: a half soft shot still reaches this
                 parent[root_of(s["id"])] = root_of(o["id"])
+                s["link"] = max(s.get("link", 0.0), m)        # how surely this shot is the page of an earlier one
     by: dict[int, list[dict]] = {}
     for s in shots:
         by.setdefault(root_of(s["id"]), []).append(s)
@@ -116,41 +118,80 @@ def _align(a: np.ndarray, b: np.ndarray):
     return H if H is not None and int(inl.sum()) >= MIN_INLIERS else None
 
 
-def mend(base: np.ndarray, donors: list[np.ndarray]) -> tuple[np.ndarray, float] | None:
-    """The hand area of `base` taken from the other shots where they show the print free. Returns (picture, share of the hand area that
-    could be filled) or None when nothing could be laid over the base."""
+def _soft_zones(a: np.ndarray, b: np.ndarray, ok: np.ndarray) -> tuple[np.ndarray, float]:
+    """Where `b` (aligned to `a`) is clearly sharper than `a`: a weight 0..1 over the picture and the share of the area it covers. Measured by how
+    strong the edges of the print are over a stretch of a few lines, so a blank part (no edges in either) is never chosen."""
+    sc = 1200 / a.shape[1]
+    small = lambda x: cv2.cvtColor(cv2.resize(x, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)  # noqa: E731
+    ga, gb = small(a), small(b)
+    edge = lambda g: cv2.GaussianBlur(np.abs(cv2.Laplacian(cv2.GaussianBlur(g, (0, 0), 0.8), cv2.CV_32F, ksize=3)), (0, 0), 14)  # noqa: E731
+    ea, eb = edge(ga), edge(gb)
+    okk = cv2.resize(ok.astype(np.uint8), (ga.shape[1], ga.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+    okk = cv2.erode(okk.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    if okk.sum() < 2000:
+        return np.zeros(a.shape[:2], np.float32), 0.0
+    floor = 0.25 * float(np.percentile(eb[okk], 90))
+    soft = okk & (eb > floor) & (eb > 1.6 * (ea + 0.5))
+    w = cv2.GaussianBlur(cv2.dilate(soft.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(np.float32), (0, 0), 3.0)
+    w = cv2.resize(np.clip(w * 1.3, 0, 1), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR)
+    return w, float(soft.sum()) / float(okk.sum())
+
+
+def mend(base: np.ndarray, donors: list[np.ndarray], soft: bool = True) -> tuple[np.ndarray, float | None, float] | None:
+    """The best of several shots of one page in one picture: the hand area of `base` is taken from the other shots where they show the print
+    free, and the zones where another shot is clearly sharper are taken from it. Returns (picture, share of the hand area filled or None when
+    there was no hand, share of the page that came from a sharper shot) or None when nothing could be laid over the base."""
     need = _hand_mask(base)
-    if not need.any():
-        return None
     out = base.astype(np.float32)
     open_ = need.copy()
     size = (base.shape[1], base.shape[0])
     k = max(5, base.shape[1] // 120) | 1
-    used = 0
+    used, sharpened = 0, 0.0
     for d in donors:
-        if not open_.any():
-            break
         H = _align(base, d)
         if H is None:
             continue
         wd = cv2.warpPerspective(d, H, size, flags=cv2.INTER_CUBIC)
         seen = cv2.warpPerspective(np.full(d.shape[:2], 255, np.uint8), H, size) > 250
         dh = cv2.warpPerspective(_hand_mask(d).astype(np.uint8) * 255, H, size) > 0
-        take = open_ & seen & ~dh
-        if take.sum() < 0.02 * open_.sum():
-            continue
         ok = seen & ~dh & ~need
         if ok.sum() < 1000:
             continue
         gain = np.median(base[ok].reshape(-1, 3).astype(np.float32) / np.maximum(wd[ok].reshape(-1, 3).astype(np.float32), 1.0), axis=0)   # the light of the other shot
-        w = cv2.GaussianBlur(cv2.dilate(take.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), k / 2)[..., None]
-        w = np.clip(w * 1.4, 0.0, 1.0) * (seen & ~dh)[..., None]
-        out = out * (1 - w) + np.clip(wd.astype(np.float32) * gain, 0, 255) * w
-        open_ &= ~take
-        used += 1
+        donor = np.clip(wd.astype(np.float32) * gain, 0, 255)
+        take = open_ & seen & ~dh
+        if take.sum() >= 0.02 * max(1, open_.sum()) and open_.any():
+            w = cv2.GaussianBlur(cv2.dilate(take.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), k / 2)[..., None]
+            w = np.clip(w * 1.4, 0.0, 1.0) * (seen & ~dh)[..., None]
+            out = out * (1 - w) + donor * w
+            open_ &= ~take
+            used += 1
+        if soft:
+            sw, share = _soft_zones(np.clip(out, 0, 255).astype(np.uint8), np.clip(donor, 0, 255).astype(np.uint8), ok)
+            if share >= 0.02:
+                w = (sw * (seen & ~dh & ~need))[..., None]
+                out = out * (1 - w) + donor * w
+                sharpened += share
+                used += 1
     if not used:
         return None
-    return np.clip(out, 0, 255).astype(np.uint8), 1.0 - float(open_.sum()) / float(need.sum())
+    filled = None if not need.any() else 1.0 - float(open_.sum()) / float(need.sum())
+    return np.clip(out, 0, 255).astype(np.uint8), filled, min(1.0, sharpened)
+
+
+SOFT_MIN = 0.08          # share of the page that must come from a sharper shot before a picture is calculated for that alone
+
+
+def key_of(group: list[dict]) -> str:
+    return "-".join(str(x) for x in sorted(s["id"] for s in group))
+
+
+def _snapshot(project, ids: list[int]) -> dict:
+    """What undo needs: the status of the shots and the place, numbers and settings of their pages."""
+    caps = {cid: st for cid, st in project.db.execute(f"SELECT id, status FROM captures WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    pages = [{"id": r[0], "capture": r[1], "status": r[2], "sort_key": r[3], "overrides": r[4], "label": r[5]} for r in
+             project.db.execute(f"SELECT id, capture_id, status, sort_key, overrides, label FROM pages WHERE capture_id IN ({','.join('?' * len(ids))})", ids)]
+    return {"captures": caps, "pages": pages}
 
 
 def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> dict:
@@ -162,29 +203,37 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
     # the shot that is in the book keeps its seat unless another is clearly sharper (a few percent is no reason to shuffle)
     ranked = sorted(group, key=lambda s: -(s["sharp"] or s["score"]) * (1.15 if s["status"] == "ok" else 1.0))
     base = ranked[0]
-    res = {"shots": [{k: s[k] for k in ("id", "status", "covered", "hand", "sharp")} for s in group], "keep": base["id"], "mended": None, "restored": False, "set_aside": []}
+    res = {"key": key_of(group), "shots": [{k: s[k] for k in ("id", "status", "covered", "hand", "sharp")} for s in group],
+           "keep": base["id"], "mended": None, "restored": False, "set_aside": []}
     free = [s for s in ranked if not s["covered"]]
-    if base["covered"]:
-        keep = free[0] if free else base
-        made = None
-        done = MD.path_for(project.root, base["id"], project.root / base["file"])
-        meta = json.loads(done.with_suffix(".json").read_text(encoding="utf-8")) if done else {}
-        if done and meta.get("shots") == ids and meta.get("filled"):          # made before from these very shots: not calculated again
-            made = (None, float(meta["filled"]))
-        else:
-            base_img = cv2.imread(str(project.root / base["file"]))
-            donors = [cv2.imread(str(project.root / s["file"])) for s in group if s is not base]
-            made = mend(base_img, [d for d in donors if d is not None]) if base_img is not None else None
-        if made and made[1] >= FILLED:
-            keep, res["mended"] = base, {"filled": round(made[1], 2), "from": [s["id"] for s in group if s is not base]}
-            if act and made[0] is not None:
-                _write_mend(project, base, made[0], ids, made[1])
-        res["keep"] = keep["id"]
+    keep = free[0] if (base["covered"] and free) else base
+    # shots are put aside or taken out of the bin only where they are surely the same page; a weaker likeness may still be calculated together
+    # (the alignment itself proves it), but nothing is removed
+    sure = all(s.get("link", 1.0) >= SURE for s in group if s is not group[0])
+    drop = drop and sure
+    done = MD.path_for(project.root, base["id"], project.root / base["file"])
+    meta = json.loads(done.with_suffix(".json").read_text(encoding="utf-8")) if done else {}
+    if done and meta.get("shots") == ids:                                   # made before from these very shots: not calculated again
+        made = (None, meta.get("filled"), float(meta.get("sharpened") or 0.0))
     else:
-        keep = base
+        base_img = cv2.imread(str(project.root / base["file"]))
+        donors = [cv2.imread(str(project.root / s["file"])) for s in group if s is not base]
+        made = mend(base_img, [d for d in donors if d is not None]) if base_img is not None else None
+    if made:
+        hand_ok = made[1] is None or made[1] >= FILLED
+        worth = made[1] is not None if base["covered"] else made[2] >= SOFT_MIN        # a covered base must be mended; a free one only for the zones
+        if hand_ok and worth:
+            keep = base
+            res["mended"] = {"filled": None if made[1] is None else round(made[1], 2), "sharpened": round(made[2], 2), "from": [s["id"] for s in group if s is not base]}
+            if act and made[0] is not None:
+                _write_mend(project, base, made[0], ids, made[1], made[2])
+    res["keep"] = keep["id"]
     if not act:
         return res
+    res["before"] = _snapshot(project, ids)
     kept = next(s for s in group if s["id"] == res["keep"])
+    if not sure:
+        return res                                           # a calculated picture may stand, but nothing is moved, taken out or put aside
     if kept["status"] != "ok":
         project.restore_capture(kept["id"])
         res["restored"] = True
@@ -211,26 +260,57 @@ def _take_place(project, kept: dict, others: list[dict]) -> None:
         project.db.execute("UPDATE pages SET sort_key=?, overrides=?, label=? WHERE id=?", (gone.sort_key, json.dumps(gone.overrides), gone.label, pid))
 
 
-def _write_mend(project, base: dict, img: np.ndarray, ids: list[int], filled: float) -> None:
+def _write_mend(project, base: dict, img: np.ndarray, ids: list[int], filled: float | None, sharpened: float) -> None:
     d = MD.dir_of(project.root)
     d.mkdir(parents=True, exist_ok=True)
     out = d / f"s{base['id']:06d}.jpg"
     cv2.imwrite(str(out), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
     st = (project.root / base["file"]).stat()
-    out.with_suffix(".json").write_text(json.dumps({"base_size": st.st_size, "base_mtime": int(st.st_mtime), "shots": ids, "filled": round(filled, 3), "made": time.time()}), encoding="utf-8")
+    meta = {"base_size": st.st_size, "base_mtime": int(st.st_mtime), "shots": ids, "made": time.time(),
+            "filled": None if filled is None else round(filled, 3), "sharpened": round(sharpened, 3)}
+    out.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def _load(project) -> dict:
+    try:
+        return json.loads((project.root / "cache" / "survey.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _locks(project) -> set[str]:
+    try:
+        return set(json.loads((project.root / "cache" / "survey_locks.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
 
 
 def run(project, act: bool = True) -> dict:
     """The survey of the whole book (cache/survey.json). With `act` False only looks and writes the map. Duplicates are put aside only
-    when the project setting `drop_duplicates` is on; restoring and mending always happen, they lose nothing."""
+    when the project setting `drop_duplicates` is on; restoring and mending always happen, they lose nothing. A group the user took back
+    (`undo`) is left as it is."""
     out = {"groups": [], "restored": 0, "mended": 0, "set_aside": 0}
     try:
         drop = bool(project.setting("drop_duplicates"))
+        if not project.setting("page_identity"):                  # look-alike sheets (forms, receipts) must never be taken for the same page
+            out["acted"], out["skipped"] = False, "page identity is off for this project"
+            (project.root / "cache" / "survey.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+            return out
         if project.setting("repair_mode") == "ask":              # the user wants to be asked before anything is changed: the map only
             act = False
         out["acted"] = act
+        prev = {g["key"]: g for g in _load(project).get("groups", []) if g.get("key")}
+        locked = _locks(project)
         for g in groups(project):
-            r = settle(project, g, act=act, drop=drop)
+            key = key_of(g)
+            r = settle(project, g, act=act and key not in locked, drop=drop)
+            if key in locked:
+                r["locked"] = True
+            old = prev.get(key)
+            if act and old and old.get("before") and not r["restored"] and not r["set_aside"] and not old.get("undone"):
+                r["before"], r["restored"], r["set_aside"] = old["before"], old["restored"], old["set_aside"]      # done in an earlier run: the way back stays
+            if old and old.get("undone"):
+                r["undone"] = True
             out["groups"].append(r)
             out["restored"] += int(r["restored"])
             out["mended"] += int(bool(r["mended"]))
@@ -241,6 +321,30 @@ def run(project, act: bool = True) -> dict:
     except Exception:  # noqa: BLE001 - the survey helps, it never stops a run
         swallowed("survey.run")
     return out
+
+
+def undo(project, key: str) -> dict:
+    """Takes one group back as it was before the survey touched it (status of the shots, place and numbers of the pages) and removes the
+    calculated picture; the group is left alone from then on."""
+    data = _load(project)
+    g = next((x for x in data.get("groups", []) if x.get("key") == key), None)
+    if g is None or not g.get("before"):
+        raise ValueError("Nothing to take back for this page")
+    before = g["before"]
+    for cid, status in before["captures"].items():
+        project.db.execute("UPDATE captures SET status=? WHERE id=?", (status, int(cid)))
+    for pg in before["pages"]:
+        project.db.execute("UPDATE pages SET status=?, sort_key=?, overrides=?, label=? WHERE id=?", (pg["status"], pg["sort_key"], pg["overrides"], pg["label"], pg["id"]))
+    for f in MD.dir_of(project.root).glob(f"s{g['keep']:06d}.*"):
+        f.unlink(missing_ok=True)
+    project.rebuild_pages_dir()
+    g.update(undone=True, restored=False, set_aside=[], mended=None)
+    data["restored"] = sum(int(x["restored"]) for x in data["groups"])
+    data["set_aside"] = sum(len(x["set_aside"]) for x in data["groups"])
+    data["mended"] = sum(int(bool(x["mended"])) for x in data["groups"])
+    (project.root / "cache" / "survey.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    (project.root / "cache" / "survey_locks.json").write_text(json.dumps(sorted(_locks(project) | {key})), encoding="utf-8")
+    return g
 
 
 def lines(root: Path) -> list[str]:
@@ -257,6 +361,9 @@ def lines(root: Path) -> list[str]:
           f"{d['restored']} better shot(s) taken out of the bin, {d['set_aside']} put aside, {d['mended']} calculated from several shots"]
     for g in d["groups"]:
         if g.get("mended") or g.get("restored"):
-            md.append(f"  - shots {', '.join(str(s['id']) for s in g['shots'])}: " + ("calculated into one (hand area filled to "
-                      f"{g['mended']['filled'] * 100:.0f} %)" if g.get("mended") else f"shot {g['keep']} taken out of the bin (the others had a hand over the print or were softer)"))
+            m = g.get("mended")
+            what = ", ".join(x for x in (f"hand area filled to {m['filled'] * 100:.0f} %" if m and m.get("filled") is not None else "",
+                                         f"{m['sharpened'] * 100:.0f} % of the page taken from a sharper shot" if m and m.get("sharpened") else "") if x)
+            md.append(f"  - shots {', '.join(str(s['id']) for s in g['shots'])}: "
+                      + (f"calculated into one ({what})" if m else f"shot {g['keep']} taken out of the bin (the others had a hand over the print or were softer)"))
     return md

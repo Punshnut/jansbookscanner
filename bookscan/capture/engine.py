@@ -230,8 +230,9 @@ class ScanEngine:
         self.after = after
         self.replace = replace
         self.retaken = None           # how the latest retake compares with what it replaced
-        self.doc_next = False         # the next capture begins a new document
+        self.doc_next = bool(project.get_meta("doc_next"))        # the next capture begins a new document (also kept over a stop: "finish document")
         self.paused = False
+        self.paused_for_name = False   # the scan was paused only while a document is named (bulk documents)
         self.running = False
         self.state = "wait_turn"
         self.status = "Starting camera …"
@@ -290,9 +291,34 @@ class ScanEngine:
     def undo(self):
         self._undo.set()
 
-    def new_document(self):
-        """The next new capture is the first page of another document (pressed again: not after all)."""
-        self.doc_next = not self.doc_next
+    def _separator_check(self, cid: int) -> None:
+        """Bulk documents: a separator sheet (the printed QR sheet) ends the document in hand. The sheet belongs to no document; the scan pauses
+        for the name of the one that is finished, exactly as with the button "finish document"."""
+        from ..output import documents as DOC
+        from . import bulk
+        file = self.p.db.execute("SELECT file FROM captures WHERE id=?", (cid,)).fetchone()["file"]
+        if not DOC.is_separator(self.p.root / file):
+            return
+        pages = self.p.pages()
+        mine = [pg for pg in pages if pg.capture_id == cid]
+        before = [pg for pg in pages if pg.capture_id != cid and pg.sort_key < min(x.sort_key for x in mine)]
+        again = bool(before) and bool((before[-1].overrides or {}).get("separator"))      # a sheet taken twice in a row ends nothing more
+        for pg in mine:
+            self.p.update_page(pg.id, overrides={**(pg.overrides or {}), "separator": True})
+        docs = bulk.documents(self.p)
+        if again or not docs:
+            return
+        last = docs[-1]
+        taken = {d["name"] for d in docs}
+        self.event("separator", {"index": last["index"], "pages": last["pages"], "name": last["name"], "default": bulk.default_name(last["index"], taken)})
+        if not self.paused:
+            self.pause(True)
+            self.paused_for_name = True
+
+    def new_document(self, on: bool | None = None):
+        """The next new capture is the first page of another document (pressed again: not after all; `on` says it outright)."""
+        self.doc_next = (not self.doc_next) if on is None else on
+        self.p.set_meta("doc_next", "1" if self.doc_next else "")
 
     def retake(self):
         """Take the latest capture again, now: the new shot replaces it (the old one stays in the archive)."""
@@ -463,8 +489,11 @@ class ScanEngine:
                                "check the disk, then take it in with Import.") from e
         if self.doc_next and rep_pos is None:
             self.doc_next = False
+            self.p.set_meta("doc_next", "")
             first = next(pg for pg in self.p.pages() if pg.capture_id == cid)
             self.p.update_page(first.id, overrides={**first.overrides, "doc_start": True})
+        if rep_pos is None and self.p.setting("bulk_documents"):
+            self._separator_check(cid)
         row = self.p.db.execute("SELECT file FROM captures WHERE id=?", (cid,)).fetchone()
         self._hooks("after_capture", {"JBS_CAPTURE": cid, "JBS_PICTURE": self.p.root / row["file"], "JBS_PAGES": len(self.p.pages())})
         if old_file:

@@ -73,5 +73,27 @@ sharp_bin, _ = q.add_capture(cv2.imencode(".jpg", scene(False))[1].tobytes(), No
 q.trash_capture(sharp_bin)
 r2 = survey.run(q)
 check("the sharp free shot is taken out of the bin and the soft one goes", r2["restored"] == 1 and r2["set_aside"] == 1 and [pg.capture_id for pg in q.pages()] == [sharp_bin], r2)
+# half sharp, half soft in opposite halves: the zones of the other shot are taken, no hand is needed
+def half(sharp_left: bool) -> np.ndarray:
+    im = scene(False, 0 if sharp_left else 5)
+    blur = cv2.GaussianBlur(im, (0, 0), 1.2)
+    out = im.copy()
+    if sharp_left:
+        out[:, 600:] = blur[:, 600:]
+    else:
+        out[:, :600] = blur[:, :600]
+    return out
+r = Project.create("Survey3", Path(os.environ["JBS_HOME"]), layout="single")
+c1, _ = r.add_capture(cv2.imencode(".jpg", half(True), [cv2.IMWRITE_JPEG_QUALITY, 97])[1].tobytes(), None, "auto", "single", {"report": {"sharpness": 700.0}})
+c2, _ = r.add_capture(cv2.imencode(".jpg", half(False), [cv2.IMWRITE_JPEG_QUALITY, 97])[1].tobytes(), None, "auto", "single", {"report": {"sharpness": 650.0}})
+r3 = survey.run(r)
+m3 = r3["groups"] and r3["groups"][0]["mended"]
+check("a page that is soft in one half is completed from the other shot", m3 and m3["sharpened"] >= survey.SOFT_MIN, r3["groups"][0]["mended"] if r3["groups"] else r3)
+# undo brings the group back as it was, and it is left alone afterwards
+key = r3["groups"][0]["key"]
+survey.undo(r, key)
+check("undo restores both shots and removes the calculated picture", [pg.capture_id for pg in r.pages()] == [c1, c2] and mended.path_for(r.root, c1, r.root / r.pages()[0].file) is None)
+r4 = survey.run(r)
+check("a group taken back stays as it is", [pg.capture_id for pg in r.pages()] == [c1, c2] and r4["groups"][0].get("locked"))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

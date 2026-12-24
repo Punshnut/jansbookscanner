@@ -1,0 +1,240 @@
+{
+ "title": {
+  "en": "Spain",
+  "de": "Spanien",
+  "es": "España",
+  "ga": "An Spáinn"
+ },
+ "languages": [
+  "spa"
+ ],
+ "currency": "EUR",
+ "currencies": {
+  "EUR": [
+   "€",
+   "eur",
+   "euro"
+  ]
+ },
+ "decimal": ",",
+ "date_order": "dmy",
+ "months": {
+  "enero": 1,
+  "ene": 1,
+  "febrero": 2,
+  "feb": 2,
+  "marzo": 3,
+  "mar": 3,
+  "abril": 4,
+  "abr": 4,
+  "mayo": 5,
+  "junio": 6,
+  "jun": 6,
+  "julio": 7,
+  "jul": 7,
+  "agosto": 8,
+  "ago": 8,
+  "septiembre": 9,
+  "sep": 9,
+  "setiembre": 9,
+  "octubre": 10,
+  "oct": 10,
+  "noviembre": 11,
+  "nov": 11,
+  "diciembre": 12,
+  "dic": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Factura",
+   "words": [
+    "factura"
+   ]
+  },
+  "receipt": {
+   "label": "Recibo",
+   "words": [
+    "recibo",
+    "ticket"
+   ]
+  },
+  "contract": {
+   "label": "Contrato",
+   "words": [
+    "contrato",
+    "arrendamiento"
+   ]
+  },
+  "cancellation": {
+   "label": "Baja",
+   "words": [
+    "baja",
+    "rescisión"
+   ]
+  },
+  "decision": {
+   "label": "Resolución",
+   "words": [
+    "resolución",
+    "notificación"
+   ]
+  },
+  "offer": {
+   "label": "Presupuesto",
+   "words": [
+    "presupuesto",
+    "oferta"
+   ]
+  },
+  "delivery_note": {
+   "label": "Albarán",
+   "words": [
+    "albarán"
+   ]
+  },
+  "statement": {
+   "label": "Extracto",
+   "words": [
+    "extracto"
+   ]
+  },
+  "reminder": {
+   "label": "Reclamación",
+   "words": [
+    "reclamación",
+    "requerimiento"
+   ]
+  },
+  "order": {
+   "label": "Pedido",
+   "words": [
+    "pedido"
+   ]
+  },
+  "credit_note": {
+   "label": "Abono",
+   "words": [
+    "nota de abono",
+    "abono"
+   ]
+  },
+  "settlement": {
+   "label": "Nómina",
+   "words": [
+    "nómina"
+   ]
+  },
+  "certificate": {
+   "label": "Certificado",
+   "words": [
+    "certificado"
+   ]
+  },
+  "application": {
+   "label": "Solicitud",
+   "words": [
+    "solicitud"
+   ]
+  },
+  "policy": {
+   "label": "Póliza",
+   "words": [
+    "póliza",
+    "seguro"
+   ]
+  },
+  "invitation": {
+   "label": "Invitación",
+   "words": [
+    "invitación"
+   ]
+  },
+  "minutes": {
+   "label": "Acta",
+   "words": [
+    "acta"
+   ]
+  },
+  "letter": {
+   "label": "Carta",
+   "words": [
+    "carta"
+   ]
+  }
+ },
+ "total_keys": [
+  "total a pagar",
+  "importe total",
+  "total factura",
+  "total"
+ ],
+ "net_keys": [
+  "base imponible",
+  "subtotal",
+  "neto"
+ ],
+ "skip_total": [
+  "descuento",
+  "entrega a cuenta"
+ ],
+ "vat_keys": [
+  "iva",
+  "igic"
+ ],
+ "vat_rates": [
+  21,
+  10,
+  4,
+  0,
+  7
+ ],
+ "number_keys": [
+  "n.º",
+  "nº",
+  "no",
+  "número",
+  "factura n",
+  "referencia"
+ ],
+ "subject_keys": [
+  "asunto"
+ ],
+ "due_keys": [
+  "vencimiento",
+  "fecha de pago",
+  "pagar antes del"
+ ],
+ "address_words": [
+  "calle",
+  "c/",
+  "avenida",
+  "avda",
+  "plaza",
+  "paseo",
+  "camino"
+ ],
+ "contact_words": [
+  "tel",
+  "teléfono",
+  "fax",
+  "iban",
+  "bic",
+  "nif",
+  "cif",
+  "www",
+  "email"
+ ],
+ "stopwords": [
+  "el",
+  "la",
+  "los",
+  "las",
+  "y",
+  "de",
+  "para",
+  "con",
+  "su",
+  "pago",
+  "fecha"
+ ]
+}

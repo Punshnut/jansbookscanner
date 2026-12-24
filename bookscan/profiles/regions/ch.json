@@ -1,0 +1,295 @@
+{
+ "title": {
+  "en": "Switzerland",
+  "de": "Schweiz",
+  "es": "Suiza",
+  "ga": "An Eilvéis"
+ },
+ "languages": [
+  "deu",
+  "fra",
+  "ita"
+ ],
+ "currency": "CHF",
+ "currencies": {
+  "CHF": [
+   "chf",
+   "fr.",
+   "sfr"
+  ],
+  "EUR": [
+   "€",
+   "eur"
+  ]
+ },
+ "decimal": ".",
+ "date_order": "dmy",
+ "months": {
+  "januar": 1,
+  "jänner": 1,
+  "jan": 1,
+  "februar": 2,
+  "feb": 2,
+  "märz": 3,
+  "mär": 3,
+  "april": 4,
+  "apr": 4,
+  "mai": 5,
+  "juni": 6,
+  "jun": 6,
+  "juli": 7,
+  "jul": 7,
+  "august": 8,
+  "aug": 8,
+  "september": 9,
+  "sep": 9,
+  "sept": 9,
+  "oktober": 10,
+  "okt": 10,
+  "november": 11,
+  "nov": 11,
+  "dezember": 12,
+  "dez": 12,
+  "janvier": 1,
+  "février": 2,
+  "mars": 3,
+  "avril": 4,
+  "juin": 6,
+  "juillet": 7,
+  "août": 8,
+  "septembre": 9,
+  "octobre": 10,
+  "novembre": 11,
+  "décembre": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Rechnung",
+   "words": [
+    "rechnung",
+    "facture",
+    "fattura"
+   ]
+  },
+  "receipt": {
+   "label": "Quittung",
+   "words": [
+    "quittung",
+    "reçu",
+    "ricevuta"
+   ]
+  },
+  "voucher": {
+   "label": "Beleg",
+   "words": [
+    "beleg"
+   ]
+  },
+  "contract": {
+   "label": "Vertrag",
+   "words": [
+    "vertrag",
+    "mietvertrag",
+    "arbeitsvertrag"
+   ]
+  },
+  "cancellation": {
+   "label": "Kündigung",
+   "words": [
+    "kündigung",
+    "kuendigung"
+   ]
+  },
+  "decision": {
+   "label": "Bescheid",
+   "words": [
+    "bescheid",
+    "steuerbescheid",
+    "bescheinigung"
+   ]
+  },
+  "offer": {
+   "label": "Angebot",
+   "words": [
+    "angebot"
+   ]
+  },
+  "delivery_note": {
+   "label": "Lieferschein",
+   "words": [
+    "lieferschein"
+   ]
+  },
+  "statement": {
+   "label": "Kontoauszug",
+   "words": [
+    "kontoauszug"
+   ]
+  },
+  "reminder": {
+   "label": "Mahnung",
+   "words": [
+    "mahnung",
+    "zahlungserinnerung"
+   ]
+  },
+  "order": {
+   "label": "Bestellung",
+   "words": [
+    "bestellung",
+    "auftragsbestätigung"
+   ]
+  },
+  "credit_note": {
+   "label": "Gutschrift",
+   "words": [
+    "gutschrift"
+   ]
+  },
+  "settlement": {
+   "label": "Abrechnung",
+   "words": [
+    "abrechnung",
+    "nebenkostenabrechnung",
+    "gehaltsabrechnung",
+    "lohnabrechnung"
+   ]
+  },
+  "certificate": {
+   "label": "Zeugnis",
+   "words": [
+    "zeugnis"
+   ]
+  },
+  "application": {
+   "label": "Antrag",
+   "words": [
+    "antrag"
+   ]
+  },
+  "policy": {
+   "label": "Police",
+   "words": [
+    "police",
+    "versicherungsschein"
+   ]
+  },
+  "invitation": {
+   "label": "Einladung",
+   "words": [
+    "einladung"
+   ]
+  },
+  "minutes": {
+   "label": "Protokoll",
+   "words": [
+    "protokoll"
+   ]
+  },
+  "letter": {
+   "label": "Brief",
+   "words": [
+    "schreiben",
+    "brief"
+   ]
+  }
+ },
+ "total_keys": [
+  "gesamtbetrag",
+  "rechnungsbetrag",
+  "endbetrag",
+  "gesamtsumme",
+  "zahlbetrag",
+  "zu zahlen",
+  "zu zahlender betrag",
+  "summe",
+  "gesamt",
+  "brutto",
+  "betrag",
+  "total",
+  "montant total",
+  "importo totale"
+ ],
+ "net_keys": [
+  "netto",
+  "nettobetrag",
+  "zwischensumme",
+  "net"
+ ],
+ "skip_total": [
+  "rabatt",
+  "skonto",
+  "rabais"
+ ],
+ "vat_keys": [
+  "mwst",
+  "mehrwertsteuer",
+  "tva",
+  "iva"
+ ],
+ "vat_rates": [
+  8.1,
+  2.6,
+  3.8,
+  7.7,
+  2.5,
+  0
+ ],
+ "number_keys": [
+  "nr",
+  "nummer",
+  "rechnungsnummer",
+  "belegnummer",
+  "kundennummer",
+  "aktenzeichen",
+  "numéro",
+  "no"
+ ],
+ "subject_keys": [
+  "betreff",
+  "objet"
+ ],
+ "due_keys": [
+  "fällig",
+  "zahlbar bis",
+  "payable jusqu'au",
+  "zahlungsfrist"
+ ],
+ "address_words": [
+  "strasse",
+  "str.",
+  "weg",
+  "platz",
+  "gasse",
+  "rue",
+  "avenue",
+  "via"
+ ],
+ "contact_words": [
+  "tel",
+  "telefon",
+  "fax",
+  "iban",
+  "bic",
+  "www",
+  "email"
+ ],
+ "stopwords": [
+  "der",
+  "die",
+  "das",
+  "und",
+  "nicht",
+  "für",
+  "mit",
+  "le",
+  "la",
+  "les",
+  "et",
+  "pour",
+  "avec",
+  "il",
+  "di",
+  "per"
+ ]
+}

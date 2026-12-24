@@ -24,10 +24,19 @@ function connect() {
     const ev = JSON.parse(e.data);
     if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); S.newShot = ev.scan; renderStrip(); restart($(".preview"), "shot"); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } }
     if (ev.kind === "saved" && S.wasOnce) singleSaved(ev.scan);
+    if (ev.kind === "separator" && typeof nameDocument === "function" && !ev.name) nameDocument(ev.index, true, { document: { index: ev.index, pages: ev.pages, name: "" }, default: ev.default });
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
-    if (ev.kind === "setup" && ev.items.some((i) => i.level !== "ok")) { if (!muted()) warnSound(); }      // (the card in the side column says what is wrong)
+    if (ev.kind === "setup") {                            // (the card in the side column says what is wrong) - a sound only when it is something new
+      const bad = ev.items.filter((i) => i.level !== "ok").map((i) => i.code || i.text || i.title || "").join("|");
+      if (bad && bad !== S.setupBad && !muted()) warnSound();
+      S.setupBad = bad;
+    }
     if (ev.kind === "error") toast(tsrv(ev.message), "bad");
-    if (ev.kind === "blurred") {                         // stays: the book still lies there
+    if (ev.kind === "blurred") {
+      // one soft shot is noted quietly (the check lists it and the survey takes the better one of a retake); three within a few captures mean the
+      // set-up itself is off (focus, light, a moving book): that stays on the screen
+      S.blurred = [...(S.blurred || []).filter((n) => ev.scan - n < 8), ev.scan];
+      if (S.blurred.length < 3) { toast(t("Capture {n} is a little soft - noted, the check lists it", { n: ev.scan }), "warn"); return; }
       const where = { all: t("everywhere"), left: t("left page"), right: t("right page"), fold: t("at the fold") }[ev.where] || t("in one part");
       banner(`<b>${esc(t("This capture is not sharp ({where}). Better take it again.", { where }))}</b> <span class="sp"></span><button class="b pri" id="blAgain">${esc(t("Retake"))}</button><button class="b" onclick="banner('')">OK</button>`);
       $("#blAgain").onclick = async () => { banner(""); if (S.scan.running) return api("scan/retake", "POST"); const pages = await api(P("pages")), pg = pages.find((x) => x.scan === ev.scan); if (pg) retake(pg.pos); };
@@ -165,6 +174,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space") { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!e.repeat) takeShot(); return; }
   if (e.key === "s" || e.key === "S") { e.preventDefault(); if (!e.repeat) (S.scan.running ? $("#bStop") : $("#bStart")).click(); return; }
   if (!S.scan.running) return;
+  else if ((e.key === "d" || e.key === "D") && S.info && S.info.settings.bulk_documents) { e.preventDefault(); if (!e.repeat) finishDocument(); }
   else if (e.key === "p" || e.key === "P") api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   else if (e.key === "m" || e.key === "M") setMode(S.scan.mode === "auto" ? "manual" : "auto");
   else if (e.key === "u" || e.key === "U") api("scan/undo", "POST");

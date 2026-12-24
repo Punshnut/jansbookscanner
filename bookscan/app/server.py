@@ -419,7 +419,10 @@ class Jobs:
                                            after=prm.get("after"), progress=cb, kind=prm.get("capture_kind") or "page",
                                            first_cover=bool(prm.get("first_cover")))
                         shutil.rmtree(p.root / "cache" / "import_tmp", ignore_errors=True)
-                        job["result"] = {"imported": res["imported"], "same_page": len(res["same_page"]), "failed": len(res["failed"]),
+                        if p.setting("bulk_documents") and res["captures"]:          # separator sheets in the files end a document; each document is named
+                            from ..capture import bulk
+                            res["documents"] = bulk.after_import(p, res["captures"], progress=cb)
+                        job["result"] = {"imported": res["imported"], "documents": res.get("documents"), "same_page": len(res["same_page"]), "failed": len(res["failed"]),
                                          "left_out": res["same_page"], "errors": res["failed"]}
                     elif job["kind"] == "backup":            # the folder is not made: a disk that is unplugged stays unplugged
                         folder = Path(prm["folder"]).expanduser()
@@ -943,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- API
     G_ROUTES = {"bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places",
-                "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "health": "_g_health", "labels": "_g_labels",
+                "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events", "terminal": "_g_terminal"}
 
@@ -1120,6 +1123,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"path": str(RP.build(Project.open(name) if name else None))})
         raise KeyError("Unknown endpoint")
 
+    def _g_regions(self, method: str, seg: list[str], q: dict):
+        """The places whose documents can be read (core/regions.py), with the language data they need and whether Tesseract has it."""
+        from ..core import regions as RG
+        have = set(RG.installed_langs())
+        out = []
+        for r in RG.describe((q.get("lang") or ["en"])[0]):
+            r["missing"] = [x for x in r["languages"] if have and x not in have]
+            out.append(r)
+        return self._json(out)
+
     def _g_profiles(self, method: str, seg: list[str], q: dict):
         if method == "GET":
             return self._json(PR.describe((q.get("lang") or ["en"])[0]))
@@ -1187,6 +1200,12 @@ class Handler(BaseHTTPRequestHandler):
                     except KeyError as e:
                         p.db.close()
                         raise ValueError(str(e).strip("'\"")) from None
+                if isinstance(b.get("regions"), list) and b["regions"]:        # the places whose documents this project reads: the languages follow
+                    from ..core import regions as RG
+                    ids = [str(x) for x in b["regions"] if str(x) in RG.all_regions()]
+                    if ids:
+                        p.set_setting("doc_regions", ids)
+                        p.set_setting("ocr_langs", RG.ocr_langs(ids))
                 for k in META_KEYS:
                     if b.get(k):
                         p.set_meta(k, b[k])
@@ -1321,7 +1340,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse()
         raise KeyError("Unknown endpoint")
 
-    P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "pages": "_p_pages",
+    P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "survey": "_p_survey", "documents": "_p_documents", "pages": "_p_pages",
            "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover",
            "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
@@ -1431,6 +1450,93 @@ class Handler(BaseHTTPRequestHandler):
             if ids != "sure" and not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
                 raise ValueError("Say which findings: a list of ids, or \"sure\"")
             return self._json(REPAIR.apply(p, ids))
+        finally:
+            JOBS.run_lock.release()
+
+    def _p_documents(self, p: Project, method: str, seg: list[str], q: dict):
+        """Many documents in one project (capture/bulk.py): GET the list; POST finish (closes the document in hand, pauses the scan for the name),
+        POST suggest {index}, POST name {index, name, resume}."""
+        from ..capture import bulk
+        act = seg[1] if len(seg) > 1 else ""
+        if method == "GET" and not act:
+            docs = bulk.documents(p, full=q.get("full", ["0"])[0] == "1")
+            try:                                                   # what the last export read from each document (total, date, check of the sums)
+                read = {r["document"]: r for r in json.loads((p.root / "cache" / "documents_fields.json").read_text(encoding="utf-8"))}
+                for d in docs:
+                    d["read"] = {k: v for k, v in (read.get(d["index"]) or {}).items() if k in ("date", "type", "sender", "total", "currency", "check")}
+            except (OSError, ValueError):
+                pass
+            return self._json({"documents": docs, "template": str(p.setting("doc_name_template")),
+                               "bulk": bool(p.setting("bulk_documents")), "next_new": bool(p.get_meta("doc_next"))})
+        if method != "POST":
+            raise KeyError("Unknown endpoint")
+        eng = ENGINE if ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name else None
+        if act == "finish":
+            docs = bulk.documents(p)
+            if not docs:
+                raise ValueError("Nothing is scanned yet")
+            last = docs[-1]
+            if p.get_meta("doc_next"):                          # the document in hand was already closed: nothing new has been scanned since
+                raise ValueError("The last document is already finished - scan its first page first")
+            if eng is not None:
+                eng.new_document(True)
+                if not eng.paused:
+                    eng.pause(True)
+                    eng.paused_for_name = True
+            else:
+                p.set_meta("doc_next", "1")
+            taken = {d["name"] for d in docs}
+            return self._json({"document": last, "default": bulk.default_name(last["index"], taken), "paused": eng is not None})
+        b = self._body()
+        index = int(b.get("index") or 0)
+        if act in ("shift", "merge", "split"):
+            if not JOBS.run_lock.acquire(timeout=20):
+                raise ValueError("The project is busy (a job is running) - try again when it is finished")
+            try:
+                if act == "shift":
+                    bulk.shift(p, index, str(b.get("edge") or ""))
+                elif act == "merge":
+                    bulk.merge_previous(p, index)
+                else:
+                    bulk.split_at(p, int(b.get("position") or 0))
+            finally:
+                JOBS.run_lock.release()
+            return self._json({"documents": bulk.documents(p, full=True)})
+        if act == "suggest":
+            return self._json(bulk.reading(p, index, str(b.get("region") or "") or None, str(b.get("kind") or "") or None))
+        if act == "name":
+            d = bulk.set_name(p, index, str(b.get("name") or "")) if (b.get("name") or b.get("clear")) else next((x for x in bulk.documents(p) if x["index"] == index), {})
+            if "kind" in b:
+                bulk.set_type(p, index, str(b.get("kind") or ""))
+            if b.get("name"):
+                bulk.learn(p, index, d.get("name") or "")          # the next document of this sender is named the same way at once
+            if b.get("resume") and eng is not None and getattr(eng, "paused_for_name", False):
+                eng.paused_for_name = False
+                eng.pause(False)
+            return self._json({"document": d})
+        raise KeyError("Unknown endpoint")
+
+    def _p_survey(self, p: Project, method: str, seg: list[str], q: dict):
+        """The survey of the shots (capture/survey.py): GET the map of the last run, POST looks again and settles, POST undo {key} takes one group back."""
+        from ..capture import survey as SV
+        if method == "GET":
+            data = SV._load(p)
+            at = {}
+            for i, pg in enumerate(p.pages(), 1):
+                at.setdefault(pg.capture_id, i)
+            for g in data.get("groups", []):
+                g["position"] = at.get(g.get("keep"))
+            from ..core import autofix as AF
+            data["notes"] = AF.summary(p.root)             # what was settled without a question
+            return self._json(data)
+        if method != "POST" or (len(seg) > 1 and seg[1] != "undo"):
+            raise KeyError("Unknown endpoint")
+        if not JOBS.run_lock.acquire(timeout=20):
+            raise ValueError("The project is busy (scanning or a job is running) - try again when it is finished")
+        try:
+            if len(seg) > 1:
+                return self._json(SV.undo(p, str(self._body().get("key") or "")))
+            return self._json(SV.run(p))
         finally:
             JOBS.run_lock.release()
 

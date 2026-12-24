@@ -30,8 +30,8 @@ def is_separator(picture) -> bool:
         return False
 
 
-def ranges(starts: list[bool], separators: list[bool]) -> list[list[int]]:
-    """The page numbers (from 0) of every document. An empty list of one document means: no cut anywhere."""
+def ranges(starts: list[bool], separators: list[bool], force: bool = False) -> list[list[int]]:
+    """The page numbers (from 0) of every document. An empty list of one document means: no cut anywhere (`force`: one document is one all the same)."""
     docs, current = [], []
     for n, (start, sep) in enumerate(zip(starts, separators)):
         if (start or sep) and current:
@@ -41,24 +41,47 @@ def ranges(starts: list[bool], separators: list[bool]) -> list[list[int]]:
             current.append(n)
     if current:
         docs.append(current)
-    return docs if len(docs) > 1 or any(separators) else []
+    return docs if len(docs) > 1 or any(separators) or (force and docs) else []
 
 
-def split(folder: Path, name: str, pdfs: dict[str, Path], docs: list[list[int]]) -> list[Path]:
-    """Write <folder>/<name>_NN_<variant>.pdf for every document; the parts of an earlier export are removed first."""
+def split(folder: Path, name: str, pdfs: dict[str, Path], docs: list[list[int]], names: list[str] | None = None, info: list[dict] | None = None, folders: list[str] | None = None) -> list[Path]:
+    """Write <folder>/<name>_NN_<variant>.pdf for every document (with the document's own name: <its name>_<variant>.pdf), and an index of them
+    all; the parts of an earlier export are removed first."""
     shutil.rmtree(folder, ignore_errors=True)
     if not docs:
         return []
     folder.mkdir(parents=True)
     out = []
+    stems, used, subs = [], set(), []
+    for k in range(1, len(docs) + 1):                     # a document with a name is called so (a second one with the same name gets a number)
+        own = (names[k - 1] if names and k <= len(names) else "") or ""
+        stem = own or f"{name}_{k:02d}"
+        sub = (folders[k - 1] if folders and k <= len(folders) else "") or ""
+        base, n = stem, 2
+        while (sub, stem.lower()) in used:
+            stem, n = f"{base} ({n})", n + 1
+        used.add((sub, stem.lower()))
+        stems.append(stem)
+        subs.append(sub)
     for variant, pdf in pdfs.items():
         with pikepdf.open(pdf) as whole:
             for k, pages in enumerate(docs, 1):
-                part = folder / f"{name}_{k:02d}_{variant}.pdf"
+                part = folder / subs[k - 1] / (f"{stems[k - 1]}_{variant}.pdf" if names and (names[k - 1] if k <= len(names) else "") else f"{name}_{k:02d}_{variant}.pdf")
+                part.parent.mkdir(parents=True, exist_ok=True)
                 with pikepdf.Pdf.new() as doc:
                     doc.pages.extend([whole.pages[n] for n in pages])
                     doc.save(part)
                 out.append(part)
+    if names is not None:
+        import csv
+        with open(folder / "index.csv", "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            cols = ("date", "due", "type", "sender", "number", "total", "currency", "net", "vat", "vat_rate", "iban", "region", "check")
+            w.writerow(["document", "name", "pages", "first page in the book", *cols, "folder", "files"])
+            for k, pages in enumerate(docs, 1):
+                f = info[k - 1] if info and k <= len(info) else {}
+                w.writerow([k, stems[k - 1], len(pages), pages[0] + 1, *[f.get(c, "") for c in cols], subs[k - 1],
+                            " | ".join(x.name for x in out if x.parent == folder / subs[k - 1] and x.name.startswith(stems[k - 1] + "_"))])
     return out
 
 

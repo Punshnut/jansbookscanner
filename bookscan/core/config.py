@@ -82,6 +82,11 @@ DEFAULTS: dict = {
     "notes_in_pdf": True,       # write the page notes and markings into the PDFs as annotations
     "interactive_lists": True,  # make indexes, bibliography, lists of figures and timelines clickable in the PDFs
     "fatigue_notice": True,     # while scanning: say so when the quality slackens (a pause may help); never stops anything
+    "doc_name_template": "{date} {type} {sender}",     # how a document is named (bulk documents): {date} {type} {sender} {subject} {number} {total} {index}
+    "doc_regions": [],          # bulk documents: the places whose documents are read (core/regions.py); empty = all, the best fit per document
+    "doc_type_words": "",       # your own words for kinds of documents: "Schadensmeldung=Schaden; Kita=Kindergarten"
+    "doc_folders": "none",      # bulk documents: the PDFs of the documents go into folders by type, year or year/type
+    "bulk_documents": False,    # a project of many documents (letters, receipts, files): scanning has "finish document" with a name, each document is a PDF of its own
     "auto_clean": True,         # after an export: remove diagnostics and temporary files (PDF blocks only if the disk is getting full)
     "snap_format": "auto",      # the sheet is set to the common book format it is nearest to (A5, A4, B5, 17x24 ...), off: as measured
     "crop_to": "text",          # text: the type area stays in the same place on every page; paper: pages follow their paper edges
@@ -137,7 +142,7 @@ CHOICES = {"reflow": ("off", "pages", "long", "both"),
            "orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
            "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
-           "repair_mode": ("auto", "ask")}
+           "repair_mode": ("auto", "ask"), "doc_folders": ("none", "type", "year", "year/type")}
 
 
 def validate_setting(key: str, value):
@@ -161,7 +166,7 @@ def validate_setting(key: str, value):
         lo, hi = RANGES.get(key, (float("-inf"), float("inf")))
         if not lo <= value <= hi:
             raise ValueError(f"{key}: must be between {lo} and {hi}")
-    elif key in ("backup_dir", "export_dir"):                             # empty switches it off
+    elif key in ("backup_dir", "export_dir", "doc_type_words"):                 # empty switches it off
         if not isinstance(value, str) or len(value) > 500:
             raise ValueError(f"{key}: must be a folder path")
     elif isinstance(default, str):

@@ -672,7 +672,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start")} for p in plist}      # these sort and cut documents, they change no picture
+    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start", "doc_name")} for p in plist}      # these sort and cut documents, they change no picture
     h = stable_hash(GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
                     s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True))
     out = project.root / "cache" / "processed"

@@ -42,4 +42,24 @@ async function openRepair() {
   };
   draw(plan);
 }
+/** The survey of the shots: pages photographed more than once - what was kept, calculated or put aside - and a way back for each. */
+async function openSurvey() {
+  if (!need()) return;
+  openModal(`<h2 style="margin-top:0">${esc(t("Shots of the same page"))}</h2><div id="svBox"><span class="spin"></span> ${esc(t("Looking at all shots …"))}</div>`);
+  const box = $("#svBox");
+  const what = (g) => g.undone ? t("taken back") : g.locked ? t("left as it was") : g.mended ? t("calculated into one") : g.restored ? t("the better shot was taken out of the bin") : g.set_aside.length ? t("the better shot stays, the other is in the bin") : t("kept");
+  const draw = (d) => {
+    const gs = d.groups || [];
+    box.innerHTML = `<p class="hint">${esc(d.acted === false ? t("Repair mode is ask: nothing is changed, this is only the map.") : t("Several shots of a page: the free and sharp one stays, or the shots are calculated into one. The raw pictures stay as they are."))}</p>
+      <div class="rlist">${gs.length ? gs.map((g) => `<div class="rrow"><span class="rt"><b>${esc(g.position ? t("Page {n}", { n: g.position }) : t("Shots {ids}", { ids: g.key }))}</b>
+        <small>${esc(t("Shots {ids}", { ids: g.shots.map((x) => x.id).join(", ") }))} · ${esc(what(g))}${g.mended && g.mended.filled != null ? " · " + esc(t("hand area filled {p} %", { p: Math.round(g.mended.filled * 100) })) : ""}${g.mended && g.mended.sharpened ? " · " + esc(t("{p} % taken from a sharper shot", { p: Math.round(g.mended.sharpened * 100) })) : ""}</small></span>
+        <span class="qa">${g.before && !g.undone ? `<button class="b" data-svundo="${esc(g.key)}">${esc(t("Take back"))}</button>` : ""}</span></div>`).join("") : `<div class="card empty">${esc(t("No page was photographed more than once."))}</div>`}</div>
+      ${(d.notes || []).length ? `<h3>${esc(t("Handled by itself"))}</h3><p class="hint">${esc(t("Notes that needed nothing from you were settled by jbs and are not counted as findings:"))}</p>
+        <div class="rlist">${d.notes.map((n) => `<div class="rrow"><span class="rt"><b>${esc(t("{n}x {what}", { n: n.count, what: tsrv(n.what) }))}</b><small>${esc(t("Page {n}", { n: n.pages.join(", ") }))}${n.count > n.pages.length ? " …" : ""}</small></span></div>`).join("")}</div>` : ""}
+      <div class="row" style="margin-top:12px"><button class="b pri" id="svGo">${esc(t("Look again"))}</button></div>`;
+    $("#svGo").onclick = async () => { $("#svGo").disabled = true; try { draw(await api(P("survey"), "POST", {})); await refreshInfo(); } catch (e) { toast(tsrv(e.message), "bad"); $("#svGo").disabled = false; } };
+    box.querySelectorAll("[data-svundo]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(P("survey/undo"), "POST", { key: b.dataset.svundo }); toast(t("Taken back"), "ok"); draw(await api(P("survey"))); await refreshInfo(); if (S.view === "pages") viewPages(); } catch (e) { toast(tsrv(e.message), "bad"); b.disabled = false; } }));
+  };
+  try { draw(await api(P("survey"))); } catch (e) { box.innerHTML = `<p class="bad">${esc(tsrv(e.message))}</p>`; }
+}
 const go_ = (view) => (typeof go === "function" ? go(view) : null);

@@ -958,3 +958,5 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .hrecent .hbook:hover .hcover{transform:translateY(-5px);box-shadow:0 4px 8px #0003,0 22px 46px #0004}
 .hrecent .hbadge{left:50%;transform:translateX(-50%);bottom:12px}
 .hrecent .htitle{font-size:clamp(15px,1.8vw,21px)}.hrecent .hbody{align-items:center}.hrecent .hacts{justify-content:center}
+.src .chips,#npRegions .chips{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.src .chips .chk,#npRegions .chips .chk{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}

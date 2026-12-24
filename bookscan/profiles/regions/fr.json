@@ -1,0 +1,244 @@
+{
+ "title": {
+  "en": "France, Belgium",
+  "de": "Frankreich, Belgien",
+  "es": "Francia, Bélgica",
+  "ga": "An Fhrainc, an Bheilg"
+ },
+ "languages": [
+  "fra"
+ ],
+ "currency": "EUR",
+ "currencies": {
+  "EUR": [
+   "€",
+   "eur",
+   "euro"
+  ]
+ },
+ "decimal": ",",
+ "date_order": "dmy",
+ "months": {
+  "janvier": 1,
+  "janv": 1,
+  "février": 2,
+  "févr": 2,
+  "mars": 3,
+  "avril": 4,
+  "avr": 4,
+  "mai": 5,
+  "juin": 6,
+  "juillet": 7,
+  "juil": 7,
+  "août": 8,
+  "septembre": 9,
+  "sept": 9,
+  "octobre": 10,
+  "oct": 10,
+  "novembre": 11,
+  "nov": 11,
+  "décembre": 12,
+  "déc": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Facture",
+   "words": [
+    "facture"
+   ]
+  },
+  "receipt": {
+   "label": "Reçu",
+   "words": [
+    "reçu",
+    "ticket de caisse",
+    "quittance"
+   ]
+  },
+  "contract": {
+   "label": "Contrat",
+   "words": [
+    "contrat",
+    "bail"
+   ]
+  },
+  "cancellation": {
+   "label": "Résiliation",
+   "words": [
+    "résiliation"
+   ]
+  },
+  "decision": {
+   "label": "Avis",
+   "words": [
+    "avis",
+    "avis d'imposition"
+   ]
+  },
+  "offer": {
+   "label": "Devis",
+   "words": [
+    "devis",
+    "offre"
+   ]
+  },
+  "delivery_note": {
+   "label": "Bon de livraison",
+   "words": [
+    "bon de livraison"
+   ]
+  },
+  "statement": {
+   "label": "Relevé",
+   "words": [
+    "relevé",
+    "relevé de compte"
+   ]
+  },
+  "reminder": {
+   "label": "Relance",
+   "words": [
+    "relance",
+    "mise en demeure"
+   ]
+  },
+  "order": {
+   "label": "Commande",
+   "words": [
+    "commande",
+    "bon de commande"
+   ]
+  },
+  "credit_note": {
+   "label": "Avoir",
+   "words": [
+    "avoir"
+   ]
+  },
+  "settlement": {
+   "label": "Bulletin de paie",
+   "words": [
+    "bulletin de paie",
+    "bulletin de salaire"
+   ]
+  },
+  "certificate": {
+   "label": "Attestation",
+   "words": [
+    "attestation",
+    "certificat"
+   ]
+  },
+  "application": {
+   "label": "Demande",
+   "words": [
+    "demande"
+   ]
+  },
+  "policy": {
+   "label": "Assurance",
+   "words": [
+    "police d'assurance",
+    "assurance"
+   ]
+  },
+  "invitation": {
+   "label": "Invitation",
+   "words": [
+    "invitation"
+   ]
+  },
+  "minutes": {
+   "label": "Procès-verbal",
+   "words": [
+    "procès-verbal",
+    "compte rendu"
+   ]
+  },
+  "letter": {
+   "label": "Lettre",
+   "words": [
+    "lettre",
+    "courrier"
+   ]
+  }
+ },
+ "total_keys": [
+  "total ttc",
+  "montant total",
+  "net à payer",
+  "total à payer",
+  "montant ttc",
+  "total"
+ ],
+ "net_keys": [
+  "total ht",
+  "montant ht",
+  "sous-total",
+  "net"
+ ],
+ "skip_total": [
+  "remise",
+  "acompte"
+ ],
+ "vat_keys": [
+  "tva"
+ ],
+ "vat_rates": [
+  20,
+  10,
+  5.5,
+  2.1,
+  0
+ ],
+ "number_keys": [
+  "n°",
+  "no",
+  "numéro",
+  "facture n°",
+  "référence",
+  "réf"
+ ],
+ "subject_keys": [
+  "objet"
+ ],
+ "due_keys": [
+  "échéance",
+  "à payer avant le",
+  "date limite"
+ ],
+ "address_words": [
+  "rue",
+  "avenue",
+  "boulevard",
+  "bd",
+  "chemin",
+  "place",
+  "impasse",
+  "allée"
+ ],
+ "contact_words": [
+  "tél",
+  "tel",
+  "fax",
+  "iban",
+  "bic",
+  "siret",
+  "www",
+  "email"
+ ],
+ "stopwords": [
+  "le",
+  "la",
+  "les",
+  "et",
+  "de",
+  "du",
+  "pour",
+  "avec",
+  "votre",
+  "vous",
+  "paiement",
+  "date"
+ ]
+}

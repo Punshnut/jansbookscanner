@@ -1128,6 +1128,85 @@ def fix_token(tok: str, conf: int, vocab: set[str], prev: str = "") -> str:
     return lead + t + trail
 
 
+FOLD_STRIP = 0.26        # share of the page width on the fold side that is read again
+FOLD_STRETCH = 1.7       # a page that dives into the fold is seen edge-on: its letters are squeezed, so the strip is stretched sideways
+
+
+def fold_ends(h: "_Hocr", part: str) -> list[tuple[int, int]]:
+    """The words at the fold end of the full lines that were read with low confidence: [(line index, word index in the line)].
+    Same lines as verify.fold_loss looks at; empty for a single page or when there are too few full lines."""
+    if h is None or part not in ("L", "R"):
+        return []
+    width = h.page[2]
+    lines = [(i, x) for i, x in enumerate(h.lines) if len(x["words"]) >= 5]
+    if len(lines) < 8:
+        return []
+    side, end = (2, -1) if part == "L" else (0, 0)
+    edge = np.percentile([x["bbox"][side] for _, x in lines], 90 if part == "L" else 10)
+    full = [(i, x) for i, x in lines if abs(x["bbox"][side] - edge) < 0.04 * width]
+    if len(full) < 8:
+        return []
+    return [(i, len(x["words"]) - 1 if end == -1 else 0) for i, x in full if x["confs"][end] < 70]
+
+
+def reread_fold(h: "_Hocr", image: Path, part: str, langs: str, dpi: float) -> int:
+    """The words at the fold of a page that dives steeply: the strip along the fold is stretched sideways and read again; a word that comes
+    out clearly surer replaces the old reading (in the words and the lines, so the text layer and the full text have it). Returns the number
+    of words changed."""
+    import tempfile
+
+    import cv2
+    ends = fold_ends(h, part)
+    if not ends:
+        return 0
+    img = cv2.imread(str(image), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return 0
+    PW = h.page[2]
+    x0 = int(PW * (1 - FOLD_STRIP)) if part == "L" else 0
+    x1 = PW if part == "L" else int(PW * FOLD_STRIP)
+    strip = cv2.resize(img[:, x0:x1], None, fx=FOLD_STRETCH, fy=1.0, interpolation=cv2.INTER_CUBIC)
+    with tempfile.TemporaryDirectory() as tmp:
+        png, base = Path(tmp) / "fold.png", Path(tmp) / "fold"
+        cv2.imwrite(str(png), strip)
+        _tess(png, base, langs, dpi, psm=6)
+        h2 = parse_hocr(base.with_suffix(".hocr"))
+    new = [(w[0], w[1], x0 + w[2] / FOLD_STRETCH, x0 + w[4] / FOLD_STRETCH, w[3], w[5]) for w in h2.words if w[0].strip()]
+    changed = 0
+    for li, wi in sorted(ends, reverse=True):                   # from the back: replacing words shifts the ones after them
+        ln = h.lines[li]
+        k = ln.get("at", -1) + wi
+        if ln.get("at") is None or k >= len(h.words) or h.words[k][0] != ln["words"][wi]:
+            continue
+        old = h.words[k]
+        mid = (old[3] + old[5]) / 2
+        near = [w for w in new if w[4] <= mid <= w[5] and w[3] > old[2] and w[2] < old[4] and any(c.isalnum() for c in w[0])]
+        if not near:
+            continue
+        best = max(near, key=lambda w: w[1])
+        # the old words that the new one covers: it may be one word where the first reading had broken it into pieces
+        covered = [j for j, t in enumerate(ln["words"]) if h.words[ln["at"] + j][2] >= best[2] - 4 and h.words[ln["at"] + j][4] <= best[3] + 4]
+        if not covered or wi not in covered:
+            continue
+        old_conf = sum(h.words[ln["at"] + j][1] for j in covered) / len(covered)
+        if best[1] >= old_conf + 12 and best[1] >= 60:
+            _replace_span(h, li, covered[0], covered[-1], best[0], best[1], (best[2], min(h.words[ln["at"] + j][3] for j in covered), best[3], max(h.words[ln["at"] + j][5] for j in covered)))
+            changed += 1
+    return changed
+
+
+def _replace_span(h: "_Hocr", li: int, a: int, b: int, text: str, conf: int, box: tuple) -> None:
+    """Words a..b of line li become one word; the flat list, the angles and the positions of the later lines follow."""
+    ln = h.lines[li]
+    k0, k1 = ln["at"] + a, ln["at"] + b
+    h.words[k0:k1 + 1] = [(text, conf, int(box[0]), int(box[1]), int(box[2]), int(box[3]))]
+    h.angles[k0:k1 + 1] = [h.angles[k0]]
+    ln["words"][a:b + 1] = [text]
+    ln["confs"][a:b + 1] = [conf]
+    for later in h.lines[li + 1:]:
+        later["at"] -= b - a
+
+
 def compare_readings(a: "_Hocr", b: "_Hocr", map_b=None) -> list[list]:
     """Second opinion: two readings of the same page (the pictures may have different sizes). For every word of `a` the words of `b`
     whose centres lie inside its box are joined; where that differs from the word (ignoring case and punctuation) the pair is

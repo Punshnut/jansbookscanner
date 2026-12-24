@@ -1,0 +1,260 @@
+{
+ "title": {
+  "en": "United Kingdom",
+  "de": "Vereinigtes Königreich",
+  "es": "Reino Unido",
+  "ga": "An Ríocht Aontaithe"
+ },
+ "languages": [
+  "eng"
+ ],
+ "currency": "GBP",
+ "currencies": {
+  "GBP": [
+   "£",
+   "gbp"
+  ],
+  "EUR": [
+   "€",
+   "eur"
+  ]
+ },
+ "decimal": ".",
+ "date_order": "dmy",
+ "months": {
+  "january": 1,
+  "jan": 1,
+  "february": 2,
+  "feb": 2,
+  "march": 3,
+  "mar": 3,
+  "april": 4,
+  "apr": 4,
+  "may": 5,
+  "june": 6,
+  "jun": 6,
+  "july": 7,
+  "jul": 7,
+  "august": 8,
+  "aug": 8,
+  "september": 9,
+  "sep": 9,
+  "sept": 9,
+  "october": 10,
+  "oct": 10,
+  "november": 11,
+  "nov": 11,
+  "december": 12,
+  "dec": 12
+ },
+ "types": {
+  "invoice": {
+   "label": "Invoice",
+   "words": [
+    "invoice",
+    "tax invoice"
+   ]
+  },
+  "receipt": {
+   "label": "Receipt",
+   "words": [
+    "receipt"
+   ]
+  },
+  "contract": {
+   "label": "Contract",
+   "words": [
+    "contract",
+    "agreement",
+    "tenancy agreement"
+   ]
+  },
+  "cancellation": {
+   "label": "Cancellation",
+   "words": [
+    "cancellation",
+    "notice of termination"
+   ]
+  },
+  "decision": {
+   "label": "Notice",
+   "words": [
+    "notice",
+    "assessment"
+   ]
+  },
+  "offer": {
+   "label": "Quote",
+   "words": [
+    "quote",
+    "quotation",
+    "estimate"
+   ]
+  },
+  "delivery_note": {
+   "label": "Delivery note",
+   "words": [
+    "delivery note",
+    "dispatch note"
+   ]
+  },
+  "statement": {
+   "label": "Statement",
+   "words": [
+    "statement"
+   ]
+  },
+  "reminder": {
+   "label": "Reminder",
+   "words": [
+    "reminder",
+    "final demand",
+    "overdue"
+   ]
+  },
+  "order": {
+   "label": "Order",
+   "words": [
+    "order confirmation",
+    "purchase order",
+    "order"
+   ]
+  },
+  "credit_note": {
+   "label": "Credit note",
+   "words": [
+    "credit note"
+   ]
+  },
+  "settlement": {
+   "label": "Payslip",
+   "words": [
+    "payslip",
+    "pay slip"
+   ]
+  },
+  "certificate": {
+   "label": "Certificate",
+   "words": [
+    "certificate"
+   ]
+  },
+  "application": {
+   "label": "Application",
+   "words": [
+    "application"
+   ]
+  },
+  "policy": {
+   "label": "Policy",
+   "words": [
+    "policy",
+    "insurance"
+   ]
+  },
+  "invitation": {
+   "label": "Invitation",
+   "words": [
+    "invitation"
+   ]
+  },
+  "minutes": {
+   "label": "Minutes",
+   "words": [
+    "minutes"
+   ]
+  },
+  "letter": {
+   "label": "Letter",
+   "words": [
+    "letter"
+   ]
+  }
+ },
+ "total_keys": [
+  "total due",
+  "amount due",
+  "balance due",
+  "invoice total",
+  "grand total",
+  "total payable",
+  "total amount",
+  "amount payable",
+  "total",
+  "amount"
+ ],
+ "net_keys": [
+  "net",
+  "subtotal",
+  "sub-total",
+  "net amount"
+ ],
+ "skip_total": [
+  "discount",
+  "deposit"
+ ],
+ "vat_keys": [
+  "vat"
+ ],
+ "vat_rates": [
+  20,
+  5,
+  0
+ ],
+ "number_keys": [
+  "no",
+  "number",
+  "invoice number",
+  "invoice no",
+  "reference",
+  "ref",
+  "account number",
+  "customer number"
+ ],
+ "subject_keys": [
+  "subject",
+  "re"
+ ],
+ "due_keys": [
+  "due date",
+  "payment due",
+  "pay by",
+  "due by"
+ ],
+ "address_words": [
+  "street",
+  "st.",
+  "road",
+  "rd.",
+  "lane",
+  "avenue",
+  "ave.",
+  "close",
+  "drive"
+ ],
+ "contact_words": [
+  "tel",
+  "phone",
+  "fax",
+  "iban",
+  "bic",
+  "sort code",
+  "www",
+  "email",
+  "e-mail"
+ ],
+ "stopwords": [
+  "the",
+  "and",
+  "of",
+  "to",
+  "for",
+  "with",
+  "your",
+  "you",
+  "please",
+  "payment",
+  "date",
+  "account"
+ ]
+}
