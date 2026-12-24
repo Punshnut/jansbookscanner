@@ -445,6 +445,9 @@ def _resolve_contents(project: Project, toc, vocab: set, pages: list, hocrs: dic
         if edits is not None:
             TE.apply(toc, edits)
         T.resolve_targets(toc.entries, [l for l, _ in labels], [hocrs.get(p.key) for p in pages], set(toc.pages))
+        if T.refine_titles(toc.entries, [hocrs.get(p.key) for p in pages]):
+            console.print("[dim]Contents: titles taken from the pages they point to where those read better[/]")
+        toc.entries = [e for e in toc.entries if e.title]
         (root / "cache" / "toc.json").write_text(json.dumps(toc.to_dict(), ensure_ascii=False, indent=1))
         console.print(f"[dim]Contents: {T.summary(toc)}[/]")
     project.toc = toc
@@ -745,6 +748,11 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
     taken = refused.reconcile(project)                     # no page is lost to a refusal of the automatic mode
     if taken:
         console.print(f"[yellow]{len(taken)} kept pictures show pages the book did not have: taken over (scans {', '.join(map(str, taken))})")
+    from ..capture import survey
+    sv = survey.run(project)                              # every shot of the book, also those in the bin: the best of each page stays, or they are calculated into one
+    if sv["groups"]:
+        console.print(f"[dim]Survey of the shots: {len(sv['groups'])} pages photographed more than once, {sv['restored']} taken out of the bin, "
+                      f"{sv['set_aside']} put aside, {sv['mended']} calculated from several shots[/]")
     aside = refused.set_aside_covered(project)             # of two shots of a page, the one with the hand over it leaves
     if aside:
         console.print(f"[yellow]{len(aside)} shots with a hand over the print set aside, a free shot of the same page is in the book "
@@ -1171,10 +1179,13 @@ def _pdfa_lines(outputs: dict) -> list[str]:
     return md
 
 
-def _ocr_lines(pages: list, res, hocrs: dict) -> tuple[list[str], list]:
-    """How sure the text recognition was; also returns (confidence, page) of the text pages."""
+def _ocr_lines(pages: list, res, hocrs: dict, root: Path | None = None) -> tuple[list[str], list]:
+    """How sure the text recognition was; also returns (confidence, page) of the text pages. Words inside a picture (the labels of a
+    diagram) do not count: they say nothing about how the text was read."""
     md: list[str] = []
-    confs = [(O.mean_conf(hocrs[p.key]), i) for i, p in enumerate(pages, 1)
+    from . import figures_out as FO
+    boxes = FO.boxes_by_page(root) if root is not None else {}
+    confs = [(O.mean_conf(hocrs[p.key], boxes.get(p.key)), i) for i, p in enumerate(pages, 1)
              if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
     if confs:
         low = sorted(confs)[:5]
@@ -1229,6 +1240,8 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
+    from ..capture import survey as _SV
+    md += _SV.lines(project.root)
     try:
         from ..core import fatigue as FT
         for h in FT.slackened(project.root / "events.jsonl"):
@@ -1238,7 +1251,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         swallowed("export._report")
     md += _list_lines(project)
     md += _pdfa_lines(outputs)
-    lines, confs = _ocr_lines(pages, res, hocrs)
+    lines, confs = _ocr_lines(pages, res, hocrs, project.root)
     md += lines
     lines, ev = _evenness_lines(project)
     md += lines
@@ -1268,9 +1281,9 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     chapters = [(i, O.first_line(hocrs[p.key])) for i, p in enumerate(pages, 1)
                 if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and O.first_line(hocrs[p.key])]
     try:
-        from . import precision
+        from . import figures_out as FO, precision
         chapters = precision.chapters_of(project.root) or chapters          # the headings of the outline, also for the findings by chapter
-        pr = precision.measure(pages, res.feats, lay, res.dpi, hocrs, issues, chapters)
+        pr = precision.measure(pages, res.feats, lay, res.dpi, hocrs, issues, chapters, FO.boxes_by_page(project.root))
         precision.save(project.root, pr)
         extra = precision.as_issues(pr, pages, project.root, V.describe, V.Issue)
         if extra:

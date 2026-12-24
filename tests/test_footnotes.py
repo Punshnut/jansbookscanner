@@ -38,5 +38,7 @@ plain = [p for p in O.page_paragraphs(hocr(["and more of the same text in small 
 check("small print without a number is no footnote", plain == [], plain)
 gaps = V.caption_gaps([hocr(["1 One."]), hocr(["2 Two."]), hocr(["4 Four."])])
 check("a missing footnote number is reported", [g[1]["kind"] + " " + g[1]["missing"] for g in gaps] == ["Footnote 3"], gaps)
+again = V.caption_gaps([hocr(["1 One."]), hocr(["2 Two."]), hocr(["1 One."]), hocr(["2 Two."]), hocr(["4 Four."])])
+check("footnotes that start again are no running count", not [g for g in again if g[1]["kind"] == "Footnote"], again)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

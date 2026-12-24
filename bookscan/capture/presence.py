@@ -24,15 +24,16 @@ def _skin_from_outside(img: np.ndarray, reach: float | None = None) -> np.ndarra
     # fingers under the lamp are partly washed out (pale, yellowish): they count if they hang together with real skin tones
     washed = (cr >= 131) & (cr <= 178) & (s >= 28) & (s <= 180) & (v >= 200) & ((h <= 32) | (h >= 170))
     skin = cv2.morphologyEx((strict | washed).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    n, lab, st, _ = cv2.connectedComponentsWithStats(skin, 8)
+    # a bracelet or a watch cuts the hand from the arm: the pieces are looked at together (the mask itself stays as it is)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(skin, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))), 8)
     H, W = skin.shape
     out = np.zeros_like(skin)
     for i in range(1, n):
         x, y, w, hh, a = st[i]
         beyond = reach is not None and x + w >= reach * W and x > 0.6 * W
         if (beyond or x <= 1 or y <= 1 or x + w >= W - 1 or y + hh >= H - 1) and a > (0.002 if reach is None else 0.0006) * H * W:
-            blob = lab == i
-            if strict[blob].mean() > 0.12:          # warm paper alone has no real skin tones
+            blob = (lab == i) & (skin > 0)
+            if blob.any() and strict[blob].mean() > 0.12:          # warm paper alone has no real skin tones
                 out[blob] = 1
     return out
 

@@ -372,6 +372,8 @@ class Jobs:
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
                         job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
                     elif kind == "check":
+                        from ..capture import survey as SURVEY
+                        SURVEY.run(p)                       # first the shots of the same page are settled
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
                         doubles = FILL.settle_doubles(p)
                         moved = COVERS.arrange(p)

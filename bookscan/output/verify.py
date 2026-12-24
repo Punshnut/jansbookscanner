@@ -265,16 +265,20 @@ def caption_gaps(hocrs: list) -> list[tuple[int, dict]]:
             m = re.match(r"\s*([A-Za-z]+)\.?\s*(\d{1,3})\s*[:.\-–—]", " ".join(line["words"]))
             if m and m.group(1).lower() in words:
                 seen.setdefault(words[m.group(1).lower()], {}).setdefault(int(m.group(2)), pos)
+    foot_seq: list[int] = []                               # every footnote number in page order: a step back means the count starts again
     for pos, h in enumerate(hocrs, 1):                     # footnotes, as far as their block is recognised
         for note in (p for p in (O.page_paragraphs(h) if h is not None and h.lines and getattr(h, "page", None) else []) if p["kind"] == "footnote"):
             m = re.match(r"\W{0,2}(\d{1,3})\b", note["text"])
             if m:
                 seen.setdefault("Footnote", {}).setdefault(int(m.group(1)), pos)
+                foot_seq.append(int(m.group(1)))
     out = []
     for kind, numbers in seen.items():
         found = sorted(numbers)
         if len(found) < 3:                                  # too few to call it a count
             continue
+        if kind == "Footnote" and any(b < a for a, b in zip(foot_seq, foot_seq[1:])):
+            continue                                        # footnotes that start again at 1 (per chapter or page) have no running count to break
         for a, b in zip(found, found[1:]):
             if 1 < b - a <= MAX_NUMBER_GAP + 1:
                 out.append((numbers[b], {"kind": kind, "missing": ", ".join(str(n) for n in range(a + 1, b)), "a": a, "b": b}))
@@ -478,6 +482,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     """
     pages = res.pages
     feats = res.feats
+    from . import figures_out as _FO
+    fig_boxes = _FO.boxes_by_page(project.root)
     ok_sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in pages
                 if feats.get(p.key, {}).get("ok")]
     ref = (float(np.median([s[0] for s in ok_sizes])), float(np.median([s[1] for s in ok_sizes]))) if ok_sizes else None
@@ -522,7 +528,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 msg, act = describe(code, params)
                 issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter"):
-            conf = O.mean_conf(hocrs[p.key])
+            conf = O.mean_conf(hocrs[p.key], fig_boxes.get(p.key))
             if conf < 0.7:
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)

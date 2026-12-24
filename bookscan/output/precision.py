@@ -53,7 +53,7 @@ def chapters_of(root: Path) -> list[tuple[int, str]]:
     return sorted(out.items())
 
 
-def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, issues: list, chapters: list | None = None) -> dict:
+def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, issues: list, chapters: list | None = None, fig_boxes: dict | None = None) -> dict:
     """{"book": {...}, "blocks": [{first, last, title, pages, conf, top_dev_mm, rms, issues_per_page, flags: [...]}]}"""
     from ..text import ocr as O
     place = layout.get("place") or {}
@@ -65,7 +65,7 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
         text = f.get("ok") and me.get("ptype") in ("text", "chapter", "mixed") and me.get("mode") == "normal"
         row = {"pos": i, "conf": None, "top": None, "rms": None}
         if text and p.key in hocrs and len(hocrs[p.key].words) > 20:
-            row["conf"] = O.mean_conf(hocrs[p.key])
+            row["conf"] = O.mean_conf(hocrs[p.key], (fig_boxes or {}).get(p.key))
         tb, pl = me.get("text_box"), place.get(p.key)
         if text and tb and pl:
             row["top"] = (tb[1] * pl["scale"] + pl["dy"]) * mm

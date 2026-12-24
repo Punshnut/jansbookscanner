@@ -492,8 +492,14 @@ def first_line(hocr: _Hocr, min_len: int = 3) -> str | None:
     return None
 
 
-def mean_conf(hocr: _Hocr) -> float:
-    c = [w[1] for w in hocr.words if w[0] and len(w[0]) > 1]
+def mean_conf(hocr: _Hocr, skip: list | None = None) -> float:
+    """Mean confidence of the words; `skip` are boxes (shares of the page: x0, y0, x1, y1) of pictures: the labels of a circuit diagram
+    are no measure of how well the text was read."""
+    _, _, pw, ph = hocr.page
+    def inside(w) -> bool:
+        cx, cy = (w[2] + w[4]) / 2 / pw, (w[3] + w[5]) / 2 / ph
+        return any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in skip or ())
+    c = [w[1] for w in hocr.words if w[0] and len(w[0]) > 1 and not inside(w)]
     return sum(c) / len(c) / 100.0 if c else 0.0
 
 
@@ -533,7 +539,8 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
     if not offsets:
         return [(man or lab, 1.0 if man else c) for lab, c, man in raw]
     # an uncounted page shifts the offset down by one
-    offsets |= {o - k for o in offsets for k in range(1, sum(unpaged) + 1)}
+    width = [max(1, idx[i + 1] - idx[i]) if i + 1 < n else 1 for i in range(n)]       # a merged double page takes two numbers; left out it takes both
+    offsets |= {o - k for o in offsets for k in range(1, sum(w for w, u in zip(width, unpaged) if u) + 1)}
 
     def cost(i: int, off: int) -> float:
         c = 0.0
@@ -555,12 +562,12 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
         for o in offsets:
             stay = min(((best[k], k) for k in ((o, False), (o, True)) if k in best), default=(1e9, None))
             halves = parts[i - 1] == "L" and parts[i] == "R" and idx[i] == idx[i - 1] + 1
-            back_by = max(0, cheapest[0] - o - sum(unpaged))             # labels going backwards by more than the unnumbered pages allow
+            back_by = max(0, cheapest[0] - o - sum(w for w, u in zip(width, unpaged) if u))             # labels going backwards by more than the unnumbered pages allow
             jump = (best[cheapest] + change + (2.0 if halves else 0.0) + min(4.0, 0.25 * back_by), cheapest)
             val, prev = min(stay, jump, key=lambda t: t[0])
             cur[(o, False)], ptr[(o, False)] = val + cost(i, o), prev
             if unpaged[i] and not reads[i]:
-                left = min(((best[k], k) for k in ((o + 1, False), (o + 1, True)) if k in best), default=None)
+                left = min(((best[k], k) for k in ((o + width[i], False), (o + width[i], True)) if k in best), default=None)
                 if left:
                     cur[(o, True)], ptr[(o, True)] = left[0] + skip, left[1]
         best, back = cur, back + [ptr]

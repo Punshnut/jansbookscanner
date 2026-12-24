@@ -54,6 +54,14 @@ BODY = {"action": "reset"}
 h._p_headings(p, "POST", ["headings"], {})
 h._p_outline(p, "GET", ["outline"], {})
 checks += [("a depth outside 1 to 5 is refused", refused), ("reset brings everything back", all(not r["dropped"] and r["level"] == r["original"] for r in sent["data"]))]
+from types import SimpleNamespace as _NS
+from bookscan.text import toc as _T
+_page = _NS(lines=[{"words": ["11.12", "Die", "Arbeit", "eines", "Miners:", "Proof", "of", "Work", "(PoW)", "159"]}])
+_e1, _e2, _e3 = _T.Entry("Ath ej eines Miners: Proof of Work (PoW)", "159", target=0), _T.Entry("11.12 Die Arbeit eines Miners", "159", target=0), _T.Entry("x" * 120, "159", target=0)
+_T.refine_titles([_e1, _e2, _e3], [_page])
+checks.append(("a misread section number is mended from the target page", _e1.title == "11.12 Die Arbeit eines Miners: Proof of Work (PoW)"))
+checks.append(("a right title stays as printed", _e2.title == "11.12 Die Arbeit eines Miners"))
+checks.append(("a long run of noise is cleared", _e3.title == ""))
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

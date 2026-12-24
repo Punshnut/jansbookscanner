@@ -285,6 +285,20 @@ def _quality(p, capture_id: int) -> float:
     return score - 8.0 * found
 
 
+HAND_FAR = 0.05          # share of the frame covered by a hand that reaches in from outside, from which a shot of a page counts as covered
+
+
+def _covered(p, capture_id: int) -> bool:
+    """A hand lies over the print in this shot (a hand holding the book at its side does not count)."""
+    from .presence import hand_blocks
+    file = next((pg.file for pg in p.pages() if pg.capture_id == capture_id), None)
+    img = cv2.imread(str(p.root / file)) if file else None
+    if img is None:
+        return False
+    blocked, on_page, _ = hand_blocks(img)
+    return bool(blocked) or on_page >= HAND_FAR                  # a whole hand lying on the page (a thumb at the edge is 1 %): this shot is the worse one
+
+
 def same_print(p, a: int, b: int) -> float:
     """How alike the pictures of two captures are (0 when one cannot be read); SURE and more means the same page."""
     store, pages = FingerprintStore(p.root), p.pages()
@@ -319,7 +333,10 @@ def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | 
     old = old.pop()
     if not by_text and same_print(p, capture_id, old) < SURE:
         return None
-    if _quality(p, capture_id) > _quality(p, old) + 1.0:
+    mine_hand, old_hand = _covered(p, capture_id), _covered(p, old)
+    # a shot with a hand over the print never beats a free one, however sharp it is (the contents page of a book was lost this way)
+    better = (not mine_hand) if mine_hand != old_hand else _quality(p, capture_id) > _quality(p, old) + 1.0
+    if better:
         mine = [pg for pg in pages if pg.capture_id == capture_id]
         theirs = [pg for pg in pages if pg.capture_id == old]
         if [x.part for x in mine] != [x.part for x in theirs]:

@@ -16,6 +16,7 @@ from rich.console import Console
 from . import geometry as G
 from . import light as Lt
 from . import objects as O
+from ..core import mended as MD
 from ..core import progress as PG
 from .closed import mark_covers
 from . import redact, sheets
@@ -667,6 +668,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     that both find each other's results in the cache."""
     cid = plist[0].capture_id
     raw = project.root / plist[0].file
+    raw = MD.path_for(project.root, cid, raw) or raw            # shots of one page calculated into one (capture/survey.py)
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]

@@ -86,6 +86,17 @@ def saved(root: Path) -> list[dict]:
         return []
 
 
+def boxes_by_page(root: Path) -> dict[str, list]:
+    """Where the pictures of the last export stand, per page key (shares of the page). A cover or full-page plate is left out: no part of such
+    a page is text to be set against it. Used to keep the labels of a diagram out of the measures of how well the text was read."""
+    out: dict[str, list] = {}
+    for f in saved(root):
+        sh = f.get("share") or []
+        if f.get("page") and len(sh) == 4 and (sh[2] - sh[0]) * (sh[3] - sh[1]) < 0.85:
+            out.setdefault(f["page"], []).append(sh)
+    return out
+
+
 def own_number(caption: str) -> str:
     """The number the book itself gives the picture ("Abb. 3"), or ""."""
     m = OWN_NUMBER.match(caption)

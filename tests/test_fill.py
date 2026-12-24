@@ -52,5 +52,16 @@ check("placed by hand: the gap is closed", fill.gaps(p) == [], fill.gaps(p))
 kept = capture(None, {"fill": "waiting"})
 fill.place(p, kept, None)
 check("left at the end stays at the end", p.pages()[-1].capture_id == kept)
+# two shots of the same pages: the sharper one has a hand over the print, so the free one stays
+old = capture(40, {"report": {"score": 90.0}})
+new = capture(40, {"report": {"score": 70.0}})
+fill._covered = lambda proj, cid: cid == old
+res = fill.settle_pair(p, new, {"L": 40, "R": 41}, old, by_text=True)
+check("a free shot beats a sharper one with a hand over the print", res == (new, old), res)
+fill._covered = lambda proj, cid: False
+a2 = capture(50, {"report": {"score": 70.0}})
+b2 = capture(50, {"report": {"score": 90.0}})
+res = fill.settle_pair(p, b2, {"L": 50, "R": 51}, a2, by_text=True)
+check("without hands the sharper shot still wins", res == (b2, a2), res)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

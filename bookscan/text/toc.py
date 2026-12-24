@@ -510,6 +510,36 @@ def _title_score(entry_title: str, h) -> float:
     return len(tw & _words(_page_text(h))) / len(tw) if tw and h is not None else 0.0
 
 
+def refine_titles(entries: list[Entry], hocrs: list) -> int:
+    """Where an entry points, the page itself shows the heading in a better reading than the small print of the contents page.
+    The line among the first lines of the target page that resembles the entry most (and begins with the same section number, if it has one)
+    becomes the title; an entry whose title is a long run of noise and matches nothing is cleared (the caller drops it). Returns the number changed."""
+    import difflib
+    import unicodedata
+    changed = 0
+    for e in entries:
+        h = hocrs[e.target] if e.target is not None and 0 <= e.target < len(hocrs) else None
+        lines = [" ".join(ln["words"]) for ln in (h.lines[:14] if h is not None else [])]
+        num = re.match(r"\s*(\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)\b", e.title)
+        best, ratio = "", 0.0
+        for ln in lines:
+            if num and not ln.lstrip().startswith(num.group(1)):
+                continue
+            r = difflib.SequenceMatcher(None, e.title.casefold(), ln.casefold()).ratio()
+            if r > ratio:
+                best, ratio = ln.strip(), r
+        best = re.sub(r"\s+\d{1,3}$", "", best)                      # the folio at the end of a running head line is no part of the title
+        plain = lambda x: "".join(c for c in unicodedata.normalize("NFD", x.casefold()) if not unicodedata.combining(c))  # noqa: E731
+        first = lambda x: x.split()[0] if x.split() else ""  # noqa: E731
+        # only a misread section number (A.] for A.1, "Ath ej" for 11.12) is mended: a title that is right but written differently stays as the book prints it
+        if (best and ratio >= 0.55 and first(best) != first(e.title) and re.fullmatch(r"\d+(?:\.\d+)+|[A-Z]\.\d+(?:\.\d+)*", first(best))
+                and plain(best) != plain(e.title) and len(best) >= 0.7 * len(e.title)):
+            e.title, changed = best, changed + 1
+        elif len(e.title) > 110 and ratio < 0.4:
+            e.title = ""
+    return changed
+
+
 def resolve_targets(entries: list[Entry], labels: list[str | None], hocrs: list, toc_pages: set[int]) -> None:
     """Fill entry.target/confidence. labels: printed page number per book position (None = unknown).
 

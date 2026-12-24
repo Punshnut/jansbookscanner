@@ -32,6 +32,19 @@ def running_heads():
     print("running-head chapter numbers are no page numbers ok")
 
 
+def plates_with_a_spread():
+    """A section of plates in which one page is a merged double page (it takes two numbers): all of them are left out together."""
+    idx = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+    unp = [False] * 6 + [True] * 3 + [False] * 6
+    # after the plates (idx 10 ...) the printed numbers go on at 16: 6 pages from 10 to 15
+    raw = [(str(idx[k] + 10), 0.96, None) if k < 6 else (None, 0.0, None) if k < 9 else (str(idx[k] + 6), 0.96, None) for k in range(15)]
+    out = O.correct_labels(raw, idx, ["F"] * 15, unp)
+    assert [lab for lab, _ in out[6:9]] == [None, None, None], out[6:9]
+    assert out[9][0] == "16" and out[5][0] == "15", (out[5], out[9])
+    print("plates with a double page are left out together ok")
+
+
 if __name__ == "__main__":
     main()
     running_heads()
+    plates_with_a_spread()
