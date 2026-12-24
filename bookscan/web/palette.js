@@ -89,7 +89,7 @@
   function help() {
     const groups = [
       [t("Everywhere"), [["Ctrl/Cmd + K", t("Command palette")], ["?", t("Keyboard shortcuts")], ["Ctrl/Cmd + Z", t("Undo the last move or delete")], ["L", t("Calm view: hide or show the bars")], ["F", t("Full screen")], ["Q", t("Shut down jbs …")], ["Esc", t("Close")]]],
-      [t("Scan"), [["Space", t("Scan: capture now")], ["S", t("Scan: start or stop")], ["P", t("Scan: pause or continue")], ["M", t("Scan: automatic or manual")], ["U", t("Scan: undo the last capture")], ["PgDn / Enter", t("Scan: capture now (pedal or remote)")], ["R / PgUp", t("Scan: take the last page again")]]],
+      [t("Scan"), [["Space", t("Scan: capture now")], ["S", t("Scan: start or stop")], ["P", t("Scan: pause or continue")], ["U", t("Scan: undo the last capture")], ["PgDn / Enter", t("Scan: capture now (pedal or remote)")], ["R / PgUp", t("Scan: take the last page again")]]],
       [t("Pages"), [["↑ ↓ ← → Enter", t("Page grid: move and open")], ["← →", t("Pages: previous or next page")], ["E R C T A", t("Page window: page, raw, compare, text, analysis")], ["M", t("Edit page")], ["P X U", t("Page window: keep, retake, clear")], ["N D", t("Next problem, mark done")]]],
       [t("Page editor"), [["H", t("Highlight")], ["N", t("Note")], ["S", t("Black out")], ["R", t("Erase")], ["B", t("Picture area")], ["C", t("Keep only this")], ["Z", t("Zoom")], [t("Ctrl/Cmd + wheel"), t("Zoom around the pointer")], [t("Space + drag"), t("Move the zoomed page")], [t("Arrows, Del"), t("Move or delete the selected area")], ["Ctrl/Cmd + Z", t("Undo the last move or delete")], ["G", t("Make preview")], ["Enter", t("Approve and next")]]],
       [t("To do"), [["↑ ↓ Enter R O", t("To do: choose a finding, look, retake, it is fine")]]],

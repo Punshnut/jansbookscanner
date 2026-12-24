@@ -107,6 +107,7 @@ def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr,
         return (box[0] + x / zoom) * scale[0], (box[1] + y / zoom) * scale[1]
 
     have = [(w[2], w[3], w[4], w[5]) for w in hocr.words]
+    said = [(str(w[0]).lower(), (w[2] + w[4]) / 2, (w[3] + w[5]) / 2, max(w[4] - w[2], w[5] - w[3])) for w in hocr.words]
     added, k = 0, 0
     for count in found["lines"]:
         items = found["words"][k:k + count]
@@ -116,7 +117,8 @@ def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr,
             text = text.strip("@®©°•*|<>~^_")                    # map symbols and dots read as signs
             (a, b), (c, d) = place(x0, y0), place(x1, y1)
             cx, cy = (a + c) / 2, (b + d) / 2
-            if conf >= CLEARLY and (len(text) > 3 or (len(text) == 3 and conf >= 90)) and looks_like_word(text) and not any(_inside(h, cx, cy) for h in have):
+            if conf >= CLEARLY and (len(text) > 3 or (len(text) == 3 and conf >= 90)) and looks_like_word(text) and not any(_inside(h, cx, cy) for h in have) \
+                    and not any(t == text.lower() and abs(cx - x) < 0.6 * big and abs(cy - y) < 0.6 * big for t, x, y, big in said):
                 new.append((text, conf, int(a), int(b), int(c), int(d)))
         if new:
             hocr.words.extend(new)

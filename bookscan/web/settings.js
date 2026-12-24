@@ -22,7 +22,7 @@ const SETDEF = () => [
     ["orientation_place", t("Where the path is shown"), [["tabbar", t("in the tab bar")], ["corner", t("bottom left of each pane")]]]]],
 ];
 const BASIC = ["bulk_documents", "doc_regions", "doc_folders", "repair_mode", "mode", "layout", "sound", "speech", "mute", "page_identity", "setup_check", "camera_name", "export_dir", "backup_dir", "ocr", "ocr_langs", "keep_paper_tone", "crop_to", "own_page_sizes"];
-const EXPERT = ["motion_on", "motion_off", "settle_s", "auto_shots", "auto_shot_gap_s", "duplicate_thresh", "knock_ratio", "jpeg_quality", "jpeg_out", "denoise", "sharpen", "bw_method", "bw_dpi", "focal_factor", "field_width_mm", "warmup_s"];
+const EXPERT = ["motion_on", "motion_off", "auto_shots", "auto_shot_gap_s", "duplicate_thresh", "knock_ratio", "jpeg_quality", "jpeg_out", "denoise", "sharpen", "bw_method", "bw_dpi", "focal_factor", "field_width_mm", "warmup_s"];
 
 // the settings of this browser (not of a book): how jbs looks
 const LOCALSET = () => [

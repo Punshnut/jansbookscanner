@@ -52,14 +52,13 @@ function viewScan() {
       <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div></div>
     <div class="bar" style="margin:6px 0 0"><i id="mot"></i></div>
     <div class="toolbar">
-      <button class="b pri" id="bStart">${esc(t("Start scan"))} <kbd>S</kbd></button>
-      <button class="b bad hidden" id="bStop">${esc(t("Stop"))} <kbd>S</kbd></button>
+      <button class="b pri" id="bStart" title="${esc(t("Scan on: the page turns are detected by themselves. Scan off: you take every picture yourself (space bar, button or pedal) - with the same previews and the same processing."))}">${esc(t("Scan on"))} <kbd>S</kbd></button>
+      <button class="b bad hidden" id="bStop" title="${esc(t("Scan off: from now on every picture is taken by you"))}">${esc(t("Scan off"))} <kbd>S</kbd></button>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))} <kbd>U</kbd></button>
       <button class="b pri hidden" id="bFinishDoc" title="${esc(t("The document in hand is complete: name it, and the next capture starts a new one"))}">${esc(t("Finish document"))} <kbd>D</kbd></button>
       <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
       <span class="sp"></span>
-      <div class="seg" id="modeSeg" title="${esc(t("Auto: page turns are detected · Manual: only on button/space bar"))}"><button data-m="auto">${esc(t("Auto"))}</button><button data-m="manual">${esc(t("Manual"))}</button></div><kbd title="${esc(t("Scan: automatic or manual"))}">M</kbd>
     </div>
     <details class="more" id="moreBox"><summary>${esc(t("More"))}</summary>
       <div class="row"><div class="seg" id="kindSeg" title="${esc(t("Cover: closed book, one capture · Glossy: shiny pages and posters"))}"><button data-kd="page">${esc(t("Page"))}</button><button data-kd="glossy">${esc(t("Glossy page"))}</button><button data-kd="cover">${esc(t("Book cover"))}</button><button data-kd="spine">${esc(t("Book spine"))}</button></div>
@@ -130,7 +129,6 @@ function viewScan() {
   $("#bMonitor").onclick = () => { S.monitor = true; paintMonitor(); };
   // the kind can be chosen before anything runs: the next single picture or scan uses it
   $("#kindSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; if (S.scan.running) return api("scan/kind", "POST", { kind: b.dataset.kd }); S.nextKind = b.dataset.kd; paintScan(); };
-  $("#modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
   $("#placeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) { S.place = b.dataset.p; paintScan(); } };
   startPreview(); paintScan(); renderStrip(); paintNotes(); pollOverlay();
 }
@@ -157,14 +155,10 @@ async function takeShot() {
   takeShot.busy = true;
   try { await startScan(true); } finally { setTimeout(() => (takeShot.busy = false), 600); }
 }
-async function setMode(m) {
-  if (S.scan.running) await api("scan/mode", "POST", { mode: m });
-  else { if (!need()) return; await api(P(), "PATCH", { settings: { mode: m } }); S.info.settings.mode = m; paintScan(); }
-}
 async function startScan(once) {
   once = once === true;                                          // (also used as a click handler)
   if (!need()) return;
-  const mode = (S.info && S.info.settings.mode) || "auto", n = $("#placeN").value.trim();
+  const mode = "auto", n = $("#placeN").value.trim();             // scan on is the automatic mode; by hand is scan off
   const body = { project: S.project, mode };
   if (S.place === "after") { if (n === "") return toast(t("Please say after which page to insert"), "bad"); body.after = Number(n); }
   if (S.place === "replace") { if (n === "") return toast(t("Please say which page to replace"), "bad"); body.replace = Number(n); }
@@ -315,8 +309,6 @@ function paintScan() {
   $("#bgPause").classList.toggle("hidden", bgOff); $("#bgPause").textContent = bg && bg.user_paused ? t("Resume background work") : t("Pause background work");
   $("#bgInfo").textContent = bg && bg.user_paused ? t("Background work is paused") : bgOff ? t("Background work is off") : !bg || !bg.total ? "" : bg.paused ? t("Background work waits while capturing") :
     bg.waiting + bg.running ? t("Background: {d} of {n} tasks done", { d: bg.done, n: bg.total }) : t("Background: everything computed so far is ready");
-  const mode = run ? s.mode : (S.info ? S.info.settings.mode : "auto");
-  document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
   document.querySelectorAll("#kindSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kd === (run ? s.kind : S.nextKind || "page")));
   $("#bTest").classList.toggle("hidden", run);
   $("#bStart").classList.toggle("hidden", run); $("#bStop").classList.toggle("hidden", !run); $("#bPause").classList.toggle("hidden", !run);
@@ -359,10 +351,11 @@ function paintHero(s, cls, big, sub) {
 }
 /** The pages of the latest capture, straightened. The background worker makes them a few seconds after the shot. */
 function paintFlat() {
-  const card = $("#flatCard"), keys = (S.scan.running && S.scan.last_keys) || [];
+  const card = $("#flatCard"), keys = (S.scan.project === S.project && S.scan.last_keys) || [];
   const off = ((S.info || {}).settings || {}).background === "off";
-  card.classList.toggle("hidden", !keys.length || off);
+  card.classList.toggle("hidden", off);                          // the place stays (no jumping when the first picture arrives)
   const box = $("#flat"), want = keys.join(",");
+  if (!keys.length && !off && box.dataset.keys !== "") { box.dataset.keys = ""; box.replaceChildren(el(`<div class="hint flatempty">${esc(t("The straightened pages of the last picture appear here."))}</div>`)); return; }
   if (off || box.dataset.keys === want) return;
   box.dataset.keys = want;
   box.replaceChildren(...keys.map((key) => {

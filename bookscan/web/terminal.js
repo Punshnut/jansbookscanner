@@ -3,7 +3,7 @@
 // drawn the way a terminal draws them. The server keeps the latest text (core/termlog.py); this panel asks for what is new.
 
 const TERM = { seq: 0, lines: [[]], row: 0, col: 0, style: "", open: false, follow: true, timer: null, unread: 0, dirty: new Set(), filter: "" };
-const TERM_MAX = 4000;                                                   // lines kept in the page
+const TERM_MAX = 30000;                                                  // lines kept in the page
 const ANSI16 = ["k", "r", "g", "y", "b", "m", "c", "w"];
 
 /** Apply one SGR code list (the numbers of ESC[...m) to the current style, kept as a short string of class names. */

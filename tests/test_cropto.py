@@ -45,5 +45,26 @@ check("paper mode: left-hand pages end at the right edge (gutter side)", all(abs
 check("paper mode: the sheet is large enough, nothing of the paper is cut", pp["canvas"][0] >= 1000 and pp["canvas"][1] >= 1900, pp["canvas"])
 check("paper mode is marked in the layout", pp["crop_to"] == "paper" and all(v["anchor"] == "paper" for v in pp["place"].values()))
 check("a canvas fixed earlier is kept if it fits", book_layout(pages, feats, 300.0, [pp["canvas"][0] + 5, pp["canvas"][1] + 5], "paper")["canvas"] == [pp["canvas"][0] + 5, pp["canvas"][1] + 5])
+# a stretch of pages whose whole block of print sits 90 px lower (the book lay tilted): held by their text like the others
+pages2, feats2 = [], {}
+for i in range(1, 25):
+    p = pg(100 + i, "R" if i % 2 == 0 else "L")
+    pages2.append(p)
+    shift = 90 if (i % 2 == 0 and 8 <= i <= 20) else 0
+    feats2[p.key] = {"ok": True, "measure": {"W": 1000, "H": 2000, "ptype": "text", "text_box": (110, 150 + shift, 880, 1850 + shift), "pitch": 40.0, "mode": "normal"}, "model": {"edges": {"top": False, "bottom": False}}}
+lay2 = book_layout(pages2, feats2, 300.0, None, "text")
+tops = [feats2[p.key]["measure"]["text_box"][1] * lay2["place"][p.key]["scale"] + lay2["place"][p.key]["dy"] for p in pages2]
+check("a stretch of pages with the print 90 px lower is held by its text", max(tops) - min(tops) < 25, (min(tops), max(tops)))
+# the running head on one place, the body below it starting at different heights (a heading, a figure): the heads line up
+pages3, feats3 = [], {}
+for i in range(1, 25):
+    p = pg(200 + i, "R" if i % 2 == 0 else "L")
+    pages3.append(p)
+    body = 250 + (i * 37) % 70                        # the first line of the body varies from page to page
+    feats3[p.key] = {"ok": True, "measure": {"W": 1000, "H": 2000, "ptype": "text", "text_box": (110, 120, 880, 1850), "body_box": (110, body, 880, 1850),
+                                              "header": [110, 120, 880, 146], "pitch": 40.0, "mode": "normal"}, "model": {"edges": {"top": False, "bottom": False}}}
+lay3 = book_layout(pages3, feats3, 300.0, None, "text")
+heads = [120 * lay3["place"][p.key]["scale"] + lay3["place"][p.key]["dy"] for p in pages3]
+check("the running head stands on the same place of every page, whatever the body below it", max(heads) - min(heads) < 3, (min(heads), max(heads)))
 print("Result:", "all ok" if not bad else f"{bad} failed")
 raise SystemExit(bool(bad))

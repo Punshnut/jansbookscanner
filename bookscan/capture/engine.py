@@ -641,7 +641,8 @@ class ScanEngine:
     def _cone_logic(self, img: np.ndarray, cid: int, kind: str) -> bool:
         if kind != "page" or not self.s.get("glare_second_shot", True):
             return False
-        if picture_share(img) < PICTURE_WORTH_IT and cone_share(img) < CONE_WORTH_IT:
+        cone = cone_share(img)
+        if cone < (CONE_WORTH_IT / 2 if picture_share(img) >= PICTURE_WORTH_IT else CONE_WORTH_IT):      # many pictures: a little haze is enough; no haze: no second shot
             return False
         self.shift_pending = {"scan": cid, "kind": "cone", "pos": self._page_pos(cid), "shots": 1}
         self._cone_picture = img
@@ -1135,9 +1136,39 @@ class ScanEngine:
                     if self.status != "No book detected":
                         self._why("waiting", "no book in the picture", coverage=self.report.coverage, limit=0.08)
                     self.status = "No book detected"
+                elif self._hand_in_way(cam):
+                    pass                                                  # a hand that rests over the page is calm, too: wait for it to go (the burst would only refuse it)
                 else:
+                    self._hand_since = None
                     self.state, self.status = "burst", "Capturing …"
                     self._burst(cam, f"calm for {self._calm()} s after a page turn")
+
+    HAND_WAIT_MAX = 10.0              # seconds the automatic mode waits for a hand to leave before it tries anyway
+
+    def _hand_in_way(self, cam) -> bool:
+        """True while a hand lies over the print (or far on a page without print) in the frame that would be captured now. The automatic mode waits
+        for it to go instead of taking a burst that is refused (Lea's scan: 11 of 30 automatic bursts were lost to a hand that stayed still)."""
+        frame = cam.latest()[0]
+        if frame is None or self.kind in ("cover", "spine"):
+            return False
+        since = getattr(self, "_hand_since", None)
+        try:
+            blocked, on_page, on_text = hand_blocks(frame)
+        except Exception:  # noqa: BLE001
+            swallowed("engine._hand_in_way")
+            return False
+        if not blocked:
+            self._hand_since = None
+            return False
+        now = time.time()
+        if since is None:
+            self._hand_since = since = now
+            self._why("waiting", "a hand is over the page: waiting for it to go", on_page=round(on_page, 4), on_text=round(on_text, 4))
+            self.hand_waits = getattr(self, "hand_waits", 0) + 1
+        if now - since > self.HAND_WAIT_MAX:
+            return False
+        self.status = "Take your hand out of the picture"
+        return True
 
     def _handle_trigger(self, cam):
         """A key, pedal, knock or button press: one picture (or a burst) taken now and stored. True when a single picture was asked for and is done."""

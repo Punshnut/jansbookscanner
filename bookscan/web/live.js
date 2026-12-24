@@ -115,9 +115,11 @@ async function retake(pos) {
   if (S.scan.running) { try { await api("scan/replace", "POST", { position: pos }); toast(t("Lay the page as before - the next capture replaces it"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } return; }
   S.place = "replace"; paintScan(); $("#placeN").value = pos; startScan();
 }
-function speakAdvice() {              // only serious findings are announced; the rest stays in the bar
+function speakAdvice() {              // only serious findings about the last few pages are announced; the rest stays in the bar and in the log
   const st = (S.info || {}).settings || {};
+  const total = (S.info && S.info.pages) || 0, near = (a) => !total || a.pos >= total - 8;       // about the last four captures: the book is still under the hands
   if (muted() || !(st.sound || st.speech) || !S.scan.running) { S.advice.forEach((a) => S.spoken.add(a.id)); return; }
+  S.advice.filter((a) => a.heavy && !near(a) && !S.spoken.has(a.id)).forEach((a) => S.spoken.add(a.id));      // far back: no start in the middle of the next page
   S.advice.filter((a) => a.heavy && !S.spoken.has(a.id)).slice(0, 1).forEach((a) => {
     S.spoken.add(a.id);
     if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}: please retake", { n: a.pos })); u.lang = speechLang(); speechSynthesis.speak(u); }
@@ -176,7 +178,6 @@ document.addEventListener("keydown", (e) => {
   if (!S.scan.running) return;
   else if ((e.key === "d" || e.key === "D") && S.info && S.info.settings.bulk_documents) { e.preventDefault(); if (!e.repeat) finishDocument(); }
   else if (e.key === "p" || e.key === "P") api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
-  else if (e.key === "m" || e.key === "M") setMode(S.scan.mode === "auto" ? "manual" : "auto");
   else if (e.key === "u" || e.key === "U") api("scan/undo", "POST");
 });
 

@@ -93,11 +93,34 @@ function paintOffer(issues) {
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
 }
 // the pages worth a second shot, in book order: one click starts with the first, the Scan view then names the next
-function paintRetakes(issues) {
-  const pages = [...new Set(issues.filter((i) => needsAttention(i) && (LOSS.has(i.code) || i.code === "soft_shot") && i.code !== "page_missing").map((i) => i.pos))].sort((a, b) => a - b);
+async function paintRetakes(issues) {
+  const open = issues.filter((i) => needsAttention(i) && (LOSS.has(i.code) || i.code === "soft_shot") && i.code !== "page_missing");
+  const pages = [...new Set(open.map((i) => i.pos))].sort((a, b) => a - b);
   if (!pages.length) return;
-  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Worth a second shot: {n} pages", { n: pages.length }))}</b> <span class="hint">${esc(pages.slice(0, 30).join(", "))}${pages.length > 30 ? " …" : ""}</span><div class="row" style="margin-top:8px"><button class="b pri">${esc(t("Retake them one after another"))}</button></div></div>`);
-  $("button", box).onclick = () => { localStorage.setItem("retakes:" + S.project, JSON.stringify(pages)); go("scan"); };
+  let list = []; try { list = await api(P("pages")); } catch { /* the chips then carry the position */ }
+  const byPos = Object.fromEntries(list.map((p) => [p.pos, p]));
+  // the printed number where it was read surely; a tilde where it is only presumed (inferred or read unsurely)
+  const name = (pos) => { const p = byPos[pos], l = p && p.label; return l ? ((p.label_conf === null || p.label_conf === undefined || p.label_conf >= 0.6) ? l : "~" + l) : "#" + pos; };
+  const why = (pos) => open.filter((i) => i.pos === pos).map((i) => issueText(i).message).join(" ");
+  const folds = open.filter((i) => i.code === "text_lost_at_fold").map((i) => i.pos);
+  const chips = (ps) => ps.slice(0, 60).map((pos) => `<button class="chip" data-pv="${pos}" title="${esc(why(pos))}">${esc(name(pos))}</button>`).join(" ") + (ps.length > 60 ? " …" : "");
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Worth a second shot: {n} pages", { n: pages.length }))}</b>
+    <div class="hint" style="margin:4px 0 6px">${esc(t("Scan these again while you still have the book. A number with ~ is presumed, not read surely. Click a page to see it."))}</div>
+    ${folds.length ? `<div style="margin:6px 0"><b>${esc(t("The last characters at the fold are too narrow to read"))}</b> (${folds.length}) ${chips(folds)}</div>` : ""}
+    <div style="margin:6px 0">${chips(pages.filter((p) => !folds.includes(p)))}</div>
+    <div id="pvBox"></div>
+    <div class="row" style="margin-top:8px"><button class="b pri" id="rtGo">${esc(t("Retake them one after another"))}</button></div></div>`);
+  $("#rtGo", box).onclick = () => { localStorage.setItem("retakes:" + S.project, JSON.stringify(pages)); go("scan"); };
+  box.onclick = (e) => {
+    const c = e.target.closest("[data-pv]"); if (!c) return;
+    const pos = +c.dataset.pv, p = byPos[pos], pv = $("#pvBox", box);
+    if (!p) return;
+    pv.innerHTML = `<div class="row" style="margin-top:8px;align-items:flex-start;gap:12px"><img src="/api/${P("images/page/" + p.key)}?w=420" style="max-width:300px;border:1px solid var(--line)" alt="">
+      <div style="flex:1;min-width:0"><b>${esc(t("Page {n}", { n: name(pos) }))}</b> <span class="hint">#${pos} · ${scanId(p.scan)}</span><div style="margin:6px 0">${esc(why(pos))}</div>
+      <button class="b" data-open="${pos}">${esc(t("Open page"))}</button> <button class="b pri" data-rs="${pos}">${esc(t("Rescan"))}</button></div></div>`;
+    $("[data-open]", pv).onclick = () => pageDetail(p);
+    $("[data-rs]", pv).onclick = () => { S.place = "replace"; go("scan"); setTimeout(() => { $("#placeN").value = pos; paintScan(); toast(t("Replacing page {n}: start the scan", { n: pos })); }, 80); };
+  };
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
 }
 /**

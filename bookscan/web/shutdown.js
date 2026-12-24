@@ -24,6 +24,7 @@ async function shutDown(fromTerminal = false) {
   document.body.append(cover);
   const show = (pct, text) => { $("#sdBar").style.width = pct + "%"; $("#sdStep").textContent = text; };
   const done = () => {
+    endExtras(cover.querySelector(".card"));
     show(100, t("You can close the browser now. The terminal may need a few more seconds."));
     $("#sdTitle").textContent = t("jbs is shutting down");
     if (window.liveEvents) window.liveEvents.close();               // no "connection lost": it was wanted
@@ -39,6 +40,21 @@ async function shutDown(fromTerminal = false) {
   done();
 }
 
+// On the closing screen: the links of the footer, and "Back to jbs", shown only while a jbs answers at this address again.
+function endExtras(card) {
+  if (!card || card.querySelector(".endlinks")) return;
+  const links = [...document.querySelectorAll("#links a[href^='http']")].map((a) => `<a href="${esc(a.href)}" target="_blank" rel="noopener noreferrer">${esc(a.textContent)}</a>`).join("");
+  card.append(el(`<div class="endlinks">${links}</div>`));
+  const back = el(`<div class="endback hidden"><a class="b" href="/">${esc(t("Back to jbs"))}</a><div class="hint">${esc(t("jbs is running again at this address."))}</div></div>`);
+  card.append(back);
+  let wasDown = false;                                            // only after it was really gone: a closing jbs still answers for a moment
+  setInterval(async () => {
+    const ok = await fetch("/api/health", { cache: "no-store" }).then((r) => r.ok).catch(() => false);
+    if (!ok) wasDown = true;
+    back.classList.toggle("hidden", !(ok && wasDown));
+  }, 1500);
+}
+
 let gone = 0;
 setInterval(async () => {
   if (closingShown) return;
@@ -50,6 +66,7 @@ setInterval(async () => {
     if (window.liveEvents) window.liveEvents.close();
     document.body.append(el(`<div class="closing" role="alertdialog"><div class="card"><div class="big">${esc(t("jbs is shutting down"))}</div>
       <div class="bar"><i style="width:100%"></i></div><div class="hint">${esc(t("You can close the browser now. The terminal may need a few more seconds."))}</div></div></div>`));
+    endExtras(document.querySelector(".closing .card"));
   }
 }, 700);
 

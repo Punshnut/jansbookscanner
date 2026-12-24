@@ -19,10 +19,10 @@ SURE = 0.25              # only from here on a capture is replaced or left out: 
 SAME = 0.12              # share of features found again, consistently placed: the same page (different pages stay below 0.03)
 
 
-def fingerprint(img: np.ndarray) -> dict | None:
+def fingerprint(img: np.ndarray, colour: bool = False) -> dict | None:
     if img.shape[1] > WIDTH:
         img = cv2.resize(img, (WIDTH, round(img.shape[0] * WIDTH / img.shape[1])), interpolation=cv2.INTER_AREA)
-    kp, des = _features(cv2.GaussianBlur(img, (0, 0), 1.0))
+    kp, des = _features(cv2.GaussianBlur(img, (0, 0), 1.0), colour)
     if des is None or len(kp) < 40:
         return None
     order = np.argsort([-k.response for k in kp])[:N_FEATURES]

@@ -55,5 +55,12 @@ holed = page_.copy()
 holed[300:600, 100:700] = 245
 check("an untouched page loses nothing", print_lost(page_, page_, none) == 0.0)
 check("a filled hole in the text is noticed", print_lost(page_, holed, none) > 0.1, print_lost(page_, holed, none))
+# pages to scan again are named by their printed number, a presumed one with a tilde
+from types import SimpleNamespace as NS  # noqa: E402
+from bookscan.output import verify as V_  # noqa: E402
+pg_ = [NS(label="12", label_conf=0.95, label_src="ocr", capture_id=9), NS(label="14", label_conf=0.3, label_src="infer", capture_id=10), NS(label=None, label_conf=None, label_src="", capture_id=11)]
+iss_ = [V_.Issue(i + 1, f"k{i}", 9 + i, "warn", "text_lost_at_fold", "", "", None, {}, {"pct": 20.0}) for i in range(3)]
+line_ = " ".join(V_.rescan_lines(iss_, pg_))
+check("pages to scan again are named, presumed numbers with a tilde", "12 (scan 9)" in line_ and "~14 (scan 10)" in line_ and "no.3 (scan 11)" in line_, line_)
 print("Result:", "all ok" if ok else "FAILED")
 raise SystemExit(0 if ok else 1)

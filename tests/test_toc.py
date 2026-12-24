@@ -115,8 +115,18 @@ def plain_toc_tests():
     check("markdown without number column", "- Vorwort -> position 3" in md, md.splitlines()[2:4])
 
 
+def gap_tests():
+    """A contents list that skips whole chapters points at a missing contents page; a misread number does not."""
+    E = lambda t: T.Entry(title=t, number="1")  # noqa: E731
+    seq = [E("3.9 Ein Titel"), E("3.10 Zusammenfassung"), E("8.2 S/MIME und mehr"), E("8.3 Weiter")]
+    check("contents gap found", T.gaps(seq) == [("3.10 Zusammenfassung", "8.2 S/MIME und mehr")], T.gaps(seq))
+    odd = [E("7.1 Erstens"), E("1.2 Misread number"), E("7.3 Drittens")]
+    check("misread number is no gap", T.gaps(odd) == [], T.gaps(odd))
+
+
 def unit_tests():
     """Detection, parsing, column re-reading and target resolution on fake data."""
+    gap_tests()
     plain_toc_tests()
     e1 = [(0, "I EINLEITUNG", "9"), (1, "1. Die Quellen", "11"), (1, "2. Der Forschungsstand und seine Grenzen", "15"), (0, "II HAUPTTEIL", "21"),
           (1, "1. Ausgangslage", "23"), (1, "2. Verlauf", "30")]

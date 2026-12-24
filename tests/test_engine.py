@@ -22,6 +22,31 @@ def check(name: str, cond: bool, detail=""):
         BAD.append(name)
 
 
+def hand_wait_test():
+    """The automatic mode waits while a hand rests over the page, and goes on when it is gone (or after the longest wait)."""
+    import time
+    from types import SimpleNamespace as NS
+    from bookscan.capture import engine as E
+    said = []
+    me = NS(kind="page", status="", _why=lambda *a, **k: said.append(a), HAND_WAIT_MAX=E.ScanEngine.HAND_WAIT_MAX)
+    cam = NS(latest=lambda: (object(), 1, 0.0))
+    real = E.hand_blocks
+    try:
+        E.hand_blocks = lambda f: (True, 0.1, 0.1)
+        first = E.ScanEngine._hand_in_way(me, cam)
+        E.hand_blocks = lambda f: (False, 0.0, 0.0)
+        gone = E.ScanEngine._hand_in_way(me, cam)
+        E.hand_blocks = lambda f: (True, 0.1, 0.1)
+        E.ScanEngine._hand_in_way(me, cam)
+        me._hand_since = time.time() - 60
+        late = E.ScanEngine._hand_in_way(me, cam)
+    finally:
+        E.hand_blocks = real
+    check("a hand over the page makes the automatic mode wait", first and me.status.startswith("Take your hand") is not None)
+    check("and it goes on when the hand is gone", gone is False)
+    check("or after the longest wait", late is False and len(said) >= 2)
+
+
 def main() -> int:
     """Run the engine on a static fake camera and count the captures."""
     tmp = Path(tempfile.mkdtemp(prefix="jbs-engine-"))
@@ -81,6 +106,7 @@ def main() -> int:
               (first, ids, keys))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    hand_wait_test()
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

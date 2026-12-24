@@ -39,13 +39,103 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     keep_dark = (g < 90)[..., None]
     out = img.astype(np.float32) * (1 - w) + paper * w
-    out = np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)
+    out = np.where(keep_dark & (w < 0.999), img, out).astype(np.uint8)       # far out (w = 1) nothing is print: the grid of the mat goes too
     # skin, clamp or cover showing in the blank margin of a text page: colour has no business there, so it goes entirely
     colour = (cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1] > 55).astype(np.uint8)
     colour[:, :] &= (w[0, :, 0] > 0).astype(np.uint8)[None, :]
     colour = cv2.dilate(colour, np.ones((15, 15), np.uint8))
     out[colour > 0] = 245
     return out
+
+
+def wipe_mat_strips(img: np.ndarray, pictures: np.ndarray | None = None) -> tuple[np.ndarray, int]:
+    """Wipe a wide, dark, bluish strip: the cutting mat showing where the page ends short of the picture's edge.
+
+    Print is neutral grey; the mat is dark blue with a grid, a solid bar that is wide and a few lines high. Nothing that
+    overlaps a picture is touched. Returns the image and how many strips were wiped.
+    """
+    H, W = img.shape[:2]
+    f = 4
+    small = cv2.resize(img, (W // f, H // f), interpolation=cv2.INTER_AREA)
+    g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    h, w = g.shape
+    dark = cv2.morphologyEx((g < 95).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 9), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark)
+    out, wiped = img.copy(), 0
+    for i in range(1, n):
+        x, y, bw, bh, a = st[i]
+        if bw < 0.3 * w or bh < 0.015 * h or bh > 0.15 * h or a / (bw * bh) < 0.5:
+            continue
+        m = lab[y:y + bh, x:x + bw] == i
+        reg = small[y:y + bh, x:x + bw].astype(np.float32)
+        if reg[..., 0][m].mean() - reg[..., 2][m].mean() < 8:
+            continue                                                     # neutral: print or a printed band
+        if pictures is not None:
+            pic = cv2.resize(pictures, (w, h), interpolation=cv2.INTER_NEAREST)[y:y + bh, x:x + bw]
+            if (pic > 0).mean() > 0.2:
+                continue
+        pad = int(0.006 * H)
+        y0, y1 = max(0, y * f - pad), min(H, (y + bh) * f + pad)
+        x0, x1 = max(0, x * f - pad), min(W, (x + bw) * f + pad)
+        ring = img[max(0, y0 - 4 * pad): min(H, y1 + 4 * pad), x0:x1].reshape(-1, 3)
+        ring = ring[ring.min(axis=1) > 170]                              # the paper around it, not print or mat
+        out[y0:y1, x0:x1] = np.median(ring, axis=0) if len(ring) > 50 else 245
+        wiped += 1
+    return out, wiped
+
+
+def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.004) -> tuple[np.ndarray, int]:
+    """Wipe what the cutting mat's ruler left above or below the page: a tall, wide run of ink at the border, then a gap.
+
+    A running head or folio is a line or two of text (under 2.5 % of the page height) and a folio is narrow, so a run that is
+    taller than 2.8 %, spans over half of the width, starts within 7 % of the border and is followed by blank paper is
+    not print. The caller protects printed head bands and pictures.
+    """
+    H, W = img.shape[:2]
+    f = 2
+    g = cv2.cvtColor(cv2.resize(img, (W // f, H // f), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    h, w = g.shape
+    band = int(0.14 * h)
+    out, wiped = img.copy(), 0
+    for top in (True, False):
+        part = g[:band] if top else g[h - band:]
+        ink = part < 130
+        rows = ink.mean(axis=1) > 0.004
+        runs, cur = [], None
+        for y, on in enumerate(rows):
+            if on:
+                cur = [y, y] if cur is None else [cur[0], y]
+            elif cur is not None and y - cur[1] > join * h:
+                runs.append(tuple(cur))
+                cur = None
+        if cur is not None:
+            runs.append(tuple(cur))
+        if not runs:
+            continue
+        a, b = runs[0] if top else runs[-1]
+        near = a if top else band - 1 - b                                   # distance of the run from the page border
+        gap = (runs[1][0] - b if top else a - runs[-2][1]) if len(runs) > 1 else band
+        xs = np.nonzero(ink[a:b + 1].any(axis=0))[0]
+        narrow_ok = len(xs) > 0 and (xs[-1] - xs[0]) >= 0.15 * w and near <= 0.012 * h and (b - a + 1) <= 0.012 * h and gap >= gap_min * h      # a few dashes right at the border: rests of the mat's grid
+        if len(xs) == 0 or gap < gap_min * h or ((xs[-1] - xs[0]) < 0.5 * w and not narrow_ok):
+            continue
+        if float(ink[a:b + 1, xs[0]:xs[-1] + 1].mean()) > 0.6:                 # a solid dark bar is no ruler (numerals and ticks leave most of it light)
+            continue
+        tall, at_border = (b - a + 1) >= 0.028 * h and near <= 0.07 * h, near <= 0.015 * h
+        if not (tall or at_border or narrow_ok):                                         # or a thin row of ticks right at the border
+            continue
+        edge = (b + int(0.006 * h)) * f if top else (h - band + a - int(0.006 * h)) * f
+        paper = np.array([245, 245, 245])
+        ring = img[edge: edge + int(0.04 * H)] if top else img[max(0, edge - int(0.04 * H)): edge]
+        ring = ring.reshape(-1, 3)
+        ring = ring[ring.min(axis=1) > 170]
+        tone = np.median(ring, axis=0) if len(ring) > 200 else paper
+        if top:
+            out[:edge] = tone
+        else:
+            out[edge:] = tone
+        wiped += 1
+    return out, wiped
 
 
 def edge_ink(flat: np.ndarray, strip: float = 0.015) -> dict:
@@ -189,6 +279,14 @@ def limit_removal(obj: np.ndarray) -> tuple[np.ndarray, bool]:
         return obj, False
     out = obj.copy()
     out[by: H - by, bx: W - bx] = 0
+    # a clamp or a weight is small and stands at the border: it goes even when something else made the total large (the ruler and the
+    # mat at the sides of a page turned sideways)
+    n, lab, st, _ = cv2.connectedComponentsWithStats((obj > 0).astype(np.uint8), 8)
+    m = max(2, int(0.03 * W))
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if w * h <= 0.06 * H * W and a >= 0.5 * w * h and (x <= m or y <= m or x + w >= W - m or y + h >= H - m) and w < 0.3 * W and h < 0.4 * H:
+            out[lab == i] = obj[lab == i]
     return out, True
 
 
@@ -415,3 +513,31 @@ def gutter_ink(flat: np.ndarray, part: str) -> float:
     sw = max(2, int(W * 0.004))
     strip = g[int(H * 0.15): int(H * 0.85), W - sw:] if part == "L" else g[int(H * 0.15): int(H * 0.85), :sw]
     return float((strip < 120).mean())
+
+
+def wipe_ruler_sides(img: np.ndarray) -> tuple[np.ndarray, int]:
+    """The same for the left and right border of a page that was turned as a whole (a table printed sideways): the mat's
+    ruler then lies beside the page, often slanted and close to the running head, so a smaller gap is enough."""
+    r, n = wipe_ruler_strips(cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE), gap_min=0.012, join=0.018)       # left and right come to top and bottom
+    return cv2.rotate(r, cv2.ROTATE_90_COUNTERCLOCKWISE), n
+
+
+def wipe_above_band(img: np.ndarray) -> tuple[np.ndarray, int]:
+    """A printed dark band across the top of the page (a chapter opening, a bibliography head) is part of the book, but what
+    lies above it never is: the mat's ruler with its numbers. Everything above the band's upper edge is paper."""
+    H, W = img.shape[:2]
+    g = cv2.cvtColor(img[: int(0.12 * H)], cv2.COLOR_BGR2GRAY)
+    dark = (g < 110).mean(axis=1) > 0.6
+    need = max(4, int(0.012 * H))
+    y0 = next((y for y in range(len(dark) - need) if dark[y:y + need].all()), None)
+    if y0 is None or y0 < 0.004 * H:
+        return img, 0
+    above = cv2.cvtColor(img[: y0 - 1], cv2.COLOR_BGR2GRAY)
+    if (above < 150).mean() < 0.003:                       # nothing there but paper
+        return img, 0
+    pix = img[g.shape[0]:].reshape(-1, 3)[:: 97]
+    pix = pix[pix.min(axis=1) > 170]
+    tone = np.median(pix, axis=0) if len(pix) > 200 else np.array([245, 245, 245])
+    out = img.copy()
+    out[: y0 - 1] = tone
+    return out, 1

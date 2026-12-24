@@ -201,8 +201,8 @@ i.mark{position:absolute;background:rgba(232,182,79,.3);border:1px solid rgba(18
 .hero .ring.full{--p:100%;animation:none}
 @property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
 @keyframes fill{to{--p:100%}}
-.flat{display:flex;gap:10px}.flat img{flex:1;min-width:0;max-width:50%;height:auto;border-radius:var(--r);box-shadow:var(--shadow)}
-.flat img.waiting{min-height:160px;background:var(--panel2);color:transparent}
+.flat{display:flex;gap:10px;min-height:min(30vh,260px);align-items:flex-start}.flat .flatempty{margin:auto}.flat img{flex:1;min-width:0;max-width:50%;height:auto;border-radius:var(--r);box-shadow:var(--shadow)}
+.flat img.waiting{aspect-ratio:3/4;min-height:160px;background:var(--panel2);color:transparent}
 /* neighbours of the open page in the page window */
 .dstrip{display:flex;gap:6px;justify-content:center;margin-top:8px;flex-wrap:wrap}.dstrip button{background:none;border:2px solid transparent;border-radius:var(--r);padding:2px;cursor:pointer;color:var(--dim)}
 .dstrip button.on{border-color:var(--acc);color:var(--fg)}.dstrip img{display:block;height:54px;width:auto;min-width:36px}.dstrip small{display:block;font-size:11px}
@@ -312,9 +312,9 @@ html{scrollbar-gutter:stable}
 .nicon{flex:none;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font:700 11px/1 var(--serif);font-style:normal;background:var(--line);color:var(--fg)}
 .nicon::before{content:"i"}.ok .nicon{background:var(--ok);color:var(--onsolid)}.ok .nicon::before{content:"\2713"}
 .warn .nicon{background:var(--warn);color:#1a1a1a}.warn .nicon::before,.bad .nicon::before{content:"!"}.bad .nicon{background:var(--bad);color:var(--onsolid)}
-.bell{position:relative;cursor:pointer;border:0;gap:5px;min-width:52px;justify-content:center}
+.bell{position:relative;cursor:pointer;border:0;gap:4px;min-width:34px;min-height:32px;padding:0 8px;justify-content:center}
 .bell i{width:12px;height:12px;border-radius:7px 7px 1px 1px;border:2px solid currentColor;border-bottom-width:3px;display:inline-block;transform-origin:50% 0}
-.bell b{font-size:11px;min-width:14px;font-variant-numeric:tabular-nums}
+.bell b:empty{display:none}.bell b{font-size:11px;min-width:0;font-variant-numeric:tabular-nums}
 .bell.warn{color:var(--warn)}.bell.bad{color:var(--bad)}.bell.ring i{animation:swing .7s ease-in-out}
 @keyframes swing{20%{transform:rotate(22deg)}45%{transform:rotate(-18deg)}70%{transform:rotate(9deg)}}
 .drawer{position:fixed;top:calc(var(--hdr,64px) + 6px);right:10px;bottom:10px;width:min(380px,calc(100vw - 20px));z-index:25;background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px;animation:tin .25s var(--ease)}
@@ -374,6 +374,8 @@ button.b.working::before{content:"";display:inline-block;width:11px;height:11px;
 .set .reset{display:block}
 .closing{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;animation:tin .25s var(--ease)}
 .closing .card{width:min(420px,calc(100vw - 40px));text-align:center;box-shadow:var(--shadow)}.closing .bar{height:8px;margin:16px 0 10px}
+.endlinks{display:flex;gap:6px 14px;justify-content:center;flex-wrap:wrap;margin-top:14px;font-size:12px}.endlinks a{color:var(--dim)}.endlinks a:hover{color:var(--accent)}
+.endback{margin-top:14px}.endback .b{display:inline-block;text-decoration:none}.endback.hidden{display:none}
 button kbd{margin-inline-start:6px;background:none;border:1px solid currentColor;opacity:.55;font-size:11px;padding:0 5px}
 #menuPop kbd{float:right;margin-inline-start:14px;opacity:.6}
 button.bad kbd,button.pri kbd{opacity:.85}
@@ -708,7 +710,7 @@ label:not(.chk):not(.sw):has(>input[type=checkbox]),label:not(.chk):not(.sw):has
 .status{align-items:center;gap:8px}
 .status .chip,.status select.chip,.status #langBtn{min-height:32px;display:inline-flex;align-items:center;border-radius:var(--r)}
 
-.status .menuBtn{min-height:32px;align-items:center}
+.status .menuBtn{min-height:32px;min-width:34px;align-items:center}
 #motto{opacity:.85;pointer-events:none}
 
 /* cards: the first heading starts at the edge of the padding; the title of a page and its main button share a middle line */
@@ -923,8 +925,8 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .tbody .fk{color:#6b7280}.tbody .fr{color:var(--red)}.tbody .fg{color:var(--green)}.tbody .fy{color:var(--yellow)}.tbody .fb{color:var(--blue)}.tbody .fm{color:#d79be8}.tbody .fc{color:#5fd0d6}.tbody .fw{color:#d8dbe2}
 .tbody .fbk{color:#8b93a5}.tbody .fbr{color:#ff8a7c}.tbody .fbg{color:#7ee6a2}.tbody .fby{color:#ffd070}.tbody .fbb{color:#a9c4ff}.tbody .fbm{color:#efb6ff}.tbody .fbc{color:#86e8ee}.tbody .fbw{color:#fff}
 .tbody .gk{background:#2b2f3a}.tbody .gr{background:#7a2a22}.tbody .gg{background:#1f5c3a}.tbody .gy{background:#6b5313}.tbody .gb{background:#27468a}.tbody .gm{background:#64336f}.tbody .gc{background:#1c5b61}.tbody .gw{background:#d8dbe2;color:#14161c}
-.termBtn{display:inline-flex;align-items:center;justify-content:center;padding:0 10px;cursor:pointer;position:relative}.termBtn.on{background:var(--acc);color:var(--accfg)}
-.termBtn[data-unread="1"]::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.termBtn{display:inline-flex;align-items:center;justify-content:center;padding:0 8px;min-width:34px;min-height:32px;border:0;cursor:pointer;position:relative;color:var(--dim)}.termBtn:hover{color:var(--fg)}.termBtn svg{width:18px;height:18px}.termBtn.on,.termBtn[aria-pressed="true"]{color:var(--acc)}
+.termBtn[data-unread="1"]::after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
 
 /* Start, calm: a quiet first screen; the books come with a little scrolling */
 .home.calm .hstart{min-height:62vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:24px 0 8px}
@@ -960,3 +962,19 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .hrecent .htitle{font-size:clamp(15px,1.8vw,21px)}.hrecent .hbody{align-items:center}.hrecent .hacts{justify-content:center}
 .src .chips,#npRegions .chips{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
 .src .chips .chk,#npRegions .chips .chk{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
+
+/* the way to scan (Auto / Manual) sits right before the start button: one choice, one click */
+
+/* the bars of a running task sit under the buttons and end where the buttons end */
+.qrow .qbars{grid-column:2 / -1;display:flex;flex-direction:column;gap:4px;margin-top:2px}
+.wrow .ww{grid-column:2 / 4;text-align:right;color:var(--dim);opacity:.8;font-size:12px;font-variant-numeric:tabular-nums;line-height:1.3}
+
+/* the bars of the queue tab: square, smooth, a glow round the progress and a calm light that runs through it in the direction it fills */
+.qbars .bar{height:6px;overflow:visible;background:var(--panel2);border-radius:0}
+.qbars .bar>i{border-radius:0;transition:none;background:linear-gradient(90deg,var(--acc) 0%,color-mix(in srgb,var(--acc) 15%,#fff) 50%,var(--acc) 100%) 0 0/200px 100%;animation:barrun 2.8s linear infinite;
+  box-shadow:0 0 9px 1px color-mix(in srgb, var(--acc) 55%, transparent)}
+.qbars .bar.all>i{background-image:linear-gradient(90deg,var(--ok,var(--acc)) 0%,color-mix(in srgb,var(--ok,var(--acc)) 15%,#fff) 50%,var(--ok,var(--acc)) 100%);box-shadow:0 0 9px 1px color-mix(in srgb, var(--ok, var(--acc)) 55%, transparent)}
+.qbars .bar.paused>i{box-shadow:none;animation:none;background:var(--warn)}
+@keyframes barrun{from{background-position:-200px 0}to{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){.qbars .bar>i{animation:none}}
+.wrow .bar>i,.wmini>i{transition:width .9s linear}

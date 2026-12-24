@@ -305,6 +305,7 @@ def flatten_cover(img: np.ndarray, quick: bool = False) -> np.ndarray:
 CONE_WORTH_IT = 0.04       # share of the pictures under a lamp reflection that justifies a second shot
 
 
+HAZE_ABOVE_PAPER = 35      # grey levels a lamp reflection is brighter than the paper around the picture
 PICTURE_WORTH_IT = 0.08    # printed pictures above this share of the book: glossy plates glare, take a second shot
 
 
@@ -336,7 +337,10 @@ def cone_share(img: np.ndarray) -> float:
         return 0.0
     book, pictures = found
     hsv = cv2.cvtColor(book, cv2.COLOR_BGR2HSV)
-    haze = ((book.min(axis=2) > 150) & (hsv[..., 1] < 80) & pictures).astype(np.uint8)
+    gray = cv2.cvtColor(book, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    paper = float(np.median(gray[~pictures & (gray > 120)])) if (~pictures & (gray > 120)).any() else 200.0
+    # a reflection is brighter than the paper it lies on; the white of a drawing or a screenshot is only as bright as the page itself
+    haze = ((book.min(axis=2) > 150) & (hsv[..., 1] < 80) & pictures & (gray > paper + HAZE_ABOVE_PAPER)).astype(np.uint8)
     haze = cv2.morphologyEx(haze, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
     haze = cv2.morphologyEx(haze, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))       # a cone, not bright paint strokes
     return float(haze.sum() / max(1, pictures.sum()))

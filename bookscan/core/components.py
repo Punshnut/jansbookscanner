@@ -57,11 +57,24 @@ def command(c: dict) -> str:
     return c[PLATFORM]
 
 
+def _held() -> list[str]:
+    """The libraries jbs itself runs on, held at their installed versions: an optional component that needs other versions
+    (rapid_latex_ocr wants numpy < 2) is then refused, instead of breaking the program (scipy and OpenCV stop working)."""
+    from importlib import metadata
+    out = []
+    for dist in ("numpy", "scipy", "opencv-python"):
+        try:
+            out.append(f"{dist}=={metadata.version(dist)}")
+        except metadata.PackageNotFoundError:
+            pass
+    return out
+
+
 def _pip_args(c: dict) -> list[str]:
     uv = shutil.which("uv")
     if uv:
-        return [uv, "pip", "install", "--upgrade", "--python", sys.executable, c["pip"]]
-    return [sys.executable, "-m", "pip", "install", "--upgrade", c["pip"]]
+        return [uv, "pip", "install", "--upgrade", "--python", sys.executable, c["pip"], *_held()]
+    return [sys.executable, "-m", "pip", "install", "--upgrade", c["pip"], *_held()]
 
 
 def status() -> list[dict]:

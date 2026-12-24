@@ -1038,11 +1038,41 @@ def unwrap_page(img: np.ndarray, m: PageModel, grid_step: int = 8, extra_small: 
     mapx = cv2.resize(mapx, (Wout, Hout), interpolation=cv2.INTER_LINEAR)
     mapy = cv2.resize(mapy, (Wout, Hout), interpolation=cv2.INTER_LINEAR)
     flat = cv2.remap(img, mapx, mapy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    if xspine is None and m.part in ("L", "R"):
+        mapx, mapy, flat = _relax_fold(img, m, mapx, mapy, flat)
     if extra_small is None:
         return flat
     ex = [cv2.remap(e, mapx * s, mapy * s, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
           for e in extra_small]
     return flat, ex
+
+
+def _relax_fold(img: np.ndarray, m: PageModel, mapx: np.ndarray, mapy: np.ndarray, flat: np.ndarray):
+    """The last stretch before the fold comes out too narrow when the model under-reads how steeply the page dives (see foldfix):
+    where the pitch of the print says so, the columns of the maps are stretched and the page is read from the camera picture again."""
+    from . import foldfix as FF
+    try:
+        prof = FF.profile(flat, m.part)
+        if prof is None or not FF.believable(*prof):
+            return mapx, mapy, flat
+        src = FF.stretch(prof[0], prof[1], flat.shape[1])
+    except (cv2.error, ValueError, FloatingPointError):
+        return mapx, mapy, flat
+    if src is None:
+        return mapx, mapy, flat
+    W = flat.shape[1]
+    col = src if m.part == "R" else (W - 1 - src)[::-1]               # source column of every output column (the gutter is at the left for R)
+    xs = np.tile(col[None, :].astype(np.float32), (flat.shape[0], 1))
+    ys = np.tile(np.arange(flat.shape[0], dtype=np.float32)[:, None], (1, len(col)))
+    nmx = cv2.remap(mapx, xs, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    nmy = cv2.remap(mapy, xs, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    new = cv2.remap(img, nmx, nmy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    fp = m.pose.get("fold_px", 0)
+    if fp:                                                              # where the fold lies now, counted from the gutter side
+        fwd = np.interp(fp, src, np.arange(len(src)))
+        m.pose["fold_px"] = int(round(fwd))
+    m.pose["fold_stretch_px"] = int(new.shape[1] - W)
+    return nmx, nmy, new
 
 
 def residual_deskew(flat: np.ndarray) -> tuple[np.ndarray, float]:

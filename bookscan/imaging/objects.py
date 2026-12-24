@@ -404,6 +404,8 @@ def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int
         pt = gray_hp[y - patch // 2: y + patch // 2, x - patch // 2: x + patch // 2]
         if pt.shape != (patch, patch):
             continue
+        if float(np.abs(pt).max()) > 5.0 * max(float(pt.std()), 1.0):
+            continue                                   # a stroke or an edge in the patch: no texture of paper
         cands.append((float(pt.std()), pt))
     if not cands:
         return np.zeros((H, W), np.float32)
@@ -431,7 +433,9 @@ def _paper_texture(gray_hp: np.ndarray, valid: np.ndarray, shape: tuple[int, int
     # restore variance (blending smooths): normalise to the source variance
     src_sd = float(np.mean([p.std() for p in pool]))
     cur = float(tex.std())
-    return tex * (src_sd / cur) if cur > 1e-3 else tex
+    tex = tex * (src_sd / cur) if cur > 1e-3 else tex
+    lim = 3.5 * 1.4826 * float(np.median(np.abs(tex - np.median(tex)))) + 1e-3            # grain stays grain: no outlier strokes
+    return np.clip(tex, -lim, lim)
 
 
 def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, texture: bool = True) -> np.ndarray:

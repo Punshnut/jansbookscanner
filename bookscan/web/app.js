@@ -29,7 +29,19 @@ async function api(path, method = "GET", body) {
   return j;
 }
 /** Writes markup only when it differs: repainting the same thing must not reload pictures, lose the focus or scroll. */
-function setHtml(box, html) { if (box && box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; return true; } return false; }
+function setHtml(box, html) {
+  if (!box || box.dataset.html === html) return false;
+  const old = [...box.querySelectorAll(".bar>i, .wmini>i")].map((i) => { const w = i.parentElement.getBoundingClientRect().width; return w ? (100 * i.getBoundingClientRect().width / w).toFixed(2) + "%" : i.style.width; });        // the bars are drawn again with every repaint: they start where they were drawn just now, also in the middle of a fill
+  box.innerHTML = html; box.dataset.html = html;
+  if (old.length) [...box.querySelectorAll(".bar>i, .wmini>i")].forEach((i, k) => {
+    const to = i.style.width, from = old[k];
+    if (from && to && parseFloat(to) > parseFloat(from) && parseFloat(to) - parseFloat(from) < 30) {   // going back (emptied, restarted) is not animated: the bar jumps at once
+      if (i.closest(".qbars") && i.animate) i.animate([{ width: from }, { width: to }], { duration: 1800, easing: "linear" });      // the queue bars: an animation of their own, no CSS transition to be lost with a repaint
+      else { i.style.width = from; i.getBoundingClientRect(); i.style.width = to; } }
+  });
+  box.querySelectorAll(".qbars .bar>i").forEach((i) => { i.style.animationDelay = -((performance.now() / 1000) % 2.8) + "s"; });          // the running light keeps its place over a repaint
+  return true;
+}
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };

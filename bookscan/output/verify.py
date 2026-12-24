@@ -81,8 +81,8 @@ TEXT: dict[str, tuple[str, str]] = {
                       "Set the lamp as before if you can; the pages are evened out, but check them"),
     "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Move the pages into place in the Pages view"),
     "hand_in_picture": ("A hand covers text in this picture.", "Scan the page again with the hand beside the text"),
-    "text_lost_at_fold": ("At the fold {pct:.0f} % of the lines can hardly be read: the page dives too steeply.",
-                          "Support the side with fewer pages so that both pages lie level, then scan this page again"),
+    "text_lost_at_fold": ("The last characters at the fold are too narrow to read on this page ({pct:.0f} % of the lines): the page dives too steeply there.",
+                          "Scan this page again while you still have the book: support the side with fewer pages so that both pages lie level and the page is flat at the fold"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
     "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
@@ -213,8 +213,11 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
         # the height of a sheet whose top or foot edge was not found is a guess, and the layout sets the print on the page of the book
         # anyway: only a height that was measured counts
         measured = bool((m.get("edges") or {}).get("top") and (m.get("edges") or {}).get("bottom"))
+        # a sheet that is only taller (more paper below or above the print, the print itself as high as on the other pages) is set on the
+        # page of the book like any other: a note, not a finding
+        taller_only = not (w < 0.82 * size_ref[0] or wide) and h > size_ref[1] and bool(tb) and tb[3] - tb[1] <= 0.95 * size_ref[1]
         if w < 0.82 * size_ref[0] or wide or (measured and abs(h - size_ref[1]) / size_ref[1] > 0.12):
-            out.append(("warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
+            out.append(("info" if taller_only else "warn", "size_deviates", {"w": w, "h": h, "ref_w": size_ref[0], "ref_h": size_ref[1]}))
     # double check before the PDF: fragments, mode
     fr = li.get("fragments") or {}
     if fr.get("removed") and fr.get("removed_area", 0) >= 0.004:          # a few specks are the normal clean-up, not worth a note
@@ -508,7 +511,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         for sev, code, params in page_issues(f, raw, ref):
             # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
             # do not tell the number either
-            if code == "number_covered" and p.label and (p.label_conf or 0) >= 0.7:
+            lab_now = labels[pos - 1] if labels and len(labels) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)
+            if code == "number_covered" and ((p.label and (p.label_conf or 0) >= 0.7) or (lab_now[0] and lab_now[1] >= 0.7)):
                 continue
             if code == "cropped":
                 if p.capture_id in cropped_seen:
@@ -686,6 +690,35 @@ def issues_markdown(issues: list[Issue], project_name: str, chapters: list[tuple
         n_bad = sum(i.severity != "info" for i in items)
         md += ["", f"### {title} (from page {first}{f' to {last}' if last else ''}) - {n_bad} to check", ""] + head + [row(i) for i in items]
     return md
+
+
+RESCAN = {"text_lost_at_fold": "the last characters at the fold are too narrow to read",
+          "object_on_text": "an object covers print", "hand_in_picture": "a hand covers print in a picture",
+          "gutter_wrong": "the page split at the gutter is uncertain", "no_page": "no page was found", "number_covered": "the page number is covered",
+          "text_at_gutter": "text runs into the gutter"}
+
+
+def rescan_lines(issues: list[Issue], pages, labels=None) -> list[str]:
+    """Pages worth scanning again while the book is at hand, by what is wrong: with the printed number where it was read (a number that is
+    only presumed - inferred from the neighbours or read unsurely - stands with a tilde) and the scan it came from."""
+    by_pos = {i + 1: p for i, p in enumerate(pages)}
+    out = []
+    for code, why in RESCAN.items():
+        hits = sorted({i.pos for i in issues if i.code == code and i.severity != "info"})
+        if not hits:
+            continue
+        names = []
+        for pos in hits:
+            p = by_pos.get(pos)
+            lab = getattr(p, "label", None)
+            conf = getattr(p, "label_conf", None)
+            if labels and len(labels) >= pos and labels[pos - 1][0]:
+                lab, conf = labels[pos - 1]                              # the number the export settled on, with its sureness
+            sure = lab and (getattr(p, "label_src", "") == "manual" or (conf is not None and conf >= 0.6))
+            names.append((f"{lab}" if sure else f"~{lab}" if lab else f"no.{pos}") + f" (scan {p.capture_id})" if p is not None else f"no.{pos}")
+        out.append(f"- Scan again while you still have the book ({why}, {len(hits)} page{'s' if len(hits) != 1 else ''}): " + ", ".join(names[:40])
+                   + (" ..." if len(names) > 40 else "") + "; a page number with ~ is presumed, not read surely")
+    return out
 
 
 def offer_rescan(project, issues: list[Issue]) -> int | None:

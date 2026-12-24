@@ -36,6 +36,8 @@ def why(code: str, severity: str, params: dict) -> str | None:
         return "the print lies well inside the picture; only blank margin is missing at the border"
     if code == "few_lines" and params.get("lines_ok"):
         return "few lines are normal on this page (chapter opener) or all page edges were found, so the straightening does not depend on the lines"
+    if code == "large_removal" and float(params.get("pct") or 0) < 1.0:
+        return "a large area looked like an object (a hand or a picture), was left as photographed, and no print lies under it"
     if code == "light_changed":
         b, ref = float(params.get("b") or 0), float(params.get("ref") or 0)
         if ref and abs(b - ref) / ref < LIGHT_TOLERANCE:

@@ -95,5 +95,80 @@ survey.undo(r, key)
 check("undo restores both shots and removes the calculated picture", [pg.capture_id for pg in r.pages()] == [c1, c2] and mended.path_for(r.root, c1, r.root / r.pages()[0].file) is None)
 r4 = survey.run(r)
 check("a group taken back stays as it is", [pg.capture_id for pg in r.pages()] == [c1, c2] and r4["groups"][0].get("locked"))
+# something furry lies over the page in the other shot (a cat): it is no sharper print and is never taken over
+base_ = cv2.GaussianBlur(scene(False), (0, 0), 1.6)
+fur = scene(False, 4)
+rngf = np.random.default_rng(3)
+blob = (rngf.integers(120, 200, (330, 260, 3))).astype(np.uint8)
+blob[..., 2] = np.clip(blob[..., 2] + 40, 0, 255)                                 # beige, noisy
+fur[250:580, 300:560] = blob
+res_ = survey.mend(base_, [fur])
+cat_ok = res_ is None or float(np.abs(res_[0][300:540, 330:530].astype(int) - base_[300:540, 330:530].astype(int)).mean()) < 12
+check("the fur of the other shot is not taken over", cat_ok)
+# a reflection on one shot is filled from the other (the book moved a little between the shots)
+from bookscan.imaging.gloss import glare_map  # noqa: E402
+glassy = scene(False)
+cv2.circle(glassy, (550, 420), 70, (255, 255, 255), -1)                           # blown out
+halo_ = np.zeros(glassy.shape[:2], np.float32)
+cv2.circle(halo_, (550, 420), 110, 1.0, -1)
+halo_ = cv2.GaussianBlur(halo_, (0, 0), 25)[..., None]
+glassy = np.clip(glassy.astype(np.float32) * (1 - 0.5 * halo_) + 255 * 0.5 * halo_, 0, 255).astype(np.uint8)
+cv2.circle(glassy, (550, 420), 70, (255, 255, 255), -1)
+clean_ = scene(False, 5)
+before_ = int((glare_map(glassy) > 0).sum())
+res_g = survey.mend(glassy, [clean_])
+check("a reflection is filled from another shot", res_g is not None and before_ > 0 and res_g[3] >= 0.5 and int((glare_map(res_g[0]) > 0).sum()) < 0.5 * before_,
+      None if res_g is None else (before_, res_g[3]))
+# five shots of one page, each with a reflection of its own in another place: calculated into one without any
+def with_glare(x, y, shift):
+    g = scene(False, shift)
+    halo = np.zeros(g.shape[:2], np.float32)
+    cv2.circle(halo, (x, y), 100, 1.0, -1)
+    halo = cv2.GaussianBlur(halo, (0, 0), 22)[..., None]
+    g = np.clip(g.astype(np.float32) * (1 - 0.5 * halo) + 255 * 0.5 * halo, 0, 255).astype(np.uint8)
+    cv2.circle(g, (x, y), 60, (255, 255, 255), -1)
+    return g
+spots = [(450, 300), (750, 300), (450, 600), (750, 600), (1000, 450)]
+shots5 = [with_glare(x, y, i) for i, (x, y) in enumerate(spots)]
+res5 = survey.mend(shots5[0], shots5[1:])
+left5 = None if res5 is None else int((glare_map(res5[0]) > 0).sum())
+check("up to five shots are calculated into one", res5 is not None and left5 < 0.2 * int((glare_map(shots5[0]) > 0).sum()), (left5, None if res5 is None else res5[3]))
+# a coloured cover is no "paper": its features still identify it, from another distance
+from bookscan.capture.identity import SAME, fingerprint, match
+rng_ = np.random.default_rng(5)
+cover = np.zeros((900, 1200, 3), np.uint8)
+cover[:] = (25, 20, 15)
+art = np.full((520, 400, 3), (30, 110, 235), np.uint8)
+for _ in range(60):
+    x_, y_ = int(rng_.integers(0, 340)), int(rng_.integers(0, 460))
+    cv2.rectangle(art, (x_, y_), (x_ + int(rng_.integers(15, 60)), y_ + int(rng_.integers(15, 60))), tuple(int(v) for v in rng_.integers(60, 255, 3)), -1)
+cv2.putText(art, "Assembler", (30, 250), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255, 255, 255), 4)
+cover[190:710, 380:780] = art
+cm = match(fingerprint(cover, colour=True), fingerprint(cv2.resize(cover, (1100, 825)), colour=True))
+check("a coloured cover is recognised in a second shot", cm >= SAME, cm)
+# covers: compared only among the shots in the book; a shot in the bin never replaces the one that stands
+pc = Project.create("Covers", Path(os.environ["JBS_HOME"]), layout="single")
+c1, _ = pc.add_capture(cv2.imencode(".jpg", scene(False))[1].tobytes(), None, "auto", "single", {"report": {"sharpness": 500.0, "score": 80.0}})
+c2, _ = pc.add_capture(cv2.imencode(".jpg", scene(False, 4))[1].tobytes(), None, "auto", "single", {"report": {"sharpness": 900.0, "score": 80.0}})
+for cid in (c1, c2):
+    pc.db.execute("UPDATE pages SET overrides=? WHERE capture_id=?", ('{"mode": "cover", "cover_side": "back"}', cid))
+pc.trash_capture(c2)
+check("a cover shot in the bin is no candidate", survey.groups(pc) == [], [[x["id"] for x in g] for g in survey.groups(pc)])
+pc.restore_capture(c2)
+check("two cover shots in the book are compared", len(survey.groups(pc)) == 1)
+# the cover that stands first keeps its own settings when a later shot of it is put aside (it must not take over the other's page number)
+pc.db.execute("UPDATE pages SET label='Cover' WHERE capture_id=?", (c1,))
+pc.db.execute("UPDATE pages SET label='16', overrides=? WHERE capture_id=?", ('{"mode": "fullbleed", "stitch_into": "x"}', c2))
+pc.db.execute("UPDATE captures SET info=json_set(info, '$.report.sharpness', 1500.0) WHERE id=?", (c1,))
+survey.run(pc)
+rows = {r[0]: (r[1], r[2]) for r in pc.db.execute("SELECT capture_id, label, status FROM pages WHERE part='F' OR 1 ORDER BY id")}
+check("the first cover keeps its own label and stays", rows.get(c1, (None,))[0] == "Cover" and rows[c1][1] == "ok", rows)
+# two shots whose reading gives the same words are the same page, even where the features link them only weakly
+(pc.root / "cache" / "ocr").mkdir(parents=True, exist_ok=True)
+words_ = ["wort" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(120)]
+(pc.root / "cache" / "ocr" / "s000901_L.txt").write_text(" ".join(words_))
+(pc.root / "cache" / "ocr" / "s000902_L.txt").write_text(" ".join(words_[:-12] + ["fehlera", "fehlerb", "fehlerc"]))
+(pc.root / "cache" / "ocr" / "s000903_L.txt").write_text(" ".join("anders" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(120)))
+check("the same words make the same page", survey._same_text(pc, 901, 902) and not survey._same_text(pc, 901, 903))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

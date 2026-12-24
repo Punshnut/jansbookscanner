@@ -1346,6 +1346,39 @@ def cmd_redo(a):
     console.print(f"{len(chosen)} pages will be made again from '{a.stage}' on ({gone} cached files removed): run `jbs export {p.name}`")
 
 
+def cmd_cover(a):
+    """`jbs cover <project>`: make the cover (or the back, `--side back`) again: the shots of it are settled once more (reflection and hand filled from the
+    other shots), the pictures made under the old state are forgotten and made again, so that the library shows the right one. No export."""
+    from ..capture import survey as SV
+    from ..core import redo
+    from ..imaging import pipeline
+    p = _open(a.project)
+    r = SV.run(p)
+    pages = p.pages()
+    ids = [i for i, pg in enumerate(pages, 1) if (pg.overrides or {}).get("mode") == "cover" and (pg.overrides or {}).get("cover_side", "front") == a.side]
+    if not ids:
+        console.print(f"[red]No {a.side} cover in this book[/] (set it in the page view: mode cover, side {a.side})")
+        return 1
+    for g in r.get("groups", []):
+        m = g.get("mended")
+        if m and set(map(int, g["key"].split("-"))) & {pages[i - 1].capture_id for i in ids}:
+            console.print(f"[green]shots {g['key']}[/]: " + ", ".join(x for x in (f"hand area filled to {m['filled'] * 100:.0f} %" if m.get("filled") is not None else "",
+                                                                         f"reflection filled ({m['deglared'] * 100:.0f} %)" if m.get("deglared") else "") if x))
+    redo.forget(p, ids, "geometry")
+    pipeline.run(p, only_new=True)
+    console.print(f"[bold green]The {a.side} cover (page {', '.join(map(str, ids))}) was made again.[/] The library shows it when you open it next.")
+
+
+def cmd_scanreport(a):
+    """`jbs scanreport <project>`: how the scanning went, session by session (from the event log): captures by hand and automatic, what a hand or motion cost."""
+    from ..core import scanreport as SR
+    p = _open(a.project)
+    text = SR.markdown(p.root, p.get_meta("title", p.name))
+    (p.root / "pdf").mkdir(exist_ok=True)
+    (p.root / "pdf" / f"{p.name}_scan_report.md").write_text(text, encoding="utf-8")
+    console.print(text, markup=False, highlight=False)
+
+
 def cmd_perf(a):
     """Where the time of the last run of a book went."""
     from ..core import progress
@@ -1692,6 +1725,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("--online", {"action": "store_true", "help": "also ask the German National Library (sends the ISBN)"}), ("--take", {"action": "store_true", "help": "fill empty fields with the findings"}))
     cmd("redo", cmd_redo, "make chosen pages again: forget their cached results from one stage on", project, ("--pages", {"help": "e.g. 3,5-7"}), ("--chapter", {"type": int}),
         ("--from", {"dest": "stage", "choices": ["geometry", "render", "ocr"], "default": "render"}))
+    cmd("cover", cmd_cover, "make the cover (or --side back) again: its shots are settled once more, reflections and hands filled from the other shots; no export", project,
+        ("--side", {"choices": ["front", "back"], "default": "front"}))
+    cmd("scanreport", cmd_scanreport, "how the scanning went, session by session: captures by hand and automatic, what a hand or the picture moving cost", project)
     cmd("perf", cmd_perf, "where the time of the last run went", project, ("--json", {"action": "store_true"}))
     cmd("science", cmd_science, "show the tables and formulas found (after export)", project, ("--json", {"action": "store_true"}))
     cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,

@@ -68,6 +68,10 @@ def main() -> int:
     small = np.zeros((2000, 1400), np.uint8)
     small[0:200, 0:150] = 255
     check("a clamp is still removed", limit_removal(small)[1] is False)
+    both = big.copy()
+    both[0:600, 1100:1300] = 255                            # and a clamp at the top edge, apart from it
+    out, net = limit_removal(both)
+    check("a clamp at the border is removed even when the safety net was needed for something else", net and out[300, 1200] > 0 and not out[300:1500, 300:800].any())
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

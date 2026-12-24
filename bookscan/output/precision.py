@@ -92,7 +92,8 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
                "top_dev_mm": statistics.median(t) if t else None, "rms": statistics.median(r_) if r_ else None, "issues_per_page": n_issues / (b - a + 1), "flags": []}
         if blk["conf"] is not None and book["conf"] is not None and blk["conf"] < book["conf"] - CONF_GAP and len(c) >= 3:
             blk["flags"].append("read")
-        if blk["top_dev_mm"] is not None and blk["top_dev_mm"] > TOP_GAP_MM and len(t) >= 3:
+        front = a == 1 and b - a + 1 <= 12              # title, dedication and contents stand where the designer put them: no usual place to compare with
+        if blk["top_dev_mm"] is not None and blk["top_dev_mm"] > TOP_GAP_MM and len(t) >= 3 and not front:
             blk["flags"].append("placed")
         if blk["rms"] is not None and book["rms"] is not None and blk["rms"] > max(RMS_MIN, RMS_FACTOR * book["rms"]) and len(r_) >= 3:
             blk["flags"].append("straightened")

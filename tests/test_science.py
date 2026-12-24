@@ -112,6 +112,8 @@ with tempfile.TemporaryDirectory() as tmp2:
     md = outs["tables"].read_text()
     check("one table in the list, rows of both parts, the repeated head line once",
           md.count("## Table") == 1 and "page 12-13" in md and md.count("| h1 | h2 |") == 1 and "| 3 | 4 |" in md, md)
+    saved = analyse.saved(Path(tmp2))
+    check("the saved list holds only blocks (the rows of a joined table did not leak into it)", saved and all(isinstance(b, dict) for b in saved), saved)
 check("nothing to save for an unread book", analyse.saved(Path("/nonexistent")) == [])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

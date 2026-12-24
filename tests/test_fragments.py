@@ -70,6 +70,39 @@ def main() -> int:
         print("FAIL line starts kept")
         return 1
     print("OK   line starts kept, dirt removed")
+    from bookscan.imaging.pageclean import wipe_mat_strips
+    pg = page_with_text()
+    mat = pg.copy()
+    mat[1900:1960, 250:1250] = (70, 40, 25)                 # dark blue bar: the cutting mat below the page
+    out, n = wipe_mat_strips(mat)
+    gray = pg.copy()
+    gray[1900:1960, 250:1250] = (40, 40, 40)                # the same bar in neutral grey is a printed band: it stays
+    kept, n2 = wipe_mat_strips(gray)
+    ok = n == 1 and out[1930, 700].min() > 200 and n2 == 0 and kept[1930, 700].max() < 60
+    print("OK  " if ok else "FAIL", " mat strip wiped, printed band kept")
+    bad += 0 if ok else 1
+    from bookscan.imaging.pageclean import wipe_ruler_strips
+    rl = pg.copy()
+    rl[90:150, 150:700] = 245
+    cv2.putText(rl, "DER BAUERNKRIEG", (170, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (40, 40, 40), 2)
+    for x in range(120, 1380, 60):
+        cv2.putText(rl, str(x // 60), (x, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 3)
+    for x in range(100, 1400, 12):
+        rl[56:92, x:x + 2] = (30, 30, 30)                   # ticks
+    rl[92:100, 100:1400] = (30, 30, 30)                      # the ruler: numerals and a dark edge, wide and tall, at the border
+    out, n = wipe_ruler_strips(rl)
+    head, n0 = wipe_ruler_strips(pg)                        # a clean page: head line and folio stay
+    ok = n >= 1 and out[:110].min() > 200 and n0 == 0 and head.min() < 100
+    print("OK  " if ok else "FAIL", " ruler above the page wiped, head and folio kept")
+    from bookscan.imaging.pageclean import wipe_above_band
+    bd = np.full((1000, 800, 3), 245, np.uint8)
+    cv2.putText(bd, "23 24 25", (100, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 3)
+    bd[60:100, 30:780] = (70, 70, 70)                       # a printed head band under the mat's ruler
+    got, nb = wipe_above_band(bd)
+    clean, n1 = wipe_above_band(np.full((1000, 800, 3), 245, np.uint8))
+    ok = nb == 1 and got[:58].min() > 200 and got[70:90, 100:700].max() < 100 and n1 == 0
+    print("OK  " if ok else "FAIL", " ruler numerals above a printed head band wiped, the band stays")
+    bad += 0 if ok else 1
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

@@ -14,12 +14,12 @@ function overallLeft(j) {
 /** Second bar over the one of the current run: how far the whole export is (finished runs plus the share of this one). */
 function overallBar(j) {
   if (!j.phase || j.state !== "running") return "";
-  const pct = Math.min(100, Math.round(j.overall || 0));
+  const pct = Math.min(100, Math.round((j.overall || 0) * 10) / 10);
   return `<div class="bar all" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%"></i></div>`;
 }
 
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
-function jobSay(j) {
+function jobSay(j, withTime = true) {
   if (j.state === "queued") return t("waiting");
   if (j.cancel) return t("stopping …");
   if (j.paused) return t("Paused");
@@ -28,13 +28,19 @@ function jobSay(j) {
   parts.push(tsrv(j.stage));
   if (j.total) parts.push(`${j.done}/${j.total}`);
   const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
-  if (left) parts.push(left);
+  if (left && withTime) parts.push(left);
   return parts.join(" · ");
+}
+/** The time part of a job on its own: "about 2 min left · done around 17:24" (the floating bar sets it right-aligned above the bars). */
+function jobWhen(j) {
+  if (j.state !== "running" || j.paused || j.cancel) return "";
+  const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
+  return [left, j.left_s ? t("done around {c}", { c: endAt(j.left_s) }) : ""].filter(Boolean).join(" · ");
 }
 
 /** One row of the floating bar, always the same grid: icon | title ........ buttons / hint / bars. */
-function workRow({ cls = "", spin = false, title, hint = "", bars = "", actions = "", tip = "" }) {
-  return `<div class="wrow ${cls}"><span class="wi">${spin ? '<span class="spin"></span>' : ""}</span><span class="wt">${title}</span><span class="wa">${actions}</span>${hint ? `<span class="wh" ${tip ? `title="${esc(tip)}"` : ""}>${hint}</span>` : ""}${bars ? `<span class="wb">${bars}</span>` : ""}</div>`;
+function workRow({ cls = "", spin = false, title, hint = "", when = "", bars = "", actions = "", tip = "" }) {
+  return `<div class="wrow ${cls}"><span class="wi">${spin ? '<span class="spin"></span>' : ""}</span><span class="wt">${title}</span><span class="wa">${actions}</span>${hint ? `<span class="wh" ${tip ? `title="${esc(tip)}"` : ""}>${hint}</span>` : ""}${when ? `<span class="ww">${when}</span>` : ""}${bars ? `<span class="wb">${bars}</span>` : ""}</div>`;
 }
 
 // ---------------------------------------------------------------- the floating bar can be moved (desktop) and folded to a slim strip at the bottom edge
@@ -60,7 +66,7 @@ function workHead() {
 }
 function workMini() {
   const lead = liveJobs().find((j) => j.state === "running") || liveJobs()[0], bg = S.bg || {};
-  const pct = lead ? Math.round(lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0)) : bg.total ? Math.round((100 * bg.done) / bg.total) : 0;
+  const pct = lead ? Math.round(10 * (lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0))) / 10 : bg.total ? Math.round((1000 * bg.done) / bg.total) / 10 : 0;
   return `<div class="wmini"><i style="width:${pct}%"></i></div>`;
 }
 /** Puts the bar where it belongs: unfolded wherever it was dragged, folded at the bottom edge (only along it). */
@@ -96,8 +102,8 @@ document.addEventListener("click", (e) => {
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
-    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s && !j.paused ? ` · ${t("done around {c}", { c: endAt(j.left_s) })}` : "";
-    return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j) + eta),
+    const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
+    return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
       bars: `${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>`,
       actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
   });
@@ -111,7 +117,7 @@ function paintWork() {
   if (bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting)) {
     rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}`,
       hint: `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`,
-      tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((100 * bg.done) / bg.total)}%"></i></div>` }));
+      tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((1000 * bg.done) / bg.total) / 10}%"></i></div>` }));
   }
   const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
   setHtml(bar, here || !rows.length ? "" : workHead() + `<div class="wrows">${rows.join("")}</div>` + workMini());

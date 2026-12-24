@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from ..capture.presence import _skin_from_outside
 from .gloss import clear_cones, combine_glare, crop_to_colour, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
-from .pageclean import (clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
+from .pageclean import (wipe_above_band, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
@@ -455,6 +456,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     core = (obj > 0) & (hands == 0) & (words == 0)
     lst["print_lost"] = round(print_lost(flat, corr, skin), 4)
     lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
+    lst["_core"] = core.astype(np.uint8)                                   # where it counts: inside the type area (see _finish_page)
     hands = np.where(figures > 0, 0, hands).astype(np.uint8)                 # skin tones in a painting are no hand
     lst["hand_edge"] = round(float((skin > 0).mean()), 4)                    # how much of the page is skin of a hand at the edge (it is filled away; a clamp is not counted)
     obj = np.maximum(obj, hands)                                            # a finger is never "left as photographed"
@@ -488,7 +490,11 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
 def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: dict, od: Path, attempts: list, score: float) -> dict:
     """Straighten the margins, measure, clean up and write the flat page; returns the result entry of the page."""
     m, flat, obj, imask, lst, corr, skew = pg
-    corr, shear, (imask, obj) = G.apply_margin_rect(corr, lines, g_shared, [imask, obj])
+    cmask = lst.pop("_core", None)
+    extra = [imask, obj] + ([cmask] if cmask is not None else [])
+    corr, shear, extra = G.apply_margin_rect(corr, lines, g_shared, extra)
+    imask, obj = extra[0], extra[1]
+    cmask = extra[2] if len(extra) > 2 else None
     lst["occluded"] = float((obj > 0).mean())
     lst.setdefault("kept_back", False)
     hh_, ww_ = obj.shape[:2]
@@ -496,6 +502,13 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
     lst["occluded_core"] = lst.pop("core_without_hands", float((core > 0).mean()) if core.size else 0.0)
     lst["edge_covered"] = round(band_cover(obj), 3)
     meas = measure_page(corr)
+    tb = meas.get("text_box")
+    if cmask is not None and tb and cmask.shape[:2] == corr.shape[:2]:
+        # an object only costs text where text stands: the type area plus a little margin, not the mat below the page
+        x0, y0, x1, y1 = tb
+        mx, my = int(0.03 * ww_), int(0.02 * hh_)
+        inner = cmask[max(0, y0 - my): y1 + my, max(0, x0 - mx): x1 + mx]
+        lst["occluded_core"] = min(lst["occluded_core"], float((inner > 0).sum()) / cmask.size)
     ml = G.margin_lines(corr)                  # how straight did the page come out? (both margins should be vertical)
     sl = [abs(ml[k][0]) for k in ("cl", "cr") if ml.get(k)]
     # a page that came out crooked has both margins slanted; one slanted margin is an indent, a list or a figure caption
@@ -520,6 +533,15 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
         corr = clean_outer_edge(corr, meas, m.part)
         corr, frag = clean_fragments(corr, meas)
         corr[pictures] = before[pictures]                  # cleanup is for paper only
+        corr, mats = wipe_mat_strips(corr, figure_mask(corr))
+        if meas.get("ptype") in ("text", "mixed", "chapter") and meas.get("image_frac", 0) < 0.2:
+            corr, rulers = wipe_ruler_strips(corr)
+            mats += rulers
+        corr[pictures] = before[pictures]
+        if meas.get("ptype") in ("text", "mixed", "chapter"):
+            corr, ruler_above = wipe_above_band(corr)          # the mat's ruler above a printed head band
+            mats += ruler_above
+        frag["mat_strips"] = mats
     if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
         meas["ptype"] = ov["ptype"]
     lst["fragments"] = frag
@@ -633,13 +655,15 @@ def _turn_content(o: dict, settings: dict, ov: dict, od: Path) -> None:
     turn = int(said) if said is not None else turn_of_page(flat)
     if turn not in TURNS:
         return
-    cv2.imwrite(o["flat"], cv2.rotate(flat, TURNS[turn]), [cv2.IMWRITE_JPEG_QUALITY, 93])
+    turned = cv2.rotate(flat, TURNS[turn])
+    turned, _ = wipe_ruler_sides(turned)                      # the mat's ruler now lies beside the page
+    cv2.imwrite(o["flat"], turned, [cv2.IMWRITE_JPEG_QUALITY, 93])
     for suffix in ("imask", "omask"):
         f = od / f"{o['key']}_{suffix}.png"
         mask = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE)
         if mask is not None:
             cv2.imwrite(str(f), cv2.rotate(mask, TURNS[turn]))
-    fresh = measure_page(cv2.rotate(flat, TURNS[turn]))
+    fresh = measure_page(turned)
     o["measure"].update({k: fresh[k] for k in ("W", "H", *MEASURED) if k in fresh})
     o["measure"]["turned"] = turn
 
@@ -754,32 +778,46 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
         todo[cid] = (args, h)
     if not todo:
         return
-    with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, term.progress(console, disable=not progress) as prog:
+    hs = {cid: h for cid, (args, h) in todo.items()}
+    wt = lambda cid: (weight or {}).get(cid, 1)                 # progress counts pages (a capture is one or two), like the other stages  # noqa: E731
+    total_w = sum(wt(cid) for cid in todo)
+    PG.report(label, 0, total_w)
+    done_w, nw, rebuilt = 0, nworkers or workers(s), 0
+    with term.progress(console, disable=not progress) as prog:
         t = prog.add_task(label, total=len(todo))
-        done_n = 0
-        wt = lambda cid: (weight or {}).get(cid, 1)             # progress counts pages (a capture is one or two), like the other stages  # noqa: E731
-        total_w = sum(wt(cid) for cid in todo)
-        PG.report(label, 0, total_w)
-        hs = {cid: h for cid, (args, h) in todo.items()}
-        for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nworkers or workers(s)):
-            h = hs[cid]
+        while todo:
             try:
-                res = fu.result()
-            except Exception as e:  # noqa: BLE001
-                console.print(f"[red]Scan s{cid:06d}: {e}")
-                try:                                    # a worker that died (memory) says nothing about the picture:
-                    res = process_capture(*todo[cid][0])   # once more, here
-                except Exception as again:  # noqa: BLE001
-                    console.print(f"[red]Scan s{cid:06d} again: {again}")
-                    swallowed("pipeline.run_jobs")
-                    res = []
-            if res:                                     # a failure is never kept: the next run tries again
-                write_geometry(project, cid, h, res, suffix)
-            for x in _publish(project, res) if suffix else res:
-                feats[x["key"]] = x
-            prog.advance(t)
-            done_n += wt(cid)
-            PG.report(label, done_n, total_w)
+                with ProcessPoolExecutor(nw, initializer=_low_priority if nworkers else worker_init) as ex:
+                    for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nw):
+                        h = hs[cid]
+                        try:
+                            res = fu.result()
+                        except BrokenProcessPool:
+                            raise
+                        except Exception as e:  # noqa: BLE001
+                            console.print(f"[red]Scan s{cid:06d}: {e}")
+                            try:                                    # a worker that died (memory) says nothing about the picture:
+                                res = process_capture(*todo[cid][0])   # once more, here
+                            except Exception as again:  # noqa: BLE001
+                                console.print(f"[red]Scan s{cid:06d} again: {again}")
+                                swallowed("pipeline.run_jobs")
+                                res = []
+                        if res:                                     # a failure is never kept: the next run tries again
+                            write_geometry(project, cid, h, res, suffix)
+                        for x in _publish(project, res) if suffix else res:
+                            feats[x["key"]] = x
+                        todo.pop(cid, None)
+                        prog.advance(t)
+                        done_w += wt(cid)
+                        PG.report(label, done_w, total_w)
+            except BrokenProcessPool:
+                # a worker was killed (usually memory): a new pool with fewer workers takes what is left; the export goes on
+                rebuilt += 1
+                if rebuilt > 3:
+                    raise
+                nw = max(1, nw // 2)
+                console.print(f"[yellow]A worker was lost ({len(todo)} scans left): going on with {nw} worker{'s' if nw > 1 else ''}")
+                swallowed("pipeline.pool_broken")
 
 
 def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bool, nworkers: int | None) -> dict:

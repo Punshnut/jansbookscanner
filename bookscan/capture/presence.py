@@ -139,11 +139,21 @@ def hand_blocks(img: np.ndarray) -> tuple[bool, float, float]:
     return (on_text >= HAND_ON_TEXT or (printed < MIN_PRINT and on_page >= HAND_ON_PAGE)), on_page, on_text
 
 
-def _features(img: np.ndarray):
+def _features(img: np.ndarray, colour: bool = False):
     """Features of the book only: the mat and the clamps look the same under every page."""
     small = cv2.resize(img, (1200, int(img.shape[0] * 1200 / img.shape[1])), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     mask = cv2.erode(paper_mask(small), np.ones((31, 31), np.uint8))
-    return cv2.SIFT_create(2500).detectAndCompute(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), mask)
+    kp, des = cv2.SIFT_create(2500).detectAndCompute(gray, mask)
+    if colour and len(kp) < 60:         # a coloured cover is no "paper" (only where asked: live identity must not take a spine for its cover): take what is bright and colourful, the mat is dark
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        col = ((hsv[..., 1] > 70) & (hsv[..., 2] > 90)).astype(np.uint8)
+        col = cv2.erode(cv2.morphologyEx(col, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8)), np.ones((31, 31), np.uint8))
+        if col.mean() > 0.08:
+            kp2, des2 = cv2.SIFT_create(2500).detectAndCompute(gray, col)
+            if len(kp2) > len(kp):
+                return kp2, des2
+    return kp, des
 
 
 def one_to_one(da: np.ndarray, db: np.ndarray) -> list:

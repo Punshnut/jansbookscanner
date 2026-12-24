@@ -356,6 +356,11 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
                     AF.remember(project, {"code": "fold_reread", "pos": pages.index(p) + 1, "key": p.key, "what": "words at the fold were read again, stretched sideways", "message": f"{n} words"})
         if reread:
             console.print(f"[dim]Fold: {reread} words read again[/]")
+        for p in pages:                      # the print next to the fold came out too narrow: the columns were stretched back (imaging/foldfix)
+            px = int((((res.feats.get(p.key) or {}).get("model") or {}).get("pose") or {}).get("fold_stretch_px") or 0)
+            if px > 0:
+                AF.remember(project, {"code": "fold_stretched", "pos": pages.index(p) + 1, "key": p.key,
+                                      "what": "the print next to the fold was too narrow and was stretched back to the pitch of the rest of the page", "message": f"{px} px"})
         # table of contents: find its pages first (page types set by hand win), re-read the page-number column,
         # so that the recovered numbers also end up in the PDF text layer
         order = [hocrs.get(p.key) for p in pages]
@@ -1201,6 +1206,10 @@ def _list_lines(project: Project) -> list[str]:
         if rp is not None and rp.sections:
             from ..text import register as RG
             md.append(f"- Lists made interactive: {RG.summary(rp)}")
+        toc_ = getattr(project, "toc", None)
+        if toc_ is not None and toc_.entries:
+            for a_, b_ in T.gaps(toc_.entries)[:3]:
+                md.append(f"- The table of contents jumps from \"{a_}\" to \"{b_}\": a contents page may be missing from the scan")
     except Exception:  # noqa: BLE001
         swallowed("export._report")
     return md
@@ -1228,6 +1237,7 @@ def _ocr_lines(pages: list, res, hocrs: dict, root: Path | None = None) -> tuple
     boxes = FO.boxes_by_page(root) if root is not None else {}
     confs = [(O.mean_conf(hocrs[p.key], boxes.get(p.key)), i) for i, p in enumerate(pages, 1)
              if p.key in hocrs and res.feats[p.key]["measure"]["ptype"] in ("text", "chapter", "mixed")]
+    confs = [(c, i) for c, i in confs if c > 0]                   # a page without a single word read (a back cover) says nothing
     if confs:
         low = sorted(confs)[:5]
         md.append(f"- Text recognition: mean confidence **{sum(c for c, _ in confs) / len(confs) * 100:.0f} %**; lowest pages: "
@@ -1277,6 +1287,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
           f"- Check: **{n_err} errors, {n_warn} warnings**"]
+    md += V.rescan_lines(issues, pages, labels)
     for line in getattr(project, "duplicates_set_aside", []):
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
@@ -1292,6 +1303,11 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         for h in FT.slackened(project.root / "events.jsonl"):
             md.append(f"- Scanning: in session {h['session']} the quality slackened after capture {h['capture']} (capture score {h['drop']} points below the best stretch); "
                       "pages scanned from there on are worth a look, and a pause may have helped")
+    except Exception:  # noqa: BLE001
+        swallowed("export._report")
+    try:
+        from ..core import scanreport as _SR
+        md += _SR.lines(project.root)
     except Exception:  # noqa: BLE001
         swallowed("export._report")
     md += _list_lines(project)
@@ -1342,5 +1358,11 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
     md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     md += V.issues_markdown(issues, project.name, chapters)
     path = project.root / "pdf" / f"{project.name}_report.md"
+    try:                                                              # how the scanning itself went, kept beside the quality report
+        from ..core import scanreport as _SR2
+        sr = _SR2.markdown(project.root, project.get_meta("title", project.name))
+        (project.root / "pdf" / f"{project.name}_scan_report.md").write_text(sr, encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        swallowed("export._report")
     path.write_text("\n".join(md) + "\n")
     return path

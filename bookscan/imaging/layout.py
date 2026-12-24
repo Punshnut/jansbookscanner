@@ -163,6 +163,15 @@ def measure_page(flat: np.ndarray) -> dict:
             res["folio"] = [int(cols.min() * f), int(seg[0] * f), int(cols.max() * f), int(seg[1] * f)]
             segs = [x for x in segs if x is not seg]
             break
+    if res["header"] is None and len(segs) > 8:
+        # a running head: one line near the top with the title at one end and the page number at the other, so a wide gap inside it - found even where
+        # the body starts right below it (no gap to set it apart) or a picture follows
+        a, b = segs[0]
+        if a < h * 0.17 and (b - a) < pitch * 1.8:
+            cols = np.nonzero(text[a:b].sum(axis=0))[0]
+            if len(cols) > 1 and np.diff(cols).max() > 0.22 * w and (cols.max() - cols.min()) > 0.55 * w:
+                res["header"] = [int(cols.min() * f), int(a * f), int(cols.max() * f), int(b * f)]
+                segs = segs[1:]
     if not segs:
         return res
     # blocks (gap > 2.2 lines)
@@ -195,7 +204,10 @@ def measure_page(flat: np.ndarray) -> dict:
             if res["folio"] is None:
                 res["folio"] = [v * f for v in x]
             continue
-        if x[1] < h * 0.1 and bh < pitch * 1.8 and len(items) > 2:
+        wide = max(xx[2] - xx[0] for _, xx in items[1:]) if len(items) > 1 else 0
+        # a running head runs about as wide as the body, a heading is short; a page that sits lower in its flat (a tilted book) has its head below 10 %
+        low_head = k == 0 and x[1] < h * 0.17 and bh < pitch * 1.8 and len(items) > 2 and bwid >= 0.6 * wide and res["header"] is None
+        if (x[1] < h * 0.1 and bh < pitch * 1.8 and len(items) > 2) or low_head:
             res["header"] = [v * f for v in x]
             continue
         body.append(x)
@@ -367,7 +379,8 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
         tb = m.get("text_box")
         if tb and m["ptype"] in ("text", "mixed"):
             tx.append(tb[0] * sc)
-            ty.append(tb[1] * sc)
+            bb = m.get("body_box")
+            ty.append((bb[1] if bb and bb[1] >= tb[1] else tb[1]) * sc)      # the lines of print stand on one grid: held by the body, whether or not a running head was found above it
             ty2.append(tb[3] * sc)
         else:
             tx.append(None)
@@ -393,6 +406,7 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
         madx = float(np.median(np.abs(np.array(gx) - medx))) + 1
         mady = float(np.median(np.abs(np.array(gy) - medy))) + 1
     offs_x, offs_y, kinds = [None] * n, [None] * n, [None] * n
+    ty_h = float(np.median([ty2[j] - ty[j] for j in range(n) if ty[j] is not None])) if gy else 0.0
     widths = [(tb[2] - tb[0]) * scale[i] for i, tb in enumerate(feats[p.key]["measure"].get("text_box") for p in plist) if tb and tx[i] is not None]
     medw = float(np.median(widths)) if widths else 0.0
     by = [v for v in ty2 if v is not None]
@@ -416,7 +430,20 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
             offs_y[i] = target_y - ty[i]           # (no top edge: the text is all there is to go by, a few lines off are normal)
         elif abs(ty2[i] - medy2) < max(0.8 * line, 0.01 * ch):    # the top line is off (head line missed, a heading) but the
             offs_y[i] = target_y + (medy2 - medy) - ty2[i]        # foot is where it always is: hold the page by its foot
+        elif (feats[p.key]["measure"]["ptype"] == "text" and ty_h and abs((ty[i] - medy) - (ty2[i] - medy2)) < 0.6 * line
+              and abs((ty2[i] - ty[i]) - ty_h) < 0.06 * ty_h and abs(ty[i] - medy) < 0.12 * ch):
+            offs_y[i] = target_y - ty[i]       # the whole block of print stands higher or lower by the same amount, with the usual height: the page (a tilted book) is held by its text
         kinds[i] = "text"
+    # The running head stands on the same place of every page of a book. Where one was found, the page is held by it, not by the
+    # top of its body (a first line, a heading or a figure there varies from page to page by a few millimetres).
+    hy = [feats[p.key]["measure"]["header"][1] * scale[i] if feats[p.key]["measure"].get("header") and ty[i] is not None else None for i, p in enumerate(plist)]
+    gaps = [ty[i] - hy[i] for i in range(n) if hy[i] is not None and ty[i] > hy[i]]
+    heads = [v for v in hy if v is not None]
+    if len(heads) >= 6 and len(gaps) >= 6:
+        med_head, med_gap = float(np.median(heads)), float(np.median(gaps))
+        for i, p in enumerate(plist):
+            if hy[i] is not None and offs_x[i] is not None and abs(hy[i] - med_head) < 0.03 * ch:
+                offs_y[i] = float(np.median(gy)) - med_gap - hy[i]
     # A page whose text top is far from the usual (a heading, a figure at the top, a guessed flat edge) cannot be held by its text. Where
     # the top edge of the paper was found, the paper itself is the anchor: the print stands on the same place of every sheet (to a
     # millimetre or two). The place is chosen so that the usual text top lands where the text-anchored pages put it.

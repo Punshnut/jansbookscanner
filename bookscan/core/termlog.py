@@ -14,7 +14,7 @@ import time
 
 from .term import paint
 
-LIMIT = 400_000          # characters kept; the oldest chunks go first
+LIMIT = 4_000_000          # characters kept; the oldest chunks go first
 
 
 class Ring:

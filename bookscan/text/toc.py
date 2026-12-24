@@ -716,6 +716,27 @@ def apply_to_pdf(pdf, toc: TocResult, rect_for, title: str = "Contents", bookmar
     return count, links
 
 
+def gaps(entries: list[Entry]) -> list[tuple[str, str]]:
+    """Places where the numbered contents skip whole chapters ("3.10 ..." followed by "8.2 ..."): a contents page is likely missing.
+
+    Only entries that start with a dotted section number and a word count. A jump counts when its neighbours agree (a number
+    misread by the text recognition, 7 as 1, stands between higher ones and is no gap).
+    """
+    rows = []
+    for e in entries:
+        m = re.match(r"\s*(\d{1,2})\.\d+(?:\.\d+)*\.?\s+[^\W\d_]", e.title or "")
+        if m:
+            rows.append((int(m.group(1)), e.title.strip()))
+    out = []
+    for i in range(1, len(rows)):
+        if rows[i][0] - rows[i - 1][0] < 2:
+            continue
+        if (i >= 2 and rows[i - 2][0] > rows[i - 1][0]) or (i + 1 < len(rows) and rows[i + 1][0] < rows[i][0]):
+            continue
+        out.append((rows[i - 1][1], rows[i][1]))
+    return out
+
+
 def summary(toc: TocResult) -> str:
     if not toc.pages:
         return "no table of contents found"

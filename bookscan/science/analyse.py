@@ -96,8 +96,8 @@ def write(root: Path, pdf_dir: Path, name: str, found: dict, pages: list, hocrs:
     for p in pages:
         for b in found.get(p.key, []):
             if b.kind == "table" and b.joins and b.joins in whole:
-                rows = b.rows[1:] if b.rows and whole[b.joins].rows and b.rows[0] == whole[b.joins].rows[0] else b.rows    # a repeated head line
-                whole[b.joins] = Block(**{**whole[b.joins].to_dict(), "rows": whole[b.joins].rows + rows})
+                more = b.rows[1:] if b.rows and whole[b.joins].rows and b.rows[0] == whole[b.joins].rows[0] else b.rows    # a repeated head line
+                whole[b.joins] = Block(**{**whole[b.joins].to_dict(), "rows": whole[b.joins].rows + more})
                 last_page[b.joins] = labels.get(p.key, "-")
             elif b.kind == "table":
                 whole[b.number] = b
