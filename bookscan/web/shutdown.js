@@ -13,15 +13,36 @@ async function askShutdown() {
   $("#sdYes").focus();                                    // Enter confirms, Esc keeps it running: no mouse needed
 }
 
+const WIKI = "https://github.com/Punshnut/jansbookscanner/wiki/";
+const WIKI_PAGES = () => [["Quickstart", t("Quickstart")], ["Install", t("Installing and updating")], ["Web-UI", t("Web UI")], ["Scanning", t("Scanning")], ["Export", t("Export")], ["Checks", t("Checks and repair")],
+  ["Settings", t("Settings")], ["Tips", t("Tips")], ["Privacy", t("Privacy")], ["Progress-And-Colours", t("Progress bars and colours")]];
+/** The closing screen: the logo in the corner at the left, a help symbol in the corner at the right (what to do to start jbs again, and the documentation), the card in the
+ * middle, and the footer of the page (name, version, licence, links) in the background below, as everywhere else. */
+function closingCover(title, bar, hint) {
+  document.body.classList.add("closing-on");
+  const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="endtop"><div class="brand" title="jansbookscanner"><div><b>jbs</b></div></div>
+    <button type="button" class="endhelpbtn" id="endHelp" aria-label="${esc(t("Help"))}" aria-expanded="false" title="${esc(t("Help"))}">?</button></div>
+    <div class="card"><div class="big" id="sdTitle">${esc(title)}</div><div class="bar"><i id="sdBar" style="width:${bar}%"></i></div><div class="hint" id="sdStep">${esc(hint)}</div></div></div>`);
+  document.body.append(cover);
+  const panel = el(`<div class="endhelp hidden" role="dialog" aria-label="${esc(t("Help"))}"><b>${esc(t("Start jbs again"))}</b>
+    <p>${esc(t("In the terminal, in the folder of the program:"))}</p><pre>./jbs</pre><div class="hint">${esc(t("(Windows: jbs.cmd)"))}</div>
+    <p>${esc(t("Or double-click the app you downloaded for your platform and use: the macOS app, the Windows program or the Linux AppImage."))}</p>
+    <p>${esc(t("Then open this address in the browser:"))} <a href="${esc(location.origin)}/">${esc(location.origin)}/</a></p>
+    <b>${esc(t("Documentation (wiki)"))}</b>
+    <div class="endwiki">${WIKI_PAGES().map(([page, label]) => `<a href="${WIKI}${page}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`).join("")}<a href="${WIKI}Home" target="_blank" rel="noopener noreferrer">${esc(t("All wiki pages"))}</a></div></div>`);
+  cover.append(panel);
+  $("#endHelp").onclick = () => { const open = panel.classList.toggle("hidden") === false; $("#endHelp").setAttribute("aria-expanded", open); };
+  cover.addEventListener("click", (e) => { if (!e.target.closest(".endhelp, .endhelpbtn")) { panel.classList.add("hidden"); $("#endHelp").setAttribute("aria-expanded", "false"); } });
+  return cover;
+}
+
 /** Closing can also start in the terminal (Ctrl+C, kill): the same screen then appears by itself. */
 let closingShown = false;
 async function shutDown(fromTerminal = false) {
   if (closingShown) return;
   closingShown = true;
   closeModal(); stopPreview();
-  const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="card"><div class="big" id="sdTitle">${esc(t("Shutting down"))}</div>
-    <div class="bar"><i id="sdBar"></i></div><div class="hint" id="sdStep"></div></div></div>`);
-  document.body.append(cover);
+  const cover = closingCover(t("Shutting down"), 6, "");
   const show = (pct, text) => { $("#sdBar").style.width = pct + "%"; $("#sdStep").textContent = text; };
   const done = () => {
     endExtras(cover.querySelector(".card"));
@@ -40,11 +61,9 @@ async function shutDown(fromTerminal = false) {
   done();
 }
 
-// On the closing screen: the links of the footer, and "Back to jbs", shown only while a jbs answers at this address again.
+// On the closing screen:  "Back to jbs", shown only while a jbs answers at this address again.
 function endExtras(card) {
-  if (!card || card.querySelector(".endlinks")) return;
-  const links = [...document.querySelectorAll("#links a[href^='http']")].map((a) => `<a href="${esc(a.href)}" target="_blank" rel="noopener noreferrer">${esc(a.textContent)}</a>`).join("");
-  card.append(el(`<div class="endlinks">${links}</div>`));
+  if (!card || card.querySelector(".endback")) return;                  // (the links are in the footer of the page, in the background)
   const back = el(`<div class="endback hidden"><a class="b" href="/">${esc(t("Back to jbs"))}</a><div class="hint">${esc(t("jbs is running again at this address."))}</div></div>`);
   card.append(back);
   let wasDown = false;                                            // only after it was really gone: a closing jbs still answers for a moment
@@ -64,8 +83,7 @@ setInterval(async () => {
   if (gone === 3 && !closingShown) {                              // closed in the terminal faster than the poll could see: the same end screen
     closingShown = true; stopPreview();
     if (window.liveEvents) window.liveEvents.close();
-    document.body.append(el(`<div class="closing" role="alertdialog"><div class="card"><div class="big">${esc(t("jbs is shutting down"))}</div>
-      <div class="bar"><i style="width:100%"></i></div><div class="hint">${esc(t("You can close the browser now. The terminal may need a few more seconds."))}</div></div></div>`));
+    closingCover(t("jbs is shutting down"), 100, t("You can close the browser now. The terminal may need a few more seconds."));
     endExtras(document.querySelector(".closing .card"));
   }
 }, 700);

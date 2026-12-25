@@ -1108,13 +1108,21 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     def _g_remote(self, method: str, seg: list[str], q: dict):
-        """The phone as a remote control (beta). GET: whether it is on, the address and the code. POST {on: true|false}: switch it."""
+        """The phone as a remote control (beta). GET: whether it is on, the address, the code and the phones that are connected. POST {on: true|false}: switch it (off also
+        logs every phone out); {action: "disconnect", device?}: log one phone (or all) out; {action: "new_code"}: a new code, all phones are logged out."""
         if method == "GET":
             return self._json(REMOTE.status())
         if method == "POST":
             if self.headers.get("X-JBS") != "1":
                 return self._err(403, "This request has to come from the program's own page")
-            on = bool(self._body().get("on"))
+            b = self._body()
+            action = b.get("action")
+            if action == "disconnect":                                   # one phone by its id, or all of them
+                REMOTE.disconnect(str(b["device"]) if b.get("device") else None)
+                return self._json(REMOTE.status())
+            if action == "new_code":
+                return self._json(REMOTE.new_code())
+            on = bool(b.get("on"))
             try:
                 return self._json(REMOTE.start() if on else REMOTE.stop())
             except OSError as e:

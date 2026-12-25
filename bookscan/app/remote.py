@@ -8,10 +8,15 @@ and stops with the program. The connection is not encrypted (plain http in your 
 Wi-Fi."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
+import re
 import secrets
+import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -28,23 +33,86 @@ IDLE_OFF_S = 2 * 3600                # no phone, no scan for this long: it switc
 ACTIONS = ("trigger", "undo", "retake", "pause", "resume", "mode_auto", "mode_manual", "newdoc", "skip_shift")
 
 
-def lan_addresses() -> list[str]:
-    """The addresses of this computer in the local network (the one the route to the outside would use first)."""
-    out = []
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("10.255.255.255", 1))                 # nothing is sent: it only asks which interface would be used
-        out.append(s.getsockname()[0])
-        s.close()
-    except OSError:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            if info[4][0] not in out and not info[4][0].startswith("127."):
-                out.append(info[4][0])
-    except OSError:
-        pass
+# Names of interfaces that are not the network a phone is in: tunnels (VPN), loopback, virtual machines, containers, Apple's helper links.
+_NOT_LAN = re.compile(r"^(lo|utun|tun|tap|ppp|ipsec|wg|awdl|llw|anpi|gif|stf|nan|ap\d|bridge|docker|veth|vmnet|vbox|virbr|br-|tailscale|zt|vEthernet|isatap|teredo|loopback)", re.I)
+
+
+def _parse_ifconfig(text: str) -> list[tuple[str, str]]:
+    """(interface, IPv4 address) from the output of `ifconfig` (macOS, BSD, Linux)."""
+    out, name = [], ""
+    for line in text.splitlines():
+        m = re.match(r"^([\w.\-]+):", line)
+        if m:
+            name = m.group(1)
+            continue
+        m = re.match(r"^\s+inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", line)
+        if m and name:
+            out.append((name, m.group(1)))
     return out
+
+
+def _parse_ip_addr(text: str) -> list[tuple[str, str]]:
+    """The same from `ip -o -4 addr` (Linux)."""
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"^\d+:\s+([\w.\-@]+)\s+inet (\d+\.\d+\.\d+\.\d+)", text, re.M)]
+
+
+def _parse_ipconfig(text: str) -> list[tuple[str, str]]:
+    """The same from `ipconfig` (Windows): the adapter is the heading line, the address the line "IPv4 ...: x"."""
+    out, name = [], ""
+    for line in text.splitlines():
+        if line and not line[0].isspace() and line.rstrip().endswith(":"):
+            name = re.sub(r"^(Ethernet|Wireless LAN|Tunnel|PPP) adapter ", "", line.rstrip().rstrip(":"))        # (the heading says "Ethernet adapter vEthernet (WSL):")
+        m = re.search(r"IPv4[^:]*:\s*(\d+\.\d+\.\d+\.\d+)", line)
+        if m and name:
+            out.append((name, m.group(1)))
+    return out
+
+
+def _interfaces() -> list[tuple[str, str]]:
+    try:
+        import psutil
+        return [(n, a.address) for n, addrs in psutil.net_if_addrs().items() for a in addrs if a.family == socket.AF_INET]
+    except Exception:  # noqa: BLE001 - no psutil: ask the system
+        pass
+    try:
+        if sys.platform.startswith("win"):
+            return _parse_ipconfig(subprocess.run(["ipconfig"], capture_output=True, text=True, timeout=5).stdout)
+        if shutil.which("ip"):
+            got = _parse_ip_addr(subprocess.run(["ip", "-o", "-4", "addr"], capture_output=True, text=True, timeout=5).stdout)
+            if got:
+                return got
+        return _parse_ifconfig(subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout)
+    except Exception:  # noqa: BLE001
+        swallowed("remote.interfaces")
+        return []
+
+
+def rank_addresses(pairs: list[tuple[str, str]]) -> list[str]:
+    """The addresses a phone in the same Wi-Fi can reach, best first: no tunnel (a VPN has an address that no phone can reach, and it is often the one the route to
+    the outside goes through), no loopback, no virtual networks of machines and containers, no link-local; the usual private ranges first (192.168, then 10, then
+    172.16 to 31), and in each the real network cards (en0, eth0, wlan0, Wi-Fi) before others."""
+    import ipaddress
+    scored = []
+    for name, ip in pairs:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if _NOT_LAN.match(name) or a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast:
+            continue
+        rng = 0 if ip.startswith("192.168.") else 1 if ip.startswith("10.") else 2 if a.is_private else 3
+        card = 0 if re.match(r"^(en\d|eth\d|wlan\d|wl|wi-?fi|ethernet)", name, re.I) else 1
+        scored.append((card, rng, name, ip))
+    out = []
+    for _, _, _, ip in sorted(scored):
+        if ip not in out:
+            out.append(ip)
+    return out
+
+
+def lan_addresses() -> list[str]:
+    """The addresses of this computer in the local network, the likeliest first (see `rank_addresses`)."""
+    return rank_addresses(_interfaces())
 
 
 class Remote:
@@ -54,6 +122,7 @@ class Remote:
         self.server: ThreadingHTTPServer | None = None
         self.pin = ""
         self.sessions: dict[str, float] = {}
+        self.meta: dict[str, dict] = {}              # token -> {ip, agent, since, seen}: what the window of the web page lists, one line per phone
         self.fails: dict[str, list[float]] = {}
         self.lock = threading.Lock()
         self.last_seen = 0.0
@@ -64,6 +133,7 @@ class Remote:
         if self.server is None:
             self.pin = f"{secrets.randbelow(10**6):06d}"
             self.sessions.clear()
+            self.meta.clear()
             self.fails.clear()
             remote = self
 
@@ -100,17 +170,52 @@ class Remote:
                 swallowed("remote.stop")
         self.pin = ""
         self.sessions.clear()
+        self.meta.clear()
         return self.status()
+
+    # ---- the phones that are connected
+    @staticmethod
+    def _id(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()[:10]
+
+    def devices(self) -> list[dict]:
+        """The phones that are logged in: {id, ip, agent, since, seen}, newest use first (the token itself never leaves this object)."""
+        now = time.time()
+        with self.lock:
+            return sorted(({"id": self._id(k), "ip": m["ip"], "agent": m["agent"], "since": m["since"], "seen": m["seen"]}
+                           for k, m in self.meta.items() if self.sessions.get(k, 0) > now), key=lambda d: -d["seen"])
+
+    def disconnect(self, device: str | None = None) -> int:
+        """One phone (by its id) or all of them are logged out: the phone shows the code page at its next look. Returns how many."""
+        with self.lock:
+            gone = [k for k in list(self.sessions) if device is None or self._id(k) == device]
+            for k in gone:
+                self.sessions.pop(k, None)
+                self.meta.pop(k, None)
+        return len(gone)
+
+    def new_code(self) -> dict:
+        """A new code, and every phone is logged out (the old code is of no use any more)."""
+        if self.server is not None:
+            self.pin = f"{secrets.randbelow(10**6):06d}"
+            self.disconnect()
+            self.fails.clear()
+        return self.status()
+
+    def touch(self, token: str) -> None:
+        with self.lock:
+            if token in self.meta:
+                self.meta[token]["seen"] = time.time()
 
     def status(self) -> dict:
         on = self.server is not None
         addrs = lan_addresses() if on else []
         urls = [f"http://{a}:{self.port}/" for a in addrs]
         return {"on": on, "pin": self.pin if on else "", "port": self.port, "urls": urls, "qr": qr.svg(urls[0]) if urls else "",
-                "connected": on and time.time() - self.last_seen < 15}
+                "connected": on and time.time() - self.last_seen < 15, "devices": self.devices() if on else []}
 
     # ---- checks used by the handler
-    def try_pin(self, client: str, pin: str) -> str | None:
+    def try_pin(self, client: str, pin: str, agent: str = "") -> str | None:
         """A session code if the pin is right; None if not (counts a wrong try; after TRIES the address waits)."""
         now = time.time()
         with self.lock:
@@ -122,6 +227,7 @@ class Remote:
                 token = secrets.token_urlsafe(24)
                 self.sessions = {k: v for k, v in self.sessions.items() if v > now}
                 self.sessions[token] = now + SESSION_S
+                self.meta[token] = {"ip": client, "agent": agent[:160], "since": now, "seen": now}
                 return token
             tries.append(now)
             self.fails[client] = tries
@@ -231,6 +337,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
             self.owner.last_seen = time.time()
+            self.owner.touch(self._token())
             return self._json(self.owner.state())
         if path == "/last.jpg":
             if not self.owner.allowed(self._token()):
@@ -249,7 +356,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({"error": "forbidden"}, 403)
         if path == "/login":
             try:
-                token = self.owner.try_pin(self.client_address[0], str(self._body().get("pin", "")))
+                token = self.owner.try_pin(self.client_address[0], str(self._body().get("pin", "")), self.headers.get("User-Agent", ""))
             except PermissionError as e:
                 return self._json({"error": str(e)}, 429)
             if not token:
@@ -259,6 +366,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
             self.owner.last_seen = time.time()
+            self.owner.touch(self._token())
             try:
                 return self._json(self.owner.act(str(self._body().get("action", ""))))
             except (ValueError, KeyError) as e:

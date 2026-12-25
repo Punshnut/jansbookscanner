@@ -1,5 +1,7 @@
 # Web UI
 
+The progress bars, the colours of the work and the gauges of the scan view are explained in [Progress bars, colours and gauges](progress-and-colours.md).
+
 `jbs` opens **http://127.0.0.1:8765** (local only). The interface is available in English, German, Spanish and Irish; the  button opens a searchable language list.
 
 **Navigation.** The top bar has five groups, the second row shows their views: **Start** (overview, projects, library, bin: the books as objects), **Scan** (scan, import), **Book** (pages, read, check, export: work on the open book), **Tasks** (to do, queue: what waits across all books) and **Settings** (settings, storage). The logo leads home; the badges on *Book* and *Tasks* count findings and open items.

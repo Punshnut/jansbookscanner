@@ -143,3 +143,47 @@ async function paintRemote(box) {
   clearTimeout(window.remoteTimer);
   if (r.on) window.remoteTimer = setTimeout(() => { if (S.view === "settings" && document.body.contains(box)) paintRemote(box); }, 4000);
 }
+
+
+// ---------------------------------------------------------------- the phone remote: a window of its own (menu), set up, who is connected, disconnect
+/** "iPhone, Safari": a short name from what the phone says about itself. */
+function deviceName(agent) {
+  const a = String(agent || "");
+  const os = /iPhone/.test(a) ? "iPhone" : /iPad/.test(a) ? "iPad" : /Android/.test(a) ? t("Android phone") : /Macintosh/.test(a) ? "Mac" : /Windows/.test(a) ? "Windows" : /Linux/.test(a) ? "Linux" : t("Unknown device");
+  const br = /Firefox|FxiOS/.test(a) ? "Firefox" : /Edg\//.test(a) ? "Edge" : /CriOS|Chrome/.test(a) ? "Chrome" : /Safari/.test(a) ? "Safari" : "";
+  return br ? `${os}, ${br}` : os;
+}
+const ago = (ts) => { const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 90 ? t("{n} s ago", { n: s }) : t("{n} min ago", { n: Math.round(s / 60) }); };
+async function openRemote() {
+  openModal(`<div id="remWin"></div>`);
+  $("#modalBody").classList.add("wide");
+  const paint = async () => {
+    const win = $("#remWin"); if (!win || $("#modal").classList.contains("hidden")) return;
+    let r; try { r = await api("remote"); } catch (e) { win.innerHTML = `<div class="card bad">${esc(tsrv(e.message))}</div>`; return; }
+    const urls = r.urls.length ? r.urls : [`http://<${t("this computer")}>:${r.port}/`];
+    const state = !r.on ? t("off") : (r.devices || []).length ? t("connected") : t("waiting for a phone");
+    const code = String(r.pin || "").replace(/(\d{3})(\d{3})/, "$1 $2");
+    const html = `<div class="row"><h2 style="margin:0">${esc(t("Phone remote"))}</h2><span class="badge2 ${r.on ? ((r.devices || []).length ? "ok" : "wait") : ""}">${esc(state)}</span><small class="hint">${esc(t("beta"))}</small><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+      <p class="hint">${esc(t("The phone shows how the scan goes and has a few big buttons: next page, undo, pause, retake. Nothing else of jbs can be reached from it."))}</p>
+      ${r.on ? `<div class="remgrid"><div class="remqr">${r.qr || ""}</div><ol class="remsteps"><li>${esc(t("The phone and this computer are in the same Wi-Fi."))}</li>
+        <li>${esc(t("Point the camera of the phone at the code, or type the address:"))}<div>${urls.map((u) => `<b>${esc(u)}</b>`).join("<br>")}</div></li>
+        <li>${esc(t("Type the six-digit code:"))}<div class="remcode">${esc(code)}</div></li></ol></div>
+      <div class="hint" style="margin-top:10px">${esc(t("Does the page not load on the phone? The phone has to be in the same Wi-Fi as this computer (not on mobile data, not in a guest network); a VPN on the computer or the phone can be in the way."))}</div>
+      <h3>${esc(t("Connected phones"))}</h3>
+      ${(r.devices || []).length ? `<div class="remdevs">${r.devices.map((d) => `<div class="remdev"><span><b>${esc(deviceName(d.agent))}</b><small>${esc(d.ip)} · ${esc(t("connected {when}", { when: ago(d.since) }))} · ${esc(t("last seen {when}", { when: ago(d.seen) }))}</small></span><button class="b" data-dis="${esc(d.id)}">${esc(t("Disconnect"))}</button></div>`).join("")}</div>` : `<div class="hint">${esc(t("No phone is connected yet."))}</div>`}
+      <div class="row" style="margin-top:14px"><button class="b" id="remNew" title="${esc(t("Makes a new code. Every phone is logged out and has to type the new one."))}">${esc(t("New code"))}</button><span class="sp"></span><button class="b bad" id="remOff">${esc(t("Switch off and disconnect everything"))}</button></div>`
+      : `<div class="remoff"><ol class="remsteps"><li>${esc(t("Switch the remote on here."))}</li><li>${esc(t("Open the address or point the phone's camera at the code (the phone has to be in the same Wi-Fi)."))}</li><li>${esc(t("Type the six-digit code that is shown."))}</li></ol>
+        <div class="row" style="margin-top:12px"><button class="b pri" id="remOn">${esc(t("Switch on"))}</button></div></div>`}
+      <p class="hint" style="margin-top:14px">${esc(t("It is off until you switch it on, stops when jbs closes, and switches itself off after two hours without a phone or a scan. The connection is not encrypted: use it at home, not in a public Wi-Fi."))}</p>`;
+    if (win.dataset.html !== html) { win.innerHTML = html; win.dataset.html = html; }
+    const act = (body) => async () => { try { await api("remote", "POST", body); } catch (err) { toast(tsrv(err.message), "bad"); } paint(); };
+    const on = $("#remOn", win); if (on) on.onclick = act({ on: true });
+    const off = $("#remOff", win); if (off) off.onclick = act({ on: false });
+    const nc = $("#remNew", win); if (nc) nc.onclick = act({ action: "new_code" });
+    win.querySelectorAll("[data-dis]").forEach((b) => (b.onclick = act({ action: "disconnect", device: b.dataset.dis })));
+  };
+  await paint();
+  clearTimeout(window.remWinTimer);
+  const again = () => { if (!$("#remWin") || $("#modal").classList.contains("hidden")) return; paint(); window.remWinTimer = setTimeout(again, 2500); };
+  window.remWinTimer = setTimeout(again, 2500);
+}

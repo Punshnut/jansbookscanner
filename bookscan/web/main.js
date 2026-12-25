@@ -63,7 +63,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Phone remote …"), openRemote], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {

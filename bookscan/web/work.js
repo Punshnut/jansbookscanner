@@ -23,23 +23,34 @@ function stageTone(j) {
  * the fill shows its left part. Blended in OKLab: the colours melt into each other without grey in between. */
 const waves = (stops) => `--waves:linear-gradient(in oklab 90deg,${stops.map(([p, c]) => `${c} ${Math.max(0, Math.min(100, p)).toFixed(1)}%`).join(",")})`;
 const tone = (tn) => `var(--p-${tn})`;
-/** The whole export: one colour for each stage that is part of it, at the middle of its share of the track (the shares are the weights the
- * server works out). A stage that is done keeps its colour; the bar needs no memory, so it looks the same after a reload. */
+/** The whole bar is drawn on purpose with a changed scale: the first half is shorter, the middle a little shorter, the last steps are drawn out. It looks better
+ * (the beautiful end gets room) and it is nearer to the time, since the steps near the end often hang a little. Pieces of straight lines through these points. */
+const SHOWN = [[0, 0], [50, 28], [75, 48], [100, 100]];
+function shown(p) {
+  p = Math.max(0, Math.min(100, p));
+  for (let i = 1; i < SHOWN.length; i++) if (p <= SHOWN[i][0]) { const [a, b] = SHOWN[i - 1], [c, d] = SHOWN[i]; return b + (d - b) * (p - a) / (c - a); }
+  return 100;
+}
+/** Each stage runs through a few colours, so that the first half is as lively as the end: blue, sky, mint and green early, then cyan, violet, rose and amber. */
+const PHASE_SEQ = [["geo", "sky", "mint"], ["mint", "green"], ["green", "mint", "render"], ["render", "geo", "ocr"], ["ocr", "text"], ["text"], ["text", "pdf"], ["pdf"], ["pdf"], ["text"]];
+const seqOf = (k, fallback) => PHASE_SEQ[k] || [fallback];
+/** The whole export: the colours of each stage at even places inside its share of the track (the shares are the weights the server works out). A stage that
+ * is done keeps its colours; the bar needs no memory, so it looks the same after a reload. */
 function overallWaves(j) {
   const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
   if (!sum) return waves([[0, tone(stageTone(j))], [100, tone(stageTone(j))]]);
   const stops = []; let c = 0;
-  w.forEach((x, k) => { if (x > 0) { stops.push([100 * (c + x / 2) / sum, tone(PHASE_TONE[k] || "geo")]); } c += x; });
+  w.forEach((x, k) => { if (x > 0) { const seq = seqOf(k, PHASE_TONE[k] || "geo"); seq.forEach((tn, i) => stops.push([shown(100 * (c + x * (i + 0.5) / seq.length) / sum), tone(tn)])); } c += x; });
   return waves(stops.length > 1 ? stops : [[0, stops[0][1]], [100, stops[0][1]]]);
 }
-/** The step that is running: the colour of the stage that came before at the start, that of this stage further on: it flows in as the bar fills. */
+/** The step that is running: the last colour of the stage before at the start, then the colours of this stage one after the other over the whole bar. */
 function stepWaves(j, pct) {
-  const w = (j.weights || []).map(Number), k = (j.phase || 1) - 1;
+  const w = (j.weights || []).map(Number), k = (j.phase || 1) - 1, seq = seqOf(k, stageTone(j));
   let prev = null;
-  for (let i = k - 1; i >= 0; i--) if (w[i] > 0 || !w.length) { prev = PHASE_TONE[i]; break; }
-  const cur = stageTone(j);
-  if (!prev || prev === cur) return waves([[0, tone(cur)], [100, tone(cur)]]);
-  return waves([[0, tone(prev)], [Math.max(14, pct * 0.62), tone(cur)], [100, tone(cur)]]);
+  for (let i = k - 1; i >= 0; i--) if (w[i] > 0 || !w.length) { const s = seqOf(i, PHASE_TONE[i]); prev = s[s.length - 1]; break; }
+  const stops = seq.map((tn, i) => [Math.max(14, 100 * (i + 1) / seq.length * 0.9), tone(tn)]);
+  if (prev && prev !== seq[0]) stops.unshift([0, tone(prev)]);
+  return waves(stops.length > 1 ? stops : [[0, stops[0][1]], [100, stops[0][1]]]);
 }
 /** A bar that knows no stages (the background, the folded bar): it remembers how far it was and what it did, and shows the colours of the kinds of
  * work in the parts where they happened. */
@@ -66,22 +77,22 @@ function stageSpans(j) {
   const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
   if (!sum) return { here: null, borders: [] };
   let c = 0, here = null; const borders = [];
-  w.forEach((x, k) => { if (x > 0) { if (k + 1 === j.phase) here = [100 * c / sum, 100 * (c + x) / sum]; c += x; if (c < sum - 0.01) borders.push(100 * c / sum); } });
+  w.forEach((x, k) => { if (x > 0) { if (k + 1 === j.phase) here = [shown(100 * c / sum), shown(100 * (c + x) / sum)]; c += x; if (c < sum - 0.01) borders.push(shown(100 * c / sum)); } });
   return { here, borders };
 }
-const hair = (p, c) => `linear-gradient(90deg,transparent calc(${p.toFixed(2)}% - .5px),${c} calc(${p.toFixed(2)}% - .5px),${c} calc(${p.toFixed(2)}% + .5px),transparent calc(${p.toFixed(2)}% + .5px))`;
+const hairs = (ps, c) => `linear-gradient(90deg,${ps.map((p) => `transparent calc(${p.toFixed(2)}% - .07%),${c} calc(${p.toFixed(2)}% - .07%),${c} calc(${p.toFixed(2)}% + .07%),transparent calc(${p.toFixed(2)}% + .07%)`).join(",")})`;      // ONE picture (shares of the track, as fine on the fill as beside it)
 /** The thin bar of the step that is running. At the very start it breathes (a light runs over the empty track), so it is never a dead line. */
 function stepBar(j, pct) {
   return `<div class="bar ${j.paused ? "paused" : ""} ${pct < 1.5 && !j.paused ? "starting" : ""} ${pct >= 100 ? "full" : ""}"><i style="width:${pct}%;--w:${Math.max(1, pct)};${stepWaves(j, pct)}"></i></div>`;
 }
 /** Second bar under the one of the current step: how far the whole export is. The borders between its stages are drawn as fine lines, the stage that runs
- * has a light field on the track (you see how much of it is still to come), the percentage stands at the end of the fill. */
+ * has a light field on the track (you see how much of it is still to come),  */
 function overallBar(j) {
   if (!j.phase || j.state !== "running") return "";
-  const pct = Math.min(100, Math.round((j.overall || 0) * 10) / 10), sp = stageSpans(j);
+  const real = Math.min(100, Math.round((j.overall || 0) * 10) / 10), pct = Math.round(shown(real) * 10) / 10, sp = stageSpans(j);
   const here = sp.here ? `--here:linear-gradient(90deg,transparent ${sp.here[0].toFixed(2)}%,var(--p-field) ${sp.here[0].toFixed(2)}% ${sp.here[1].toFixed(2)}%,transparent ${sp.here[1].toFixed(2)}%);` : "";
-  const ticks = sp.borders.length ? `--ticks:${sp.borders.map((p) => hair(p, "var(--p-tick)")).join(",")};` : "";
-  return `<div class="bar all ${j.paused ? "paused" : ""} ${pct < 1.5 && !j.paused ? "starting" : ""} ${pct >= 100 ? "full" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i>${pct >= 12 && pct < 97 ? `<span class="pct" style="left:${pct}%">${Math.round(pct)} %</span>` : ""}</div>`;
+  const ticks = sp.borders.length ? `--ticks:${hairs(sp.borders, "var(--p-tick)")};` : "";
+  return `<div class="bar all ${j.paused ? "paused" : ""} ${real < 1.5 && !j.paused ? "starting" : ""} ${real >= 100 ? "full" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${real} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i></div>`;
 }
 
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
@@ -133,7 +144,8 @@ function workHead() {
 function workMini() {
   const lead = liveJobs().find((j) => j.state === "running") || liveJobs()[0], bg = S.bg || {};
   const pct = lead ? Math.round(10 * (lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0))) / 10 : bg.total ? Math.round((1000 * bg.done) / bg.total) / 10 : 0;
-  return `<div class="wmini"><i style="width:${pct}%;--w:${Math.max(1, pct)};${lead && lead.weights ? overallWaves(lead) : historyWaves("mini", pct, lead ? stageTone(lead) : "geo")}"></i></div>`;
+  const w = lead && lead.weights ? Math.round(shown(pct) * 10) / 10 : pct;               // (as in the whole bar: the same drawn scale)
+  return `<div class="wmini"><i style="width:${w}%;--w:${Math.max(1, w)};${lead && lead.weights ? overallWaves(lead) : historyWaves("mini", pct, lead ? stageTone(lead) : "geo")}"></i></div>`;
 }
 /** Puts the bar where it belongs: unfolded wherever it was dragged, folded at the bottom edge (only along it). */
 function placeWork() {

@@ -39,7 +39,8 @@ function setHtml(box, html) {
       if (i.closest(".qbars") && i.animate) i.animate([{ width: from, "--w": Math.max(1, parseFloat(from)) }, { width: to, "--w": Math.max(1, parseFloat(to)) }], { duration: 1800, easing: "linear" });      // the queue bars: an animation of their own, no CSS transition to be lost with a repaint
       else { const w1 = i.style.getPropertyValue("--w"); i.style.width = from; if (w1) i.style.setProperty("--w", Math.max(1, parseFloat(from))); i.getBoundingClientRect(); i.style.width = to; if (w1) i.style.setProperty("--w", w1); } }
   });
-  box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i").forEach((i) => { i.style.animationDelay = -((performance.now() / 1000) % 6) + "s"; i.style.setProperty("--ph", -((performance.now() / 1000) % 3.8) + "s"); i.style.setProperty("--pd", -((performance.now() / 1000) % 18) + "s"); });          // the running light and the drift keep their place over a repaint
+  const now = (performance.now() / 1000).toFixed(2);
+  box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i, #work .wmini>i, .progress>i").forEach((i) => i.style.setProperty("--now", now));      // the markup is made anew with every repaint: the animations take up where the clock is (each one by its own period, see style.css), so nothing jumps
   return true;
 }
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }

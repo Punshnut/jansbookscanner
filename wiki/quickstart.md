@@ -16,6 +16,15 @@
 You can also double-click `bookscan/scripts/start-macos.command` (macOS) or `.bat` (Windows). **EN/DE** at the top right
 switches the language of the interface.
 
+## Closing and starting again
+
+Close jbs with **Q** (or the menu, or Ctrl+C in the terminal): a screen shows how it closes (the scan is ended first, running tasks are stopped, nothing that was captured is lost). On that screen the **?** at the top right says how to start jbs again, and links to this documentation:
+
+- in the terminal, in the folder of the program: `./jbs` (Windows: `jbs.cmd`), or
+- double-click the app you downloaded for your platform (the macOS app, the Windows program or the Linux AppImage),
+
+then open http://127.0.0.1:8765. When a jbs answers at that address again, the closing screen offers **Back to jbs**.
+
 ## 2. Create a project
 **Projects** → title, layout **double page** (each capture gives two pages) → **Create**. Add author, year etc. later
 under *Export → Metadata*.

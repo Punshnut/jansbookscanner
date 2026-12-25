@@ -482,7 +482,7 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
 @keyframes countup{0%{transform:translateY(.35em);opacity:0}}
 .strip img.new{animation:slidein .4s cubic-bezier(.2,.8,.3,1)}
 @keyframes slidein{from{transform:translateX(-24px) scale(.85);opacity:0}}
-.progress{height:7px;margin-top:8px;border-radius:999px;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent);overflow:visible}
+.progress{height:7px;margin-top:8px;border-radius:0;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent);overflow:visible}
 
 /* ---- editor: selection, panning, areas to other pages ---- */
 .z.sel{outline:2px solid var(--acc);outline-offset:2px}
@@ -981,12 +981,12 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
    a second copy of the colours that drifts slowly to and fro and is blurred (the colours move through the bar), and a soft light that sweeps in the
    direction of the filling. Only transform, opacity and background position move: nothing flickers or jumps. The whole is the thick bar, the step
    the thin one. The thick one keeps the colour of what was done in each part, as segments that melt into each other. */
-@property --w{syntax:"<number>";inherits:false;initial-value:1}
-.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar{height:6px;overflow:visible;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));border-radius:999px;box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent)}
+@property --w{syntax:"<number>";inherits:true;initial-value:1}
+.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar{height:6px;overflow:visible;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));border-radius:0;box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent)}
 .qbars .bar.all,.wrow .bar.all,.job .bar.all,.closing .bar{height:11px}
 #work .wmini{height:5px;border-radius:0}
 .qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{--tone:var(--p-geo);position:relative;overflow:hidden;display:block;border-radius:inherit;height:100%;
-  background-image:var(--waves,linear-gradient(in oklab 90deg,var(--tone),var(--tone)));background-size:calc(10000% / var(--w)) 100%;background-repeat:no-repeat;
+  background-image:var(--gloss),var(--waves,linear-gradient(in oklab 90deg,var(--tone),var(--tone)));background-size:100% 100%,calc(10000% / var(--w)) 100%;background-repeat:no-repeat;
   box-shadow:0 0 0 0 transparent;animation:barglow 6s ease-in-out infinite,barhue 15s ease-in-out infinite alternate;transition:width .9s linear,--w .9s linear}
 .qbars .bar>i{transition:none}
 .qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before{content:"";position:absolute;top:-30%;bottom:-30%;left:0;width:70%;pointer-events:none;filter:blur(5px);
@@ -1072,3 +1072,180 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 @keyframes barwait{0%{background-position:-45% 0,0 0}100%{background-position:145% 0,0 0}}
 .bar.full{box-shadow:0 0 12px color-mix(in srgb,var(--p-pdf) 45%,transparent)}
 @media (prefers-reduced-motion:reduce){.bar.starting{animation:none}}
+
+/* square again, shinier: a gloss over the fill (bright upper half, a dark edge below), and a running light that is twice as strong on the upper bar (the step) */
+:root{--gloss:linear-gradient(180deg,#ffffff70 0,#ffffff28 46%,#ffffff00 52%,#0000001c 100%);--p-run:#ffffffcc}
+:root[data-theme=dark]{--gloss:linear-gradient(180deg,#ffffff48 0,#ffffff16 46%,#ffffff00 52%,#00000040 100%);--p-run:#ffffffb0}
+.bar>i,.progress>i,#work .wmini>i{border-radius:0!important}
+.bar .pct{display:none}
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{width:34%;top:-20%;bottom:-20%;filter:blur(2px);
+  background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--p-run) 22%,transparent) 55%,var(--p-run) 92%,transparent 100%);animation:barrun2 2.9s linear infinite;animation-delay:var(--ph,0s)}
+.qbars .bar:not(.all):not(.paused)>i,.wrow .bar:not(.all):not(.paused)>i,.job .bar:not(.all):not(.paused)>i{animation:barglow2 3.4s ease-in-out infinite,barhue 15s ease-in-out infinite alternate}
+@keyframes barrun2{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+@keyframes barglow2{0%,100%{box-shadow:0 0 10px 0 color-mix(in srgb,var(--tone) 55%,transparent)}50%{box-shadow:0 0 18px 1px color-mix(in srgb,var(--tone) 70%,transparent)}}
+.qbars .bar:not(.all),.wrow .bar:not(.all),.job .bar:not(.all){height:8px}
+
+/* the status field of the scan (the book recognition: turn the page, hold still, capturing ...) and the calm of the book get the colours and the light of the
+   bars: each state has two colours that flow into each other on a strip at the foot, with gloss and a running light; the field itself is only tinted */
+.band .hero{--s1:var(--p-base);--s2:var(--p-base);position:relative;overflow:hidden;border-left:0!important;
+  background:linear-gradient(100deg,color-mix(in srgb,var(--s1) 13%,var(--panel)),color-mix(in srgb,var(--s2) 8%,var(--panel)) 70%,var(--panel))!important;transition:background .6s ease}
+.band .hero.turn{--s1:var(--p-geo);--s2:var(--p-render)}.band .hero.wait{--s1:var(--p-ocr);--s2:var(--p-text)}.band .hero.ok{--s1:var(--m-ok);--s2:var(--p-render)}.band .hero.bad{--s1:var(--m-hot);--s2:var(--p-pdf)}
+.band .hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;pointer-events:none;
+  background:linear-gradient(90deg,transparent 0,var(--p-run) 45%,transparent 100%) -40% 0/34% 100% no-repeat,var(--gloss),linear-gradient(in oklab 90deg,var(--s1),var(--s2),var(--s1)) 0 0/200% 100%;
+  box-shadow:0 0 14px color-mix(in srgb,var(--s1) 55%,transparent);animation:herorun 3s linear infinite,heroflow 12s ease-in-out infinite alternate}
+.band .hero.idle::after{animation:none;opacity:.35;box-shadow:none}
+@keyframes herorun{from{background-position:-40% 0,0 0,0 0}to{background-position:140% 0,0 0,0 0}}
+@keyframes heroflow{from{background-size:34% 100%,100% 100%,200% 100%}to{background-size:34% 100%,100% 100%,200% 100%}}
+.band .hero .ring{background:conic-gradient(in oklab from 0deg,var(--s1) 0,var(--s2) var(--p),transparent var(--p),transparent 0),var(--line);box-shadow:0 0 12px color-mix(in srgb,var(--s1) 50%,transparent)}
+@media (prefers-reduced-motion:reduce){.band .hero::after{animation:none}}
+/* the calm of the book: square, glossy, with a running light in the fill */
+.calmzones{border-radius:0;background:linear-gradient(in oklab 90deg,color-mix(in srgb,var(--p-render) 36%,var(--panel2)) 0,color-mix(in srgb,var(--p-render) 36%,var(--panel2)) calc(var(--a) - 4%),
+  color-mix(in srgb,var(--p-ocr) 32%,var(--panel2)) calc(var(--a) + 6%),color-mix(in srgb,var(--p-ocr) 32%,var(--panel2)) calc(var(--b) - 6%),color-mix(in srgb,var(--p-text) 38%,var(--panel2)) calc(var(--b) + 6%),color-mix(in srgb,var(--p-text) 38%,var(--panel2)) 100%);
+  box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 16%,transparent)}
+.calm[data-zone=calm]{--zone:var(--p-render)}.calm[data-zone=mid]{--zone:var(--p-ocr)}.calm[data-zone=moving]{--zone:var(--p-text)}
+.calmfill{border-radius:0;overflow:hidden;background:var(--gloss),linear-gradient(in oklab 90deg,transparent 0,var(--zone) 75%);opacity:.9;box-shadow:0 0 12px color-mix(in srgb,var(--zone) 50%,transparent)}
+.calmfill::before{content:"";position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,var(--p-run) 85%,transparent);filter:blur(2px);transform:translateX(-100%);animation:barrun2 2.6s linear infinite}
+.calmdot{border-radius:0;transform:translate(-50%,-50%) rotate(45deg);width:11px;height:11px;background:var(--gloss),var(--zone);border:1px solid color-mix(in srgb,#fff 70%,var(--zone))}
+.calm.ready .calmzones{box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 16%,transparent),0 0 14px color-mix(in srgb,var(--p-render) 55%,transparent)}
+.calmready{background:var(--gloss),linear-gradient(in oklab 90deg,var(--p-geo),var(--p-render));height:3px;border-radius:0;opacity:1}
+@media (prefers-reduced-motion:reduce){.calmfill::before{animation:none}}
+
+/* flat again (no gloss, no inset shadows); the light that runs over the fill is a wide, very soft, faint glow, not a bright streak; the shine stays around the bar */
+:root,:root[data-theme=dark]{--gloss:linear-gradient(transparent,transparent)}
+.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar,.progress,.calmzones{box-shadow:none}
+.calm.ready .calmzones{box-shadow:0 0 14px color-mix(in srgb,var(--p-render) 45%,transparent)}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{width:70%;top:-60%;bottom:-60%;filter:blur(14px);
+  background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--p-run) 20%,transparent) 50%,transparent 100%);animation:barsoft 7s ease-in-out infinite;animation-delay:var(--ph,0s)}
+.bar.all>i::before{background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--p-run) 12%,transparent) 50%,transparent 100%)}
+@keyframes barsoft{0%{transform:translateX(-100%)}100%{transform:translateX(170%)}}
+.calmfill::before{width:60%;filter:blur(8px);background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--p-run) 22%,transparent),transparent);animation:barsoft 6s ease-in-out infinite}
+.band .hero::after{background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--p-run) 28%,transparent) 50%,transparent 100%) -60% 0/60% 100% no-repeat,linear-gradient(in oklab 90deg,var(--s1),var(--s2),var(--s1)) 0 0/200% 100%;animation:herorun 5.5s ease-in-out infinite}
+@keyframes herorun{from{background-position:-60% 0,0 0}to{background-position:160% 0,0 0}}
+.calmdot{background:var(--zone)}
+.lamp,.lamp.green,.lamp.yellow,.lamp.red{background:var(--c);box-shadow:0 0 10px color-mix(in srgb,var(--c) 50%,transparent)}
+
+/* the running light is only the glow AROUND the bar: behind the fill, a blurred copy of its colours (the same picture, so it has the colour of the bar at that place)
+   shows above and below, and a soft spot of it travels along the fill; nothing lies on the bar itself */
+@property --rx{syntax:"<percentage>";inherits:false;initial-value:-10%}
+.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar,.progress{isolation:isolate}
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{overflow:visible}
+.qbars .bar>i::after,.wrow .bar>i::after,.job .bar>i::after,#work .wmini>i::after,.closing .bar>i::after,.progress>i::after{display:none}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{all:initial;content:"";position:absolute;left:0;right:0;top:-9px;bottom:-9px;z-index:-1;pointer-events:none;
+  background-image:var(--waves,linear-gradient(90deg,var(--tone,var(--p-geo)),var(--tone,var(--p-geo))));background-size:calc(10000% / var(--w,100)) 100%;background-repeat:no-repeat;
+  -webkit-mask-image:radial-gradient(ellipse 30% 100% at var(--rx) 50%,#000 0,transparent 100%);mask-image:radial-gradient(ellipse 30% 100% at var(--rx) 50%,#000 0,transparent 100%);
+  filter:blur(12px);opacity:.5;animation:glowrun 6.5s ease-in-out infinite;animation-delay:var(--ph,0s)}
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{opacity:.95}
+@keyframes glowrun{from{--rx:-12%}to{--rx:112%}}
+.bar.starting{background-image:var(--here,none);animation:none}
+.calmfill::before{display:none}
+.band .hero::after{background:linear-gradient(in oklab 90deg,var(--s1),var(--s2),var(--s1)) 0 0/200% 100%;animation:heroflow 12s ease-in-out infinite alternate}
+@keyframes heroflow{from{background-position:0 0}to{background-position:100% 0}}
+@media (prefers-reduced-motion:reduce){.bar>i::before{animation:none}}
+
+/* the glow: no hard edge (it fades out before the end of its box, up, down and aside), and the glow of the upper bar lies deeper, so that it shines around the lower bar
+   too (the tracks are see-through for it); the wrappers of the bars make a layer of their own, so that the glow stays behind the text and above the card */
+.qbars,.wrow,.job{isolation:isolate}
+.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar,.progress{isolation:auto;background:color-mix(in srgb,var(--fg) 9%,transparent)}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{top:-16px;bottom:-24px;
+  -webkit-mask-image:radial-gradient(ellipse 32% 50% at var(--rx) 50%,#000 0,transparent 100%);mask-image:radial-gradient(ellipse 32% 50% at var(--rx) 50%,#000 0,transparent 100%)}
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{top:-26px;bottom:-46px;filter:blur(14px)}
+
+/* and no edge at the ends of the fill either: the glow is also faded out towards both ends */
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{
+  -webkit-mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+  mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+  -webkit-mask-composite:source-in;mask-composite:intersect}
+
+/* more colours for the early part of the export: sky, mint and green between the blue and the violet */
+:root{--p-sky:#5aa3e8;--p-mint:#43b9a3;--p-green:#5cbf6e}
+:root[data-skin=clean][data-theme=light]{--p-sky:#3d9cff;--p-mint:#19c3a6;--p-green:#36c26b}
+:root[data-theme=dark]{--p-sky:#8bc3f5;--p-mint:#72dcc4;--p-green:#86d98d}
+:root[data-skin=clean][data-theme=dark]{--p-sky:#6cb8ff;--p-mint:#4fe8c8;--p-green:#6df08e}
+
+/* the glow is round: it reaches beyond both ends of the fill and fades out there like on all other sides, and it shines over the fine lines (the borders of the stages
+   are part of the fill's picture and of the track, below the glow); the bar stays square */
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{background-image:var(--gloss),var(--ticks,linear-gradient(transparent,transparent)),var(--waves,linear-gradient(in oklab 90deg,var(--tone),var(--tone)));
+  background-size:100% 100%,calc(10000% / var(--w)) 100%,calc(10000% / var(--w)) 100%}
+.bar.all::after{z-index:-2}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{left:-40px;right:-40px;
+  background-image:var(--waves,linear-gradient(90deg,var(--tone,var(--p-geo)),var(--tone,var(--p-geo))));background-size:calc((100% - 80px) * 100 / var(--w,100)) 100%;background-position:40px 0;background-repeat:no-repeat;
+  -webkit-mask-image:radial-gradient(ellipse 24% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 54px,#000 calc(100% - 54px),transparent 100%);
+  mask-image:radial-gradient(ellipse 24% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 54px,#000 calc(100% - 54px),transparent 100%);
+  -webkit-mask-composite:source-in;mask-composite:intersect}
+
+/* the glow sits round the upper bar and only as far down as there is a bar below it (then it is strong enough to reach over that one); it reaches only a little beyond the
+   ends of the fill, and its spot travels inside the fill */
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{left:-18px;right:-18px;top:-16px;bottom:-16px;
+  background-size:calc((100% - 36px) * 100 / var(--w,100)) 100%;background-position:18px 0;
+  -webkit-mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%);
+  mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%)}
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{top:-24px;bottom:-24px}
+.qbars .bar:not(.all):has(+ .bar.all)>i::before,.wrow .bar:not(.all):has(+ .bar.all)>i::before,.job .bar:not(.all):has(+ .bar.all)>i::before{top:-26px;bottom:-31px}
+@keyframes glowrun{from{--rx:4%}to{--rx:96%}}
+
+/* calmer: a smaller glow round the upper bar that fades in at the start of its way along the fill and fades out at the end of it, never ending in a place that does not fit */
+@property --ga{syntax:"<number>";inherits:false;initial-value:0}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{top:-12px;bottom:-12px;filter:blur(10px);opacity:calc(.5 * var(--ga));
+  -webkit-mask-image:radial-gradient(ellipse 20% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%);
+  mask-image:radial-gradient(ellipse 20% 50% at var(--rx) 50%,#000 0,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%);
+  animation:glowrun 9s ease-in-out infinite;animation-delay:var(--ph,0s)}
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before{top:-15px;bottom:-15px;opacity:calc(.95 * var(--ga))}
+.qbars .bar:not(.all):has(+ .bar.all)>i::before,.wrow .bar:not(.all):has(+ .bar.all)>i::before,.job .bar:not(.all):has(+ .bar.all)>i::before{top:-15px;bottom:-22px}
+@keyframes glowrun{0%{--rx:6%;--ga:0}22%{--ga:1}78%{--ga:1}100%{--rx:94%;--ga:0}}
+@keyframes barglow{0%,100%{box-shadow:0 0 4px 0 color-mix(in srgb,var(--tone) 30%,transparent)}50%{box-shadow:0 0 10px 0 color-mix(in srgb,var(--tone) 42%,transparent)}}
+@keyframes barglow2{0%,100%{box-shadow:0 0 6px 0 color-mix(in srgb,var(--tone) 45%,transparent)}50%{box-shadow:0 0 13px 0 color-mix(in srgb,var(--tone) 60%,transparent)}}
+@media (prefers-reduced-motion:reduce){.bar>i::before{animation:none;opacity:0}}
+
+/* every animation of a bar starts at the place the clock says (--now is set when the markup is made, see setHtml); each by its own period: nothing restarts or jumps with a repaint */
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{animation-delay:calc(-1s * mod(var(--now,0),6)),calc(-1s * mod(var(--now,0),15))}
+.qbars .bar:not(.all):not(.paused)>i,.wrow .bar:not(.all):not(.paused)>i,.job .bar:not(.all):not(.paused)>i{animation-delay:calc(-1s * mod(var(--now,0),3.4)),calc(-1s * mod(var(--now,0),15))}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{animation-delay:calc(-1s * mod(var(--now,0),9))}
+
+/* ===== the glow, final form (written after the long search; see design-prinzipien.md, "Fortschrittsbalken") =====
+   Only the upper bar (the step) has a glow that moves: a spot of the bar's own picture of colours, behind the fill, soft on all sides (it is the mask that makes it
+   soft, not a blur: a blur would mix the colours of the neighbours, and the glow has to carry exactly the colour of the bar at the same place). The lower bar (the
+   whole) has a faint glow of its own that does not move. No box-shadow with one colour, no filter on the fill (it would make its own layer and put the glow on the bar). */
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{animation:none!important;box-shadow:none!important;filter:none!important}
+.bar.full{box-shadow:none}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{all:initial;content:"";display:block;position:absolute;left:-20px;right:-20px;top:-9px;bottom:-11px;z-index:-1;pointer-events:none;
+  background-image:var(--waves,linear-gradient(90deg,var(--p-geo),var(--p-geo)));background-size:calc((100% - 40px) * 100 / var(--w,100)) 100%;background-position:20px 0;background-repeat:no-repeat;
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),linear-gradient(90deg,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);
+  mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),linear-gradient(90deg,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);
+  -webkit-mask-composite:source-in;mask-composite:intersect;opacity:.3}
+.bar.paused>i::before{display:none}
+/* the upper bar: the moving spot (fades in at the start of its way, out at the end; inside the fill) */
+.qbars .bar:not(.all):not(.paused)>i::before,.wrow .bar:not(.all):not(.paused)>i::before,.job .bar:not(.all):not(.paused)>i::before{top:-15px;bottom:-15px;opacity:calc(1 * var(--ga));
+  -webkit-mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,rgba(0,0,0,.66) 30%,rgba(0,0,0,.26) 62%,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%);
+  mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,rgba(0,0,0,.66) 30%,rgba(0,0,0,.26) 62%,transparent 100%),linear-gradient(90deg,transparent 0,#000 30px,#000 calc(100% - 30px),transparent 100%);
+  animation:glowrun 9s ease-in-out infinite;animation-delay:calc(-1s * mod(var(--now,0),9))}
+.qbars .bar:not(.all):not(.paused):has(+ .bar.all)>i::before,.wrow .bar:not(.all):not(.paused):has(+ .bar.all)>i::before,.job .bar:not(.all):not(.paused):has(+ .bar.all)>i::before{bottom:-22px}
+@media (prefers-reduced-motion:reduce){.bar:not(.all)>i::before{animation:none;opacity:0}}
+
+/* the closing screen: the logo and the help symbol in the corners, the footer of the page (name, version, licence, links) in the background below, as everywhere else */
+.closing .endtop{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
+.endhelpbtn{width:34px;height:34px;border:0;border-radius:50%;background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--dim);font:600 17px/1 var(--serif);cursor:pointer;transition:background .2s ease,color .2s ease}
+.endhelpbtn:hover,.endhelpbtn[aria-expanded=true]{background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--fg)}.endhelpbtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.endhelp{position:absolute;top:58px;right:24px;width:min(380px,calc(100vw - 48px));max-height:calc(100vh - 140px);overflow:auto;background:var(--panel);box-shadow:var(--shadow);padding:16px 18px;text-align:left;font-size:14px;line-height:1.5;animation:tin .2s var(--ease)}
+.endhelp b{display:block;margin:2px 0 6px;font-family:var(--serif);font-size:16px}.endhelp p{margin:8px 0}.endhelp pre{margin:6px 0;padding:8px 12px;background:var(--panel2);font:13px ui-monospace,monospace}
+.endhelp .hint{margin-top:-2px}.endhelp.hidden{display:none}
+.endwiki{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px}.endwiki a{color:var(--acc)}
+body.closing-on #links{position:fixed;left:0;right:0;bottom:0;margin:0;padding:10px 18px 14px;z-index:60;background:none;pointer-events:auto}
+body.closing-on #chkUpd,body.closing-on #repProb{display:none}
+.endlinks{display:none}
+
+/* the window of the phone remote */
+.badge2{font-size:12px;padding:3px 10px;background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--dim)}.badge2.ok{background:color-mix(in srgb,var(--m-ok) 24%,transparent);color:var(--fg)}.badge2.wait{background:color-mix(in srgb,var(--m-mid) 24%,transparent);color:var(--fg)}
+.remgrid{display:grid;grid-template-columns:200px minmax(0,1fr);gap:22px;align-items:center;margin:14px 0}.remqr svg{width:100%;height:auto;display:block;background:#fff;padding:8px}
+.remsteps{margin:8px 0;padding-left:20px;line-height:1.55}.remsteps li{margin:6px 0}.remsteps b{font-size:1.1em}
+.remcode{font:600 34px/1.2 var(--serif);letter-spacing:.14em;font-variant-numeric:tabular-nums;margin-top:4px}
+.remdevs{display:flex;flex-direction:column;gap:6px}.remdev{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 12px;background:var(--panel2)}.remdev small{display:block;color:var(--dim);font-size:12px;margin-top:2px}
+@media(max-width:560px){.remgrid{grid-template-columns:1fr}}
