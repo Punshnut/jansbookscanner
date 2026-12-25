@@ -33,7 +33,7 @@ under *Export → Metadata*.
 1. Put the book under the scanner. The light indicator should be green.
 2. **▶ Start scan**.
 3. **Auto:** turn the page and hold still. **Manual:** space bar or button.
-4. Clamps and fingers at the edge may be in the picture; they are removed later.
+4. Handle the book gently, see [Handling books with care](care-of-books.md). A finger at the outer edge may be in the picture; it is removed later.
 5. **Book cover:** switch to . **Shiny page:** switch to . If there are reflections, move the book when asked,
    until the scanner says it has enough.
 6. **Map or poster:** when asked, shift the book by about a third and capture again, or press *Skip*.
@@ -52,7 +52,7 @@ a quality report and, if found, a clickable table of contents, all in `~/Scans/<
 
 ## Tips
 More in [practical tips](tips.md): which surface, light, holding the book gently, long books.
-- Place the book straight and inside the picture. Hold the page at its outer edge or use a soft weight there; clamps only for robust paperbacks.
+- Place the book straight and inside the picture, resting in a cradle or on soft wedges. Never press, clamp or force the spine flat: [Handling books with care](care-of-books.md).
 - Look at **Check** before exporting.
 
 ## Trouble

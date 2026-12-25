@@ -33,3 +33,16 @@ const RINGS = (() => {
   apply();
   return { get choice() { return v; }, set(next) { v = next; try { localStorage.setItem("rings", next); } catch {} apply(); } };
 })();
+
+// The font of the interface: "system" (default, the fonts of the computer) or one of the bundled free fonts ("inter", "source") for the same look on every computer.
+const FONT = (() => {
+  let v = "system";
+  try { v = localStorage.getItem("uifont") || "system"; } catch {}
+  const apply = () => { if (v === "system") delete document.documentElement.dataset.font; else document.documentElement.dataset.font = v; };
+  addEventListener("storage", (e) => { if (e.key === "uifont") { v = e.newValue || "system"; apply(); } });
+  apply();
+  return {
+    get choice() { return v; },
+    set(next) { v = next; try { localStorage.setItem("uifont", next); } catch {} apply(); },
+  };
+})();

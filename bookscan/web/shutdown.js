@@ -20,7 +20,7 @@ const WIKI_PAGES = () => [["Quickstart", t("Quickstart")], ["Install", t("Instal
  * middle, and the footer of the page (name, version, licence, links) in the background below, as everywhere else. */
 function closingCover(title, bar, hint) {
   document.body.classList.add("closing-on");
-  const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="endtop"><div class="brand" title="jansbookscanner"><div><b>jbs</b></div></div>
+  const cover = el(`<div class="closing" role="alertdialog" aria-live="polite"><div class="endtop"><div class="brand" title="jansbookscanner"><div><svg class="wm wm-brand" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg></div></div>
     <button type="button" class="endhelpbtn" id="endHelp" aria-label="${esc(t("Help"))}" aria-expanded="false" title="${esc(t("Help"))}">?</button></div>
     <div class="card"><div class="big" id="sdTitle">${esc(title)}</div><div class="bar"><i id="sdBar" style="width:${bar}%"></i></div><div class="hint" id="sdStep">${esc(hint)}</div></div></div>`);
   document.body.append(cover);

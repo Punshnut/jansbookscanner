@@ -97,7 +97,7 @@ async function viewHome() {
   const cur = books.find((b) => b._items.some((q) => q.name === S.project)) || [...books].sort((a, b) => String(b._last).localeCompare(String(a._last)))[0];
   const save = (b, metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata }).then(() => Object.assign(b, metadata));
   v.innerHTML = `<div class="home calm">
-    <section class="hstart"><div class="big">jbs</div><p>${esc(t(HEALTH ? HEALTH.motto : "Your books, searchable. On your machine."))}</p>
+    <section class="hstart"><svg class="wm wm-big" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg><p>${esc(t(HEALTH ? HEALTH.motto : "Your books, searchable. On your machine."))}</p>
       ${books.length ? `<input id="hFind" type="search" value="${esc(HOME.q)}" placeholder="${esc(t("Title, author, series or tag"))}" aria-label="${esc(t("Title, author, series or tag"))}">` : ""}
       <div class="acts">${cur ? `<button class="b pri" id="hCont">${esc(t("Continue with {name}", { name: cur.title || niceName(cur.name) }))}</button>` : ""}
       <button class="b ${cur ? "" : "pri"}" id="hNew">${esc(t("New project"))}</button></div>

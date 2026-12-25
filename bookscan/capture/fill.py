@@ -26,7 +26,6 @@ def _locked(fn):
     return run
 
 
-NEAR = 8              # pages before and after a jump that are searched for its numbers
 
 
 def _info(row) -> dict:
@@ -92,8 +91,8 @@ def gaps(p) -> list[dict]:
         if prev is not None:
             j, a = prev
             if i - j < n - a <= MAX_GAP:
-                near = set(nums[max(0, j - NEAR): i + NEAR + 1])          # a page that is merely in the wrong order
-                missing = [x for x in range(a + 1, n) if x not in near]      # (a misread number far away says nothing)
+                have = set(nums)                                          # a page that is in the book, only not in its place (caught up later, at the end)
+                missing = [x for x in range(a + 1, n) if x not in have]      # is not missing; "Sort by page numbers" puts it right
                 if missing:
                     out.append({"numbers": missing, "after": pages[j].id, "before": pages[j + 1].id,
                                 "after_key": pages[j].key, "before_key": pages[i].key, "after_number": a, "before_number": n})

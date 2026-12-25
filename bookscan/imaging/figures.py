@@ -56,7 +56,8 @@ def print_mask(flat: np.ndarray) -> np.ndarray:
     glyph[0] = False
     letters = glyph[lab].astype(np.uint8)
     _, words = cv2.connectedComponents(cv2.dilate(letters, np.ones((1, max(3, int(0.016 * W)) | 1), np.uint8)))
-    pairs = np.unique(np.stack([words[letters > 0], lab[letters > 0]], axis=1), axis=0)
-    ids, counts = np.unique(pairs[:, 0], return_counts=True)                  # letters per word
+    on = letters > 0
+    codes = np.unique(words[on].astype(np.int64) * (n + 1) + lab[on])        # one code per (word, letter) pair
+    ids, counts = np.unique(codes // (n + 1), return_counts=True)             # letters per word
     keep = np.isin(words, ids[counts >= 3]) & (letters > 0)
     return cv2.dilate(keep.astype(np.uint8) * 255, np.ones((5, 5), np.uint8))

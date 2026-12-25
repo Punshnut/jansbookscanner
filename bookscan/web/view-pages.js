@@ -75,6 +75,15 @@ async function viewPages() {
   const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
   const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
   const rawHint = () => { $("#rawHint").textContent = kind === "thumb" ? t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page.") : ""; };
+  /** Redraw the grid but stay where you were: the page that was at the top of the screen is at the top again (raw image or page, same place). */
+  const keepPlace = (redraw) => {
+    const top = 70, cards = [...document.querySelectorAll("#pgrid .pg")];
+    const at = cards.find((c) => c.getBoundingClientRect().bottom > top);
+    const pos = at && at.dataset.pos, offset = at ? at.getBoundingClientRect().top : 0;
+    redraw();
+    const back = () => { const c = pos && document.querySelector(`#pgrid .pg[data-pos="${pos}"]`); if (c) scrollBy(0, c.getBoundingClientRect().top - offset); };
+    back(); requestAnimationFrame(back); setTimeout(back, 350);          // the pictures load and change the heights a little
+  };
   const draw = (upto = CHUNK) => {
     rawHint();
     const g = $("#pgrid"); g.innerHTML = ""; rendered = 0;
@@ -109,11 +118,13 @@ async function viewPages() {
   };
   $("#sizeSeg").onclick = (e) => {                      // more or fewer pictures per row
     const b = e.target.closest("button"); if (!b) return;
-    localStorage.setItem("pgSize", b.dataset.sz); $("#pgrid").dataset.size = b.dataset.sz;
-    document.querySelectorAll("#sizeSeg button").forEach((x) => x.classList.toggle("on", x === b));
-    if (kind !== "thumb") draw(rendered);                  // the page pictures come in a size to fit
+    keepPlace(() => {
+      localStorage.setItem("pgSize", b.dataset.sz); $("#pgrid").dataset.size = b.dataset.sz;
+      document.querySelectorAll("#sizeSeg button").forEach((x) => x.classList.toggle("on", x === b));
+      if (kind !== "thumb") draw(rendered);                  // the page pictures come in a size to fit
+    });
   };
-  $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = b.dataset.k; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = b.dataset.k; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); keepPlace(() => draw(Math.max(rendered, CHUNK))); };
   $("#fltSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; flt = b.dataset.f; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
   $("#goPg").onchange = () => {
     const n = Number($("#goPg").value); if (!n || n < 1) return;

@@ -1,4 +1,10 @@
 """A hand that holds the book at its edge or lies on the mat is no reason to wait; a hand on the text is."""
+# The fixtures are real photographs and stay private (not in the public repository): without them this test has nothing to look at.
+import sys as _sys
+from pathlib import Path as _Path
+if not (_Path(__file__).resolve().parent / "fixtures").is_dir():
+    print("SKIP: tests/fixtures (real photos, kept private) is not in this checkout")
+    _sys.exit(0)
 import cv2
 
 from bookscan.capture.presence import hand_blocks, hand_share

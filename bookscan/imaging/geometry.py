@@ -19,12 +19,39 @@ ANALYSIS_W = 2304      # working width for the analysis (half of 4608)
 N_BASIS = 7            # spline basis functions for k(t)
 
 
+_PIECES: dict = {}
+
+
+def _pieces(n: int, deg: int):
+    """The basis as one cubic per knot span: (span starts, coefficients [span, power, function]). Worked out once."""
+    key = (n, deg)
+    if key not in _PIECES:
+        inner = np.linspace(0, 1, n - deg + 1)
+        knots = np.r_[[0] * deg, inner, [1] * deg]
+        starts = inner[:-1]
+        u = np.linspace(0.0, 1.0, deg + 1)[:-1] if deg > 0 else np.array([0.0])
+        u = np.append(u, 1.0)[: deg + 1] * (inner[1] - inner[0]) * 0.999
+        vander = np.vander(u, deg + 1, increasing=True)                    # exact: each span holds a polynomial of degree deg
+        coef = np.empty((len(starts), deg + 1, n))
+        for j, t0 in enumerate(starts):
+            vals = BSpline.design_matrix(np.clip(t0 + u, 0, 1 - 1e-9), knots, deg).toarray()
+            coef[j] = np.linalg.solve(vander, vals)
+        _PIECES[key] = (starts, coef)
+    return _PIECES[key]
+
+
 def _bspline_basis(t: np.ndarray, n: int = N_BASIS, deg: int = 3) -> np.ndarray:
-    inner = np.linspace(0, 1, n - deg + 1)
-    knots = np.r_[[0] * deg, inner, [1] * deg]
-    t = np.clip(np.asarray(t, float), 0, 1 - 1e-9)
+    """All basis functions at t in [0, 1] (clamped uniform B-spline), several times faster than the general routine."""
+    starts, coef = _pieces(n, deg)
+    t = np.asarray(t, float)
     bad = ~np.isfinite(t)
-    B = BSpline.design_matrix(np.where(bad, 0.0, t), knots, deg).toarray()          # all basis functions in one call
+    t = np.clip(np.where(bad, 0.0, t), 0, 1 - 1e-9)
+    span = np.minimum((t * len(starts)).astype(int), len(starts) - 1)
+    x = (t - starts[span])[:, None]
+    c = coef[span]                                                       # [points, power, function]
+    B = c[:, deg]
+    for k in range(deg - 1, -1, -1):                                     # Horner
+        B = B * x + c[:, k]
     B[bad] = 0.0
     return B
 
@@ -1306,7 +1333,13 @@ def capture_spine_candidates(img: np.ndarray) -> list[tuple[float, float, float,
     mask = paper_mask(small)
     if mask.mean() < 255 * 0.05:
         mask[:] = 255
-    return spine_candidates(gray, mask, coloured(small))
+    found = spine_candidates(gray, mask, coloured(small))
+    xs = np.nonzero(mask.any(axis=0))[0]
+    if len(xs) > 0.3 * mask.shape[1]:                  # the middle of the book as the last resort: a page with sideways tables or rules
+        mid = 0.5 * (float(np.percentile(xs, 1)) + float(np.percentile(xs, 99)))      # shows no fold of its own, and its lines fool the others
+        if all(abs(mid - c[1]) > 0.03 * mask.shape[1] for c in found):
+            found = found + [(0.0, mid, 0.0, "mid")]
+    return found
 
 
 def spine_cut_metric(flat: np.ndarray, part: str, obj: np.ndarray | None = None) -> float:

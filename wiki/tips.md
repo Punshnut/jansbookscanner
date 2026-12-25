@@ -30,15 +30,14 @@ The most common way to lose text: at the start or end of a book one side is much
 - Do not change the lamp setting or the height of the scanner halfway through a book.
 
 ## Holding the book open
-The gentlest ways first. The program removes what holds the book, so you do not need to clamp anything.
+**First read [Handling books with care](care-of-books.md).** The gentlest ways first; nothing here requires pressing, clamping or bending a book.
 - **Best: a book cradle or two foam wedges** that carry the covers, so the book opens at a comfortable angle (about 90 to 120
   degrees) and the spine is not bent flat. A folded towel under each cover does the same.
 - **Your hand at the outer edge** of the page. Fingers at the outer edge are removed from the picture. Hold the page by its
   edge, never on the text, and let go before the capture.
 - **Simple weights** at the outer edge: small bean bags, a narrow cloth-covered snake weight or a strip of felt. Soft and light
   is enough; they press nothing flat, they only keep the page from rising.
-- **Clamps only for robust modern paperbacks.** For old, brittle, library or valuable books do not use clamps: they dent the
-  page edge and the spine. If you do use them, red ones are found and removed reliably (tested); put them at the outer corners.
+- **Clamps are better left out.** They are not needed, and they can dent the page edge and strain the spine; on old, brittle, library or valuable books such marks do not go away.
 - Keep anything that holds the book **away from page numbers and the first and last text line**. What lies on the text is lost
   (the program cannot know what is underneath); it reports this as "object on text" and "object on the page number".
 - Fingers on the text hide it for good. In auto mode the program waits for a calm picture and says so when a hand is still
@@ -61,7 +60,7 @@ The gentlest ways first. The program removes what holds the book, so you do not 
 ## Placing the book
 - Lay the book **inside the picture with a margin** on all sides and roughly straight (up to about 15 degrees is
   corrected).
-- Keep the gutter (the fold) **in the middle of the picture** and visible. A hand or a clamp on the fold confuses the cut.
+- Keep the gutter (the fold) **in the middle of the picture** and visible. A hand or anything else on the fold confuses the cut.
 - The book creeps while you turn pages. The program tells you early ("move the book slightly to the ..."); follow the hint
   before the book touches the picture border.
 - Do not move the scanner or the camera between captures. A different height changes the focus and the size.
@@ -112,10 +111,10 @@ The gentlest ways first. The program removes what holds the book, so you do not 
 | What you see | Likely cause | What helps |
 |---|---|---|
 | Bright patches on pictures | glossy paper and lamp | page type *Glossy*, move the book when asked, lower the lamp |
-| Text cut at the fold | gutter found in the wrong place (hand, clamp, blank page) | lay the book straight and centred, keep the fold free, retake |
+| Text cut at the fold | gutter found in the wrong place (hand, object, blank page) | lay the book straight and centred, keep the fold free, retake |
 | Lines run uphill or look wavy | page not flat, few text lines | let the page curve naturally, retake; blank and picture pages are estimated from neighbours |
-| Missing letters under a clamp or weight | object lay on the text | hold or weigh at the outer edge only, retake |
-| Page numbers wrong or jumping | clamp over the number, misread digit | the sequence repairs single misreads; set a label by hand in *Pages* if needed |
+| Missing letters under a hand or object | something lay on the text | keep the text free, retake gently (see [Handling books with care](care-of-books.md)) |
+| Page numbers wrong or jumping | object over the number, misread digit | the sequence repairs single misreads; set a label by hand in *Pages* if needed |
 | Two identical pages | the same double page was captured twice | delete one in *Pages* (the check names them as double captures) |
 | A page looks grey or yellow | the light changed | calibrate again, keep the light constant, retake the stretch |
 | Blurred capture | page still moving or camera out of focus | wait for calm, do not touch the scanner, check the focus |

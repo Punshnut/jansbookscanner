@@ -1,0 +1,10 @@
+Inter 4.0
+https://github.com/rsms/inter/releases/download/v4.0/Inter-4.0.zip
+sha256 ff970a5d4561a04f102a7cb781adbd6ac4e9b6c460914c7a101f15acb7f7d1a4
+files: InterVariable.ttf, InterVariable-Italic.ttf
+
+Source Sans 3 3.052R
+https://github.com/adobe-fonts/source-sans/releases/download/3.052R/VF-source-sans-3.052R.zip
+sha256 d8e2ac355e06e6a0f0e0a0b1ac0c2451afa707584d7bb9d6b11ef9e4b749904c
+files: SourceSans3VF-Upright.ttf, SourceSans3VF-Italic.ttf
+

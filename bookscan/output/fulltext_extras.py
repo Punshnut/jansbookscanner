@@ -23,8 +23,8 @@ def front_matter(meta: dict, n_pages: int, version: str = "") -> str:
 
 
 def _blocks(md: str):
-    """(kind, text, page label, anchor) for every block of the Markdown below the contents: heading level as kind "h2".."h6", "body", "note"."""
-    page, anchor, skip = None, None, False
+    """(kind, text, page label, anchor, number of the page marker) for every block of the Markdown below the contents: heading level as kind "h2".."h6", "body", "note"."""
+    page, anchor, skip, count = None, None, False, 0
     buf: list[str] = []
 
     def flush():
@@ -33,7 +33,7 @@ def _blocks(md: str):
         buf = []
         if not text or skip:
             return None
-        return ("note" if text.startswith(">") else "body", text, page, None)
+        return ("note" if text.startswith(">") else "body", text, page, None, count)
 
     for line in md.split("\n"):
         s = line.strip()
@@ -43,6 +43,7 @@ def _blocks(md: str):
             if b:
                 yield b
             page = m.group(1)
+            count += 1
             skip = False
             continue
         if s.startswith("<!--"):
@@ -62,7 +63,7 @@ def _blocks(md: str):
             if page is None:                                   # before the first page: the title block and the contents
                 skip = True
                 continue
-            yield (f"h{len(h.group(1))}", h.group(2).strip(), page, anchor)
+            yield (f"h{len(h.group(1))}", h.group(2).strip(), page, anchor, count)
             anchor = None
             continue
         if page is None:
@@ -78,24 +79,26 @@ def _blocks(md: str):
         yield b
 
 
-def chunks(md: str, title: str) -> list[dict]:
-    """One entry per paragraph: the book, the path of headings above it (chapter, section ...), the printed page, the text."""
+def chunks(md: str, title: str, keys: list[str] | None = None) -> list[dict]:
+    """One entry per paragraph: the book, the path of headings above it (chapter, section ...), the printed page, the text.
+    With `keys` (the page keys in the order of the text) every entry also names its page of the book ("key", e.g. s000012_L, and "pos"), to jump back to the picture."""
     path: dict[int, str] = {}
     out = []
-    for kind, text, page, anchor in _blocks(md):
+    for kind, text, page, anchor, nth in _blocks(md):
         if kind.startswith("h"):
             level = int(kind[1])
             path = {k: v for k, v in path.items() if k < level}
             path[level] = text
             continue
-        out.append({"book": title, "chapter": path.get(2, ""), "section": " > ".join(v for k, v in sorted(path.items()) if k > 2), "page": page, "kind": kind, "text": text})
+        out.append({"book": title, "chapter": path.get(2, ""), "section": " > ".join(v for k, v in sorted(path.items()) if k > 2), "page": page, "kind": kind, "text": text,
+                    **({"key": keys[nth - 1], "pos": nth} if keys and 0 < nth <= len(keys) else {})})
     for i, c in enumerate(out, 1):
         c["n"] = i
     return out
 
 
-def write_chunks(md: str, title: str, path: Path) -> int:
-    rows = chunks(md, title)
+def write_chunks(md: str, title: str, path: Path, keys: list[str] | None = None) -> int:
+    rows = chunks(md, title, keys)
     path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""), encoding="utf-8")
     return len(rows)
 

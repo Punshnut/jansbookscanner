@@ -45,6 +45,8 @@ from ..output.cite import bibtex, citation
 from ..core import archive as ARCH
 from ..core import termlog as TL
 from ..core import flight as FL
+from ..core import governor as GV
+from ..core import timeline as TLN
 from ..core import refused as REF
 from ..capture.camera import list_video_devices
 from ..core import clean as CL
@@ -78,7 +80,7 @@ from ..output import stale as STALE
 from ..output import todos as TODO
 from ..output import verify as V
 from ..output.export import RUNNING, export
-from ..output.library import cite_hits, hit_picture, search
+from ..output.library import cite_hits, hit_picture, one_per_book, search
 from ..text import corrections as CO
 from ..text import ocr as O
 from ..text import second as SC
@@ -94,10 +96,12 @@ from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, vali
 from ..core.system import have, tool
 from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project
+from ..core import buildinfo as BUILD
 from ..core.log import swallowed
 from ..capture.shrink import shrink
 
 WEB = Path(__file__).resolve().parent.parent / "web"
+FONTS = Path(__file__).resolve().parent.parent / "fonts"
 PORT = 8765
 HUB = CameraHub()
 ENGINE: ScanEngine | None = None
@@ -336,15 +340,28 @@ class Jobs:
 
             def cb(stage, done, total):
                 job["beat"] = time.time()
+                if tline:
+                    tline[0].report(stage, done, total)
                 if job.get("cancel"):
                     raise PG.Cancelled()
                 if stage != seen_stage[0]:
                     seen_stage[0] = stage
                     TL.say("info", "", f"  {stage}", f"{total}" if total else "")
-                left, pct = PG.estimate(stage, done, total, units, past)
-                job.update(stage=stage, done=done, total=total, phase=PG.phase_of(stage), phases=PG.PHASES_TOTAL, overall=pct, left_s=round(left), weights=weights)
+                if not plan_box:
+                    return
+                k = PG.phase_of(stage)
+                job.update(stage=stage, done=done, total=total, phase=max(k or 0, job.get("phase") or 0) or None, phases=PG.PHASES_TOTAL, weights=weights)
+                if not k or k < (job.get("_furthest") or 0):
+                    return                    # a stage that is run again for a few pages (settling doubles ...): the percentage and the clock stay where they are
+                job["_furthest"] = k
+                pct = plan_box[0].percent(stage, done, total)                                # against the plan of the start: no jumps back
+                left = PG.left_seconds(stage, done, total, units_left or units, past)       # counts only what will really be done, at the pace of this run
+                now = time.time()
+                left = PG.smooth_left(job.get("_left"), now, left)
+                job["_left"] = (left, now)
+                job.update(overall=pct, left_s=round(left), step=plan_box[0].step(stage, total), unit_s=round(PG.meter.rate(stage, past), 3), at=now)
 
-            units, past, weights = {}, PG.history(), []
+            units, past, weights, units_left, plan_box, tline = {}, PG.history(), [], {}, [], []
             PG.meter.reset()
             job["beat"] = time.time()
             threading.Thread(target=watch, daemon=True, name="job-watch").start()
@@ -363,7 +380,11 @@ class Jobs:
                     only = {g for g in (prm.get("only") or []) if g in ("pdf", "text")} or {"pdf", "text"}
                     units.update({"Dewarping pages": caps, "Rendering pages (3 variants)": n, "OCR": n, "Tables and formulas": n, "Text and page numbers": 2 * n,
                                   "Full text and extras": 6 if "text" in only else 0, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw") and "pdf" in only}})
-                    cost = [units.get(name, 0) * float(past.get(name) or PG.SECONDS[name]) for name in PG.PHASES]
+                    units_left.update(units, **ESTIMATE.expected_units(p, kind, prm, units))          # what a repeated export will really do: text of unchanged pages is not read again
+                    plan_box.append(PG.Plan({**units, **{k: v for k, v in ESTIMATE.expected_units(p, kind, prm, units).items()}}, past))        # the plan counts what will be done
+                    cost = [plan_box[0].cost[name] for name in PG.PHASES]
+                    tline.append(TLN.Timeline(root, job, {"units": units, "units_left": units_left, "plan": plan_box[0].cost, "fp": ESTIMATE.fingerprint(),
+                                                         "cpus": os.cpu_count(), "pace": PG.pace(past)}))             # the record of this job replaces that of the last
                     weights.extend(round(100 * c / (sum(cost) or 1), 1) for c in cost)
                     if prm.get("redo"):
                         r = prm["redo"]
@@ -437,7 +458,7 @@ class Jobs:
                         raise ValueError("Unknown task")
                 finally:
                     p.db.close()
-                    PG.keep(root)                    # also of a cancelled run: what was measured is measured
+                    PG.keep(root, ESTIMATE.fingerprint())                    # also of a cancelled run: what was measured is measured
                 job["state"] = "done"
             except PG.Cancelled:
                 job["state"] = "cancelled"
@@ -445,6 +466,8 @@ class Jobs:
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
             finally:
+                if tline:
+                    tline[0].stop(job["state"])
                 took = time.time() - job["started"]
                 span = f"{took:.0f} s" if took < 90 else f"{took / 60:.1f} min"
                 said = {"done": f"done in {span}", "error": f"failed: {job.get('error')}", "cancelled": "cancelled"}
@@ -466,6 +489,7 @@ def _engine_info():
 
 
 BG = Background(JOBS.run_lock, _engine_info)
+GV.watch_scan(lambda: bool(ENGINE and ENGINE.running))        # an export or the background work gives way while the camera scans
 
 
 # ---------------------------------------------------------------- helpers
@@ -650,6 +674,29 @@ def export_candidates() -> list[dict]:
     return sorted(out, key=lambda x: ({"never": 0, "behind": 1, "current": 2}[x["state"]], x["name"].lower()))
 
 
+def quick_labels(p: Project, keys: list[str]) -> dict:
+    """{key: [number, certainty]} for the pages whose text is read already: the number as the page itself shows it (no look at the neighbours). What is typed by
+    hand or stored counts first. Cheap: only files that exist are read."""
+    from ..text import ocr as O
+    by = {pg.key: pg for pg in p.pages() if pg.key in keys}
+    out = {}
+    for k, pg in by.items():
+        man = (pg.overrides or {}).get("label")
+        if man:
+            out[k] = [str(man), 1.0]
+        elif pg.label:
+            out[k] = [str(pg.label), float(pg.label_conf or 0.5)]
+        else:
+            f = p.root / "cache" / "ocr" / f"{k}.hocr"
+            try:
+                lab, c = O.page_label_candidate(O.parse_hocr(f)) if f.exists() else (None, 0.0)
+            except Exception:  # noqa: BLE001
+                lab, c = None, 0.0
+            if lab:
+                out[k] = [str(lab), float(c)]
+    return out
+
+
 def pages_json(p: Project) -> list[dict]:
     out = []
     hands = hand_edge(p)
@@ -761,7 +808,7 @@ def system_check() -> dict:
             swallowed("server.system_check")
     free = shutil.disk_usage(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()).free / 1e9
     return {"version": __version__, "motto": MOTTO, "tools": tools, "ocr_langs": [l for l in langs if l in ("deu", "eng", "osd")],
-            "free_gb": round(free, 1), "scans_root": str(SCANS_ROOT), "camera_active": HUB.active,
+            "free_gb": round(free, 1), "scans_root": str(SCANS_ROOT), "build": BUILD.info(), "camera_active": HUB.active,
             "camera_error": HUB.error}
 
 
@@ -935,6 +982,12 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path: str):
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         f = (WEB / rel).resolve()
+        if path.startswith("/fonts/"):                         # the free (OFL) serif of the wordmark and headings; only these files
+            name = path[len("/fonts/"):]
+            f = (FONTS / name).resolve()
+            if not re.fullmatch(r"(LibertinusSerif-(Regular|Italic|Bold|BoldItalic)|ui/(InterVariable|InterVariable-Italic|SourceSans3VF-Upright|SourceSans3VF-Italic))\.ttf", name) or not f.is_file():
+                return self._err(404, "not found")
+            return self._send(200, f.read_bytes(), "font/ttf", {"Cache-Control": "public, max-age=86400"})
         if WEB.resolve() not in f.parents and f != WEB.resolve():
             return self._err(404, "not found")
         if not f.is_file():
@@ -948,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""), cache)
 
     # ---- API
-    G_ROUTES = {"bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
+    G_ROUTES = {"fonts": "_g_fonts", "bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places",
                 "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
@@ -962,6 +1015,11 @@ class Handler(BaseHTTPRequestHandler):
         if handler is None:
             raise KeyError("Unknown endpoint")
         return getattr(self, handler)(method, seg, q)
+
+    def _g_fonts(self, method: str, seg: list[str], q: dict):
+        """Which of the optional interface fonts (Inter, Source Sans 3) are installed: {inter: bool, source: bool}."""
+        have = lambda *n: all((FONTS / "ui" / x).is_file() for x in n)      # noqa: E731
+        return self._json({"inter": have("InterVariable.ttf"), "source": have("SourceSans3VF-Upright.ttf")})
 
     def _g_flight(self, method: str, seg: list[str], q: dict):       # FLIGHT
         if method == "POST":
@@ -1086,6 +1144,7 @@ class Handler(BaseHTTPRequestHandler):
     def _g_shutdown(self, method: str, seg: list[str], q: dict):
         """POST closes the program (like Ctrl+C), GET says how far that is."""
         if method == "POST":
+            REMOTE.closing = True                                        # the phone says "jbs is closing" instead of waiting
             return self._json(CLOSE.begin(shutdown_steps(), self.server.shutdown), 202)
         running = any(j["state"] == "running" for j in list(JOBS.items.values()))
         return self._json({**CLOSE.state, "scan": bool(ENGINE and ENGINE.running), "job": running})
@@ -1122,6 +1181,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(REMOTE.status())
             if action == "new_code":
                 return self._json(REMOTE.new_code())
+            if action == "sync":                                         # the page of this computer: what it shows, and the requests of the phone
+                return self._json(REMOTE.sync(b.get("context") if isinstance(b.get("context"), dict) else None, int(b.get("after") or 0)))
             on = bool(b.get("on"))
             try:
                 return self._json(REMOTE.start() if on else REMOTE.stop())
@@ -1238,7 +1299,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _g_search(self, method: str, seg: list[str], q: dict):
         if method == "GET":
-            return self._json(cite_hits(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0]))))
+            return self._json(cite_hits(one_per_book(search((q.get("q") or [""])[0], limit=int((q.get("limit") or ["100"])[0])))))
         raise KeyError("Unknown endpoint")
 
     def _g_scan(self, method: str, seg: list[str], q: dict):
@@ -1287,7 +1348,8 @@ class Handler(BaseHTTPRequestHandler):
             ov = HUB.overlay.data
             fresh = time.time() - ov.get("t", 0) < 10
             return self._json({"config": HUB.overlay.cfg, "light": ov.get("light") if fresh else None, "objects": len(ov.get("objects") or []),
-                               "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms})
+                               "object_frac": ov.get("object_frac"), "compute_ms": HUB.overlay.busy_ms,
+                               "motion": round(HUB.overlay.motion_avg, 2) if fresh else None})
         raise KeyError("Unknown endpoint")
 
     def _g_jobs(self, method: str, seg: list[str], q: dict):
@@ -1555,6 +1617,8 @@ class Handler(BaseHTTPRequestHandler):
     def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
         if len(seg) == 1 and method == "GET":
             return self._json(pages_json(p))
+        if seg[1] == "labels" and method == "GET":      # the printed numbers read so far on some pages (from their text), for the strip of the last captures
+            return self._json(quick_labels(p, [k for k in (q.get("keys") or [""])[0].split(",") if re.fullmatch(r"s\d{6}_[A-Z]", k)][:40]))
         if seg[1] == "sort" and method == "POST":      # by printed page numbers; {apply: false} only says how many would move
             return self._json(p.sort_by_numbers(bool(self._body().get("apply"))))
         pos = int(seg[1])

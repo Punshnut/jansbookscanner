@@ -8,10 +8,10 @@ const NOTES = [];                       // newest first: {id, msg, kind, at, n, 
 let noteId = 0;
 const FLOAT_MS = { "": 3500, ok: 3500, warn: 6000, bad: 8000 }, KEEP = 60, FLOATING = 3;
 
-function toast(msg, kind = "", action = null) {
+function toast(msg, kind = "", action = null, ref = null) {
   const same = NOTES.find((x) => x.msg === msg && x.kind === kind && Date.now() - x.at < 60000);
   const note = same || { id: ++noteId, msg, kind, n: 0, seen: false, book: S.project };
-  Object.assign(note, { at: Date.now(), n: note.n + 1, action, seen: false, pinned: kind === "warn" || kind === "bad" });
+  Object.assign(note, { at: Date.now(), n: note.n + 1, action, ref, seen: false, pinned: kind === "warn" || kind === "bad" });
   if (same) NOTES.splice(NOTES.indexOf(same), 1);
   NOTES.unshift(note); NOTES.length = Math.min(NOTES.length, KEEP);
   if (action) { note.entry = { msg, fn: action.fn }; (S.undo = S.undo || []).push(note.entry); if (S.undo.length > 20) S.undo.shift(); }
@@ -44,6 +44,7 @@ function liveNote(key, msg, kind = "warn", action = null) {
 }
 function noteBody(note) {
   const d = el(`<span class="nmsg">${esc(note.msg)}${note.n > 1 ? ` <small>×${note.n}</small>` : ""}</span>`);
+  if (note.ref && typeof peekHtml === "function") d.insertAdjacentHTML("beforeend", " " + peekHtml(note.ref));
   return d;
 }
 function actionButton(note, done) {

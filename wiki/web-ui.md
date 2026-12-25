@@ -61,7 +61,7 @@ The three looks of the lines over the live picture (**Calm**, **HUD**, **Minimal
 
 ## Pedal or remote
 
-Page-turner pedals and presenter remotes are keyboards to the computer. In the scan view **PgDn** or **Enter** captures and **PgUp** (or **R**) takes the last page again, so a pedal in that mode works without any setting up; other keys can be taught under the menu at the top right > **Pedal and remote**. In the page editor **Ctrl/Cmd + Z** takes back the last change to an area or note.
+Page-turner pedals and presenter remotes are keyboards to the computer. In the scan view **PgDn** or **Enter** captures and **PgUp** (or **R**) takes the last page again, so a pedal in that mode works without any setting up; other keys can be taught under the menu at the top right > **Pedal and remote …** (tab *Pedal and keys*; the tab *Phone* sets up the phone remote, see [phone-remote.md](phone-remote.md)). In the page editor **Ctrl/Cmd + Z** takes back the last change to an area or note.
 
 ## Working through the findings
 
@@ -116,3 +116,27 @@ In the Read view every picture that the export found (photos, drawings, diagrams
 In the enlarged view of a table **Correct the table** opens its cells as a grid (add or delete rows, add columns). The correction is kept with the book (`table_edits.json`), shown in the CSV at once and put on the table at that place at every later export; the files are renewed with the next export.
 
 In the language list Spanish and Irish carry the note **beta**: they were written without a native speaker reading them through. Corrections are welcome (a language file is `bookscan/web/lang/<code>.json`; `"beta": true` in its `_meta` shows the note and is taken out once it was read through).
+
+## Typography
+
+jbs treats the typeface of the interface as a personal preference with a sensible default.
+
+| Choice | Typeface | For whom |
+|---|---|---|
+| **System** (default) | The interface font of your computer: San Francisco on macOS, Segoe UI on Windows, Liberation Sans or DejaVu Sans on Linux | Everyone who works on one computer. It needs no setting, looks native, loads instantly and follows the system's own text rendering. |
+| **Inter** | Inter 4 (variable font) | People who work on several systems and want one identical interface everywhere. Neutral, very legible at small sizes. |
+| **Source Sans** | Source Sans 3 (variable font) | The same, with a more humanist, slightly narrower design; a good choice for long sessions with dense lists. |
+
+Choose it in the menu (top right) under **Font**. The choice is stored per browser, so it can differ between your computers: pick the same font once on each of them and the interface looks the same. Nothing else changes: layout, sizes and colours stay as they are.
+
+What does not depend on the choice: the wordmark and the headings are always set in **Libertinus Serif**, so the brand looks the same for everybody, and the monospaced terminal view uses the system's monospaced font.
+
+All bundled fonts are free software under the SIL Open Font License 1.1, which allows them to be shipped with an AGPL program; their licence texts are in `bookscan/fonts/`. The two optional interface fonts are not part of a plain checkout of the repository. Fetch them once with:
+
+```sh
+python3 scripts/fetch_fonts.py --ui          # Inter and Source Sans 3 into bookscan/fonts/ui/, with their licences
+python3 scripts/fetch_fonts.py --ui --check  # say what is there
+```
+
+Until they are fetched the two buttons are disabled and say how to get the fonts; the system font keeps working. Details and the licence policy are in [Development](development.md#fonts-and-licences).
+

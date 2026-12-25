@@ -14,7 +14,7 @@ Short version: everything. The program has no account, no cloud and no analytics
 | Text recognition | Tesseract runs on your computer | no |
 | ISBN look-up | only when you press **Look up ISBN online** (or run `jbs bib <p> --online`); asks the German National Library | yes, only the ISBN, only then |
 
-If you share a book (the folder to hand on, a PDF), check what you are allowed to pass on; see [Export](export.md#handing-a-book-on).
+If you share a book (the folder to hand on, a PDF), check what you are allowed to pass on; see [Export](export.md#handing-a-book-on) and [Legal notes](legal-notes.md).
 
 ## The web page on your computer
 

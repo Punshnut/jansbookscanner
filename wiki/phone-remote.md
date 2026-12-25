@@ -8,7 +8,7 @@ The remote is a small second web page that jbs serves **only while it is switche
 
 ## The window in the menu
 
-**Menu (top right) > Phone remote …** opens one window for everything:
+**Menu (top right) > Pedal and remote …** opens one window for everything that controls jbs from outside. It has two tabs, **Phone** and **Pedal and keys** (teaching a foot pedal or a presenter remote). The Phone tab:
 
 - **Setting up:** *Switch on*, then the window shows the QR code, the address and the code, in three steps (same Wi-Fi, point the camera at the code or type the address, type the code).
 - **Connected phones:** one line for each phone that is logged in (iPhone/Android and browser, address, since when, last seen), with a **Disconnect** button each. A disconnected phone sees the code page at its next look.
@@ -24,7 +24,21 @@ The window updates itself every few seconds. The old switch under Settings does 
 
 The phone has to be in the same network (Wi-Fi) as the computer. Open the address, type the code, done. The page asks for the code again after twelve hours, and whenever the computer was restarted.
 
-## What the phone can do
+## The phone follows the computer
+
+The phone page is not fixed to scanning. It shows what you do on the computer, and switches by itself:
+
+| On the computer | The phone shows |
+|---|---|
+| **A scan runs** | the scan remote (table below), with the calm of the book as a gauge |
+| **Scan view, no scan** | the same scan remote, greyed out, with the calm gauge of the live picture, so that you can see how the book lies before you start |
+| **Reading a book** (view Read) | a reading remote: **previous** and **next page** (big), **10 back / 10 on**, **first / last page**, **magnifier**, **one page / two pages** |
+| **The page overview** (view Pages) | a scroll remote: **up** and **down** (big), **top / end**, **raw image / page**, **size** |
+| **Any other view** (Export, Check, Queue ...) | the scan remote, greyed out, and the name of the view; if a job runs, its progress as a bar |
+
+If several jbs pages are open (tabs, the reading window), the phone follows the one that is visible and in use, and only that page gets its requests. When jbs is closed, the phone says so ("jbs was closed") and connects again by itself when jbs is back. The buttons keep their places: in the scan remote nothing moves, buttons that make no sense at the moment are greyed out (undo and retake before the first capture, *Turn the page* when no page turn is awaited). The language of the phone follows the language you chose on the computer, at once. The few things the phone can ask in the reading and page views (turning, zooming, scrolling) change nothing in your books; any other request is refused by the program, and so is a request for a view that is not open.
+
+## What the phone can do while a scan runs
 
 | Button | Does |
 |---|---|
@@ -55,5 +69,7 @@ The phone cannot start a scan, change settings or reach books, files or pictures
 - The connection is plain http: anybody in the same network who sees the traffic can read it. Use it at home, not in a public Wi-Fi.
 
 ## Interface
+
+The page of the computer reports what it shows with `POST /api/remote {action: "sync", context, after}` (view, language, the page being read, the calm gauge, the running job) and takes the requests of the phone in the answer. The phone page itself uses `GET /state` and `POST /do` on the remote port.
 
 `GET /api/remote` (is it on, the addresses, the code, the QR code and the connected phones: `devices` with `id`, `ip`, `agent`, `since`, `seen`) and `POST /api/remote` on the main page: `{on: true|false}` (off also logs every phone out), `{action: "disconnect", device?}` (one phone by its `id`, or all), `{action: "new_code"}`. The remote itself listens on the next port (8766): `GET /`, `GET /state`, `POST /login {pin}`, `POST /do {action}`; the action names are `trigger`, `undo`, `retake`, `pause`, `resume`, `mode_auto`, `mode_manual`, `newdoc`, `skip_shift`.

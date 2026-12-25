@@ -660,7 +660,9 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     from ..text import heading_edits as HE
     pg = HE.apply(pg, HE.load(project.root))                        # what was corrected by hand wins
     project._reflow = {"pg": pg, "keys": [p.key for p in pages if p.key in hocrs]}        # the paragraphs, for the reflowed PDF (after the pictures are written)
-    md = O.fulltext_markdown(meta.get("title", name), pg, meta.get("language"), bool(s.get("fulltext_page_marks", False)))
+    from . import cite as CITE
+    md = O.fulltext_markdown(meta.get("title", name), pg, meta.get("language"), bool(s.get("fulltext_page_marks", False)),
+                             CITE.cite_key(meta, name) if s.get("fulltext_cite_keys", False) else "")
     if s.get("fulltext_frontmatter", True):
         from . import fulltext_extras as FX
         from .. import __version__ as jbs_version
@@ -668,8 +670,11 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
     (pdf_dir / f"{name}_fulltext.md").write_text(md)
     try:
         from . import fulltext_extras as FX
+        if s.get("fulltext_html"):
+            from . import htmlbook
+            outputs["html"] = htmlbook.write(md, pdf_dir / f"{name}.html", meta.get("title", name))
         if s.get("fulltext_chunks", True):
-            FX.write_chunks(md, meta.get("title", name), pdf_dir / f"{name}_chunks.jsonl")
+            FX.write_chunks(md, meta.get("title", name), pdf_dir / f"{name}_chunks.jsonl", [p.key for p in pages if p.key in hocrs])
             outputs["chunks"] = pdf_dir / f"{name}_chunks.jsonl"
         if s.get("fulltext_chapters", False):
             made = FX.split_chapters(md, pdf_dir / f"{name}_chapters_md", meta.get("title", name))
@@ -862,9 +867,15 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
         rows = r["changes"] or rows
         console.print(f"[green]Reflowed PDF:[/] {f.name}: {r['pages']} pages, {len(r['changes'])} references looked at")
     if rows:
-        lines = [f"# References in the reflowed PDF - {meta.get('title') or name}", "", "| Was | Now | Kind | State |", "| --- | --- | --- | --- |"]
-        seen = set()
+        count: dict[str, int] = {}
         for c in rows:
+            count[c["state"]] = count.get(c["state"], 0) + 1
+        lines = [f"# References in the reflowed PDF - {meta.get('title') or name}", "",
+                 f"{len(rows)} references looked at: " + ", ".join(f"{n} {k}" for k, n in sorted(count.items(), key=lambda kv: -kv[1])) + ".",
+                 "Check the ones that are not `done` (the number stays as printed there, but it may now point to another page).", "",
+                 "| Was | Now | Kind | State |", "| --- | --- | --- | --- |"]
+        seen = set()
+        for c in sorted(rows, key=lambda c: c["state"] == "done"):          # the ones to check first
             key = (c["old"], c["new"], c["state"])
             if key in seen:
                 continue

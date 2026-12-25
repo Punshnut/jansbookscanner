@@ -6,14 +6,16 @@
  */
 function connect() {
   const es = new EventSource("/api/events");
-  window.liveEvents = es;
+  window.liveEvents = es; S.eventAt = Date.now();
   es.addEventListener("state", (e) => {
+    S.eventAt = Date.now();
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
     if (s.running) S.wasOnce = !!s.once;
     if (s.retake && s.retake.capture !== S.retakeSeen) {
       S.retakeSeen = s.retake.capture;
+      try { sessionStorage.setItem("retakeSeen", String(S.retakeSeen)); } catch {}
       const n = s.retake.position, v = s.retake.verdict;
-      toast(v === "sharper" ? t("Retake of page {n}: sharper than before", { n }) : v === "softer" ? t("Retake of page {n}: softer than the old one - better take it again", { n }) : t("Retake of page {n}: about as sharp as before", { n }), v === "softer" ? "bad" : "ok");
+      toast(v === "sharper" ? t("Retake of page {n}: sharper than before", { n }) : v === "softer" ? t("Retake of page {n}: softer than the old one - better take it again", { n }) : t("Retake of page {n}: about as sharp as before", { n }), v === "softer" ? "bad" : "ok", null, { scan: s.retake.capture, pos: n });
     }
     paintChip();
     if (!was && s.running && !s.once) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
@@ -36,7 +38,7 @@ function connect() {
       // one soft shot is noted quietly (the check lists it and the survey takes the better one of a retake); three within a few captures mean the
       // set-up itself is off (focus, light, a moving book): that stays on the screen
       S.blurred = [...(S.blurred || []).filter((n) => ev.scan - n < 8), ev.scan];
-      if (S.blurred.length < 3) { toast(t("Capture {n} is a little soft - noted, the check lists it", { n: ev.scan }), "warn"); return; }
+      if (S.blurred.length < 3) { toast(t("Capture {n} is a little soft - noted, the check lists it", { n: ev.scan }), "warn", null, { scan: ev.scan }); return; }
       const where = { all: t("everywhere"), left: t("left page"), right: t("right page"), fold: t("at the fold") }[ev.where] || t("in one part");
       banner(`<b>${esc(t("This capture is not sharp ({where}). Better take it again.", { where }))}</b> <span class="sp"></span><button class="b pri" id="blAgain">${esc(t("Retake"))}</button><button class="b" onclick="banner('')">OK</button>`);
       $("#blAgain").onclick = async () => { banner(""); if (S.scan.running) return api("scan/retake", "POST"); const pages = await api(P("pages")), pg = pages.find((x) => x.scan === ev.scan); if (pg) retake(pg.pos); };
@@ -87,6 +89,17 @@ function connect() {
   });
   es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
 }
+// The stream reports twice a second. If it falls silent (a tab that slept, a connection that hangs, a browser that holds back requests), it is made anew, so that
+// notes, findings and progress do not wait for a reload of the page.
+S.retakeSeen = (() => { try { return Number(sessionStorage.getItem("retakeSeen")) || undefined; } catch { return undefined; } })();     // a reload does not announce an old verdict again
+function reviveEvents() {
+  if (EMBED || !window.liveEvents || Date.now() - (S.eventAt || 0) < 8000) return;
+  try { window.liveEvents.close(); } catch { /* already closed */ }
+  connect();
+  if (typeof refreshAdvice === "function") refreshAdvice();
+}
+setInterval(reviveEvents, 4000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { S.eventAt = S.eventAt || 0; reviveEvents(); if (typeof refreshAdvice === "function") refreshAdvice(); } });
 
 /** After a single picture: say so, and offer to take it back. */
 function singleSaved(scan) {
@@ -114,13 +127,20 @@ function adviceGroups() {
 }
 function paintAdvice() {
   const box = $("#advice"); if (!box) return;
-  const gs = adviceGroups().slice(0, 2);                 // the two that matter most; the rest waits in the check
+  const all = adviceGroups();
+  if (all.length && !S.scan.running && !(S.shots || []).length) {             // not scanning now: one quiet line instead of cards that ask for attention
+    setHtml(box, `<div class="hint advice-quiet">${esc(t("{n} captures have findings", { n: all.length }))} <button class="b" data-review="1">${esc(t("Look at them"))}</button></div>`);
+    box.querySelectorAll("[data-review]").forEach((b) => (b.onclick = () => go("issues")));
+    return;
+  }
+  const gs = all.slice(0, 1);                            // the one that matters most; the rest waits in the check
   setHtml(box, gs.length ? `<div class="advice">${gs.map((g) => `<div class="adv ${g.items.some((i) => i.heavy) ? "heavy" : ""}">
-    <img src="/api/${P("images/thumb/" + g.scan)}" alt="">
+    <button type="button" class="zoomimg" data-big="${g.scan}" title="${esc(t("Click to see the pictures large"))}"><img src="/api/${P("images/thumb/" + g.scan)}" alt=""></button>
     <div class="sp"><b>${g.label ? `${esc(t("Page {n}", { n: g.label }))} <span class="hint">${esc(t("position {n}", { n: g.pos }))}</span>` : esc(t("Position {n}", { n: g.pos }))}</b>
       ${[...new Map(g.items.map((i) => [i.code, i])).values()].slice(0, 1).map((i) => { const x = issueText(i); return `<div class="one" title="${esc(x.message + " " + x.action)}">${esc(x.message)}</div>`; }).join("")}</div>
-    <div class="acts">${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
-    ${adviceGroups().length > 2 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: adviceGroups().length - 2 }))}</div>` : ""}</div>` : "");
+    <div class="acts"><button class="b" data-jump="${g.pos}" data-jumpscan="${g.scan}" title="${esc(t("Show in the book"))}">${esc(t("Show in the book"))}</button>${g.items.some((i) => i.code === "page_missing") ? `<button class="b pri" data-add="${g.pos}">${esc(t("Add the missing pages"))}</button>` : `<button class="b pri" data-rt="${g.pos}">${esc(t("Retake"))}</button>`}<button class="b" data-ok="${g.scan}">${esc(t("It is fine"))}</button></div></div>`).join("")}
+    ${all.length > 1 ? `<div class="hint">${esc(t("{n} more findings in the check", { n: all.length - 1 }))}</div>` : ""}</div>` : "");
+  box.querySelectorAll("[data-big]").forEach((b) => (b.onclick = () => openCapture(Number(b.dataset.big))));
   box.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => retake(Number(b.dataset.rt))));
   box.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => addAfter()));
   box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = async () => { S.advice = await api(P("advice/scan/dismiss"), "POST", { scan: Number(b.dataset.ok) }); paintAdvice(); }));
@@ -153,7 +173,7 @@ function feedback() {
 }
 function paintChip() {
   const c = $("#scanChip"), s = S.scan;
-  c.className = "chip " + (s.running ? "rec" : "dim"); c.textContent = s.running ? t("Scan running · {n} pages", { n: s.pages }) : t("Scan off");
+  c.className = "chip " + (s.running ? "rec" : "dim"); c.textContent = s.running ? t("Scan running · {n} pages", { n: s.pages }) : t("Autoscan off");
 }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }

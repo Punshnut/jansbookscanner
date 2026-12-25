@@ -17,7 +17,7 @@ jansbookscanner is meant for both: someone who scans **one book or one huge docu
 | **It knows which page it is** | Every capture is recognised by its content, wherever it lies in the book: so paging back and forth is meant not to create duplicates, a better shot replaces an older one, covers and pictures without text count too. | [Scanning](scanning.md#which-page-is-this) |
 | **Corrections while you scan** | Every capture is dewarped and read in the background. A bar says "please retake page 12" with a thumbnail while the book still lies open at that spot. | [Scanning](scanning.md#work-while-scanning) |
 | **Pages that look printed** | Gutter found, curved pages flattened, shadows and lamp spots removed, a calm layout where nothing jumps when you flip through. | [Processing](processing.md) |
-| **Clamps and fingers disappear** | Clamps, weights, rulers and fingers at the edge are removed and the paper structure is rebuilt. The program is built to leave letters alone; check the pages that matter. | [Processing](processing.md) |
+| **Clean edges** | Fingers and other things at the page edge are removed from the picture and the paper structure is rebuilt. This is a convenience, not a reason to put anything on a book: see [Handling books with care](care-of-books.md). The program is built to leave letters alone; check the pages that matter. | [Processing](processing.md) |
 | **Real page numbers** | Numbers follow from the whole sequence: unnumbered plates count, misreads are repaired, a skipped page is reported at once. | [Export](export.md) |
 | **Special pages** | Book cover and spine, glossy pages (second shot against reflections), maps, posters and fold-outs (stitched), pictures across the fold. | [Page modes](page-modes.md) |
 | **Knows the book** | ISBN (barcode or imprint, check digit verified), title, author, publisher and year are offered with one click, each with the scan it was read from. | [Export](export.md#details-of-the-book) |
@@ -53,7 +53,7 @@ sheets has not been measured yet.
 
 ## Your first book
 
-1. **Check the set-up** (5 minutes): `./jbs doctor`, a dark matte surface, two lamps, a cradle or soft weights instead of clamps.
+1. **Check the set-up** (5 minutes): `./jbs doctor`, a dark matte surface, two lamps, a cradle or soft wedges (no clamps, no pressing: [Handling books with care](care-of-books.md)).
    See [Practical tips](tips.md).
 2. **Scan four pages as a test**: light indicator green? Gutter in the middle? Open **Check**, then scan the rest.
    See the [Quickstart](quickstart.md).
@@ -73,7 +73,7 @@ sheets has not been measured yet.
   everything. A full-screen **Monitor** shows a big counter you can read from a distance.
 - **Insert, replace, continue**: add pages after any position, retake one page, pick up a book days later. The start of
   every session tells you where the book stands.
-- **Early hints**: the book creeps across the table, a clamp covers a page number, the light changed. You hear it before
+- **Early hints**: the book creeps across the table, something covers a page number, the light changed. You hear it before
   you have turned ten more pages.
 - **Hands are welcome**: a hand that holds the book at its edge or lies on the mat does not stop the capture; only a hand that covers text does. For covers and spines a holding hand is always fine.
 - **Live overlay in three styles** (calm, HUD, minimal): book outline, gutter line and detected objects, switchable above the live view.

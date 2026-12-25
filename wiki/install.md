@@ -9,7 +9,16 @@ What the program needs, what it can use in addition, and the commands. To see wh
 
 In the browser: menu (top right) > **Components**. The optional Python packages can be installed and updated there with a click; programs of the system are installed with the command shown, in a terminal.
 
-## Needed
+## With Homebrew (after the first release)
+
+```sh
+brew install --cask Punshnut/jansbookscanner/jansbookscanner   # the macOS app (Apple Silicon), same as the .dmg
+brew install Punshnut/jansbookscanner/jansbookscanner          # command line and browser interface (macOS and Linux); `jbs` starts it
+```
+
+Both take Tesseract and its languages along or ask for them. Update with `brew upgrade`. Your scans in `~/Scans` are never touched by an update or an uninstall.
+
+## Needed (when you run from the source folder)
 
 | Program | macOS | Windows (experimental) | Linux (experimental) |
 |---|---|---|---|

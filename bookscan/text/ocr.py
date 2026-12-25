@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from rich.console import Console
 
+from ..core import governor as GV
 from ..core import progress as PG
 from ..core.log import swallowed
 from ..core.system import tool
@@ -279,7 +280,7 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
             queue, futs = list(todo), {}
             while queue or futs:                     # only as many under way as workers: pause and cancel act between two pages
                 PG.checkpoint()
-                while queue and len(futs) < workers:
+                while queue and len(futs) < GV.allowed(workers):
                     key, img, base, hp, h = queue.pop(0)
                     futs[ex.submit(job, key, img, base)] = (key, base, hp, h)
                 for fu in wait(futs, timeout=1, return_when=FIRST_COMPLETED)[0]:
@@ -614,6 +615,35 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             before = any(support[j] and path[j][0] == off for j in range(i))
             after = any(support[j] and path[j][0] == off for j in range(i + 1, n))
             out.append((str(num), 0.9 if before and after else 0.7 if sum(support) >= 3 else 0.5))
+    return _fill_gap_blocks(out, reads, idx, support, raw)
+
+
+def _fill_gap_blocks(out: list, reads: list, idx: list[int], support: list[bool], raw: list) -> list:
+    """Pages taken later and put at the end (or anywhere far from their place) are read by their own numbers when those numbers are the
+    ones missing exactly there: 154 155 read surely at the end of the book, the sequence jumps from 153 to 156. Counting from the
+    neighbours would call them 242 243, and the check would then report a gap of two and a second one at the end."""
+    n = len(out)
+    nums = [int(o[0]) if o[0] and str(o[0]).isdigit() else None for o in out]
+    i = 0
+    while i < n:
+        if support[i] or not reads[i] or reads[i][1] < 0.9 or raw[i][2]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and not support[j + 1] and (reads[j + 1] is None or raw[j + 1][2] is None):
+            j += 1
+        run = [k for k in range(i, j + 1)]
+        seen = [k for k in run if reads[k] and reads[k][1] >= 0.9]
+        offs = {reads[k][0] - idx[k] for k in seen}
+        if len(seen) >= 2 and len(offs) == 1:
+            off = offs.pop()
+            wanted = [idx[k] + off for k in run]
+            others = sorted(v for k, v in enumerate(nums) if v is not None and not i <= k <= j)
+            hole = any(b - a - 1 == len(wanted) and a < wanted[0] and wanted[-1] < b and wanted == list(range(a + 1, b)) for a, b in zip(others, others[1:]))
+            if hole and not set(wanted) & set(others):
+                for k, w in zip(run, wanted):
+                    out[k] = (str(w), 0.95 if k in seen else 0.9)
+        i = j + 1
     return out
 
 
@@ -1026,7 +1056,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:48] or "part"
 
 
-def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], language: str | None = None, page_marks: bool = False) -> str:
+def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], language: str | None = None, page_marks: bool = False, cite_key: str = "") -> str:
     """Markdown with page markers as HTML comments (<!-- Page 114 -->) and flowing paragraphs."""
     lines = [f"# {title}", ""]
     carry_open = None
@@ -1034,7 +1064,8 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], la
     for label, paras in pages:
         lines.append(f"<!-- Page {label or '?'} -->")
         if page_marks and label:                                     # also visible, to quote by: *[S. 114]* (p. in other languages)
-            lines += [f"*[{'S.' if (language or 'de')[:2].lower() == 'de' else 'p.'} {label}]*", ""]
+            where = f"{'S.' if (language or 'de')[:2].lower() == 'de' else 'p.'} {label}"
+            lines += [f"*[@{cite_key}, {where}]*" if cite_key else f"*[{where}]*", ""]               # with the key of the BibTeX file: a citation that Pandoc and Obsidian resolve
         body = [p for p in paras if p["kind"] in ("body", "figure", "heading")]
         run = [p["text"] for p in paras if p["kind"] == "running"]
         if run:

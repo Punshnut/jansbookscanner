@@ -15,7 +15,7 @@ Brightness, clipping, colour cast and glare are rated live and shown as a traffi
 lamp once with a white sheet (`calibrate`) removes its two hot spots from all pages.
 
 ## Placement
-The book may lie freely (shifted, rotated up to ±15°). Clamps, weights, rulers and fingers at the edge are removed
+The book may lie freely (shifted, rotated up to ±15°); how to support it safely is in [Handling books with care](care-of-books.md). Fingers and other things at the edge are removed
 later. A cutting mat with a 1 cm grid gives the true page size.
 
 No cutting mat? `./jbs mat` writes a printable calibration mat (A3 by default, `--size a4` or `letter`): a 10 mm grid with darker lines every 50 mm,
@@ -35,10 +35,10 @@ written to `events.jsonl` in the project and shown in the session timeline of th
 ## Work while scanning
 In the web interface every new capture is dewarped and read (text, page numbers) in the background while you turn the
 page, so the export at the end finds nearly everything ready. Findings that call for a retake appear above the status
-field with a thumbnail: **Retake** (the next capture replaces that page) or **It is fine**. Only serious findings (page not
+field with a thumbnail (click it to see the pages large, with the straightened page, what was filled in and the raw shot): **Retake** (the next capture replaces that page), **Show in the book** (jumps to the page in the Pages view; a button at the bottom left brings you back to the scan) or **It is fine**. A message about a page never says only "capture 150": it carries a small picture and the jump. When nothing is being scanned, the findings of earlier captures show as one quiet line instead of cards. Only serious findings (page not
 found, gutter wrong, a skipped page) are announced aloud; everything else stays in the bar. Page numbers are estimated
 from the text read so far, gaps and repeated pages show up while the book is still open at that spot.
-The work pauses while the camera takes a burst. Settings: `background` (`check` or `off`), `power_save` (one worker, for
+The strip of the last captures at the side slides the newest one in, stays where you are if you look through the older ones, and shows the printed page number read on each page (blue: read from the print, yellow with a tilde: counted from the neighbours, ring with a question mark: a guess). If a page with a hand over the print was taken and the page is shown again, the clean new shot replaces it by itself. The work pauses while the camera takes a burst. Settings: `background` (`check` or `off`), `power_save` (one worker, for
 slow computers and batteries), `workers`, and the **Sound on/off** button next to Monitor (`mute`) silences all sound and speech.
 
 See also the [practical tips](tips.md).

@@ -8,29 +8,44 @@ function pedalKeys() {
   try { return { ...KEY_DEFAULTS, ...JSON.parse(localStorage.getItem("pedalKeys") || "{}") }; } catch { return { ...KEY_DEFAULTS }; }
 }
 const isKey = (what, e) => e.key === pedalKeys()[what];
-/** Press the pedal once for each of the two actions; what it sends is remembered in this browser. */
-function teachKeys() {
+const CTL = { tab: "phone" };
+/** One window to set up everything that controls jbs from outside: the phone (a page that follows what the computer shows) and a pedal or other keys. */
+function openControls(tab) {
+  CTL.tab = tab || CTL.tab || "phone";
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Pedal and remote"))}</h2><div class="seg" id="ctlTabs" role="tablist">${[["phone", t("Phone")], ["pedal", t("Pedal and keys")]].map(([id, label]) => `<button role="tab" data-tab="${id}">${esc(label)}</button>`).join("")}</div><span class="sp"></span><button class="b" id="ctlClose">${esc(t("Close"))}</button></div>
+    <div id="ctlBody" style="margin-top:12px"></div>`);
+  $("#modalBody").classList.add("wide");
+  $("#ctlClose").onclick = closeModal;
+  const show = () => {
+    document.querySelectorAll("#ctlTabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === CTL.tab); b.setAttribute("aria-selected", b.dataset.tab === CTL.tab); });
+    if (CTL.tab === "phone") remotePanel(); else pedalPanel();
+  };
+  $("#ctlTabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (!b || b.dataset.tab === CTL.tab) return; CTL.tab = b.dataset.tab; $("#ctlBody").dataset.html = ""; show(); };
+  show();
+}
+/** The pedal part: press the pedal once for each of the two actions; what it sends is remembered in this browser. */
+function pedalPanel() {
   let waiting = null;
   const rows = () => [["shot", t("Capture")], ["again", t("Take the last page again")]];
   const paint = () => {
-    openModal(`<div class="row"><h2 style="margin:0">${esc(t("Pedal and remote"))}</h2><span class="sp"></span><button class="b" id="pkClose">${esc(t("Close"))}</button></div>
-      <p class="hint">${esc(t("A page-turner pedal or a remote types keys. Choose what to teach, then press the pedal."))}</p>
+    const box = $("#ctlBody"); if (!box || CTL.tab !== "pedal") return;
+    box.innerHTML = `<p class="hint">${esc(t("A page-turner pedal or a remote types keys. Choose what to teach, then press the pedal."))}</p>
       ${rows().map(([id, name]) => `<div class="row"><b class="sp">${esc(name)}</b><kbd>${esc(waiting === id ? t("press it now …") : pedalKeys()[id])}</kbd><button class="b" data-teach="${id}">${esc(t("Learn"))}</button></div>`).join("")}
-      <div class="row" style="margin-top:10px"><button class="b" id="pkReset">${esc(t("Back to the usual keys"))}</button></div>`);
-    $("#pkClose").onclick = done;
+      <div class="row" style="margin-top:10px"><button class="b" id="pkReset">${esc(t("Back to the usual keys"))}</button></div>`;
     $("#pkReset").onclick = () => { localStorage.removeItem("pedalKeys"); paint(); };
-    document.querySelectorAll("[data-teach]").forEach((b) => (b.onclick = () => { b.blur(); waiting = b.dataset.teach; paint(); }));
+    box.querySelectorAll("[data-teach]").forEach((b) => (b.onclick = () => { b.blur(); waiting = b.dataset.teach; paint(); }));
   };
   const learn = (e) => {
-    if (!waiting || !$("#pkClose")) { if (!$("#pkClose")) removeEventListener("keydown", learn, true); return; }
+    if (!$("#ctlBody") || CTL.tab !== "pedal" || $("#modal").classList.contains("hidden")) { removeEventListener("keydown", learn, true); return; }
+    if (!waiting) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (e.key !== "Escape") localStorage.setItem("pedalKeys", JSON.stringify({ ...pedalKeys(), [waiting]: e.key }));
     waiting = null; paint();
   };
-  const done = () => { removeEventListener("keydown", learn, true); closeModal(); };
   addEventListener("keydown", learn, true);
   paint();
 }
+const teachKeys = () => openControls("pedal"), openRemote = () => openControls("phone");
 
 // ---------------------------------------------------------------- the flagged pages, one after another
 /** A card in the scan view, once the scan stands and something was noticed. */

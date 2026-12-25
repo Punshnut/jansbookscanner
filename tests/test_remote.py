@@ -91,7 +91,7 @@ for _ in range(6):
     last = call("POST", "/login", {"pin": wrong})[0]
 check("after five wrong tries even the right code waits", last == 429 and call("POST", "/login", {"pin": r.pin})[0] == 429)
 eng.running = False
-check("no scan running: the page is told", json.loads(call("GET", "/state", cookie=ck)[2]) == {"running": False})
+check("no scan running: the page is told", json.loads(call("GET", "/state", cookie=ck)[2]).get("running") is False and json.loads(call("GET", "/state", cookie=ck)[2]).get("layout") == "other")
 check("and an action says so", call("POST", "/do", {"action": "trigger"}, cookie=ck)[0] == 400)
 import tempfile
 import cv2
@@ -148,4 +148,60 @@ try:
     check("closed", False)
 except OSError:
     check("closed", True)
+
+# the phone follows what the computer shows: the layout, the language, and a few harmless requests for the view that is open
+class Idle:
+    running = False
+
+
+rv = Remote(lambda: Idle(), 8765)
+check("no computer page: layout other", rv.state()["layout"] == "other" and not rv.state()["computer"])
+rv.sync({"view": "read", "lang": "de", "project": "Book", "reader": {"at": 4, "total": 50, "label": "5", "single": False, "loupe": False}})
+st = rv.state()
+check("reading view: layout and language follow", st["layout"] == "read" and st["lang"] == "de" and st["reader"]["total"] == 50, st)
+rv.act("page_next")
+queued = rv.sync(None, 0)["cmds"]
+check("a page turn is queued for the computer's page", [c["action"] for c in queued] == ["page_next"], queued)
+check("taken ones are not given twice", rv.sync(None, queued[-1]["id"])["cmds"] == [])
+try:
+    rv.act("scroll_down")
+    check("a request for another view is refused", False)
+except ValueError:
+    check("a request for another view is refused", True)
+rv.sync({"view": "pages", "lang": "en"})
+check("pages view: layout", rv.state()["layout"] == "pages")
+rv.act("scroll_down")
+rv.sync({"view": "export", "lang": "en", "job": {"kind": "export", "project": "Book", "pct": 41.5}})
+st = rv.state()
+check("another view: greyed scan layout, the work in progress is shown", st["layout"] == "other" and st["job"]["pct"] == 41.5, st)
+try:
+    rv.act("page_next")
+    check("nothing can be turned outside the reader", False)
+except ValueError:
+    check("nothing can be turned outside the reader", True)
+rv.sync({"view": "scan", "lang": "es", "calm": {"m": 0.4, "on": 6, "off": 1.8, "level": "green", "text": "ok"}})
+check("scan view without a scan: idle layout with the calm gauge", rv.state()["layout"] == "scan_idle" and rv.state()["calm"]["m"] == 0.4)
+rv.sync({"view": "read; <script>", "lang": "en<>", "reader": {"at": "x", "total": 10 ** 9}})
+check("the report of the page is cleaned", rv.context["view"] == "readscript" and rv.context["lang"] == "en" and rv.context["reader"]["at"] == 0, rv.context)
+rv.ctx_t -= 30
+check("a closed page is noticed", rv.state()["layout"] == "other" and not rv.state()["computer"])
+
+check("the phone is told when jbs is closing", rv.state()["closing"] is False and (setattr(rv, "closing", True) or rv.state()["closing"] is True))
+check("scan messages follow the language of the computer", rv._tr("Turn the page", "de") == "Seite umblättern" and rv._tr("some unknown text", "de") == "some unknown text" and rv._tr("Turn the page", "en") == "Turn the page")
+check("the phone page draws the logo and has a closing screen", 'id="wm-jbs"' in __import__("bookscan.app.remote", fromlist=["PAGE"]).PAGE and 'id="bye"' in __import__("bookscan.app.remote", fromlist=["PAGE"]).PAGE)
+
+# several jbs pages are open: the phone follows the one that is visible and in use, and only that page gets the phone's requests
+rm = Remote(lambda: Idle(), 8765)
+rm.sync({"page": "aaa", "view": "read", "lang": "en", "visible": True, "focus": True, "idle": 2, "reader": {"at": 1, "total": 9}})
+rm.sync({"page": "bbb", "view": "home", "lang": "en", "visible": False, "focus": False, "idle": 5})
+check("the page in use decides, not the one that reported last", rm.state()["layout"] == "read", rm.state())
+rm.act("page_next")
+check("the request goes to that page only", [c["action"] for c in rm.sync({"page": "aaa", "view": "read", "lang": "en", "visible": True, "focus": True, "idle": 2, "reader": {"at": 1, "total": 9}}, 0)["cmds"]] == ["page_next"]
+      and rm.sync({"page": "bbb", "view": "home", "lang": "en", "visible": False, "focus": False, "idle": 5}, 0)["cmds"] == [])
+rm.sync({"page": "bbb", "view": "pages", "lang": "en", "visible": True, "focus": True, "idle": 0.5})
+rm.sync({"page": "aaa", "view": "read", "lang": "en", "visible": True, "focus": False, "idle": 40, "reader": {"at": 1, "total": 9}})
+check("when the other page is used now, the phone follows it", rm.state()["layout"] == "pages", rm.state())
+rm.pages["bbb"]["t"] -= 30
+rm.sync(None)
+check("a closed page is forgotten and the next one takes over", rm.state()["layout"] in ("read", "other"), rm.state())
 sys.exit(0 if ok else 1)

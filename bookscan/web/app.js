@@ -127,6 +127,7 @@ function paintNav(v) {
   if (typeof paintScanSwitch === "function") paintScanSwitch();
 }
 function go(v) {
+  if (typeof peekGo === "function") peekGo(v);
   S.view = v;
   document.body.classList.toggle("v-scan", v === "scan");
   setHash({ page: null });

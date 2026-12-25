@@ -145,7 +145,7 @@ def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, coverag
     out = {"verdict": "new", "scan": cid, "position": None, "match": float(score), "old_score": 0.0}
     if cid is None or score < SURE:
         return out
-    row = p.db.execute("SELECT status, info FROM captures WHERE id=?", (cid,)).fetchone()
+    row = p.db.execute("SELECT status, info, file FROM captures WHERE id=?", (cid,)).fetchone()
     if not row or row["status"] != "ok":
         return out
     try:
@@ -159,7 +159,25 @@ def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, coverag
         return out
     out["position"] = next((i for i, q in enumerate(p.pages(), 1) if q.capture_id == cid), None)
     out["verdict"] = "replace" if new_score > out["old_score"] * 1.05 + 1.0 else "drop"
+    if out["verdict"] == "drop" and _hand_on_old(p, row["file"]):
+        out["old_score"] *= OCCLUDED_OLD        # the earlier shot has a hand over the print: the quality score does not see that, the new one is the better page
+        out["verdict"] = "replace" if new_score > out["old_score"] * 1.05 + 1.0 else "drop"
+        out["old_had_hand"] = True
     return out
+
+
+OCCLUDED_OLD = 0.5      # an earlier shot with a hand on the text counts only this much
+
+
+def _hand_on_old(p, file) -> bool:
+    """Does the earlier shot of this page show a hand over the print? (Looked at only when the new shot would be turned away.)"""
+    try:
+        import cv2
+        from .presence import hand_blocks
+        img = cv2.imread(str(p.root / file))
+        return img is not None and bool(hand_blocks(img)[0])
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def repeated_pages_of(project, pages: list, near: int = 8) -> dict[int, int]:

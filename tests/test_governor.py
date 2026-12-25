@@ -1,0 +1,27 @@
+"""The scan comes first: while the camera runs, an export may use fewer workers and a lower priority."""
+import os
+
+from bookscan.core import governor as GV
+
+ok = True
+
+
+def check(name, cond, info=""):
+    global ok
+    ok &= bool(cond)
+    print(("OK   " if cond else "FAIL ") + name, "" if cond else info)
+
+
+on = [False]
+GV.watch_scan(lambda: on[0])
+cores = os.cpu_count() or 4
+check("idle: all asked workers", GV.allowed(cores) == cores and GV.niceness() == 0)
+on[0] = True
+check("scanning: cores are kept free", GV.allowed(cores) == max(1, cores - GV.reserve()))
+check("scanning: never below one", GV.allowed(1) == 1 and GV.allowed(0) == 1)
+check("scanning: lower priority for new workers", GV.niceness() > 0)
+on[0] = False
+check("scan over: back to all", GV.allowed(cores) == cores)
+GV.watch_scan(lambda: 1 / 0)
+check("a failing probe means not scanning", not GV.scanning())
+raise SystemExit(0 if ok else 1)

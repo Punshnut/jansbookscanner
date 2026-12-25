@@ -12,7 +12,8 @@ The files fall into two groups: the **PDFs** (with what is made from the page pi
 | `<p>_color.pdf`, `_gray.pdf`, `_bw.pdf` | searchable PDFs with identical metadata, bookmarks and page labels |
 | `<p>_compact.pdf` | (on request: `--variants compact` or the profile `small`) the text of every plain text page as a sharp 1-bit mask (CCITT) over a small paper picture, about a tenth of the size of the grey PDF; pages with pictures keep their colour image |
 | `<p>_fulltext.md` / `.txt` | text in paragraphs, hyphenation resolved, joined across pages |
-| `<p>_chunks.jsonl` | the text in chunks for search, notes and language models: one JSON line per paragraph with book, chapter, section, printed page and text (setting `fulltext_chunks`) |
+| `<p>_chunks.jsonl` | the text in chunks for search, notes and language models: one JSON line per paragraph with book, chapter, section, printed page, text and, to jump back to the picture, the page key and position (setting `fulltext_chunks`) |
+| `<p>.html` | the whole book as one HTML file with contents, page anchors and tables, readable in any browser (setting `fulltext_html`, off by default) |
 | `<p>_chapters_md/` | one Markdown file per chapter, `01_Title.md` ... (setting `fulltext_chapters`, off by default) |
 | `<p>.epub` | EPUB from the OCR text: a file per chapter, the scanned cover as cover image, the printed page numbers as page list, right-to-left if the setting `reading_direction` is `rtl` |
 | `<p>_vitrine/` | (on request: `--vitrine`, or the tick box in the Export view) a folder to hand on: open `index.html` in any browser, no server and no internet needed. Turn the pages (or two at a time), search the whole text with the hits marked on the page, copy a citation of the page. Pictures are reduced to screen size |

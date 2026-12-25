@@ -149,7 +149,7 @@ async function viewIssues() {
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="idone" ${fl.done ? "checked" : ""}> ${esc(t("show done"))}</label></div>
   <div class="card"><table><tr><th></th><th>${esc(t("Pos."))}</th><th>${esc(t("Page"))}</th><th>${esc(t("Scan"))}</th><th>${esc(t("Problem"))}</th><th>${esc(t("Suggestion"))}</th><th></th></tr>${shown.slice(0, fl.limit).map((i) => {
     const x = issueText(i);
-    return `<tr class="${isDone(i) ? "done" : ""}"><td><span class="sev ${i.severity}"></span></td><td>${i.pos}</td><td>${esc(i.label || "-")}</td><td>${scanId(i.capture)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
+    return `<tr class="${isDone(i) ? "done" : ""}"><td><span class="sev ${i.severity}"></span></td><td><button type="button" class="b jumpnum" data-jump="${i.pos}" data-jumpscan="${i.capture}" title="${esc(t("Show in the book"))}">${i.pos}</button></td><td>${esc(i.label || "-")}</td><td>${peekHtml({ scan: i.capture }, false)}</td><td>${esc(x.message)}</td><td>${esc(x.action)}</td>
      <td style="white-space:nowrap">${i.files.analysis ? `<a class="b" target="_blank" href="/api/${P("images/analysis/" + i.capture)}">${esc(t("Analysis"))}</a> ` : ""}<a class="b" target="_blank" href="/api/${P("images/raw/" + i.capture)}">${esc(t("Raw"))}</a>
      ${i.severity !== "info" ? ` <button class="b pri" data-rs="${i.pos}">${esc(t("Rescan"))}</button>` : ""} <button class="b" data-dn="${esc(issueId(i))}">${esc(isDone(i) ? t("Reopen") : t("Done"))}</button></td></tr>`; }).join("")}</table>
   ${shown.length > fl.limit ? `<div class="row" style="margin-top:10px"><button class="b" id="imore">${esc(t("Show more"))}</button></div>` : ""}
@@ -259,9 +259,9 @@ function finishedCard(i, issues) {
   const pdf = ["_gray.pdf", "_color.pdf", "_compact.pdf", "_bw.pdf"].map((end) => files.find((n) => n.endsWith(end))).find(Boolean);
   if (!pdf || i.export_interrupted || S.jobs.some((j) => j.project === S.project && j.state === "running")) return "";
   const epub = files.find((n) => n.endsWith(".epub")), href = (n) => "/api/" + P("files/" + encodeURIComponent(n));
-  const look = [...new Set(issues.filter((x) => needsAttention(x) && LOSS.has(x.code)).map((x) => x.pos))].slice(0, 3);
+  const seen = new Set(), look = issues.filter((x) => needsAttention(x) && LOSS.has(x.code) && !seen.has(x.pos) && seen.add(x.pos)).slice(0, 3);
   return `<div class="card" style="margin-bottom:14px;border-left:5px solid var(--ok)"><div class="big">${esc(t("Your book is ready"))}</div><div class="row" style="margin-top:8px"><a class="b pri" target="_blank" href="${href(pdf)}">${esc(t("Open the PDF"))}</a><button class="b" id="xRead">${esc(t("Read it here"))}</button>${epub ? `<a class="b" href="${href(epub)}">EPUB</a>` : ""}</div>
-    ${look.length ? `<div class="hint" style="margin-top:8px">${esc(t("Worth a look:"))} ${look.map((n) => `<a href="#" data-see="${n}">${esc(t("page {n}", { n }))}</a>`).join(" · ")}</div>` : ""}</div>`;
+    ${look.length ? `<div class="hint" style="margin-top:8px">${esc(t("Worth a look:"))} ${look.map((x) => `${peekHtml({ scan: x.capture }, false)}<a href="#" data-see="${x.pos}">${esc(t("page {n}", { n: x.pos }))}</a>`).join(" · ")}</div>` : ""}</div>`;
 }
 // Chapters of the book as their own PDFs (cut from the finished PDF, named after the table of contents)
 async function paintChapters() {
@@ -422,7 +422,7 @@ function askLink(l, done) {
     <div id="qlInfo" class="hint" style="min-height:1.4em"></div>
     <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap"><button class="b" id="qlNo">${esc(t("Cancel"))}</button>
       ${l.web ? `<button class="b" id="qlInfoBtn" title="${esc(t("jbs asks the page once: is it there, and what is it called? Only an ordinary request goes out, nothing of the book."))}">${esc(t("Info about the page"))}</button>` : ""}
-      ${safeHref ? `<a class="b pri" id="qlGo" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">${esc(t("Open in a new tab"))}</a>` : `<button class="b" id="qlCopy">${esc(t("Copy"))}</button>`}</div></div>`);
+      ${safeHref ? `<a class="b pri" id="qlGo" data-noask="1" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">${esc(t("Open in a new tab"))}</a>` : `<button class="b" id="qlCopy">${esc(t("Copy"))}</button>`}</div></div>`);
   $("#qlNo").onclick = () => { closeModal(); done && done(); };
   if ($("#qlGo")) $("#qlGo").onclick = () => setTimeout(() => closeModal(), 50);
   if ($("#qlCopy")) $("#qlCopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(text); toast(t("Copied"), "ok"); };

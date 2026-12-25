@@ -29,28 +29,16 @@ node tests/ui_smoke.mjs <port> <project>                                      # 
 ```
 
 ## Wiki
-The documentation lives in `wiki/` and is published as the GitHub wiki. `scripts/publish_wiki.sh` builds the wiki pages from `wiki/`
-(`scripts/build_wiki.py`: page names, links, sidebar), compares them with the live wiki and pushes only when something
-changed. `--dry-run` shows what would change. Edit the pages in `wiki/`, never in the wiki. GitHub creates the wiki
-repository with its first page: create one page by hand once, then the script takes over. Links to files outside `wiki/`
-point to the branch in `WIKI_SOURCE_BRANCH` (default `folio`).
+The documentation lives in `wiki/`. Edit the pages there; the maintainer publishes them as the GitHub wiki.
 
-## Translations
-One JSON file per language in `bookscan/web/lang/`; see the [guide there](../bookscan/web/lang/README.md).
+## Building a package yourself
+`python3 packaging/build.py` makes the package for your system (app, installer or AppImage) without any signing or accounts; what each system needs is in [packaging/BUILDING.md](../packaging/BUILDING.md). A package built this way is marked **self-built** and shows a badge "Self-built" in the top right of the web page, so that it cannot be taken for an official release (official releases are made and signed by the maintainer). A copy that you start from the source folder (`./jbs`) is not a package and shows no badge.
 
-## Conventions
-Code, comments, messages, the command line and the documentation are English. other languages exist only as UI translations
-(`web/lang/`), as OCR data (contents headings, correction rules) and in test texts.
+## Fonts and licences
 
-## Versions and releases
-
-Versions look like `v2026.1.0` (year, counter, patch). The number lives in `bookscan/__init__.py` and `pyproject.toml` (a test checks that they agree). To release: raise both, commit, tag `v2026.x.x`, and publish a GitHub release; the update check in the program compares the release tag with the installed version.
-
-## Measuring a change
-
-To find out whether a change to the geometry or the image processing helped, export a project, run `./jbs benchmark <project> --label before`, make the change, export again (`--force` recomputes the pictures) and run `./jbs benchmark <project> --label after`. The figures are the mean confidence of the recognised words, the share of words that also occur confidently elsewhere in the book (vocabulary hits) and the number of weak pages; the second run prints the difference to the first. No ground truth is needed. The report also names how straight the text lines are after dewarping (median and 95 % of the pages, in pixels).
-
-## Big books (up to about 2000 pages)
-
-Measured, not guessed: raw pictures and caches take about 6 MB a page, the three PDFs about 3 MB more (blocks kept for faster re-exports as much again until they are cleaned up); a 2000 page book therefore needs about 20 GB of free disk, 13 GB of it during the export. The program checks this before you scan (`jbs preflight`) and before an export. Joining 2000 PDF pages (2 GB) takes seconds and about 2 GB of memory; each worker process needs about 1 GB. The number of worker processes follows the memory that is free right now and, while it runs, drops to one task at a time when free memory falls below 1.2 GB. Every phase (straightening, rendering, text recognition, PDF blocks) keeps its results per page, so an export that was stopped - or a second attempt days later - continues where it stood. Use `jbs clean` (or the menu: Free up space) to give disk back when a book is done.
+- **Wordmark and headings** ("jbs", "jansbookscanner", the big titles) are set in **Libertinus Serif**, which ships in `bookscan/fonts/` under the SIL Open Font License 1.1 (free to bundle and embed, compatible with the AGPL; the licence text travels with the files). The browser loads the four styles from `/fonts/` of the program itself, nothing from the internet.
+- **Everything else in the web interface** uses the fonts of the computer by default (San Francisco on macOS, Segoe UI on Windows, Liberation or DejaVu on Linux). Nothing of them is distributed with jbs, so they raise no licence question, and the page looks native. Users who work on several systems can choose **Inter** or **Source Sans 3** in the menu (both OFL, in `bookscan/fonts/ui/`, fetched with `scripts/fetch_fonts.py --ui`, served at `/fonts/ui/`); the choice is stored per browser (`data-font` on the page, `FONT` in `theme.js`). The system font stays the default, so nobody has to set anything.
+- **Logo as outlines:** `python3 scripts/make_wordmark.py` draws the wordmarks as SVG paths (`bookscan/web/wordmark.svg`, `wordmark-jbs.svg`), so a logo never depends on an installed font.
+- **Reflowed PDFs** are set in the same Libertinus fonts (see `bookscan/fonts/README.md`).
+- No fonts from Google and no fonts without a free licence are bundled. A new font is only added together with its licence text and an entry in `bookscan/fonts/SOURCES.txt`.
 

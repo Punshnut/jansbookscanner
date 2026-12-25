@@ -2,6 +2,8 @@
 
 | Document | Contents |
 |---|---|
+| [care-of-books.md](care-of-books.md) | **Read first:** handling books with care (support, never press, clamp or cut) |
+| [legal-notes.md](legal-notes.md) | No warranty, copyright, records, names: short and plain |
 | [install.md](install.md) | Which packages, which commands, checking and updating |
 | [science.md](science.md) | Scientific books: sideways pages, tables, formulas, chemistry |
 | [features.md](features.md) | Feature overview, a checklist for your first book, links to everything |

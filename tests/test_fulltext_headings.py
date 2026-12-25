@@ -69,6 +69,9 @@ from bookscan.text import heading_edits as HE
 pgx = [("1", [{"kind": "body", "text": "Ein  Neuer\nAbschnitt"}, {"kind": "body", "text": "Text."}])]
 got = HE.apply(pgx, {"add": {"Ein Neuer Abschnitt": 2}, "drop": [], "level": {}})[0][1]
 checks.append(("a line named by hand becomes a heading of that depth", got[0]["kind"] == "heading" and got[0]["level"] == 2 and got[1]["kind"] == "body"))
+md_keyed = O.fulltext_markdown("T", [("12", [{"kind": "body", "text": "Hello world.", "lines": 2}])], "de", True, "Pantle2024")
+checks.append(("a page mark can carry the citation key of the book", "*[@Pantle2024, S. 12]*" in md_keyed))
+checks.append(("without a key the mark is as before", "*[p. 12]*" in O.fulltext_markdown("T", [("12", [{"kind": "body", "text": "Hello world.", "lines": 2}])], "en", True)))
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

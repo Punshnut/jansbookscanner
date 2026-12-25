@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 include = ["bookscan*"]
 
 [tool.setuptools.package-data]
-bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.json", "science/compounds.json", "fonts/*"]
+bookscan = ["web/*", "web/lang/*", "scripts/*", "profiles/*", "text/headings.json", "science/compounds.json", "fonts/*", "fonts/ui/*"]
 
 [tool.ruff]
 line-length = 230            # long lines are part of the house style

@@ -6,6 +6,47 @@ from . import progress as PG
 from ..core.config import VARIANTS
 
 
+def fingerprint() -> str:
+    """What decides whether the pictures (and so their cached text) come out the same as at the last run: the versions of the image code."""
+    from .utils import PARAMS_VERSION
+    return PARAMS_VERSION
+
+
+def _first_fingerprint() -> str:
+    """The first form of the mark (geometry and measuring versions only): runs made with it still count as made with the same image code."""
+    from .utils import GEOMETRY_VERSION, MEASURE_VERSION
+    return f"{GEOMETRY_VERSION}|{MEASURE_VERSION}"
+
+
+def last_run(root) -> dict | None:
+    """The newest run measured in this project: {fp, stages: {stage: units}}."""
+    import json
+    try:
+        rows = json.loads((root / "cache" / "perf.json").read_text(encoding="utf-8"))
+        r = rows[-1]
+        return {"fp": r.get("fp", ""), "stages": {s["stage"]: s["units"] for s in r["stages"]}}
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
+        return None
+
+
+def expected_units(p, kind: str, params: dict | None, units: dict[str, int]) -> dict[str, int]:
+    """Corrections to the "at most" counts for stages that a repeated run skips: a forced export draws the pages again, but the text of pages whose picture
+    came out the same is not read again. When the last run of this book was made with the same image code, only the pages without text are the best
+    guess (the pages without text; none, when all have it); otherwise (a new version, a first run) every page is counted. Before this the time left started at an hour for a book
+    that was done in a quarter of it, and fell at the last stage."""
+    params = params or {}
+    if kind != "export" or params.get("redo_ocr"):
+        return {}
+    pages = p.pages()
+    n = len(pages)
+    missing = sum(1 for pg in pages if not (p.root / "cache" / "ocr" / f"{pg.key}.hocr").is_file())
+    last = last_run(p.root)
+    same = bool(last and (last["fp"] in (fingerprint(), _first_fingerprint()) or (not last["fp"] and missing == 0 and not last["stages"].get("OCR"))))      # (runs from before the fingerprint: trusted when they read nothing)
+    if same:                                    # the pictures come out as before, so the text read before is found in the cache: only pages without text are read
+        return {"OCR": missing}
+    return {"OCR": missing} if (missing < n and not params.get("force")) else {"OCR": n}
+
+
 def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
     """{stage: units it will have to do}: captures not yet straightened, pages not yet rendered or read, PDF blocks that are out of date."""
     params = params or {}
@@ -15,6 +56,8 @@ def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
     geo = len(cids) if force else sum(1 for c in cids if not (root / "cache" / "geometry" / f"s{c:06d}.json").is_file())
     render = n if force else sum(1 for pg in pages if not (root / "cache" / "render" / f"{pg.key}_color.jpg").is_file())
     ocr_n = n if (force or params.get("redo_ocr")) else sum(1 for pg in pages if not (root / "cache" / "ocr" / f"{pg.key}.hocr").is_file())
+    if kind == "export":
+        ocr_n = expected_units(p, kind, params, {}).get("OCR", ocr_n)
     units = {"Dewarping pages": geo, "Rendering pages (3 variants)": render}
     if kind == "export":
         from ..output import stale

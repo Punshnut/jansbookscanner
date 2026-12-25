@@ -25,6 +25,7 @@ Processing and export are many small steps: a capture straightened, a page rende
 - **Time left** comes from what each stage takes on this computer (measured in earlier runs and in this one). Steps already done turn out quicker, so it errs on the long side.
 - **Redo a part:** `jbs redo <project> --pages 3,5-7 --from render` (or `--chapter 2`, from `geometry`, `render` or `ocr`), then export: only these are made again.
 - **Where the time goes:** `jbs perf <project>`, or `GET /api/projects/{name}/perf`.
+- **A fine record of the last export:** every export or processing run started from the web interface writes `cache/timeline.jsonl` (four rows a second: stage, units, percentage, time left, whether the camera was scanning, load, free memory) and replaces the record of the run before. `jbs timeline <project>` shows the time per stage, how far the promised end was from the real one, and jumps of the clock.
 - **Chapters:** the PDFs are built in blocks that begin with the chapters, so a change in one chapter leaves the other blocks as they are.
 - **Read once:** the second reading of a table or a picture and the LaTeX of a formula are remembered by the pixels that went in.
 

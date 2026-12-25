@@ -21,6 +21,8 @@ def codes(nums):
 
 
 check("swapped block reported once", codes([10, 11, 14, 15, 12, 13, 16, 17]) == [(3, "pages_swapped")], codes([10, 11, 14, 15, 12, 13, 16, 17]))
+late = list(range(1, 20)) + list(range(22, 120)) + [20, 21] + list(range(120, 125))
+check("a block caught up at the end of the book is one finding", [c for _, c in codes(late)] == ["pages_swapped"], codes(late))
 check("a real gap stays a gap", [c for _, c in codes([10, 11, 14, 15])] == ["page_missing"])
 check("clean sequence has no findings", codes(list(range(5, 15))) == [])
 iss = [V.Issue(pos=n, key=f"s{n}_L", capture=n, severity="warn", code="glare", message="m", action="a") for n in (2, 3, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48)]

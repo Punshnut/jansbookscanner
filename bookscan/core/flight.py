@@ -3,7 +3,7 @@
 While it is on, the web UI writes what happens to ~/Scans/_flight/: every request with its duration and errors, what was
 clicked and what went wrong in the browser, a sample of the scan engine every few seconds, swallowed exceptions and the
 pictures the engine refused. Everything stays on this computer. JBS_FLIGHT=0 switches it off.
-Analyse it with `python3 internal/flight_report.py`.
+It is read by the maintainers' own analysis scripts.
 """
 from __future__ import annotations
 

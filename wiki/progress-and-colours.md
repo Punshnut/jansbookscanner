@@ -60,4 +60,4 @@ A message like "Still to scan while the book is here: pages 240-241" belongs to 
 
 ## For developers
 
-The principles (flat, nothing on the bar, glow only around it, colours by work, the drawn scale) are in `internal/design-prinzipien.md`, the colours in `internal/farben.md`. Two scripts check the look: `internal/bartest.py` makes pictures of all states in all four looks (and, with `--sheet`, of a whole run of the animation), `internal/bartest_check.py` measures the glow with numbers (colour equal to the bar, fade in and out, no edges, nothing on the bar, the scale).
+The principles (flat, nothing on the bar, glow only around it, colours by work, the drawn scale) are kept in the maintainers' design notes. The look is checked by pictures of all states in all four looks (and of a whole run of the animation) and by measuring the glow with numbers (colour equal to the bar, fade in and out, no edges, nothing on the bar, the scale).

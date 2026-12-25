@@ -17,12 +17,13 @@ from rich.console import Console
 from . import geometry as G
 from . import light as Lt
 from . import objects as O
+from ..core import governor as GV
 from ..core import mended as MD
 from ..core import progress as PG
 from .closed import mark_covers
 from . import redact, sheets
 from .upright import TURNS, upright
-from .turned import turn_of_page
+from .turned import lying, turn_of_page
 from ..output.figures_out import boxes_of
 from .composite import merge_spreads, stitch_groups
 from .figures import figure_mask, print_mask
@@ -55,7 +56,7 @@ def rolling(ex, items, nmax: int):
 
     def limit() -> int:
         free = available_gb()
-        return 1 if (free is not None and free < LOW_MEMORY_GB) else nmax
+        return 1 if (free is not None and free < LOW_MEMORY_GB) else GV.allowed(nmax)      # the scan comes first
     try:
         while pending or not exhausted:
             while not exhausted and len(pending) < limit():
@@ -136,6 +137,7 @@ def cover_page(img: np.ndarray, out: Path, key: str, flat_already: bool = False,
             "light": {"special": True, "occluded": 0.0, "occluded_core": 0.0, "glare": 0.0}, "flat": str(fp)}
 
 
+LOPSIDED = 0.5            # imbalance of the two halves from which the first gutter candidate is doubted
 EXT = 0.06                # overlap beyond the gutter (share of the page width), then cut in the gutter margin
 
 
@@ -188,6 +190,14 @@ def _try_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
     return score, models, dbg, (objmask, pagemask), stage, att
 
 
+def _sideways(stage: list) -> bool:
+    """Do the lines of print run down a page of this run (a wide table set sideways)?"""
+    for st in stage or []:
+        if st and lying(cv2.cvtColor(st[1], cv2.COLOR_BGR2GRAY)):
+            return True
+    return False
+
+
 def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, priors: dict | None) -> tuple:
     """Try the gutter candidates in turn until the cut does not split any text.
 
@@ -202,13 +212,17 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
             cands = [(a, b, st, nm) for a, b, st, nm in G.capture_spine_candidates(img)]
         except Exception:  # noqa: BLE001
             cands = [None]
-    attempts, runs = [], []
-    for ci, cand in enumerate(cands[:4]):
+    attempts, runs, doubt = [], [], False
+    for ci, cand in enumerate(cands[:5]):
         score, models, dbg, objmask, stage, att = _try_gutter(img, keys, layout, settings, priors, cand)
         attempts.append(att)
         runs.append((score, models, dbg, objmask, stage, att["cut"]))
-        if att["cut"] < 0.25 and stage and all(stage):
+        if ci == 0:
+            doubt = att["imbalance"] >= LOPSIDED and _sideways(stage)          # sideways tables and rules fool the search for the fold
+        if att["cut"] < 0.25 and stage and all(stage) and (not doubt or att["imbalance"] < 0.25):
             break          # good enough: the first candidate wins as long as it splits no text and both pages came out
+        if ci >= 3 and not doubt:
+            break
     # still suspicious -> shift the gutter line systematically (fine search around the best candidate)
     if layout == "double" and min(r[5] for r in runs) >= 0.25 and cands and cands[0] is not None and cands[0][3] != "fold":
         base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]
@@ -225,6 +239,11 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
         pages_lost = not all(best[4]) and all(r[4])                 # the first one could not even flatten a page
         if pages_lost or r[5] < best[5] - 0.15:
             best = r
+    first = attempts[0]["imbalance"]                       # a fold that leaves one page twice as wide as the other is a wrong fold
+    if doubt and best is runs[0]:
+        even = [(a["imbalance"], i) for i, a in enumerate(attempts) if a["cut"] < 0.25 and a["imbalance"] < first - 0.3 and all(runs[i][4])]
+        if even:
+            best = runs[min(even)[1]]
     return best[:5], attempts
 
 
@@ -496,6 +515,26 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
     return _paper_page(m, flat, obj, pm, skew, settings)
 
 
+def _tighten_boxes(img: np.ndarray, meas: dict) -> None:
+    """The measured boxes took the grey stripes of the book block (the cut edge of the other pages) for print; the cleaning
+    has removed them, so the sides of the boxes go back to where lines of print really stand."""
+    tb = meas.get("text_box")
+    if not tb or meas.get("ptype") not in ("text", "chapter", "mixed") or meas.get("image_frac", 0) > 0.2:
+        return
+    W = img.shape[1]
+    fresh = measure_page(img).get("text_box")                 # the glyphs of the cleaned page: sparse pages are measured the same way
+    if not fresh:
+        return
+    x0, x1 = max(tb[0], fresh[0]), min(tb[2], fresh[2])
+    if x1 - x0 < 0.2 * W or (x0 - tb[0] < 0.03 * W and tb[2] - x1 < 0.03 * W):
+        return                                                # nothing worth moving
+    for k in ("text_box", "print_box"):
+        b = meas.get(k)
+        if b:
+            meas[k] = [max(b[0], x0), b[1], min(b[2], x1), b[3]]
+    meas["tightened"] = True
+
+
 def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od: Path, attempts: list, score: float) -> dict:
     """Straighten the margins, measure, clean up and write the flat page; returns the result entry of the page."""
     m, flat, obj, imask, lst, corr, skew = pg
@@ -553,6 +592,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od:
             corr, foot = wipe_foot_streaks(corr)               # dashes of the sheet's or the mat's edge below the last print
             mats += foot
         frag["mat_strips"] = mats
+        _tighten_boxes(corr, meas)
     if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
         meas["ptype"] = ov["ptype"]
     lst["fragments"] = frag
@@ -775,6 +815,10 @@ def _low_priority():
     worker_init(10)
 
 
+def _start_priority():
+    worker_init(GV.niceness())            # an export that starts while scanning gives way from the first page on
+
+
 MAP_OUTER_PAD = 0.03       # extra width beyond the detected outer edge of a full page (maps lose nothing)
 FREEZE_PAGES = 20        # text pages needed before the layout is fixed while scanning
 RENDER_TOL = 0.75        # a finished render stays valid if its placement moved by less than this many pixels
@@ -806,7 +850,7 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
         t = prog.add_task(label, total=len(todo))
         while todo:
             try:
-                with ProcessPoolExecutor(nw, initializer=_low_priority if nworkers else worker_init) as ex:
+                with ProcessPoolExecutor(nw, initializer=_low_priority if nworkers else _start_priority) as ex:
                     for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nw):
                         h = hs[cid]
                         try:
@@ -1013,7 +1057,7 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 continue
         todo.append((p, f, pl, h, base, man, ctx))
     if todo:
-        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else worker_init) as ex, term.progress(console, disable=not progress) as prog:
+        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else _start_priority) as ex, term.progress(console, disable=not progress) as prog:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))

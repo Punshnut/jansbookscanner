@@ -35,8 +35,8 @@ Loose sheets work with the `sheet` profile: one capture per page, searchable PDF
 Be aware of the limits:
 
 - It was built and tried on books. How exact it is on A4 sheets and receipts has **not been measured**.
-- There is **no** recognition of dates, amounts or senders, and no export for accounting software.
-- It is **not certified** for legally compliant record keeping (in Germany: GoBD). Keep your originals unless you have checked what applies to you.
+- Dates, amounts and senders are only suggested (for file names, from the first page): check them. There is no export for accounting software.
+- It is **not certified** for legally compliant record keeping (in Germany: GoBD). Keep your originals unless you have checked what applies to you ([Legal notes](legal-notes.md)).
 
 ## Planned, not built yet
 

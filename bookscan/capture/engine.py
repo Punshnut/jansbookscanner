@@ -141,10 +141,25 @@ class OverlayWorker:
         self.data: dict = {"t": 0.0}
         self.demand = 0.0
         self.busy_ms = 0
+        self.motion = self.motion_avg = 0.0
+        self._motion_t = time.time()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def want(self):
         self.demand = time.time()
+
+    def _measure_motion(self, cam, seen) -> None:
+        """How much the picture moves, the same measure as the scan uses (two frames a moment apart, averaged over SMOOTH_S): the calm meter and
+        the lamp work whenever the camera is on, not only while a scan runs."""
+        time.sleep(0.06)
+        f2, _, _ = cam.latest()
+        if f2 is None:
+            return
+        now = time.time()
+        m = Q.motion(Q.small_gray(f2), seen)
+        self.motion = m
+        self.motion_avg += (m - self.motion_avg) * min(1.0, (now - self._motion_t) / SMOOTH_S)
+        self._motion_t = now
 
     def _loop(self):
         """Analyse preview frames off the video path: book outline, objects and gutter in relative coordinates.
@@ -154,14 +169,16 @@ class OverlayWorker:
         from ..imaging import geometry as G
         from ..imaging import objects as O
         while True:
-            time.sleep(0.4)
+            time.sleep(0.3)
             cam = self.hub.cam
             if cam is None or time.time() - self.demand > 3.0:
+                self.motion_avg = 0.0
                 continue
             f, _, _ = cam.latest()
             if f is None:
                 continue
             seen = Q.small_gray(f)
+            self._measure_motion(cam, seen)
             look = tuple(sorted(self.cfg.items()))
             last = getattr(self, "_looked", None)
             # a book that lies still has the same outline: look again only when something moved (and now and then anyway)

@@ -51,6 +51,32 @@ def search(query: str, base: Path | None = None, limit: int = 200, context: int 
     return hits
 
 
+def one_per_book(hits: list[dict], group_of=None) -> list[dict]:
+    """Several scans of one book give the same hit again and again: keep one hit per book and page label and name the other scans in "also"."""
+    if group_of is None:
+        from ..core import places, scans
+        cache: dict[str, str] = {}
+
+        def group_of(name: str) -> str:
+            if name not in cache:
+                path = places.find(name)
+                cache[name] = scans._group_of_path(path) if path else name
+            return cache[name]
+    seen: dict[tuple, dict] = {}
+    out = []
+    for h in hits:
+        if h.get("page") == "note":
+            out.append(h)
+            continue
+        key = (group_of(h["project"]), h["page"], h["snippet"][:60].lower())
+        if key in seen and seen[key]["project"] != h["project"]:
+            seen[key].setdefault("also", []).append(h["project"])
+            continue
+        seen.setdefault(key, h)
+        out.append(h)
+    return out
+
+
 def cite_hits(hits: list[dict], base: Path | None = None) -> list[dict]:
     """Add to every full-text hit the position of its page in the export and a ready citation of the book."""
     from . import cite

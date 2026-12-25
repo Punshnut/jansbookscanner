@@ -44,7 +44,24 @@ def plates_with_a_spread():
     print("plates with a double page are left out together ok")
 
 
+def caught_up_block():
+    """Two pages taken later sit at the end of the book; their own numbers are the ones missing at 153 / 156."""
+    n = 60
+    nums = [i + 100 if i < 30 else i + 102 for i in range(n - 2)] + [None, None]
+    raw = [(str(v) if v else None, 0.95 if v else 0.0, None) for v in nums]
+    raw[58], raw[59] = ("130", 0.97, None), ("131", 0.97, None)
+    out = O.correct_labels(raw, list(range(n)), None, None)
+    assert [out[58][0], out[59][0]] == ["130", "131"], out[56:]
+    assert out[29][0] == "129" and out[30][0] == "132", (out[29], out[30])
+    # a lone sure number that fits no hole does not take over
+    raw[58], raw[59] = ("40", 0.97, None), (None, 0.0, None)
+    out = O.correct_labels(raw, list(range(n)), None, None)
+    assert out[58][0] != "40", out[58]
+    print("caught-up block ok")
+
+
 if __name__ == "__main__":
     main()
     running_heads()
     plates_with_a_spread()
+    caught_up_block()

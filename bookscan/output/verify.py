@@ -47,7 +47,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "few_lines": ("Only {n} text lines detected - dewarping is estimated.", "Check"),
     "lines_tilted": ("Part of the text lines still run uphill or downhill after dewarping (up to {deg:.0f} degrees in {cells} places of the page).", "Hold the page flat and rescan"),
     "print_outside": ("The print reaches beyond the edge of the page by {pct:.1f} % of its width: part of the text is cut off.", "The page was stretched by the straightening: hold it flat and rescan"),
-    "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
+    "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Let the book rest in its natural opening (a cradle helps) and rescan"),
     "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Make this page again (page view); if it stays odd, check edges and corners"),
     "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
                           "Check the page image in case something is missing there"),
@@ -81,13 +81,13 @@ TEXT: dict[str, tuple[str, str]] = {
                        "Look at the page. If it has no printed number, mark this as done."),
     "light_changed": ("The light differs from the earlier captures (paper brightness {b:.0f} instead of about {ref:.0f}).",
                       "Set the lamp as before if you can; the pages are evened out, but check them"),
-    "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Move the pages into place in the Pages view"),
+    "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Use \"Sort by page numbers\" in the Pages view (or drag the pages into place)"),
     "hand_in_picture": ("A hand covers text in this picture.", "Scan the page again with the hand beside the text"),
     "text_lost_at_fold": ("The last characters at the fold are too narrow to read on this page ({pct:.0f} % of the lines): the page dives too steeply there.",
                           "Scan this page again while you still have the book: support the side with fewer pages so that both pages lie level and the page is flat at the fold"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
     "ocr_uncertain": ("Text recognition uncertain ({pct:.0f} %).", "Rescan sharper/brighter"),
-    "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Flatten the page and rescan"),
+    "crooked": ("The text margin is slanted - lines may be distorted or cut off.", "Let the page lie calmly and rescan"),
     "double_capture": ("Same text as page {other} - probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
     "print_removed": ("{pct:.1f} % of the print of this page is gone in the finished copy (filled or cut away).",
@@ -366,6 +366,9 @@ def evenness(rows: list[dict]) -> dict | None:
             "outliers": sum(1 for x in b if abs(x - med) > 18)}
 
 
+SWAP_REACH = 600        # a block taken later may sit far behind its place (caught up at the end of the book); the numbers must fit exactly
+
+
 def _merge_swaps(out: list) -> list:
     """A block of pages scanned out of order (10 11 14 15 12 13 16) shows up as a gap, a step back and a second gap.
     Report it once, at the place where the gap began."""
@@ -376,7 +379,7 @@ def _merge_swaps(out: list) -> list:
             continue
         for jx in range(ix + 1, len(out)):
             pos2, _, code2, prm2 = out[jx]
-            if pos2 - pos > 40:
+            if pos2 - pos > SWAP_REACH:
                 break
             if code2 == "folio_backwards" and prm2["b"] == prm["a"] + 1:
                 drop |= {ix, jx}
@@ -385,7 +388,7 @@ def _merge_swaps(out: list) -> list:
                     if c3 == "page_missing" and p3["a"] == prm["b"] - 1 and p3["b"] == prm2["a"] + 1:
                         drop.add(kx)
                         break
-                extra.append((pos, "warn", "pages_swapped", {"a": prm["a"] + 1, "b": prm2["a"]}))
+                extra.append((pos, "warn", "pages_swapped", {"a": prm["a"] + 1, "b": prm["b"] - 1}))           # the numbers that are missing there: they stand somewhere else
                 break
     return sorted([o for k, o in enumerate(out) if k not in drop] + extra, key=lambda o: o[0])
 
@@ -642,6 +645,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         p = pages[pos - 1]
         msg, act = describe("qr_dead", params)
         issues.append(Issue(pos, p.key, p.capture_id, "info", "qr_dead", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
+    small = {i.capture for i in issues if i.code == "book_small"}
+    for i in issues:                                  # a closed book (cover, back) split as if it were a double page: the split is no error, the capture kind is what to set
+        if i.code == "gutter_wrong" and i.severity == "error" and i.capture in small:
+            i.severity = "warn"
     from ..core import autofix as AF
     annotate(issues, feats)
     issues, notes = AF.split(issues)                  # what jbs settled by itself is logged, not shown as a finding

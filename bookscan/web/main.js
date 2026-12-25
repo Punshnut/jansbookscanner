@@ -11,6 +11,15 @@ async function applyLanguage() {
   paintMonitor();
 }
 let HEALTH = null;
+/** A package that somebody compiled from the public scripts says so in the top right (a copy of the maintainer's, or one run from the source folder, says nothing). */
+function paintBuild() {
+  const b = $("#buildBadge"), i = HEALTH && HEALTH.build;
+  const own = !!(i && i.channel === "self-built");
+  b.classList.toggle("hidden", !own);
+  if (!own) return;
+  b.textContent = t("Self-built");
+  b.title = t("This copy was compiled from the public build scripts ({date}), not made by the maintainer. It carries no official signature.", { date: i.built || "?" });
+}
 function paintSys() {
   const h = HEALTH, c = $("#sys"); if (!h) return;
   const ok = h.tools.tesseract && h.ocr_langs.includes("deu") && h.ocr_langs.includes("eng");
@@ -31,7 +40,7 @@ $("#repProb").onclick = async (e) => {
   try { path = (await api("report" + (S.project ? "?project=" + encodeURIComponent(S.project) : ""), "POST")).path; } catch {}
   const body = `**What happened?**\n\n\n**Version:** ${$("#ver").textContent}\n**System:** ${navigator.platform}\n\n(Attach the diagnostic package${path ? ": " + path : ""})`;
   toast(path ? t("Diagnostic package written: {p}", { p: path }) : t("Could not write the diagnostic package"));
-  window.open("https://github.com/Punshnut/jansbookscanner/issues/new?body=" + encodeURIComponent(body), "_blank", "noopener");
+  openExternal("https://github.com/Punshnut/jansbookscanner/issues/new?body=" + encodeURIComponent(body));
 };
 $("#chkUpd").onclick = (e) => { e.preventDefault(); paintUpdate(true); };
 /** Follow the address: a link or a pasted address with another project, view or page works without a reload. */
@@ -48,7 +57,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
   // each step may fail on its own (server still warming up, project gone): the start must reach the view anyway
   try { await initLanguages(); } catch {}
   try { languagePicker(applyLanguage); applyStaticI18n(); } catch {}
-  try { HEALTH = await api("health"); paintSys(); } catch {}
+  try { HEALTH = await api("health"); paintSys(); paintBuild(); } catch {}
   paintUpdate(false);
   const startHash = location.hash;                  // setProject writes the hash (view "home"): keep the address that was opened
   const hp = new URLSearchParams(startHash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
@@ -63,7 +72,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote"), teachKeys], [t("Phone remote …"), openRemote], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote …"), () => openControls()], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
@@ -73,11 +82,15 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
     pop.innerHTML = items().map(([label, , key], i) => `<button role="menuitem" data-i="${i}">${esc(label)}${key ? ` <kbd>${key}</kbd>` : ""}</button>`).join("") +
       `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`
       + `<div class="seg" role="group" aria-label="${esc(t("Style"))}" title="${esc(t("Style"))}">${[["cozy", "Cozy"], ["clean", "Clean"]].map(([id, label]) => `<button data-skin-choice="${id}">${label}</button>`).join("")}</div>`
-;
+      + `<div class="seg" role="group" aria-label="${esc(t("Font"))}" title="${esc(t("Font: the fonts of your computer, or the same one on every computer"))}">${[["system", t("System")], ["inter", "Inter"], ["source", "Source Sans"]].map(([id, label]) => `<button data-font-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
     pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
     const mark = () => pop.querySelectorAll("[data-theme-choice]").forEach((b) => b.classList.toggle("on", b.dataset.themeChoice === THEME.choice));
     pop.querySelectorAll("[data-theme-choice]").forEach((b) => (b.onclick = () => { THEME.set(b.dataset.themeChoice); mark(); }));
+    const markFont = () => pop.querySelectorAll("[data-font-choice]").forEach((b) => b.classList.toggle("on", b.dataset.fontChoice === FONT.choice));
+    pop.querySelectorAll("[data-font-choice]").forEach((b) => (b.onclick = () => { FONT.set(b.dataset.fontChoice); markFont(); }));
+    markFont();
+    api("fonts").then((have) => pop.querySelectorAll("[data-font-choice]").forEach((b) => { const k = b.dataset.fontChoice; if (k !== "system" && !have[k]) { b.disabled = true; b.title = t("Not installed: run python3 scripts/fetch_fonts.py --ui"); } })).catch(() => {});
     const markS = () => pop.querySelectorAll("[data-skin-choice]").forEach((b) => b.classList.toggle("on", b.dataset.skinChoice === SKIN.choice));
     pop.querySelectorAll("[data-skin-choice]").forEach((b) => (b.onclick = () => { SKIN.set(b.dataset.skinChoice); markS(); }));
     mark(); markS();

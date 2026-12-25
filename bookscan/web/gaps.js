@@ -63,7 +63,8 @@ function paintGaps() {
     <div class="gaps">${rows}</div>
     ${missing && !run ? `<div class="row"><button class="b pri" data-fill="1">${esc(t("Scan the missing pages"))}</button></div>` : ""}
     ${shots}
-    <div class="row" style="margin-top:8px"><label>${esc(t("Printed page numbers you know are missing"))}<input id="gapWanted" size="18" placeholder="84-85, 156" value="${esc(wanted.join(", "))}"></label><button class="b" data-want="1">${esc(t("Save"))}</button></div>`);
+    ${(() => { const row = `<div class="row" style="margin-top:8px"><label>${esc(t("Printed page numbers you know are missing"))}<input id="gapWanted" size="18" placeholder="84-85, 156" value="${esc(wanted.join(", "))}"></label><button class="b" data-want="1">${esc(t("Save"))}</button></div>`;
+      return missing || captures.length || wanted.length ? row : `<details class="gapmore"><summary class="hint">${esc(t("Name pages that are missing"))}</summary>${row}</details>`; })()}`);
   box.onclick = async (ev) => {
     const b = ev.target.closest("button"); if (!b) return;
     if (b.dataset.fill) return startFill();

@@ -61,6 +61,9 @@ PHASES_TOTAL = len(PHASES)
 SECONDS = dict(zip(PHASES, (3.0, 3.0, 1.5, 3.0, 0.4, 0.3, 0.2, 0.2, 0.2, 0.2)))
 
 
+TRUST_UNITS = 25          # units of a stage after which the pace measured in this run counts alone
+
+
 class Meter:
     """Times the stages of one job: how many units each did and how long they took, waiting left out."""
 
@@ -85,11 +88,14 @@ class Meter:
             s["waited"] += seconds
 
     def rate(self, stage: str, history: dict) -> float:
-        """Seconds per unit: measured now once there is enough of it, else what was measured before."""
+        """Seconds per unit: what was measured now, trusted more with every unit (a few units are noisy: the first minute of a stage made the time left
+        jump by minutes), mixed with what was measured before."""
+        before = float(history.get(stage) or SECONDS.get(stage, 0.5))
         s = self.stages.get(stage)
         if s and s["units"] >= 3 and s["seconds"] > 0.5:
-            return s["seconds"] / s["units"]
-        return float(history.get(stage) or SECONDS.get(stage, 0.5))
+            w = min(1.0, s["units"] / TRUST_UNITS)
+            return w * s["seconds"] / s["units"] + (1 - w) * before
+        return before
 
     def table(self) -> list[dict]:
         return [{"stage": k, "units": v["units"], "seconds": round(v["seconds"], 2), "per_unit": round(v["seconds"] / v["units"], 3)}
@@ -113,6 +119,79 @@ def estimate(stage: str, done: int, total: int, units: dict[str, int], history: 
     return left + later, round(100.0 * (before + here - left) / whole, 1) if whole else 0.0
 
 
+def plan_of(units: dict[str, int], history: dict) -> dict[str, float]:
+    """Seconds each stage is expected to take (units times the seconds per unit of the history)."""
+    return {n: units.get(n, 0) * float(history.get(n) or SECONDS.get(n, 0.5)) for n in PHASES}
+
+
+def pace(history: dict) -> float:
+    """How much slower (>1) or quicker (<1) this run works than the history said, from the stages that have run for a while (the computer may be busy, the book may
+    have larger pictures): the stages still to come are scaled by it."""
+    mine = ref = 0.0
+    for n, st in meter.stages.items():
+        if st["units"] >= 10 and st["seconds"] > 5:
+            mine += st["seconds"]
+            ref += st["units"] * float(history.get(n) or SECONDS.get(n, 0.5))
+    return min(2.5, max(0.6, mine / ref)) if ref > 20 else 1.0
+
+
+def left_seconds(stage: str, done: int, total: int, units: dict[str, int], history: dict) -> float:
+    """Seconds left of the whole job: the rest of this stage at its pace, the stages to come at the history scaled by the pace of this run."""
+    k = phase_of(stage)
+    if not k:
+        return 0.0
+    here = max(0, total - done) * meter.rate(stage, history)
+    later = sum(units.get(n, 0) * float(history.get(n) or SECONDS.get(n, 0.5)) for n in PHASES[k:])
+    return here + later * pace(history)
+
+
+class Plan:
+    """The percentage of a job, measured against a plan made at the start (seconds each stage is expected to take), so that it does not jump when a rate
+    is measured anew. When a stage turns out much larger than planned the plan is made again, and what would then be a step back is faded out over the rest of
+    the job (the bar never falls back, it only waits a little longer on the way to the end)."""
+
+    def __init__(self, units: dict[str, int], history: dict):
+        self.units, self.history = dict(units), history
+        self.cost = plan_of(self.units, history)
+        self.shown = 0.0
+        self.adj = 0.0
+        self.raw0 = 0.0
+
+    def _raw(self, stage: str, done: int, total: int) -> float:
+        k = phase_of(stage)
+        whole = sum(self.cost.values())
+        if not k or not whole:
+            return 0.0
+        frac = min(1.0, done / total) if total else 0.0
+        return 100.0 * (sum(self.cost[n] for n in PHASES[:k - 1]) + self.cost[stage] * frac) / whole
+
+    def percent(self, stage: str, done: int, total: int) -> float:
+        if phase_of(stage) and total > self.units.get(stage, 0) * 1.25 + 3:       # much more than planned: plan again with the real size
+            self.units[stage] = total
+            self.cost = plan_of(self.units, self.history)
+            raw = self._raw(stage, done, total)
+            if self.shown > raw:
+                self.adj, self.raw0 = self.shown - raw, raw
+        raw = self._raw(stage, done, total)
+        out = raw + (self.adj * (100.0 - raw) / (100.0 - self.raw0) if self.adj and self.raw0 < 100 else 0.0)
+        self.shown = out = max(0.0, min(100.0, out))
+        return round(out, 1)
+
+    def step(self, stage: str, total: int) -> float:
+        """Percent one unit of this stage is worth: the page uses it to let the bar creep on between two reports of a slow stage."""
+        whole = sum(self.cost.values())
+        return round(100.0 * self.cost.get(stage, 0) / whole / total, 4) if whole and total else 0.0
+
+
+def smooth_left(prev: tuple[float, float] | None, now: float, new: float) -> float:
+    """The time left, steadied: what the last answer promised has run down by itself since; a new answer pulls it only part of the way, so that single slow
+    or quick units, or a stage that starts, do not make the clock jump. It still moves with every report."""
+    if not prev:
+        return new
+    expected = max(0.0, prev[0] - (now - prev[1]))
+    return expected + 0.35 * (new - expected)
+
+
 def history_file():
     from .config import SCANS_ROOT
     return SCANS_ROOT.expanduser() / "perf.json"
@@ -126,7 +205,7 @@ def history() -> dict:
         return {}
 
 
-def keep(project_root) -> None:
+def keep(project_root, fp: str = "") -> None:
     """After a job: what it measured goes into the project (cache/perf.json) and into the computer's averages."""
     rows = meter.table()
     if not rows:
@@ -134,7 +213,7 @@ def keep(project_root) -> None:
     try:
         f = project_root / "cache" / "perf.json"
         old = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else []
-        f.write_text(json.dumps((old + [{"at": time.strftime("%Y-%m-%d %H:%M:%S"), "stages": rows}])[-20:]), encoding="utf-8")
+        f.write_text(json.dumps((old + [{"at": time.strftime("%Y-%m-%d %H:%M:%S"), "fp": fp, "stages": rows}])[-20:]), encoding="utf-8")
         avg = history()
         for r in rows:
             if r["units"] >= 3:

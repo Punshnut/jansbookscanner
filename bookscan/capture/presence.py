@@ -76,6 +76,7 @@ def hand_on_page(img: np.ndarray) -> float:
 
 
 HAND_ISLAND = 0.01        # share of the frame: a smooth patch of skin this large, lying inside the printed area
+HAND_BIG = 0.03           # share of the frame: a smooth patch of skin this large, lying on the open book, counts also where no print was found around it (a hand that covers the print itself)
 TEXT_WIDTH = 960          # print is told from paper at this width
 
 
@@ -106,6 +107,7 @@ def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
     """Share of the frame: the largest hand lying inside the printed area. It need not reach the picture border (the arm
     comes in a sleeve). Skin is smooth and irregular; a printed picture in skin tones has detail or a straight frame."""
     H, W = area.shape
+    book = None
     cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
     h, s, v = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
     raw = ((cr >= 137) & (cr <= 178) & (s >= 45) & (s <= 180) & (v >= 70) & ((h <= 22) | (h >= 172))).astype(np.uint8)
@@ -120,8 +122,19 @@ def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
         blob = lab == i
         inside = (blob & (area > 0)).sum()
         core = cv2.erode(blob.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-        if inside >= 0.15 * a and core.any() and edges[core].mean() < 0.04:
+        if not (core.any() and edges[core].mean() < 0.04):
+            continue
+        if inside >= 0.15 * a:
             worst = max(worst, float(inside / (H * W)))
+        elif a >= HAND_BIG * H * W:                     # a large hand covers the print around it, so that no print area is left to lie in: it counts when it lies on the open book
+            if book is None:
+                paper = cv2.morphologyEx((paper_mask(small) > 0).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+                pts = cv2.findNonZero(paper)
+                book = np.zeros_like(paper)
+                if pts is not None and len(pts) > 0.02 * paper.size:
+                    cv2.fillConvexPoly(book, cv2.convexHull(pts), 1)
+            if (blob & (book > 0)).sum() >= 0.5 * a:
+                worst = max(worst, float(a / (H * W)))
     return worst
 
 

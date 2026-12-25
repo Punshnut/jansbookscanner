@@ -52,8 +52,8 @@ function viewScan() {
       <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div></div>
     <div class="calm" id="calm" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(t("Calm of the book"))}"><span class="calmzones"></span><i class="calmfill"></i><b class="calmdot"></b><u class="calmready"></u></div>
     <div class="toolbar">
-      <button class="b pri" id="bStart" title="${esc(t("Scan on: the page turns are detected by themselves. Scan off: you take every picture yourself (space bar, button or pedal) - with the same previews and the same processing."))}">${esc(t("Scan on"))} <kbd>S</kbd></button>
-      <button class="b bad hidden" id="bStop" title="${esc(t("Scan off: from now on every picture is taken by you"))}">${esc(t("Scan off"))} <kbd>S</kbd></button>
+      <button class="b pri" id="bStart" title="${esc(t("Autoscan: the page turns are detected by themselves. Without it you take every picture yourself (space bar, button or pedal) - with the same previews and the same processing."))}">${esc(t("Autoscan"))} <kbd>S</kbd></button>
+      <button class="b bad hidden" id="bStop" title="${esc(t("Stop the autoscan: from now on every picture is taken by you"))}">${esc(t("Stop autoscan"))} <kbd>S</kbd></button>
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))} <kbd>U</kbd></button>
       <button class="b pri hidden" id="bFinishDoc" title="${esc(t("The document in hand is complete: name it, and the next capture starts a new one"))}">${esc(t("Finish document"))} <kbd>D</kbd></button>
@@ -145,8 +145,8 @@ async function testSetup() {
 async function pollOverlay() {
   if (S.view !== "scan") return;
   clearTimeout(pollOverlay.t);                                     // one chain, however often the view is built
-  try { const o = await api("camera/overlay" + (S.viewer && !document.hidden ? "?v=" + S.viewer : "")); const n = o.objects; S.previewLight = S.viewer ? o.light : null; if (!S.scan.running) paintLight(); if ($("#ovInfo")) $("#ovInfo").textContent = n ? t("{n} object(s) ({pct} %)", { n, pct: Math.round((o.object_frac || 0) * 100) }) : ""; } catch {}
-  pollOverlay.t = setTimeout(pollOverlay, 2500);
+  try { const o = await api("camera/overlay" + (S.viewer && !document.hidden ? "?v=" + S.viewer : "")); const n = o.objects; S.previewLight = S.viewer ? o.light : null; S.previewMotion = S.viewer && o.motion != null ? o.motion : null; if (!S.scan.running) { paintLight(); paintCalm(S.scan, false); } if ($("#ovInfo")) $("#ovInfo").textContent = n ? t("{n} object(s) ({pct} %)", { n, pct: Math.round((o.object_frac || 0) * 100) }) : ""; } catch {}
+  pollOverlay.t = setTimeout(pollOverlay, S.viewer && !S.scan.running ? 500 : 2500);
 }
 /** A picture by hand, at any time: during a scan it is one more, otherwise a single one after which nothing keeps running. */
 async function takeShot() {
@@ -158,7 +158,7 @@ async function takeShot() {
 async function startScan(once) {
   once = once === true;                                          // (also used as a click handler)
   if (!need()) return;
-  const mode = "auto", n = $("#placeN").value.trim();             // scan on is the automatic mode; by hand is scan off
+  const mode = "auto", n = $("#placeN").value.trim();             // autoscan is the automatic mode; by hand is without it
   const body = { project: S.project, mode };
   if (S.place === "after") { if (n === "") return toast(t("Please say after which page to insert"), "bad"); body.after = Number(n); }
   if (S.place === "replace") { if (n === "") return toast(t("Please say which page to replace"), "bad"); body.replace = Number(n); }
@@ -211,7 +211,7 @@ function paintTips() {                     // shown once: how to hold the book g
   const box = $("#tips"); if (!box) return;
   if (localStorage.getItem("tipsSeen")) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="advice"><div class="adv" style="border-left-color:var(--acc);background:var(--hturn)"><div class="sp"><b>${esc(t("Before you start: be gentle with the book"))}</b>
-    <div class="hint">${esc(t("Put something flat under the side with fewer pages, so that both pages lie level: otherwise the letters at the fold get lost. Do not press the spine flat. Hold a page at its outer edge or use a soft weight, no clamps on old books."))}</div></div>
+    <div class="hint">${esc(t("A soft support under the side with fewer pages helps both pages lie level; otherwise the letters at the fold get lost. The spine does not need to be pressed flat, and clamps are better left out, especially on old books."))}</div></div>
     <div class="acts"><button class="b pri" id="tipsOk">${esc(t("Got it"))}</button></div></div></div>`;
   $("#tipsOk").onclick = () => { localStorage.setItem("tipsSeen", "1"); paintTips(); };
 }
@@ -233,10 +233,11 @@ function paintCalm(s, run) {
   const box = $("#calm"); if (!box) return;
   const st = (S.info && S.info.settings) || {}, on = Number(st.motion_on) || 6, off = Number(st.motion_off) || 1.8, settle = Number(s.settle_s ?? st.settle_s) || 0;
   const pos = (m) => Math.min(1, Math.log1p(Math.max(0, m)) / Math.log1p(on * 2.2));
-  const m = run ? s.motion || 0 : 0, zone = m <= off ? "calm" : m >= on ? "moving" : "mid", now = Date.now();
-  if (run && m <= off) S.calmAt = S.calmAt || now; else S.calmAt = 0;
-  const calm = S.calmAt ? (now - S.calmAt) / 1000 : 0, ready = run && S.calmAt && (!settle || calm >= settle) ? 1 : settle ? Math.min(1, calm / settle) : 0;
-  box.dataset.zone = run ? zone : "idle"; box.classList.toggle("ready", ready >= 1);
+  const live = run || S.previewMotion != null;                       // the camera is on: the meter runs with or without the autoscan
+  const m = run ? s.motion || 0 : S.previewMotion || 0, zone = m <= off ? "calm" : m >= on ? "moving" : "mid", now = Date.now();
+  if (live && m <= off) S.calmAt = S.calmAt || now; else S.calmAt = 0;
+  const calm = S.calmAt ? (now - S.calmAt) / 1000 : 0, ready = live && S.calmAt && (!settle || calm >= settle) ? 1 : settle ? Math.min(1, calm / settle) : 0;
+  box.dataset.zone = live ? zone : "idle"; box.classList.toggle("ready", ready >= 1);
   box.style.setProperty("--a", (100 * pos(off)).toFixed(1) + "%"); box.style.setProperty("--b", (100 * pos(on)).toFixed(1) + "%");
   box.style.setProperty("--cp", (100 * pos(m)).toFixed(1) + "%"); box.style.setProperty("--ready", ready.toFixed(2));
   box.setAttribute("aria-valuenow", String(Math.round(100 * pos(m))));
@@ -247,9 +248,9 @@ function paintLight() {
   const run = S.scan.running, L = run ? S.scan.light : S.previewLight;
   const ord = { "": 0, green: 1, yellow: 2, red: 3 }, worst = (...v) => v.reduce((a, b) => (ord[b] > ord[a] ? b : a), "");
   // the lamp says how the book lies as well, not only the light: rotated (a page turned by 3 degrees is seen in every picture) and moving
-  const st = (S.info && S.info.settings) || {}, on = Number(st.motion_on) || 6, off = Number(st.motion_off) || 1.8, m = run ? S.scan.motion || 0 : 0;
+  const st = (S.info && S.info.settings) || {}, on = Number(st.motion_on) || 6, off = Number(st.motion_off) || 1.8, m = run ? S.scan.motion || 0 : S.previewMotion || 0, live = run || S.previewMotion != null;
   const angle = Math.abs(L && L.angle ? L.angle : 0), pose = angle > 7 ? "red" : angle > 3 ? "yellow" : "green";
-  const moving = !run ? "" : m >= on ? "red" : m > off ? "yellow" : "green";
+  const moving = !live ? "" : m >= on ? "red" : m > off ? "yellow" : "green";
   const light = L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "";
   const level = L ? worst(light, pose, moving) : "";
   $("#lamp").className = "lamp " + level;
@@ -410,7 +411,7 @@ function paintMonitor() {
  * once with its raw picture faded behind it, and the pages come in as soon as the background has made them; a chip says which page was found
  * (L, R) or that none was. It scrolls sideways; a click opens the pages large, with what was filled in tinted (a clamp or a hand too close to the
  * print shows there) and the raw picture. */
-const STRIP = { pages: {}, at: 0, timer: 0 };
+const STRIP = { pages: {}, quick: {}, at: 0, timer: 0 };
 async function stripPages(force) {
   if (!force && Date.now() - STRIP.at < 1500) return;
   STRIP.at = Date.now();
@@ -422,22 +423,44 @@ function renderStrip() {
   const ids = S.shots.slice(-14).reverse();
   if (st.dataset.book !== S.project) { st.replaceChildren(); st.dataset.book = S.project; }
   [...st.children].forEach((c) => { if (!c.dataset || !ids.includes(Number(c.dataset.scan))) c.remove(); });          // the hint, undone captures
+  if (!st.dataset.watched) {                                    // somebody who is looking through the older captures is not pulled away
+    st.dataset.watched = "1";
+    for (const ev of ["wheel", "pointerdown", "touchstart"]) st.addEventListener(ev, () => { STRIP.userAt = Date.now(); }, { passive: true });
+  }
+  let added = false;
+  const before = new Map([...st.children].map((c) => [c, c.getBoundingClientRect().left]));
   ids.forEach((id, i) => {
     let cap = st.querySelector(`[data-scan="${id}"]`);
     if (!cap) {
+      added = true;
       cap = el(`<button type="button" class="cap ${id === S.newShot ? "new" : ""}" data-scan="${id}" title="${esc(t("Capture {n}: click to see the pages large", { n: scanId(id) }))}"><span class="capph" style="background-image:url(/api/${P("images/thumb/" + id)})"></span><span class="capimgs"></span></button>`);
       cap.onclick = () => openCapture(id);
     }
     if (st.children[i] !== cap) st.insertBefore(cap, st.children[i] || null);
   });
   S.newShot = null;
+  const slide = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 480;
+  if (slide) [...st.children].forEach((c) => {                // the old ones slide aside, the new one comes in: nothing jumps
+    const was = before.get(c), ease = "cubic-bezier(.2,.8,.3,1)";
+    if (was === undefined) { if (c.matches(".cap")) c.animate([{ opacity: 0, transform: "translateX(-26px) scale(.95)" }, { opacity: 1, transform: "none" }], { duration: slide, easing: ease }); return; }
+    const d = was - c.getBoundingClientRect().left;
+    if (Math.abs(d) > 1) c.animate([{ transform: `translateX(${d}px)` }, { transform: "none" }], { duration: slide, easing: ease });
+  });
   stripFill();
+  // the newest capture stands first: bring it into view, gently, unless the strip is being looked through right now
+  if (added && (Date.now() - (STRIP.userAt || 0) > 10000 || st.scrollLeft < 40)) requestAnimationFrame(() => st.scrollTo({ left: 0, behavior: "smooth" }));
 }
+/** The printed page number the program read on a page, for the badge on its picture: sure ones plain, counted or guessed ones with a "~". */
+const stripNumber = (pg) => { const q = STRIP.quick[pg.key], lab = pg.label || (q && q[0]), c = pg.label ? pg.label_conf || 0 : q ? q[1] : 0; return lab ? (c >= 0.9 ? String(lab) : c >= 0.5 ? "~" + lab : lab + "?") : ""; };
+/** Colour class as in the page overview: blue = read from the print, yellow = counted from the neighbours, yellow ring with "?" = a guess. */
+const stripNumberClass = (num) => (num.endsWith("?") ? "guess" : num.startsWith("~") ? "counted" : "sure");
 /** Puts the pages into the captures of the strip; asks again while some are still being made (the pages of a capture come a few seconds after it). */
 async function stripFill() {
   const st = $("#strip"); if (!st) return;
   await stripPages();
-  let waiting = false;
+  const loose = []; st.querySelectorAll(".cap").forEach((cap) => (STRIP.pages[Number(cap.dataset.scan)] || []).forEach((pg) => { if (!pg.label) loose.push(pg.key); }));
+  if (loose.length) { try { Object.assign(STRIP.quick, await api(P("pages/labels?keys=" + loose.slice(0, 40).join(","))) ); } catch { /* the next round */ } }
+  let waiting = false, unnumbered = false;
   st.querySelectorAll(".cap").forEach((cap) => {
     const id = Number(cap.dataset.scan), box = cap.querySelector(".capimgs"), pages = STRIP.pages[id] || [];
     if (!pages.length) { waiting = true; box.dataset.keys = ""; box.innerHTML = `<i class="chip wait">${esc(t("reading …"))}</i>`; return; }
@@ -445,7 +468,7 @@ async function stripFill() {
     if (box.dataset.keys !== want) {
       box.dataset.keys = want;
       box.replaceChildren(...pages.map((pg) => {
-        const w = el(`<span class="capp"><img alt="" class="waiting"><i class="chip wait">${esc(pg.part === "F" ? t("page") : pg.part)}</i></span>`), img = w.querySelector("img"), chip = w.querySelector(".chip");
+        const w = el(`<span class="capp"><img alt="" class="waiting"><b class="capnum lb" aria-label="${esc(t("Printed page number"))}"></b><i class="chip wait">${esc(pg.part === "F" ? t("page") : pg.part)}</i></span>`), img = w.querySelector("img"), chip = w.querySelector(".chip");
         let tries = 0;
         const load = () => { img.src = `/api/${P("images/page/" + pg.key)}?w=260&try=${tries}`; };
         img.onload = () => { img.classList.remove("waiting"); chip.className = "chip found"; cap.classList.add("ready"); };
@@ -454,10 +477,15 @@ async function stripFill() {
         return w;
       }));
     }
+    pages.forEach((pg, k) => {                                  // the number is read a little later in the background: it appears when it is there
+      const badge = box.children[k] && box.children[k].querySelector(".capnum"), num = stripNumber(pg);
+      if (badge && badge.textContent !== num) { badge.textContent = num; badge.className = "capnum lb " + (num ? stripNumberClass(num) : ""); }
+      if (!stripNumber(pg) && Date.now() - (cap.dataset.born || (cap.dataset.born = Date.now())) < 90000) unnumbered = true;
+    });
     if (box.querySelector("img.waiting")) waiting = true;
   });
   clearTimeout(STRIP.timer);
-  if (waiting && S.view === "scan") STRIP.timer = setTimeout(() => { STRIP.at = 0; stripFill(); }, 2000);
+  if ((waiting || unnumbered) && S.view === "scan") STRIP.timer = setTimeout(() => { STRIP.at = 0; stripFill(); }, waiting ? 2000 : 5000);
 }
 /** A capture large: its pages straightened, the same with what was filled in tinted, or the raw picture; to judge whether the masks sit right. */
 async function openCapture(id) {

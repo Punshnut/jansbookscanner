@@ -1,6 +1,9 @@
 <div align="center">
 
-# jansbookscanner
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+  <img src="assets/wordmark-light.svg" alt="jansbookscanner" height="64">
+</picture>
 
 ### Your books, searchable. On your machine.
 
@@ -21,6 +24,8 @@ no cloud, no account, no subscription.
 </div>
 
 ---
+
+> **Be gentle with books.** jbs never needs you to press, clamp, bend or cut a book. Support it in a cradle, open it only as far as it opens by itself, and stop if it resists. Rare, old or fragile books belong in the hands of a library or a conservator. Please read [Handling books with care](wiki/care-of-books.md) before your first book.
 
 ## Get started in 3 minutes
 
@@ -104,7 +109,7 @@ So far it has been tried on real books of a few dozen pages and in synthetic run
 ```sh
 ./jbs                       # press the start button and turn the pages at your own pace
 ```
-Scan the book, return it to the library, click **Export**. Later, read the PDF in your usual reader: highlight,
+Scan the book (where the law of your country allows a copy for private or study use), return it to the library, click **Export**. Later, read the PDF in your usual reader: highlight,
 annotate, search and copy quotes.
 
 ### "Where was that sentence about the Twelve Articles?"
@@ -127,7 +132,7 @@ again, until every part has been captured without glare.
 ```sh
 ./jbs export Seminar_Reader --vitrine
 ```
-This also writes a folder you can pass on: open `index.html` in any browser, with no server and no internet connection.
+This also writes a folder you can pass on (your own work, public-domain books, or what you have permission to share): open `index.html` in any browser, with no server and no internet connection.
 Readers turn the pages, search the whole text and copy a citation.
 
 Step by step: [Quickstart](wiki/quickstart.md)
@@ -139,7 +144,7 @@ Step by step: [Quickstart](wiki/quickstart.md)
 | | |
 |---|---|
 | **Scanning** | page turns detected, best of three shots · manual trigger by key · light indicator · insert, replace or continue over several days |
-| **Pages** | gutter detection, dewarping, a calm layout · clamps and fingers at the edge removed |
+| **Pages** | gutter detection, dewarping, a calm layout · fingers and things at the edge removed |
 | **Special cases** | covers and spines, glossy pages, posters, maps, double-page spreads |
 | **Output** | searchable PDFs (colour, grey, black and white, without paper structure, or compact) · full text · EPUB · CBZ · bookmarks and clickable contents |
 | **Text** | page numbers read from context · second opinion on doubtful words · corrections by hand that survive a new export |
@@ -234,6 +239,6 @@ I believe jansbookscanner works with many more scanners and cameras than the one
 
 ## Licence and fair use
 
-[GNU AGPL 3.0 or later](LICENSE) · © 2026 Jan Feuerbacher
+[GNU AGPL 3.0 or later](LICENSE) · © 2026 Jan Feuerbacher · [Third-party software and fonts](THIRD_PARTY.md)
 
-Only scan what you are allowed to scan. A private copy is not a licence to share.
+Only scan what you are allowed to scan. A private copy is not a licence to share. jbs comes without any warranty; what you do with your books and files is your own responsibility, and results (text, numbers, tables) should be checked against the book. More: [Legal notes and disclaimer](wiki/legal-notes.md) and [Handling books with care](wiki/care-of-books.md).

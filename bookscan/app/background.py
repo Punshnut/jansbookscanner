@@ -463,6 +463,19 @@ class Background:
                 msg, act = V.describe(code, params)
                 items.append({"part": pg.part, "code": code, "severity": sev, "message": msg, "action": act, "params": params})
         self._store(p, cid, "text", items)
+        self._clear_covered(p, cid, plist)
+
+    def _clear_covered(self, p: Project, cid: int, plist: list):
+        """"The page number is covered" is a guess made from the shape of the page before any text is read. Once the number was read on the page it is no finding:
+        in the book Assembler this guess was wrong on 6 of 10 pages and filled the bar with notes that had to be clicked away."""
+        for pg in plist:
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            try:
+                lab, c = O.page_label_candidate(O.parse_hocr(f)) if f.exists() else (None, 0.0)
+            except Exception:  # noqa: BLE001
+                continue
+            if (lab and c >= 0.75) or ((pg.label and (pg.label_conf or 0) >= 0.7)):
+                p.db.execute("DELETE FROM advice WHERE capture_id=? AND kind='page' AND code='number_covered' AND part=?", (cid, pg.part))
 
     def _advice_book(self, p: Project, s: dict):
         """Sequence checks from the text read so far: gaps, repeats and page-number jumps."""

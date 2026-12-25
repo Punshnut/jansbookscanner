@@ -213,11 +213,21 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
     # print hangs together along the line: whatever touches the protected text across a letter or word gap is print
     _, words = cv2.connectedComponents(cv2.dilate(dark, np.ones((1, max(3, int(0.022 * w)) | 1), np.uint8)))
     printed = set(np.unique(words[(prot > 0) & (dark > 0)])) - {0}
+    # per component, the word it belongs to and how many marks (and background) the word holds: worked out once for all
+    # components (a look at the whole picture for each of the hundreds of components made this the slowest step)
+    first = np.unique(lab.ravel(), return_index=True)[1]
+    word_of = np.zeros(n, np.int64)
+    word_of[np.unique(lab.ravel())] = words.ravel()[first]
+    inw = words.ravel() > 0
+    codes = np.unique(words.ravel()[inw].astype(np.int64) * (n + 1) + lab.ravel()[inw])
+    per_word = np.bincount(codes // (n + 1))                       # distinct values of lab (the background counts) in each word
+    drop = []
     for i in range(1, n):
         x, y, bw, bh, a = st[i]
+        w_i = int(word_of[i])
         in_band_only = float(strong[y:y + bh, x:x + bw].mean()) < 0.5       # in the generic header/footer band, not in text
-        loner = in_band_only and int(np.unique(lab[words == words[lab == i][0]]).size) < 4      # fewer than 3 marks around it: no word
-        if bh < 0.025 * h and bw < 0.08 * w and words[lab == i][0] in printed and not loner:
+        loner = in_band_only and int(per_word[w_i]) < 4      # fewer than 3 marks around it: no word
+        if bh < 0.025 * h and bw < 0.08 * w and w_i in printed and not loner:
             continue
         if a < 14:
             continue
@@ -228,13 +238,15 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
         frac = a / (h * w)
         box = [int(x * f), int(y * f), int((x + bw) * f), int((y + bh) * f)]
         if frac < 0.012:
-            rm[lab == i] = 1
+            drop.append(i)
             info["removed"] += 1
             info["removed_area"] += frac
         else:
             info["left"] += 1
             info["left_area"] += frac
             info["boxes"].append(box)
+    if drop:
+        rm[np.isin(lab, drop)] = 1
     if info["removed"]:
         m = cv2.dilate(rm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         m = cv2.resize(m, (W, H), interpolation=cv2.INTER_NEAREST)

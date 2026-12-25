@@ -209,8 +209,14 @@ def _score_candidates(small, paper, cand, col_u8, skin, colored, dark, gn, sd, h
         outside = (paper_filled[comp] > 0).mean() < 0.3
         if outside and not ((colored[comp] | skin[comp]).mean() > 0.5):
             continue                                  # outside the page (table, overhang) - the page mask takes over
-        near_border = (cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)[border].any()
-        ys, xs = np.nonzero(comp)
+        # what follows only needs the surroundings of the candidate (dilations reach 4 k): a window instead of the whole picture
+        bx, by, bw_, bh_ = (int(v) for v in st[i, :4])
+        pad = 4 * k + 4
+        wy0, wy1, wx0, wx1 = max(0, by - pad), min(H, by + bh_ + pad), max(0, bx - pad), min(W, bx + bw_ + pad)
+        win = (slice(wy0, wy1), slice(wx0, wx1))
+        comp_w = comp[win]
+        near_border = (cv2.dilate(comp_w.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)[border[win]].any()
+        ys, xs = np.nonzero(comp_w)
         pts = np.stack([xs, ys], 1).astype(np.float32)
         (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
         rect = area / max(1.0, rw * rh)
@@ -224,8 +230,8 @@ def _score_candidates(small, paper, cand, col_u8, skin, colored, dark, gn, sd, h
         edge_hug = d90 < 0.05 * W and elong > 2.5 and f_skin < 0.3 and f_dark < 0.5 and f_col < 0.3
 
         # surrounded by a mid-bright, neither white nor black area -> part of a printed photo (e.g. coloured dots)
-        ring = cv2.dilate(comp.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp.astype(np.uint8))
-        rg = gn[ring > 0] if ring.any() else np.array([1.0])
+        ring = cv2.dilate(comp_w.astype(np.uint8), np.ones((k * 8 + 1, k * 8 + 1), np.uint8)) & (1 - comp_w.astype(np.uint8))
+        rg = gn[win][ring > 0] if ring.any() else np.array([1.0])
         in_photo = (rg < 0.86).mean() > 0.75 and (rg > 0.3).mean() > 0.9 and np.median(rg) > 0.4 and not near_border and med > 0.4
         if in_photo:
             continue
@@ -366,19 +372,33 @@ def _smooth_pair(num: np.ndarray, den: np.ndarray, sigma: float) -> tuple[np.nda
 
 
 def _fill_base(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """Continue the smooth paper colour into the gap (multi-stage, normalised convolution)."""
-    f = img.astype(np.float32)
-    v = valid.astype(np.float32)
+    """Continue the smooth paper colour into the gap (multi-stage, normalised convolution).
+
+    The colour is smooth by nature, so it is worked out on a picture of half the size and scaled back: a quarter of the work,
+    and the difference to the full size is far below what the eye (or a later measurement) sees.
+    """
+    H, W = valid.shape[:2]
+    d = 2 if min(H, W) >= 800 else 1
+    if d > 1:
+        size = (W // d, H // d)
+        v = cv2.resize(valid.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        f = cv2.resize(img.astype(np.float32) * valid.astype(np.float32)[..., None], size, interpolation=cv2.INTER_AREA)
+        f = f / np.maximum(v[..., None], 1e-3)                     # the mean colour of the valid pixels of each cell
+    else:
+        f = img.astype(np.float32)
+        v = valid.astype(np.float32)
     out = np.zeros_like(f)
     done = np.zeros(v.shape, bool)
     for sigma in (6, 20, 60, 160):
-        num, den = _smooth_pair(f * v[..., None], v, sigma)
+        num, den = _smooth_pair(f * v[..., None], v, sigma / d)
         den = den[..., None]
         est = num / np.maximum(den, 1e-3)
         ok = (den[..., 0] > 0.12) & ~done
         out[ok] = est[ok]
         done |= ok
-    out[~done] = np.median(f[valid > 0].reshape(-1, f.shape[-1]), axis=0) if (valid > 0).any() else 245
+    out[~done] = np.median(f[v > 0].reshape(-1, f.shape[-1]), axis=0) if (v > 0).any() else 245
+    if d > 1:
+        out = cv2.resize(out, (W, H), interpolation=cv2.INTER_LINEAR)
     return out
 
 

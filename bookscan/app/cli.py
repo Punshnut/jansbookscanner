@@ -713,10 +713,24 @@ def cmd_log(a):
         console.print("No protocol yet: events.jsonl is written while scanning.")
         return
     rows = []
+    every = []
     for line in f.read_text(encoding="utf-8").splitlines():
         try:
             r = _json.loads(line)
         except ValueError:
+            continue
+        every.append(r)
+    window = None
+    if a.scan:                                       # what led to this capture: from the capture before it to its saving
+        saved = [r for r in every if r.get("kind") == "saved"]
+        hit = next((r for r in saved if r.get("scan") == a.scan), None)
+        if not hit:
+            console.print(f"The protocol knows no saving of capture {a.scan}.")
+            return
+        before = max((r["t"] for r in saved if r["t"] < hit["t"]), default=0)
+        window = (before, hit["t"])
+    for r in every:
+        if window and not window[0] < r.get("t", 0) <= window[1]:
             continue
         what = r.get("what") or r.get("kind")
         if a.kind and a.kind not in (r.get("kind"), what):
@@ -1182,13 +1196,13 @@ def cmd_queue(a):
 
 
 def cmd_search(a):
-    from ..output.library import search
-    hits = search(a.query, limit=a.limit)
+    from ..output.library import one_per_book, search
+    hits = one_per_book(search(a.query, limit=a.limit))
     t = Table(title=f"{len(hits)} hits for '{a.query}'")
     for c in ("Project", "Page", "Context"):
         t.add_column(c, overflow="fold")
     for h in hits:
-        t.add_row(h["project"], h["page"], h["snippet"])
+        t.add_row(h["project"] + (f" (also in {', '.join(h['also'])})" if h.get("also") else ""), h["page"], h["snippet"])
     console.print(t)
 
 
@@ -1410,6 +1424,37 @@ def cmd_perf(a):
     for r in last["stages"]:
         t.add_row(r["stage"], str(r["units"]), f"{r['seconds']:.1f}", f"{r['per_unit']:.2f}")
     console.print(t)
+
+
+def cmd_timeline(a):
+    """The fine record of the last export of a book: time per stage, how far the promised end was from the real one, jumps."""
+    from ..core import timeline as TLN
+    p = _open(a.project)
+    rows = TLN.read(p.root)
+    if not rows:
+        console.print("[yellow]No record yet: the next export of this book writes one (cache/timeline.jsonl).")
+        return 0
+    res = TLN.analyse(rows)
+    if a.json:
+        console.print_json(json.dumps(res))
+        return 0
+    head = rows[0]
+    console.print(f"Job {head.get('kind')} of {head.get('at')}: {res['seconds']:.0f} s, {res['state']}; scanning for {res['seconds_scanning']} s, "
+                  f"paused {res['seconds_paused']} s, load {res['load_mean']} (max {res['load_max']})")
+    t = Table("Stage", "Start s", "Seconds", "Units", title="Stages")
+    for s_ in res["stages"]:
+        t.add_row(s_["stage"], f"{s_['start']:.0f}", f"{s_['seconds']:.0f}", str(s_["units"]))
+    console.print(t)
+    t = Table("At %", "Time s", "Promised end s", "Real end s", "Off s", title="The clock against the real end (negative = too early)")
+    for e in res["errors"]:
+        t.add_row(str(e["pct"]), f"{e['t']:.0f}", str(e["promised_end"]), str(e["real_end"]), f"{e['off_s']:+d}")
+    console.print(t)
+    if res["jumps"]:
+        t = Table("Time s", "Stage", "End promised before", "after", title="Jumps of the clock over 150 s")
+        for j in res["jumps"]:
+            t.add_row(f"{j['t']:.0f}", str(j["stage"]), str(j["from_end"]), str(j["to_end"]))
+        console.print(t)
+    return 0
 
 
 def cmd_science(a):
@@ -1663,7 +1708,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("check", cmd_check, "check pages: gutter, objects, light, page numbers - with an option to rescan", project,
         ("--force", {"action": "store_true", "help": "recompute everything"}), ("--no-ask", {"action": "store_true"}))
     cmd("log", cmd_log, "the scan protocol: what the engine decided and why (saved, refused, identity, bursts)", project,
-        ("--last", {"type": int, "default": 40, "help": "how many entries (default 40)"}), ("--kind", {"help": "only this kind or decision, e.g. decision, saved, identity, refused"}))
+        ("--last", {"type": int, "default": 40, "help": "how many entries (default 40)"}), ("--kind", {"help": "only this kind or decision, e.g. decision, saved, identity, refused"}),
+        ("--scan", {"type": int, "help": "only what led to this capture (from the one before it to its saving)"}))
     cmd("headings", cmd_headings, "the headings of the book (from the last export), indented, with the printed page", project, ("--json", {"action": "store_true"}),
         ("--drop", {"action": "append", "metavar": "TEXT", "help": "this heading is none: it becomes text again"}), ("--level", {"action": "append", "metavar": "TEXT=N", "help": "this heading has depth N (1 chapter ... 5)"}),
         ("--add", {"action": "append", "metavar": "TEXT=N", "help": "this line of the text (all of it, as the full text has it) is a heading of depth N"}),
@@ -1745,6 +1791,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("cover", cmd_cover, "make the cover (or --side back) again: its shots are settled once more, reflections and hands filled from the other shots; no export", project,
         ("--side", {"choices": ["front", "back"], "default": "front"}))
     cmd("scanreport", cmd_scanreport, "how the scanning went, session by session: captures by hand and automatic, what a hand or the picture moving cost", project)
+    cmd("timeline", cmd_timeline, "the fine record of the last export (stages, clock against the real end)", project, ("--json", {"action": "store_true"}))
     cmd("perf", cmd_perf, "where the time of the last run went", project, ("--json", {"action": "store_true"}))
     cmd("science", cmd_science, "show the tables and formulas found (after export)", project, ("--json", {"action": "store_true"}))
     cmd("stitch", cmd_stitch, "stitch a fold-out from several captures (give the positions)", project,

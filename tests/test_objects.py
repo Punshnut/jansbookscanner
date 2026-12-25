@@ -4,6 +4,12 @@ Usage:  .venv/bin/python -m tests.test_objects
 Reference: tests/fixtures/objects_expected.json (regions in relative coordinates 0..1 that must be masked / stay free).
 """
 from __future__ import annotations
+# The fixtures are real photographs and stay private (not in the public repository): without them this test has nothing to look at.
+import sys as _sys
+from pathlib import Path as _Path
+if not (_Path(__file__).resolve().parent / "fixtures").is_dir():
+    print("SKIP: tests/fixtures (real photos, kept private) is not in this checkout")
+    _sys.exit(0)
 
 import glob
 import json

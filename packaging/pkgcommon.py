@@ -13,6 +13,23 @@ LANGS = ("deu", "eng", "spa", "gle", "osd")             # Tesseract language dat
 NAME = "jansbookscanner"
 
 
+BUILD_INFO = ROOT / "bookscan" / "_build.json"       # read by the program (bookscan/core/buildinfo.py); written only while a package is frozen
+
+
+def channel() -> str:
+    """"official" for the maintainer's builds (the checkout has his private folder maintainer/ with the signing part), "self-built" for everybody else."""
+    return "official" if (ROOT / "maintainer").is_dir() else "self-built"
+
+
+def write_build_info() -> dict:
+    """Marks the package that is about to be frozen: who made it. The file lies in the source tree only while PyInstaller runs."""
+    import datetime
+    import json
+    info = {"channel": channel(), "built": datetime.date.today().isoformat(), "platform": sys.platform}
+    BUILD_INFO.write_text(json.dumps(info), encoding="utf-8")
+    return info
+
+
 def run(*cmd, **kw) -> subprocess.CompletedProcess:
     """Run a command, echo it, stop the build at the first failure."""
     print(">", " ".join(map(str, cmd)))
@@ -31,7 +48,11 @@ def pyinstaller(work: Path, *extra: str, windowed: bool = False, icon: Path | No
     if icon and icon.exists():
         cmd += ["--icon", icon]
     cmd += list(extra) + [ROOT / "packaging" / "entry.py"]
-    run(*cmd)
+    write_build_info()
+    try:
+        run(*cmd)
+    finally:
+        BUILD_INFO.unlink(missing_ok=True)
     return work / "dist" / (NAME + ".app" if windowed and sys.platform == "darwin" else NAME)
 
 
