@@ -12,7 +12,7 @@ from ..core import progress as PG
 from ..core.log import swallowed
 from ..core.memo import Memo
 from . import chemistry, formulas, tables
-from . import table_edits
+from . import formula_edits, table_edits
 from .blocks import Block, inside, markdown, table_csv
 
 VERSION = 1
@@ -33,6 +33,7 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
     out: dict[str, list[Block]] = {}
     count = {"table": 0, "formula": 0}
     edits = table_edits.load(root) if root else []
+    fedits = formula_edits.load(root) if root else []
     for n, p in enumerate(pages):
         PG.report("Tables and formulas", n, len(pages))
         h, f = hocrs.get(p.key), feats.get(p.key)
@@ -57,6 +58,10 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
                 b.number = count[b.kind]
                 if b.kind == "formula" and how:
                     b.latex = formulas.read(b, gray, how, memo)
+                if b.kind == "formula" and fedits:                         # LaTeX typed by hand wins over the reading
+                    typed = formula_edits.for_formula(fedits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
+                    if typed:
+                        b.latex = typed
                 out.setdefault(p.key, []).append(b)
         except Exception:  # noqa: BLE001
             swallowed("science.analyse")                     # one page that trips a recogniser never stops the export

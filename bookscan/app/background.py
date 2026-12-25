@@ -30,7 +30,7 @@ from ..core.log import swallowed
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
-RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
+RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
 HEAVY = {"no_page", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
@@ -482,6 +482,14 @@ class Background:
         for pg, h in zip(pages, hocrs):
             man = (pg.overrides or {}).get("label")
             lab, c = O.page_label_candidate(h)
+            flat = p.root / "cache" / "processed" / f"{pg.key}_flat.jpg"
+            if not man and (lab is None or c < 0.9) and flat.exists():          # a number in white on a dark head band: the word reading does not see it (as in the export)
+                try:
+                    bl, bc = O.band_folio(flat, pg.part, p.root / "cache" / "ocr" / f"{pg.key}.band")
+                    if bl and bc >= 0.75:
+                        lab, c = bl, bc
+                except Exception:  # noqa: BLE001
+                    swallowed("background.band_folio")
             raw.append((lab, c, man))
         from ..capture.identity import repeated_pages_of
         again = repeated_pages_of(p, pages)                  # second shots of a page are not counted

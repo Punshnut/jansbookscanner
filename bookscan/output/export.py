@@ -311,6 +311,12 @@ def _recognise(root: Path, s: dict, res, pages: list, ocr: bool, ocr_dpi: float)
                     hocrs[p.key] = O.parse_hocr(ocr_out[p.key].with_suffix(".hocr"))
                 except Exception:  # noqa: BLE001
                     swallowed("export.export")
+        lost = [p.key for p in pages if p.key not in hocrs]
+        if lost and len(lost) == len(pages):          # an export with "text recognition on" that read nothing is a failure, not an export without text
+            raise RuntimeError("Text recognition delivered nothing for any page (is Tesseract installed and does it have the languages "
+                               f"{s['ocr_langs']}?). Nothing was written; no page numbers, no full text, no search layer could be made.")
+        if lost:
+            console.print(f"[red]No text for {len(lost)} of {len(pages)} pages (first: {', '.join(lost[:5])}): they will have no text layer and no page number")
     return ocr_out, hocrs
 
 
@@ -1005,6 +1011,11 @@ def _finish(run, outputs: dict) -> dict:
         outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
     PG.report("Full text and extras", 5, steps)
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
+    try:
+        from . import summary as _SUM
+        outputs["summary"] = _SUM.write(project)                 # one page about the book, from what the export left
+    except Exception:  # noqa: BLE001
+        swallowed("export.summary")
     outputs["report"] = rep
     project.write_json_mirror()
     if left_out:
@@ -1336,7 +1347,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md.insert(md.index("## Files") - 1, f"- ISBN found in the text (not yet in the metadata): {', '.join(isbns)}  ->  `jbs meta {project.name} --isbn {isbns[0]}`")
     try:
         from . import cite
-        md += cite.methods(project, res, pages, project.settings().get("ocr_langs"))
+        md += cite.methods(project, res, pages, project.settings().get("ocr_langs") if hocrs else None, read=bool(hocrs))
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Methods text skipped: {e}")
     chapters = [(i, O.first_line(hocrs[p.key])) for i, p in enumerate(pages, 1)

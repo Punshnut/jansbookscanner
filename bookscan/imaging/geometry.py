@@ -1118,6 +1118,26 @@ def _margin_line(ys: np.ndarray, xs: np.ndarray):
     return c, rms
 
 
+def _text_columns(bw: np.ndarray) -> tuple[int, int] | None:
+    """The columns of the text block: the widest run of columns with print (gaps up to 3 % of the width are bridged)."""
+    cols = (bw > 0).sum(axis=0).astype(float)
+    on = cols[cols > 0]
+    if len(on) < 20:
+        return None
+    dense = cols >= 0.25 * np.percentile(on, 90)
+    gap, best, start, last = int(bw.shape[1] * 0.03), (0, 0), None, None
+    for x in np.nonzero(dense)[0]:
+        if start is None or x - last > gap:
+            if start is not None and last - start > best[1] - best[0]:
+                best = (start, last)
+            start = x
+        last = x
+    if start is not None and last - start > best[1] - best[0]:
+        best = (start, last)
+    pad = int(bw.shape[1] * 0.01)
+    return (max(0, best[0] - pad), min(bw.shape[1], best[1] + pad)) if best[1] > best[0] else None
+
+
 def margin_lines(flat: np.ndarray) -> dict:
     """Measure the left and right text-block margin as lines x = a*y + b (full resolution).
 
@@ -1140,6 +1160,10 @@ def margin_lines(flat: np.ndarray) -> dict:
     chh = float(np.median(hh[ok])) if ok.sum() > 50 else 6.0
     keep = ok & (hh < chh * 2.5) & (ww_ < chh * 6)
     bw = np.isin(lab, np.nonzero(keep)[0]).astype(np.uint8) * 255
+    span = _text_columns(bw)
+    if span is not None:                   # ink beyond the text block (mat, hand, the next page) must not count as its margin
+        bw[:, : span[0]] = 0
+        bw[:, span[1]:] = 0
     rows = bw.sum(axis=1) / 255
     on = rows > max(5, np.percentile(rows, 90) * 0.4)
     ys, ls, rs = [], [], []
@@ -1167,7 +1191,63 @@ def margin_lines(flat: np.ndarray) -> dict:
     return res
 
 
-def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, extra: list | None = None):
+
+# ---------------------------------------------------------------- what the dewarping leaves of the lines' slope
+
+def _slope_cells(g: np.ndarray, nc: int = 5, nr: int = 8):
+    """Angle of the text lines (degrees) in a grid of cells of the flat page, NaN where the cell has no clear lines.
+    Returns (angles[nr, nc], centres x, centres y) in the coordinates of g."""
+    bw = cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    hh = st[:, cv2.CC_STAT_HEIGHT]
+    ok = (st[:, cv2.CC_STAT_AREA] >= 3)
+    ok[0] = False
+    chh = float(np.median(hh[ok])) if ok.sum() > 50 else 6.0
+    keep = ok & (hh < chh * 2.2) & (st[:, cv2.CC_STAT_WIDTH] < chh * 6)           # letters; no pictures, rules or the mat's grid
+    bw = np.isin(lab, np.nonzero(keep)[0]).astype(np.uint8) * 255
+    span = _text_columns(bw)
+    h, w = bw.shape
+    x0, x1 = span if span else (0, w)
+    ys, xs = np.nonzero(bw[:, x0:x1])
+    xs = xs + x0
+    ang = np.full((nr, nc), np.nan)
+    cx = x0 + (np.arange(nc) + 0.5) * (x1 - x0) / nc
+    cy = (np.arange(nr) + 0.5) * h / nr
+    trial = np.arange(-6.0, 6.01, 0.25)
+    for r in range(nr):
+        for c in range(nc):
+            m = (ys >= r * h // nr) & (ys < (r + 1) * h // nr) & (xs >= x0 + c * (x1 - x0) // nc) & (xs < x0 + (c + 1) * (x1 - x0) // nc)
+            if m.sum() < 500:
+                continue
+            y = ys[m].astype(np.float64)
+            x = xs[m].astype(np.float64)
+            x -= x.mean()
+            score = []
+            for a in trial:
+                yy = y - np.tan(np.radians(a)) * x
+                hist, _ = np.histogram(yy, bins=np.arange(yy.min(), yy.max() + 2.0, 1.0))
+                score.append(float(hist.var()))
+            score = np.array(score)
+            j = int(np.argmax(score))
+            if 0 < j < len(trial) - 1 and score[j] > 1.25 * np.median(score):        # a clear peak inside the range, no edge of it
+                ang[r, c] = trial[j]
+    return ang, cx, cy
+
+
+def line_tilt(flat: np.ndarray) -> dict:
+    """How far the text lines of the dewarped page still run uphill or downhill: {cells, bad, max} where `bad` counts the cells
+    of the grid whose lines are tilted by 2.5 degrees or more. A page that was dewarped well has none."""
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat.ndim == 3 else flat
+    f = 3
+    ang, _, _ = _slope_cells(cv2.resize(g, (g.shape[1] // f, g.shape[0] // f), interpolation=cv2.INTER_AREA))
+    ok = ang[~np.isnan(ang)]
+    return {"cells": int(ok.size), "bad": int((np.abs(ok) >= 2.5).sum()), "max": round(float(np.abs(ok).max()), 2) if ok.size else 0.0}
+
+
+MAX_SHARED_G = 0.03        # larger trapezoids of one page are the page's own, not the camera's
+
+
+def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, extra: list | None = None, w_shared: float | None = None):
     """Warp every image row so that both text-block margins are vertical.
 
     If a margin is missing (weight, finger) it is reconstructed from the other margin and the shared trapezoid
@@ -1180,8 +1260,12 @@ def apply_margin_rect(flat: np.ndarray, d: dict, g_shared: float | None = None, 
     if (not cl or not cr) and g_shared is None:
         return flat, 0.0, extra      # a single margin is not enough (shear and trapezoid cannot be separated)
     H, W = flat.shape[:2]
-    g = d.get("g", g_shared if g_shared is not None else 0.0)
+    g = d.get("g")
+    if g is None:                  # a margin is hidden: the trapezoid of the neighbouring page stands in, but only a camera tilt's worth of it
+        g = float(np.clip(g_shared if g_shared is not None else 0.0, -MAX_SHARED_G, MAX_SHARED_G))
     w0, ym = d["w0"], d["ymid"]
+    if (not cl or not cr) and w_shared:
+        w0 = w_shared              # one margin is hidden (finger, weight): what lies beyond the page (hand, mat) must not give the width of the text block
     if not cl:
         cl = [cr[0] - g * w0 / H, cr[1] + (cr[0] - (cr[0] - g * w0 / H)) * 0 - w0 - (cr[0] - (cr[0] - g * w0 / H)) * ym]
         cl[1] = cr[0] * ym + cr[1] - w0 - cl[0] * ym

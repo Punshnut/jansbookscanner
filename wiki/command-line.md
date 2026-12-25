@@ -23,7 +23,8 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
 | `lang [check\|tidy]` | check the interface translations against English (missing texts, texts translated differently in two sections, file order); `tidy` writes the language files in their canonical order |
 | `log <p> [--last N] [--kind K]` | the scan protocol (`events.jsonl`): what the engine decided and why: saved, refused, identity matches, bursts |
-| `headings <p> [--json] [--drop TEXT] [--level TEXT=N] [--reset]` | the headings of the book found by the last export, indented by depth, with the printed page; `--drop` turns a wrong one back into text, `--level` sets its depth (kept in `heading_edits.json`, used by every export) |
+| `headings <p> [--json] [--drop TEXT] [--level TEXT=N] [--add TEXT=N] [--reset]` | the headings of the book found by the last export, indented by depth, with the printed page; `--drop` turns a wrong one back into text, `--level` sets its depth, `--add` makes a line of the text (all of it, as the full text has it) a heading of depth N (kept in `heading_edits.json`, used by every export) |
+| `summary <p>` | one page about the book after its export: state (check, text recognition, evenness, completeness), what is still to do while the book is at hand (positions), the files with sizes; written to `pdf/<name>_summary.md` and made by every export |
 | `scans <p> [--add] [--label L] [--source scan\|import] [--detach]` | the separate scans of one book: list them, start another (a project of its own with the same details and setup), make this one a book of its own again |
 | `preflight <p>` | before a whole book: camera, OCR languages, disk space, length, metadata |
 | `report [project] [--out dir]` | diagnostic package for a bug report (no book content) |

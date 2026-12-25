@@ -9,6 +9,10 @@ const PRESETS = () => [
   ["phone", t("Phone"), t("Gray PDF and one long page per chapter"), { variants: ["gray"], reflow: "long" }],
   ["text", t("Text only"), t("The smallest PDF; the text files and the full text are the point"), { variants: ["bw"], reflow: "off" }],
 ];
+/** Presets of one's own: the options of the export as they are now, under a name; kept in this browser. */
+const OWN_KEYS = ["variants", "reflow", "reflow_format", "reflow_size", "reflow_margin", "reflow_mode", "reflow_justify", "reflow_hyphenate", "reflow_marks", "ocr", "ocr_langs", "fulltext_frontmatter", "fulltext_chunks", "fulltext_chapters", "fulltext_page_marks", "own_page_sizes"];
+const ownPresets = () => { try { return JSON.parse(localStorage.getItem("xpresets") || "[]"); } catch { return []; } };
+const saveOwnPresets = (list) => localStorage.setItem("xpresets", JSON.stringify(list.slice(0, 12)));
 const sameList = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 
 function refineExportOptions(v, i) {
@@ -19,7 +23,7 @@ function refineExportOptions(v, i) {
   const sel = (key, label, options) => `<label class="xo" data-text="${esc((label + " " + key).toLowerCase())}">${esc(label)}<select data-k="${key}">${options.map(([vv, l]) => `<option value="${esc(vv)}" ${String(st[key] ?? "") === vv ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
   const num = (key, label, step, min, max) => `<label class="xo" data-text="${esc((label + " " + key).toLowerCase())}">${esc(label)}<input type="number" data-k="${key}" step="${step}" min="${min}" max="${max}" value="${st[key] ?? ""}" style="width:90px"></label>`;
   const active = (PRESETS().find(([, , , s]) => sameList(s.variants, st.variants || ["color", "gray", "bw"]) && (s.reflow || "off") === (st.reflow || "off") && (!s.reflow_format || s.reflow_format === st.reflow_format)) || [])[0] || "custom";
-  const chips = `<div class="xchips" role="group" aria-label="${esc(t("Presets"))}">${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${active === id ? "on" : ""}" data-preset="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}<button type="button" class="chipb ${active === "custom" ? "on" : ""}" disabled>${esc(t("Custom"))}</button></div>`;
+  const chips = `<div class="xchips" role="group" aria-label="${esc(t("Presets"))}">${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${active === id ? "on" : ""}" data-preset="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}<button type="button" class="chipb ${active === "custom" ? "on" : ""}" disabled>${esc(t("Custom"))}</button>${ownPresets().map((o, n) => `<button type="button" class="chipb own" data-own="${n}" title="${esc(t("Your preset"))}">${esc(o.name)}</button><button type="button" class="chipb xdel" data-delown="${n}" aria-label="${esc(t("Delete preset"))}" title="${esc(t("Delete preset"))}">×</button>`).join("")}<button type="button" class="chipb" id="xSavePreset" title="${esc(t("Keep the options as they are now as a preset of your own"))}">+ ${esc(t("Save as preset"))}</button></div>`;
   const group = (id, title, summary, body, open = false) => `<details class="xg" data-g="${id}" ${open ? "open" : ""}><summary><b>${esc(title)}</b><small data-sum="${id}">${esc(summary)}</small></summary><div class="xgb">${body}</div></details>`;
   const reflowOn = (st.reflow || "off") !== "off";
   const panel = el(`<div class="xpanel"><div class="xhead">${chips}<input id="xSearch" type="search" autocomplete="off" placeholder="${esc(t("Search options …"))}" aria-label="${esc(t("Search options …"))}"></div>
@@ -50,6 +54,15 @@ function refineExportOptions(v, i) {
     save({ [k]: val }).then(() => viewExport());
   });
   panel.querySelector(".xhead").onclick = async (e) => {
+    const own = e.target.closest("[data-own]");
+    if (own) { const o = ownPresets()[Number(own.dataset.own)]; if (o) { await save(o.settings); viewExport(); } return; }
+    const del = e.target.closest("[data-delown]");
+    if (del) { const l = ownPresets(); l.splice(Number(del.dataset.delown), 1); saveOwnPresets(l); viewExport(); return; }
+    if (e.target.closest("#xSavePreset")) {
+      const name = (prompt(t("Name of the preset")) || "").trim().slice(0, 30); if (!name) return;
+      const settings = Object.fromEntries(OWN_KEYS.filter((k) => st[k] !== undefined).map((k) => [k, st[k]]));
+      saveOwnPresets([...ownPresets().filter((o) => o.name !== name), { name, settings }]); viewExport(); return;
+    }
     const b = e.target.closest("[data-preset]"); if (!b || b.disabled) return;
     const p = PRESETS().find(([id]) => id === b.dataset.preset); await save(p[3]); viewExport();
   };

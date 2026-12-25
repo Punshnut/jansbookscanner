@@ -91,6 +91,7 @@ async function openOutline(keepScroll) {
   const edited = rows.some((r) => r.dropped || r.level !== r.original);
   const html = `<div class="outline" role="dialog" aria-label="${esc(t("Contents"))}"><div class="row"><h3 style="margin:0">${esc(t("Contents"))}</h3><span class="sp"></span>${edited ? `<button class="b sm" id="olReset">${esc(t("Back to what was found"))}</button>` : ""}</div>
     <div class="hint" style="margin:6px 0 8px">${esc(t("Wrong depth or no heading at all? Correct it here; the next export writes the text and the PDF bookmarks that way."))}</div>
+    <div class="row olnew"><input id="olText" placeholder="${esc(t("A line that is a heading, as the text has it"))}"><select id="olLevel" aria-label="${esc(t("Level"))}">${[1, 2, 3].map((n) => `<option value="${n}">${n}</option>`).join("")}</select><button class="b sm" id="olAdd">${esc(t("Add heading"))}</button></div>
     <div class="ol">${rows.map((r, i) => `<div class="olrow ${r.dropped ? "gone" : ""}" style="padding-inline-start:${(r.level - 1) * 18 + 8}px"><button type="button" class="olgo" data-go="${i}">${esc(r.text)}<small>${esc(r.label || "")}</small></button>
       <span class="olc">${r.dropped ? `<button type="button" class="b ic sm" data-do="restore" data-i="${i}" title="${esc(t("It is a heading after all"))}" aria-label="${esc(t("It is a heading after all"))}">${ico("undo")}</button>`
         : `<button type="button" class="b ic sm" data-do="up" data-i="${i}" ${r.level <= 1 ? "disabled" : ""} title="${esc(t("Higher level"))}" aria-label="${esc(t("Higher level"))}">‹</button><button type="button" class="b ic sm" data-do="down" data-i="${i}" ${r.level >= 5 ? "disabled" : ""} title="${esc(t("Lower level"))}" aria-label="${esc(t("Lower level"))}">›</button><button type="button" class="b ic sm" data-do="drop" data-i="${i}" title="${esc(t("This is no heading"))}" aria-label="${esc(t("This is no heading"))}">${ico("trash")}</button>`}</span></div>`).join("")}</div></div>`;
@@ -105,6 +106,7 @@ async function openOutline(keepScroll) {
     const body = act === "drop" ? { action: "drop", text: r.text } : act === "restore" ? { action: "restore", text: r.text } : { action: "level", text: r.text, level: r.level + (act === "down" ? 1 : -1) };
     await api(P("headings"), "POST", body); openOutline(true);
   };
+  $("#olAdd").onclick = async () => { const txt = $("#olText").value.trim(); if (!txt) return; await api(P("headings"), "POST", { action: "add", text: txt, level: Number($("#olLevel").value) }); toast(t("Saved. The next export writes it as a heading."), "ok"); $("#olText").value = ""; };
   const rs = $("#olReset"); if (rs) rs.onclick = async () => { await api(P("headings"), "POST", { action: "reset" }); openOutline(true); };
 }
 /** Search in the open book: the hits are marked on the pages and the arrows jump from page to page (Enter again: next). */
@@ -220,7 +222,7 @@ function openFigure(i) {
     box = el(`<div id="figBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b id="figTitle"></b><span class="sp"></span>
       <button class="b" id="figPrev" aria-label="${esc(t("Previous picture"))}">‹</button><button class="b" id="figNext" aria-label="${esc(t("Next picture"))}">›</button>
       <button class="b" id="figOut" aria-label="${esc(t("Zoom out"))}">−</button><button class="b" id="figIn" aria-label="${esc(t("Zoom in"))}">+</button>
-      <button class="b" id="figFit">${esc(t("Fit"))}</button><button class="b" id="fig1">1:1</button><button class="b hidden" id="figEdit">${esc(t("Correct the table"))}</button><a class="b hidden" id="figCsv" download>CSV</a><button class="b hidden" id="figTex">${esc(t("Copy LaTeX"))}</button><button class="b" id="figPage">${esc(t("Go to the page"))}</button><button class="b pri" id="figClose">${esc(t("Close"))}</button></div>
+      <button class="b" id="figFit">${esc(t("Fit"))}</button><button class="b" id="fig1">1:1</button><button class="b hidden" id="figEdit">${esc(t("Correct the table"))}</button><a class="b hidden" id="figCsv" download>CSV</a><button class="b hidden" id="figFix">${esc(t("Correct the formula"))}</button><button class="b hidden" id="figTex">${esc(t("Copy LaTeX"))}</button><button class="b" id="figPage">${esc(t("Go to the page"))}</button><button class="b pri" id="figClose">${esc(t("Close"))}</button></div>
       <div class="figstage" id="figStage"><img id="figImg" alt="" draggable="false"></div><div class="figcap" id="figCap"></div></div>`);
     document.body.appendChild(box);
     $("#figClose").onclick = closeFigure; $("#figPrev").onclick = () => stepFigure(-1); $("#figNext").onclick = () => stepFigure(1);
@@ -253,6 +255,8 @@ function openFigure(i) {
   if (f.kind === "table") $("#figCsv").href = `/api/${P(`science/table/${f.number}.csv`)}`;
   $("#figEdit").classList.toggle("hidden", !(f.kind === "table" && f.rows));
   $("#figEdit").onclick = () => editTable(f);
+  $("#figFix").classList.toggle("hidden", f.kind !== "formula");
+  $("#figFix").onclick = () => editFormula(f);
   $("#figTex").classList.toggle("hidden", !(f.kind === "formula" && f.latex));
   $("#figTex").onclick = async () => { await navigator.clipboard.writeText(f.latex); toast(t("Copied"), "ok"); };
   $("#figPrev").disabled = i <= 0; $("#figNext").disabled = i >= READ.figList.length - 1;
@@ -331,6 +335,19 @@ document.addEventListener("pointerup", loupeLift); document.addEventListener("po
 document.addEventListener("keydown", (e) => { if (S.view === "read" && (e.key === "l" || e.key === "L") && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleLoupe(); e.preventDefault(); } });
 
 // ---- a table as a grid of cells to correct; kept with the book and put on the table at every export
+function editFormula(f) {
+  const box = $("#figEditor") || el(`<div id="figEditor" class="figeditor"></div>`);
+  $("#figBox").appendChild(box);
+  box.innerHTML = `<div class="row" style="gap:8px;margin-bottom:8px"><b>${esc(t("Correct the formula"))}</b><span class="hint">${esc(t("LaTeX typed here is kept and put on this formula at every export. Empty: back to what was read."))}</span><span class="sp"></span>
+    <button class="b" id="feCancel">${esc(t("Cancel"))}</button><button class="b pri" id="feSave">${esc(t("Save"))}</button></div>
+    <textarea id="feText" rows="4" spellcheck="false" style="width:100%;font-family:var(--mono,monospace)">${esc(f.latex || "")}</textarea>`;
+  $("#feCancel", box).onclick = () => box.remove();
+  $("#feSave", box).onclick = async () => {
+    try { const r = await api(P("formulas/edit"), "POST", { page: f.page, share: f.share, latex: $("#feText", box).value }); f.latex = r.latex; box.remove(); $("#figTex").classList.toggle("hidden", !f.latex); toast(t("Saved. The files are made anew with the next export."), "ok"); }
+    catch (e) { toast(tsrv(e.message), "bad"); }
+  };
+  $("#feText", box).focus();
+}
 function editTable(f) {
   const rows = f.rows.map((r) => r.slice());
   const box = $("#figEditor") || el(`<div id="figEditor" class="figeditor"></div>`);

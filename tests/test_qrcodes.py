@@ -98,14 +98,25 @@ srv = HTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 port_ = srv.server_port
 check("the own network is refused", Q.look_at(f"http://127.0.0.1:{port_}/page")["status"] == "refused")
-real_public = Q._public
-Q._public = lambda host: host == "127.0.0.1"                 # pretend this host is out on the internet
+real_resolve = Q._resolve
+Q._resolve = lambda host: "127.0.0.1" if host == "127.0.0.1" else None                 # pretend this host is out on the internet
 check("an open address answers with its title", Q.look_at(f"http://127.0.0.1:{port_}/page") == {"status": "200", "title": "A page"})
 check("a redirect into the own network is refused", Q.look_at(f"http://127.0.0.1:{port_}/go")["status"] == "refused")
 with tempfile.TemporaryDirectory() as t2:
     (Path(t2) / "cache").mkdir()
     got = Q.check_all(Path(t2), [f"http://127.0.0.1:{port_}/page", "mailto:a@b.c"])
     check("check_all keeps the answers, web addresses only", list(got) == [f"http://127.0.0.1:{port_}/page"] and Q.checked(Path(t2)) == got, got)
-Q._public = real_public
+Q._resolve = real_resolve
+import socket
+import http.client
+real_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0)), (2, 1, 6, "", ("192.168.0.1", 0))]
+check("a name that also leads into the own network is refused", Q._resolve("mixed.example") is None)
+socket.getaddrinfo = lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))]
+check("a public name gives the address that was checked", Q._resolve("ok.example") == "93.184.216.34")
+socket.getaddrinfo = real_gai
+conn = Q._pinned("http", "name.invalid", "127.0.0.1")("name.invalid", port_)           # the name does not resolve: the connection goes to the checked address
+conn.request("GET", "/page")
+check("the connection goes to the pinned address, not to a new look-up", conn.getresponse().status == 200)
 srv.shutdown()
 sys.exit(0 if ok else 1)

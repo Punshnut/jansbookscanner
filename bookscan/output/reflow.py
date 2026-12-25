@@ -36,6 +36,7 @@ class Opts:
     title: str = ""
     author: str = ""
     max_passes: int = 5
+    optimal: bool = True                # break the lines of a paragraph as a whole (Knuth and Plass), not line by line
 
     def page_size(self) -> tuple[float, float]:
         if self.mode == "long":
@@ -126,6 +127,7 @@ class Setter:
         self.page: dict | None = None
         self.long = o.mode == "long"
         self.first_in_chapter = True
+        self.reserve = 0.0                                            # the height at the foot of the open page that footnotes took
 
     # ---- pages
     def geometry(self) -> tuple[float, float, float]:
@@ -134,9 +136,10 @@ class Setter:
         inner = m * 1.15
         odd = (self.page["no"] % 2 == 1) if not self.long else True
         left = inner if odd else m
-        return left, self.W - inner - m, self.H - m - (0 if self.long else 6)
+        return left, self.W - inner - m, self.H - m - (0 if self.long else 6) - self.reserve
 
     def new_page(self, chapter: bool = False) -> None:
+        self.reserve = 0.0
         self.page = {"no": len(self.L.pages) + 1, "size": (self.W, self.H), "items": [], "chapter": chapter}
         self.L.pages.append(self.page)
         self.y = self.o.margin + (self.o.size * 0.3528)
@@ -183,9 +186,111 @@ class Setter:
         self.page["items"].append(("outline", b["text"], level - 1, top - size * 0.3528))
         self.first_after_heading = True
 
+    def wrap_optimal(self, words: list, width: float, size: float, family: str, style: str, first_indent: float) -> list[dict] | None:
+        """The breaks of a whole paragraph chosen together: the lines that are stretched or squeezed least, with hyphens only where they help
+        (Knuth and Plass). Break places: between words and inside words at the places of the hyphenation. None where no way through exists
+        (a word wider than the line): the line-by-line breaking then does it."""
+        F, sp = self.F, self.F.width(" ", size, family, style)
+        # tokens: [(text, start, end, width)] per word; a break inside word k at p gives a head (+hyphen) and a tail
+        marks = []                                   # break places: (word index, split position or None)
+        for k, (start, end, wd) in enumerate(words):
+            if self.hy is not None and len(wd) >= 6:
+                for pos in sorted(self.hy.positions(wd.strip(".,;:!?()\"'"))):
+                    if pos >= 2 and len(wd) - pos >= 2:
+                        marks.append((k, pos))
+            marks.append((k, None))                  # after the whole word
+        widths = [F.width(wd, size, family, style) for _, _, wd in words]
+        INF = float("inf")
+        best = [INF] * (len(marks) + 1)
+        prev = [0] * (len(marks) + 1)
+        best[0] = 0.0
+        # index b in 1..len(marks) is "the line ends at marks[b-1]"
+        cache: dict = {}
+        for a in range(len(marks) + 1):
+            if best[a] == INF:
+                continue
+            for b in range(a + 1, len(marks) + 1):
+                avail = width - (first_indent if a == 0 else 0.0)
+                key = (a, b)
+                kb, pb = marks[b - 1]
+                parts_wsum = cache.get(key)
+                if parts_wsum is None:
+                    parts_wsum = self._line_of(marks, words, widths, a, b, size, family, style, sp)
+                    cache[key] = parts_wsum
+                if parts_wsum is None:
+                    continue
+                parts, wsum, gaps = parts_wsum
+                if wsum > avail + 0.001:                    # a line is only ever stretched here, never squeezed
+                    break
+                last = b == len(marks)
+                if last:
+                    cost = 0.0 if wsum <= avail else INF
+                else:
+                    stretch = max(1e-6, gaps * sp * 0.9)
+                    r = (avail - wsum) / stretch
+                    cost = (100 * abs(r) ** 3 + 10) ** 2 + (2500 if pb is not None else 0) + (0 if gaps else 4e4)
+                if best[a] + cost < best[b]:
+                    best[b], prev[b] = best[a] + cost, a
+        end = len(marks)
+        if best[end] == INF:
+            return None
+        cuts = []
+        while end:
+            cuts.append((prev[end], end))
+            end = prev[end]
+        lines = []
+        for a, b in reversed(cuts):
+            parts, wsum, _ = cache[(a, b)]
+            first = a == 0
+            lines.append({"parts": parts, "width": wsum, "avail": width - (first_indent if first else 0.0), "indent": first_indent if first else 0.0, "last": b == len(marks)})
+        for ln in lines:
+            ln["text"] = " ".join(p[0] for p in ln["parts"])
+        return lines
+
+    def _line_of(self, marks: list, words: list, widths: list, a: int, b: int, size: float, family: str, style: str, sp: float):
+        """Parts, width and number of gaps of the line that starts after break a-1 and ends at break b-1 (see wrap_optimal)."""
+        F = self.F
+        ka, pa = marks[a - 1] if a else (0, None)
+        kb, pb = marks[b - 1]
+        parts = []
+        if a and pa is not None:
+            st, en, wd = words[ka]
+            if kb == ka and pb is not None:
+                t = wd[pa:pb] + "-"
+                parts = [(t, st + pa, st + pb, F.width(t, size, family, style))]
+            elif kb == ka:
+                t = wd[pa:]
+                parts = [(t, st + pa, en, F.width(t, size, family, style))]
+            else:
+                t = wd[pa:]
+                parts.append((t, st + pa, en, F.width(t, size, family, style)))
+                for k in range(ka + 1, kb if pb is not None else kb + 1):
+                    st2, en2, wd2 = words[k]
+                    parts.append((wd2, st2, en2, widths[k]))
+                if pb is not None:
+                    st2, en2, wd2 = words[kb]
+                    t = wd2[:pb] + "-"
+                    parts.append((t, st2, st2 + pb, F.width(t, size, family, style)))
+        else:
+            first = 0 if a == 0 else ka + 1
+            for k in range(first, kb if pb is not None else kb + 1):
+                st2, en2, wd2 = words[k]
+                parts.append((wd2, st2, en2, widths[k]))
+            if pb is not None:
+                st2, en2, wd2 = words[kb]
+                t = wd2[:pb] + "-"
+                parts.append((t, st2, st2 + pb, F.width(t, size, family, style)))
+        if not parts:
+            return None
+        return parts, sum(p[3] for p in parts) + sp * (len(parts) - 1), len(parts) - 1
+
     def wrap(self, text: str, width: float, size: float, family: str = "serif", style: str = "", first_indent: float = 0.0, links: list | None = None) -> list[dict]:
         """Lines of {words: [(x offset, text, start, end)], text, last}: greedy breaking with hyphenation and justification."""
         words = _words(text)
+        if self.o.optimal and self.o.justify and words and len(words) <= 400:
+            got = self.wrap_optimal(words, width, size, family, style, first_indent)
+            if got:
+                return got
         sp = self.F.width(" ", size, family, style)
         lines, cur, cur_w, avail = [], [], 0.0, width - first_indent
         indent = first_indent
@@ -283,6 +388,30 @@ class Setter:
                 self.new_page()
         self.y += lead * (0.15 if not small else 0.5)
 
+    def footnote(self, b: dict) -> None:
+        """A footnote stands at the foot of the page that is open, as small print (pages mode). Where it does not fit under what is set already,
+        or in the long mode, it follows the text as a small paragraph."""
+        if self.long or self.page is None:
+            return self.paragraph(b, small=True)
+        text = b["text"]
+        links: list = []
+        if self.map is not None and self.map.pages:
+            text, ch, links = RF.rewrite(text, self.map, self.known, self.lo, self.hi, {k: set(v) for k, v in self.map.things.items()})
+            self.L.changes += [{**c, "page": 0} for c in ch]
+        size = self.o.size - 2.0
+        left, w, bottom = self.geometry()
+        lines = self.wrap(text, w, size, "serif", "")
+        lead = size * self.o.leading * 0.3528
+        gap = self.lead * 0.8 if not self.reserve else 0.0
+        height = len(lines) * lead + gap
+        if self.y + self.lead * 1.5 > bottom - height:                  # no room under the text: it goes inline
+            return self.paragraph(b, small=True)
+        top = bottom - height + gap
+        for k, ln in enumerate(lines):
+            self.page["items"].append(("text", left, top + (k + 1) * lead, ln["text"], size, "serif", ""))
+        self.note_marks(b.get("marks", []), top)
+        self.reserve += height
+
     def figure(self, b: dict) -> None:
         if self.page is None:
             self.new_page()
@@ -378,13 +507,13 @@ class Setter:
             elif t == "p":
                 self.paragraph(b)
             elif t == "note":
-                self.paragraph(b, small=True)
+                self.footnote(b)
             elif t == "fig":
                 self.figure(b)
             elif t == "toc":
                 self.toc(toc_entries, toc_title)
             elif t == "lof":
-                self.toc([{"level": 1, "text": x["caption"], "anchor": x["anchor"]} for x in model if x["t"] == "fig" and x.get("anchor") and x.get("caption")], b["title"])
+                self.toc([{"level": 1, "text": x["caption"], "anchor": x["anchor"]} for x in model if x["t"] == "fig" and x.get("anchor") and x.get("caption") and bool(_TABLE_CAPTION.match(x["caption"])) == bool(b.get("tables"))], b["title"])
         if self.long:
             self.finish_long()
         return self.L
@@ -465,7 +594,10 @@ def render(L: Layout, o: Opts, out: Path, meta: dict | None = None) -> Path:
     return Path(out)
 
 
-def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_title: str = "") -> list[dict]:
+_TABLE_CAPTION = re.compile(r"^(tab\.|tabelle|table)\b", re.I)
+
+
+def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_title: str = "", tables_title: str = "") -> list[dict]:
     """The text of the book as blocks. pg: [(printed page label, paragraphs)] as the full text has them (kinds: body, heading, figure, footnote, running);
     paragraphs that run across a page break are joined, with a mark where the old page began. covers: {"front": path, "back": path}."""
     blocks: list[dict] = []
@@ -511,8 +643,12 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
                     carry = {"t": "p", "text": t, "marks": mark}
                     blocks.append(carry)
                 pending = None
-    if lang_title and sum(1 for b in blocks if b["t"] == "fig" and b["caption"]) >= 3:        # a list of the pictures with their new pages
-        blocks.append({"t": "lof", "title": lang_title})
+    caps = [b["caption"] for b in blocks if b["t"] == "fig" and b["caption"]]
+    n_tab = sum(1 for c in caps if _TABLE_CAPTION.match(c))
+    if lang_title and len(caps) - n_tab >= 3:             # a list of the pictures with their new pages
+        blocks.append({"t": "lof", "title": lang_title, "tables": False})
+    if tables_title and n_tab >= 3:                       # and one of the tables, when the book has some
+        blocks.append({"t": "lof", "title": tables_title, "tables": True})
     if covers and covers.get("back"):
         blocks.append({"t": "cover", "path": str(covers["back"]), "label": "Back"})
     return blocks
@@ -520,7 +656,8 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
 
 def write(pg: list, out: Path, o: Opts, covers: dict | None = None, meta: dict | None = None, labels: set[str] | None = None) -> dict:
     """Model, layout (to a fixed point), PDF. Returns {path, pages, passes info, changes (the references that were rewritten or asked)}."""
-    model = build_model(pg, covers, toc=any(p.get("kind") == "heading" for _, ps in pg for p in ps), lang_title="Abbildungsverzeichnis" if o.lang[:2] == "de" else "List of figures")
+    model = build_model(pg, covers, toc=any(p.get("kind") == "heading" for _, ps in pg for p in ps), lang_title="Abbildungsverzeichnis" if o.lang[:2] == "de" else "List of figures",
+                        tables_title="Tabellenverzeichnis" if o.lang[:2] == "de" else "List of tables")
     known = labels if labels is not None else {str(l) for l, _ in pg if l}
     toc_title = "Inhaltsverzeichnis" if o.lang[:2] == "de" else "Contents"
     L = typeset(model, o, toc_title, known)

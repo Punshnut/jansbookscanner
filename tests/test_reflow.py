@@ -48,6 +48,25 @@ checks.append(("long pages are taller than a page", all(float(p.MediaBox[3]) > 8
 checks.append(("a list of figures follows the book", any(k.startswith("f") and k[1:].isdigit() for k in L.anchors)))
 txt = " ".join(str(it[3]) for pgx in L.pages for it in pgx["items"] if it[0] == "text")
 checks.append(("it is titled and has page numbers", "Abbildungsverzeichnis" in RFL.typeset(RFL.build_model(pg, lang_title="Abbildungsverzeichnis"), RFL.Opts(), "Inhaltsverzeichnis", {l for l, _ in pg}).pages[-1]["items"].__str__()))
+caps = [("1", [{"kind": "figure", "text": f"> **Abbildung {i}**: Bild"} for i in (1, 2, 3)] + [{"kind": "figure", "text": f"> Tabelle {i}: Werte"} for i in (1, 2, 3)])]
+lists = [b for b in RFL.build_model(caps, lang_title="Abbildungsverzeichnis", tables_title="Tabellenverzeichnis") if b["t"] == "lof"]
+checks.append(("pictures and tables get a list each", [b["tables"] for b in lists] == [False, True]))
+notes = [("1", [{"kind": "heading", "level": 1, "text": "1 Kapitel"}, para(), para(), {"kind": "footnote", "text": "1 Eine Fußnote zum Text der Seite."}, para()])]
+Lf = RFL.typeset(RFL.build_model(notes), RFL.Opts(mode="pages", lang="de"), "Inhaltsverzeichnis", {"1"})
+page = next(pgx for pgx in Lf.pages if any(it[0] == "text" and "Fußnote" in str(it[3]) for it in pgx["items"]))
+note = [it for it in page["items"] if it[0] == "text" and "Fußnote" in str(it[3])]
+body_ys = [it[2] for it in page["items"] if it[0] == "text" and "Fußnote" not in str(it[3]) and it[4] == 10.5]
+checks.append(("a footnote stands at the foot of its page, under the body text", bool(note) and note[0][2] > max(body_ys) and note[0][2] > page["size"][1] - 40))
+import statistics
+def spread(optimal):
+    S = RFL.Setter(RFL.Opts(optimal=optimal), RFL.Fonts())
+    ls = S.wrap(lorem * 3, S.W - 16 * 2.15, 10.5, "serif", "", first_indent=4.5)
+    sp = S.F.width(" ", 10.5)
+    g = [(l["avail"] - sum(p[3] for p in l["parts"])) / (len(l["parts"]) - 1) / sp for l in ls[:-1] if len(l["parts"]) > 1]
+    return statistics.pstdev(g), " ".join(l["text"] for l in ls).replace("- ", "").split() == (lorem * 3).split()
+so, ok_o = spread(True)
+sg, _ = spread(False)
+checks.append(("the lines of a paragraph are broken as a whole: the spaces are more even than line by line, no word is lost", so < sg and ok_o))
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

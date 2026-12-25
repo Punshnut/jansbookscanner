@@ -45,6 +45,7 @@ TEXT: dict[str, tuple[str, str]] = {
                        "Put weights at the edge and rescan"),
     "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
     "few_lines": ("Only {n} text lines detected - dewarping is estimated.", "Check"),
+    "lines_tilted": ("Part of the text lines still run uphill or downhill after dewarping (up to {deg:.0f} degrees in {cells} places of the page).", "Hold the page flat and rescan"),
     "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
     "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Make this page again (page view); if it stays odd, check edges and corners"),
     "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
@@ -204,6 +205,9 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif (m.get("rms_typical") or m["rms"]) > 2.8:                       # the typical line, not the sum: a listing or a diagram on the page is no waviness
             out.append(("warn", "wavy_lines", {"rms": m.get("rms_typical") or m["rms"]}))
+        lt = me.get("line_tilt") or {}
+        if lt.get("cells", 0) >= 8 and lt.get("bad", 0) >= 2 and not any(c == "wavy_lines" for _, c, _ in out):
+            out.append(("warn", "lines_tilted", {"deg": lt["max"], "cells": lt["bad"]}))
     # a page set sideways (a wide table) is landscape by nature: its size is not a deviation
     if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank" and not me.get("turned"):     # an empty page has no text box to size it by
         w, h = me["W"], me["H"]
@@ -478,11 +482,28 @@ def dead_links(root, keys: list[str]) -> list[tuple[int, dict]]:
     return out
 
 
+def settled_labels(project, labels: list | None) -> list | None:
+    """The page numbers the last export settled on (cache/labels_raw.json), for a check that runs without an export."""
+    if labels:
+        return labels
+    try:
+        rows = json.loads((project.root / "cache" / "labels_raw.json").read_text())
+    except (OSError, ValueError):
+        return None
+    n = max((r.get("pos", 0) for r in rows), default=0)
+    out = [(None, 0.0)] * n
+    for r in rows:
+        out[r["pos"] - 1] = (r.get("label"), r.get("conf_out") or 0.0)
+    return out
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
     Book-level pass over all pages: per-page assessment plus what needs context, such as the typical page size.
     """
+    known = settled_labels(project, labels)             # (only for "is the number covered": the other number checks need the fresh labels of an export)
+    numbers_read = bool(known) and any(l and l[0] for l in known)      # no number anywhere: the numbers were not read (no text recognition yet), so "covered" cannot be told
     pages = res.pages
     feats = res.feats
     from . import figures_out as _FO
@@ -511,8 +532,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         for sev, code, params in page_issues(f, raw, ref):
             # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
             # do not tell the number either
-            lab_now = labels[pos - 1] if labels and len(labels) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)
-            if code == "number_covered" and ((p.label and (p.label_conf or 0) >= 0.7) or (lab_now[0] and lab_now[1] >= 0.7)):
+            lab_now = known[pos - 1] if known and len(known) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)
+            if code == "number_covered" and (not numbers_read or (p.label and (p.label_conf or 0) >= 0.7) or (lab_now[0] and lab_now[1] >= 0.7)):
                 continue
             if code == "cropped":
                 if p.capture_id in cropped_seen:

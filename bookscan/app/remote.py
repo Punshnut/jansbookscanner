@@ -14,6 +14,7 @@ import secrets
 import socket
 import threading
 import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..core import qr
@@ -142,6 +143,30 @@ class Remote:
                 "hints": (light.get("hints") or [])[:2], "level": light.get("level"), "last": s.get("last_scan"), "shift": bool(s.get("shift_pending")),
                 "error": s.get("error")}
 
+    def last_image(self, width: int = 520) -> bytes | None:
+        """The last capture as a small JPEG, for the phone to see what was taken (nothing of it leaves the local network without the code)."""
+        import sqlite3
+
+        import cv2
+        eng = self.engine()
+        if not eng or not getattr(eng, "running", False):
+            return None
+        scan = (eng.snapshot() or {}).get("last_scan")
+        if not scan:
+            return None
+        root = Path(eng.p.root)
+        con = sqlite3.connect(f"file:{root / 'project.db'}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT file FROM captures WHERE id=?", (int(scan),)).fetchone()
+        finally:
+            con.close()
+        img = cv2.imread(str(root / row[0])) if row else None
+        if img is None:
+            return None
+        img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        return buf.tobytes() if ok else None
+
     def act(self, action: str) -> dict:
         eng = self.engine()
         if action not in ACTIONS:
@@ -207,6 +232,15 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "code"}, 401)
             self.owner.last_seen = time.time()
             return self._json(self.owner.state())
+        if path == "/last.jpg":
+            if not self.owner.allowed(self._token()):
+                return self._json({"error": "code"}, 401)
+            try:
+                jpg = self.owner.last_image()
+            except Exception:  # noqa: BLE001
+                swallowed("remote.last_image")
+                jpg = None
+            return self._send(200, jpg, "image/jpeg") if jpg else self._json({"error": "no picture"}, 404)
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):
@@ -267,13 +301,14 @@ button:disabled{opacity:.4}
 <header><b>jbs</b><small id="beta"></small><span class="sp"></span><small id="proj"></small></header>
 <div id="login" class="hide"><p id="lc"></p><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······"><button id="go"></button><div id="err"></div></div>
 <main id="main" class="hide"><div id="st"><div class="big" id="big">-</div><div class="s" id="sub"></div></div>
+<img id="last" class="hide" alt="" style="width:100%;border-radius:14px;margin-bottom:12px">
 <div class="grid"><button class="pri" id="trigger"></button><button id="undo"></button><button id="retake"></button>
 <button id="pause"></button><button id="mode"></button><button id="newdoc"></button><button id="shift" class="hide"></button></div></main>
 <script>
 const L=__STRINGS__;const lang=(navigator.language||"en").slice(0,2);const T=L[lang]||L.en;const $=i=>document.getElementById(i);
 $("beta").textContent=T.beta;$("lc").textContent=T.code;$("go").textContent=T.go;
 $("trigger").textContent=T.next;$("undo").textContent=T.undo;$("retake").textContent=T.retake;$("newdoc").textContent=T.newdoc;$("shift").textContent=T.shift;
-let S={},lastCaps=-1,wake=null;
+let S={},lastCaps=-1,wake=null,shown=null;
 async function post(path,body){const r=await fetch(path,{method:"POST",headers:{"X-JBS":"1","Content-Type":"application/json"},body:JSON.stringify(body||{})});return[r.status,await r.json().catch(()=>({}))]}
 function show(login){$("login").classList.toggle("hide",!login);$("main").classList.toggle("hide",login)}
 function paint(s){S=s;show(false);const run=s.running;$("proj").textContent=run?s.project:"";
@@ -283,7 +318,7 @@ function paint(s){S=s;show(false);const run=s.running;$("proj").textContent=run?
  $("pause").textContent=s.paused?T.resume:T.pause;$("mode").textContent=s.mode==="auto"?T.manual:T.auto;
  $("shift").classList.toggle("hide",!s.shift);
  for(const b of document.querySelectorAll("button"))b.disabled=!run;
- if(run&&lastCaps>=0&&s.captures>lastCaps&&navigator.vibrate)navigator.vibrate(60);lastCaps=run?s.captures:-1}
+ if(run&&lastCaps>=0&&s.captures>lastCaps&&navigator.vibrate)navigator.vibrate(60);lastCaps=run?s.captures:-1;if(run&&s.last&&s.last!==shown){shown=s.last;const im=$("last");im.onload=()=>im.classList.remove("hide");im.onerror=()=>im.classList.add("hide");im.src="/last.jpg?"+s.last}if(!run){shown=null;$("last").classList.add("hide")}}
 async function poll(){try{const r=await fetch("/state");if(r.status===401){show(true);return}paint(await r.json())}catch(e){$("sub").textContent="..."}}
 async function act(a){const[c,d]=await post("/do",{action:a});if(c===401){show(true);return}if(d.running!==undefined)paint(d)}
 $("trigger").onclick=()=>act("trigger");$("undo").onclick=()=>act("undo");

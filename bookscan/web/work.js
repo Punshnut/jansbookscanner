@@ -99,12 +99,19 @@ document.addEventListener("click", (e) => {
   WP.collapsed = !WP.collapsed; saveWP(); paintWork();
 });
 
+/** The reading and rendering in the background, when it is at work (shown in the bar and in the queue tab). */
+function bgActive() {
+  const bg = S.bg;
+  return bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting) ? bg : null;
+}
+function bgSay(bg) { return `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`; }
+
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
     const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
     return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
-      bars: `${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>`,
+      bars: `<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${overallBar(j)}`,
       actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
   });
   if (typeof queueLeft === "function" && queueLeft().count > 1) rows.push(workRow({ cls: "qsum", title: `<b>${esc(t("Queue"))}</b>`, hint: esc(queueSummary()) }));      // the times of all of them added up
@@ -113,12 +120,9 @@ function paintWork() {
     rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${t(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
       actions: `<button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` }));
   }
-  const bg = S.bg;
-  if (bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting)) {
-    rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}`,
-      hint: `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`,
-      tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((1000 * bg.done) / bg.total) / 10}%"></i></div>` }));
-  }
+  const bgr = bgActive();
+  if (bgr) rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
+    tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((1000 * bgr.done) / bgr.total) / 10}%"></i></div>` }));
   const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
   setHtml(bar, here || !rows.length ? "" : workHead() + `<div class="wrows">${rows.join("")}</div>` + workMini());
   placeWork();

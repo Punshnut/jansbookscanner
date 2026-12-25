@@ -645,8 +645,13 @@ def cmd_headings(a):
     import json as _json
     from ..text import heading_edits as HE
     p = _open(a.project)
-    if a.drop or a.level or a.reset:
-        ed = HE.load(p.root) if not a.reset else {"drop": [], "level": {}}
+    if a.drop or a.level or a.reset or a.add:
+        ed = HE.load(p.root) if not a.reset else {"add": {}, "drop": [], "level": {}}
+        for item in a.add or []:
+            text, _, n = item.rpartition("=")
+            if not text or not n.strip().isdigit() or not 1 <= int(n) <= 5:
+                raise SystemExit("--add TEXT=N with N from 1 (chapter) to 5")
+            ed["add"][" ".join(text.split())] = int(n)
         ed["drop"] += [x for x in (a.drop or []) if x not in ed["drop"]]
         for item in a.level or []:
             text, _, n = item.rpartition("=")
@@ -667,6 +672,16 @@ def cmd_headings(a):
     for r in rows:
         console.print(f"{'  ' * (r['level'] - 1)}[bold]{r['text']}[/] [dim]p. {r['label'] or '-'}[/]")
     console.print(f"[dim]{len(rows)} headings[/]")
+
+
+def cmd_summary(a):
+    """`jbs summary <project>`: one page about the book (state, what is still to do, the files), from what the last export left. Written to
+    pdf/<name>_summary.md and shown."""
+    from ..output import summary as SUM
+    p = _open(a.project)
+    path = SUM.write(p)
+    console.print(path.read_text(encoding="utf-8"))
+    console.print(f"[dim]{path}[/]")
 
 
 def cmd_scans(a):
@@ -1651,7 +1666,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("--last", {"type": int, "default": 40, "help": "how many entries (default 40)"}), ("--kind", {"help": "only this kind or decision, e.g. decision, saved, identity, refused"}))
     cmd("headings", cmd_headings, "the headings of the book (from the last export), indented, with the printed page", project, ("--json", {"action": "store_true"}),
         ("--drop", {"action": "append", "metavar": "TEXT", "help": "this heading is none: it becomes text again"}), ("--level", {"action": "append", "metavar": "TEXT=N", "help": "this heading has depth N (1 chapter ... 5)"}),
+        ("--add", {"action": "append", "metavar": "TEXT=N", "help": "this line of the text (all of it, as the full text has it) is a heading of depth N"}),
         ("--reset", {"action": "store_true", "help": "forget all corrections to the headings"}))
+    cmd("summary", cmd_summary, "one page about the book after its export: state, what is still to do, files (pdf/<name>_summary.md)", project)
     cmd("scans", cmd_scans, "several separate scans of one book: list them, --add another one, --detach this one", project,
         ("--add", {"action": "store_true", "help": "start another scan of the book (a project of its own with the same details and setup)"}),
         ("--label", {"help": "name of the new scan"}), ("--source", {"choices": ["scan", "import"], "help": "where the pictures will come from"}),

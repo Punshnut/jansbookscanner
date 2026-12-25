@@ -119,40 +119,79 @@ def saved(root: Path) -> list[dict]:
         return []
 
 
-def _public(host: str) -> bool:
-    """Whether the name leads to the open internet. A code in a book must not make the program ask something in the own network
-    (the router, a printer, this program itself): loopback, private, link-local and reserved addresses are refused."""
+def _resolve(host: str) -> str | None:
+    """The address to connect to, or None if the name does not lead to the open internet. A code in a book must not make the program
+    ask something in the own network (the router, a printer, this program itself): loopback, private, link-local and reserved
+    addresses are refused. The name is resolved ONCE; the connection goes to the address that was checked (no second look-up that
+    could lead somewhere else: DNS rebinding)."""
     import ipaddress
     import socket
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
-        return False
+        return None
+    first = None
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
-            return False
-    return bool(infos)
+            return None
+        first = first or str(ip)
+    return first
+
+
+def _public(host: str) -> bool:
+    return _resolve(host) is not None
+
+
+def _pinned(scheme: str, host: str, ip: str):
+    """A connection class that connects to `ip` and speaks to `host` (Host header, certificate name)."""
+    import http.client
+    import socket
+    import ssl
+
+    class Plain(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.create_connection((ip, self.port), self.timeout)
+
+    class Secure(http.client.HTTPSConnection):
+        def connect(self):
+            raw = socket.create_connection((ip, self.port), self.timeout)
+            self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+
+    return Secure if scheme == "https" else Plain
 
 
 def look_at(address: str, timeout: float = 8.0) -> dict:
     """Asks the address once (only on request): the answer code and the title of the page. Nothing of the book is sent. Addresses in
-    the own network are refused, and so is a redirect into it (followed by hand, at most four times)."""
+    the own network are refused, and so is a redirect into it (followed by hand, at most four times). The name is resolved once per
+    address and the connection goes to that checked address."""
     import urllib.error
     import urllib.parse
     import urllib.request
 
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **k):
-            return None
-    opener = urllib.request.build_opener(Stay)
     url = address.strip()
     for _ in range(5):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
             return {"status": "-", "title": ""}
-        if not _public(parts.hostname):
+        ip = _resolve(parts.hostname)
+        if ip is None:
             return {"status": "refused", "title": "an address in the own network is not asked"}
+        cls = _pinned(parts.scheme.lower(), parts.hostname, ip)
+
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+
+        class Http(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(cls, req)
+
+        class Https(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(cls, req)
+
+        opener = urllib.request.build_opener(Stay, Http, Https)
         req = urllib.request.Request(url, headers={"User-Agent": "jansbookscanner"})
         try:
             with opener.open(req, timeout=timeout) as r:

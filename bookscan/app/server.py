@@ -237,7 +237,7 @@ class Jobs:
             return
         with self.lock:
             for r in rows:
-                if not isinstance(r, dict) or r.get("kind") not in ("process", "check", "export", "import") or not r.get("project"):
+                if not isinstance(r, dict) or r.get("kind") not in ("process", "check", "export", "import", "repair") or not r.get("project"):
                     continue
                 self.counter += 1
                 jid = f"j{self.counter:04d}"
@@ -382,6 +382,10 @@ class Jobs:
                         fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
                         issues = V.collect(p, res)
                         job["result"] = {"issues": len(issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
+                    elif kind == "repair":                    # what is sure is repaired (the same as `jbs repair BOOK --apply sure`); the rest waits for a question
+                        from ..core import repair as RP
+                        r = RP.apply(p, "sure")
+                        job["result"] = {"applied": len(r["applied"]), "failed": len(r["failed"]), "stale": [x["kind"] for x in r["stale"]]}
                     elif kind == "export":
                         if prm.get("force"):
                             for sub in ("cache/geometry", "cache/render"):
@@ -1286,8 +1290,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and len(seg) == 2 and seg[1] == "batch":                  # several books one after another
             b = self._body()
             kind = b.get("kind") or "export"
-            if kind not in ("process", "check", "export"):
-                raise ValueError("kind: process | check | export")
+            if kind not in ("process", "check", "export", "repair"):
+                raise ValueError("kind: process | check | export | repair")
             names = [str(n) for n in (b.get("projects") or [])]
             if not names:
                 raise ValueError("Choose at least one book")
@@ -1346,7 +1350,7 @@ class Handler(BaseHTTPRequestHandler):
                 "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
-                "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables",
+                "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables", "formulas": "_p_formulas",
                 "bibliography": "_p_bibliography",
                 "preflight": "_p_preflight", "fsck": "_p_fsck",
                 "evenness": "_p_evenness",
@@ -1699,6 +1703,9 @@ class Handler(BaseHTTPRequestHandler):
         data = FILL.settle(p)
         if any(c["state"] == "reading" for c in data["captures"]):
             BG.watch(p.name)                               # the text of the new captures is still to be read
+        if method == "POST" and not (len(seg) > 1 and seg[1] == "wanted") and p.setting("auto_check_after_scan"):
+            if not any(j.get("project") == p.name and j.get("kind") == "check" and j.get("state") in ("queued", "running") for j in list(JOBS.items.values())):
+                JOBS.create(p.name, "check", {})           # a gap was filled: the findings about it must go away by themselves
         return self._json(data)
 
     def _p_pack(self, p: Project, method: str, seg: list[str], q: dict):
@@ -1833,8 +1840,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
             if BIN.is_trashed(p.root):
                 raise ValueError("The book is in the bin - take it out first")
-            if kind not in ("process", "check", "export", "import", "move"):
-                raise ValueError("kind: process | check | export | import")
+            if kind not in ("process", "check", "export", "import", "move", "repair"):
+                raise ValueError("kind: process | check | export | import | repair")
             return self._json(JOBS.create(p.name, kind, {k: b.get(k) for k in JOB_PARAMS}), 202)
         raise KeyError("Unknown endpoint")
 
@@ -2038,6 +2045,33 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return self._json({"ok": True, "rows": rows})
 
+    def _p_formulas(self, p: Project, method: str, seg: list[str], q: dict):
+        """POST /formulas/edit {page, share, latex}: LaTeX typed for a formula. Kept (formula_edits.json) and put on the formula at that place
+        at every export; the last export's list shows it at once. An empty text forgets the correction."""
+        from ..science import formula_edits, table_edits
+        if method != "POST" or seg[1:] != ["edit"]:
+            raise KeyError("Unknown endpoint")
+        if self.headers.get("X-JBS") != "1":
+            return self._err(403, "This request has to come from the program's own page")
+        b = self._body()
+        page = str(b.get("page", ""))
+        if not re.fullmatch(r"s\d{6}_[A-Z]", page):
+            raise ValueError("Unknown page")
+        latex = formula_edits.save(p.root, page, b.get("share") or [], b.get("latex"))
+        f = p.root / "cache" / "science.json"
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            for blk in data.get("blocks", []):
+                size = blk.get("size")
+                if blk.get("kind") == "formula" and blk.get("page") == page and size and size[0] and size[1]:
+                    x0, y0, x1, y1 = blk["box"]
+                    if table_edits.overlap([x0 / size[0], y0 / size[1], x1 / size[0], y1 / size[1]], [float(v) for v in b["share"]]) > 0.5:
+                        blk["latex"] = latex
+            f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+        return self._json({"ok": True, "latex": latex})
+
     def _p_links(self, p: Project, method: str, seg: list[str], q: dict):
         """The QR codes of the last export with what is known about their addresses. POST /links/check {address} asks that one web
         address once, on the reader's click (only an address that a code of this book holds; one in the own network is never asked)."""
@@ -2113,7 +2147,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json([{**r, "original": r["level"], "level": ed["level"].get(r["text"], r["level"]), "dropped": r["text"] in ed["drop"]} for r in OL.load(p.root)])
 
     def _p_headings(self, p: Project, method: str, seg: list[str], q: dict):
-        """Corrections to the headings: GET the edits, POST {"action": "level"|"drop"|"restore"|"original"|"reset", "text", "level"}.
+        """Corrections to the headings: GET the edits, POST {"action": "level"|"drop"|"restore"|"original"|"add"|"unadd"|"reset", "text", "level"}.
         Kept in heading_edits.json; the next export writes the text and the PDF bookmarks that way."""
         from ..text import heading_edits as HE
         ed = HE.load(p.root)
@@ -2122,7 +2156,7 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body()
         action, text = b.get("action"), str(b.get("text", ""))[:200]
         if action == "reset":
-            ed = {"drop": [], "level": {}}
+            ed = {"add": {}, "drop": [], "level": {}}
         elif not text:
             raise ValueError("Say which heading")
         elif action == "level":
@@ -2137,6 +2171,13 @@ class Handler(BaseHTTPRequestHandler):
             ed["drop"] = [x for x in ed["drop"] if x != text]
         elif action == "original":
             ed["level"].pop(text, None)
+        elif action == "add":
+            n = b.get("level")
+            if not isinstance(n, int) or not 1 <= n <= 5:
+                raise ValueError("level: 1 (chapter) to 5")
+            ed["add"][" ".join(text.split())] = n
+        elif action == "unadd":
+            ed["add"].pop(" ".join(text.split()), None)
         else:
             raise ValueError("Unknown action")
         HE.save(p.root, ed)

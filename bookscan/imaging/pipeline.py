@@ -30,7 +30,7 @@ from ..capture.presence import _skin_from_outside
 from .gloss import clear_cones, combine_glare, crop_to_colour, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
-from .pageclean import (wipe_above_band, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
+from .pageclean import (wipe_above_band, wipe_foot_streaks, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
@@ -478,7 +478,14 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
     # a colour plate has wide white margins: less colour already counts where a large picture stands (text pages: under 0.01)
     inner = flat[int(flat.shape[0] * 0.08): int(flat.shape[0] * 0.92), int(flat.shape[1] * 0.12): int(flat.shape[1] * 0.88)]
     hsv = cv2.cvtColor(cv2.resize(inner, (300, max(1, int(inner.shape[0] * 300 / inner.shape[1])))), cv2.COLOR_BGR2HSV)
-    colour_area = float(((hsv[..., 1] > 80) & (hsv[..., 2] > 50)).mean())     # colour pictures inside the margins
+    coloured_px = (hsv[..., 1] > 80) & (hsv[..., 2] > 50)
+    paper = np.ones(coloured_px.shape, bool)                  # only the page counts: a hand, a clamp or the mat beside it is no colour plate
+    for mk, want in ((pm, True), (obj, False)):
+        if mk is not None and mk.shape[:2] == flat.shape[:2]:
+            sub = mk[int(flat.shape[0] * 0.08): int(flat.shape[0] * 0.92), int(flat.shape[1] * 0.12): int(flat.shape[1] * 0.88)]
+            sub = cv2.resize(sub, (coloured_px.shape[1], coloured_px.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+            paper &= sub if want else ~sub
+    colour_area = float(coloured_px[paper].mean()) if paper.mean() > 0.15 else float(coloured_px.mean())     # colour pictures inside the margins
     if fcol > 0.12 or colour_area > 0.12 or (fcol > 0.06 and float((figure_mask(flat) > 0).mean()) > 0.2):
         m.pose["colorful"] = True
     special = (ovm in ("fullbleed", "spread", "glossy")) or (bool(m.pose.get("colorful")) and ovm != "normal")
@@ -487,12 +494,12 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
     return _paper_page(m, flat, obj, pm, skew, settings)
 
 
-def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: dict, od: Path, attempts: list, score: float) -> dict:
+def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od: Path, attempts: list, score: float) -> dict:
     """Straighten the margins, measure, clean up and write the flat page; returns the result entry of the page."""
     m, flat, obj, imask, lst, corr, skew = pg
     cmask = lst.pop("_core", None)
     extra = [imask, obj] + ([cmask] if cmask is not None else [])
-    corr, shear, extra = G.apply_margin_rect(corr, lines, g_shared, extra)
+    corr, shear, extra = G.apply_margin_rect(corr, lines, g_shared[0], extra, g_shared[1])
     imask, obj = extra[0], extra[1]
     cmask = extra[2] if len(extra) > 2 else None
     lst["occluded"] = float((obj > 0).mean())
@@ -541,10 +548,17 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: float | None, ov: di
         if meas.get("ptype") in ("text", "mixed", "chapter"):
             corr, ruler_above = wipe_above_band(corr)          # the mat's ruler above a printed head band
             mats += ruler_above
+            corr, foot = wipe_foot_streaks(corr)               # dashes of the sheet's or the mat's edge below the last print
+            mats += foot
         frag["mat_strips"] = mats
     if ov.get("ptype") and ov["ptype"] != "toc":      # "toc" is read by the export (toc.py), the layout keeps the measured type
         meas["ptype"] = ov["ptype"]
     lst["fragments"] = frag
+    if mode == "normal" and meas.get("ptype") in ("text", "mixed", "chapter"):
+        try:
+            meas["line_tilt"] = G.line_tilt(corr)
+        except Exception:  # noqa: BLE001
+            swallowed("pipeline.line_tilt")
     after = cv2.cvtColor(corr, cv2.COLOR_BGR2GRAY)
     paper = after[(imask == 0) & (after > 150)]
     lst["unevenness_after"] = float(np.std(paper) / max(1.0, np.mean(paper))) if paper.size else 0.0
@@ -633,8 +647,10 @@ def process_capture(raw_path: str, out_dir: str, keys: list[str], layout: str, s
     ks = [G.margin_lines(p[5]) for p in pages if p is not None]
     keystone = [g for g in (k.get("g") for k in ks) if g is not None]
     g_shared = float(np.median(keystone)) if keystone else None
+    widths = [k["w0"] for k in ks if k.get("cl") and k.get("cr") and k.get("w0")]
+    w_shared = float(np.median(widths)) if widths else None
     lines = iter(ks)
-    out = [{"key": key, "ok": False} if pg is None else _finish_page(key, pg, next(lines), g_shared, overrides.get(key, {}), od, attempts, score)
+    out = [{"key": key, "ok": False} if pg is None else _finish_page(key, pg, next(lines), (g_shared, w_shared), overrides.get(key, {}), od, attempts, score)
            for key, pg in zip(keys, pages)]
     _add_spread(img, out, models, keys, layout, overrides, od)
     for o in out:

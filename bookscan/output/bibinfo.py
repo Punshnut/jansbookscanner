@@ -175,6 +175,9 @@ def from_pages(pages: list[tuple[int, int, list]]) -> dict[str, list[dict]]:
             if same not in seen:
                 seen.append(same)
                 out.setdefault(field, []).append(hit)
+        if field == "publisher":                       # "Springer" beside "Springer Vieweg" is the same publisher, named in full on the other page
+            names = [h["value"].lower() for h in out.get(field, [])]
+            out[field] = [h for h in out.get(field, []) if not any(n != h["value"].lower() and n.startswith(h["value"].lower() + " ") for n in names)]
         out[field] = out.get(field, [])[:3]
     return out
 

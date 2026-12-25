@@ -68,7 +68,7 @@ def citation(meta: dict, page: str | None = None) -> str:
     return s.strip()
 
 
-def methods(project, res, pages, ocr_langs: str | None, device: str | None = None) -> list[str]:
+def methods(project, res, pages, ocr_langs: str | None, device: str | None = None, read: bool = True) -> list[str]:
     """Markdown lines: how this digital copy was made (for the methods section of a paper)."""
     st = project.settings()
     caps = project.db.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM captures WHERE status='ok'").fetchone()
@@ -80,6 +80,8 @@ def methods(project, res, pages, ocr_langs: str | None, device: str | None = Non
             f"- Source: {src}, {d(caps[1])} to {d(caps[2])}. The raw pictures are kept unchanged in the project (`raw/`).",
             f"- Software: jansbookscanner v{__version__}; pages dewarped and cleaned digitally, resolution {res.dpi:.0f} dpi, "
             f"{len(pages)} pages.",
-            f"- Text recognition: Tesseract (LSTM), languages {ocr_langs or st.get('ocr_langs', '-')}; the text layer is searchable, the page image is the original.",
-            "- Page numbers: printed numbers were read from the pages and are used as PDF page labels; cite by the printed number.",
+            (f"- Text recognition: Tesseract (LSTM), languages {ocr_langs or st.get('ocr_langs', '-')}; the text layer is searchable, the page image is the original."
+             if read else "- Text recognition: none in this export (the PDFs have no text layer and the printed page numbers were not read)."),
+            ("- Page numbers: printed numbers were read from the pages and are used as PDF page labels; cite by the printed number."
+             if read else "- Page numbers: not read in this export."),
             "- Citation (adjust before use; {p} is the page you cite): " + citation(project.metadata(), "{p}")]

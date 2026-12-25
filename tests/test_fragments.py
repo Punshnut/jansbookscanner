@@ -103,6 +103,19 @@ def main() -> int:
     ok = nb == 1 and got[:58].min() > 200 and got[70:90, 100:700].max() < 100 and n1 == 0
     print("OK  " if ok else "FAIL", " ruler numerals above a printed head band wiped, the band stays")
     bad += 0 if ok else 1
+    from bookscan.imaging.pageclean import wipe_foot_streaks
+    ft = np.full((1000, 800, 3), 245, np.uint8)
+    cv2.putText(ft, "Text of the page", (100, 500), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (20, 20, 20), 3)
+    ft[960:963, 150:600] = (20, 20, 30)                     # a dark dash line far below the last print: the edge of the sheet or the mat
+    ft[560:563, 150:600] = (20, 20, 30)                     # a rule right under print
+    got, nf = wipe_foot_streaks(ft)
+    tb = np.full((1000, 800, 3), 245, np.uint8)
+    cv2.putText(tb, "Last row of a table", (100, 925), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
+    tb[940:943, 90:600] = (20, 20, 30)                      # the bottom rule of a table with print above it
+    kept, nk = wipe_foot_streaks(tb)
+    ok = nf == 1 and got[955:970, 150:600].min() > 200 and got[560:563, 150:600].max() < 100 and nk == 0 and kept[940:943, 90:600].max() < 100
+    print("OK  " if ok else "FAIL", " a lone dash line at the foot is wiped, a rule that belongs to print stays")
+    bad += 0 if ok else 1
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

@@ -195,6 +195,7 @@ async function viewExport() {
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b" data-job="export" data-trial="1" title="${esc(t("Ten pages from the body of the book as PDFs, to judge the look in a minute. The files of the whole book stay as they are."))}">${esc(t("Trial: 10 pages"))}</button>
+     <button class="b" data-renew="pdf,text"">${esc(t("Renew all files"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button></div>
    <div class="row xopts">
      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
@@ -327,7 +328,7 @@ function paintJobs() {
       : x.result && x.kind === "export" && x.result.copied_to ? " - " + t("copied to {p}", { p: x.result.copied_to })
       : x.result && x.kind === "move" ? " - " + x.result.folder : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
     const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : jobSay(x);
-    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)}${overallBar(x)}<div class="bar ${x.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${x.state === "running" || x.state === "queued" ? `<div class="row jobact"><button class="b" data-pause="${x.id}" data-to="${x.paused ? "resume" : "pause"}">${esc(x.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${x.id}" ${x.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>${x.started ? `<span class="hint">${esc(t("running for {m} min", { m: Math.max(1, Math.round((Date.now() / 1000 - x.started) / 60)) }))}</span>` : ""}</div>` : ""}</div>`;
+    return `<div class="job"><b>${esc(t(x.kind))}</b> · ${esc(state)}<div class="bar ${x.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${overallBar(x)}${x.state === "running" || x.state === "queued" ? `<div class="row jobact"><button class="b" data-pause="${x.id}" data-to="${x.paused ? "resume" : "pause"}">${esc(x.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${x.id}" ${x.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>${x.started ? `<span class="hint">${esc(t("running for {m} min", { m: Math.max(1, Math.round((Date.now() / 1000 - x.started) / 60)) }))}</span>` : ""}</div>` : ""}</div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
 

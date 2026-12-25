@@ -53,11 +53,28 @@ function connect() {
     const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = list; paintJobs(); paintWork();
     S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
       if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? t("{k} finished", { k: t(j.kind) }) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? "ok" : "bad"); if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
-      refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); }
+      refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "todo") viewTodo(); }
     });
   }
   // the stream is the fast way; if one report never arrives (a sleeping tab, a stalled connection) the list is asked for as well, so a finished job never stays "running"
   setInterval(async () => { if (document.hidden || !S.jobs.some((j) => j.state === "running" || j.state === "queued")) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
+  // what is open on the screen follows the work behind it: findings that the check no longer finds go away, the badges and the list of tasks follow, without a click
+  let lastIssues = null;
+  setInterval(async () => {
+    if (document.hidden || !S.project) return;
+    const book = S.project;
+    if (S.view === "todo") { if (!document.querySelector("#v-todo input:focus")) viewTodo(); return; }
+    if (!["issues", "export", "pages", "read", "scan"].includes(S.view)) return;
+    let list; try { list = await api(P("issues")); } catch { return; }
+    if (book !== S.project) return;
+    const sig = JSON.stringify(list); if (sig === lastIssues) return;
+    const first = lastIssues === null; lastIssues = sig; if (first) return;
+    S.issues = list; badge();
+    const typing = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if (S.view === "issues" && !typing) viewIssues();
+    if (S.view === "export") { const li = document.querySelector("#v-export .steps li:nth-child(3)"); if (li) { const n = list.filter(needsAttention).length; li.className = n ? "" : "yes"; li.textContent = n ? t("{n} findings are still open - check them first (Check view)", { n }) : t("No open findings"); } }
+    if (typeof refreshInfo === "function") refreshInfo();
+  }, 5000);
   es.addEventListener("pages", (e) => {                  // a job rewrote page pictures: the open page, reader and thumbnails show the new ones
     const d = JSON.parse(e.data); if (d.project !== S.project) return;
     document.querySelectorAll('img[src*="/images/"]').forEach((img) => {

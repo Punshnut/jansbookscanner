@@ -115,5 +115,14 @@ with tempfile.TemporaryDirectory() as tmp2:
     saved = analyse.saved(Path(tmp2))
     check("the saved list holds only blocks (the rows of a joined table did not leak into it)", saved and all(isinstance(b, dict) for b in saved), saved)
 check("nothing to save for an unread book", analyse.saved(Path("/nonexistent")) == [])
+from bookscan.science import formula_edits
+with tempfile.TemporaryDirectory() as tmp3:
+    r3 = Path(tmp3)
+    formula_edits.save(r3, "s000005_L", [0.2, 0.3, 0.6, 0.4], " x^2 + y^2 = z^2 ")
+    got = formula_edits.for_formula(formula_edits.load(r3), "s000005_L", [0.21, 0.31, 0.61, 0.41])
+    check("typed LaTeX is found again for the formula at that place", got == "x^2 + y^2 = z^2", got)
+    check("another place of the page gets none", formula_edits.for_formula(formula_edits.load(r3), "s000005_L", [0.2, 0.7, 0.6, 0.8]) is None)
+    formula_edits.save(r3, "s000005_L", [0.2, 0.3, 0.6, 0.4], "")
+    check("an empty text forgets the correction and the file", formula_edits.load(r3) == [] and not (r3 / formula_edits.FILE).exists())
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

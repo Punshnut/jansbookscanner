@@ -76,9 +76,9 @@ hp = [("1", [{"text": "1 Gut", "kind": "heading", "level": 1, "lines": 1}, {"tex
 done = HE.apply(hp, {"drop": ["Falsch"], "level": {"1.1 Tief": 4}})
 attempt("a dropped heading is text, another has its depth", lambda: [(q["kind"], q.get("level")) for q in done[0][1]] == [("heading", 1), ("body", 2), ("heading", 4)])
 HE.save(p.root, {"drop": ["x"], "level": {"y": 9, "z": 3}})
-attempt("edits are read back, bad depths left out", lambda: HE.load(p.root) == {"drop": ["x"], "level": {"z": 3}})
+attempt("edits are read back, bad depths left out", lambda: HE.load(p.root) == {"add": {}, "drop": ["x"], "level": {"z": 3}})
 r2 = subprocess.run([sys.executable, "-m", "bookscan", "headings", p.name, "--drop", "Falsch", "--level", "1.1 Tief=3"], capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent)))
-attempt("the command saves them", lambda: r2.returncode == 0 and HE.load(p.root) == {"drop": ["x", "Falsch"], "level": {"z": 3, "1.1 Tief": 3}})
+attempt("the command saves them", lambda: r2.returncode == 0 and HE.load(p.root) == {"add": {}, "drop": ["x", "Falsch"], "level": {"z": 3, "1.1 Tief": 3}})
 HE.save(p.root, {"drop": [], "level": {}})
 attempt("no edits, no file", lambda: not (p.root / HE.FILE).exists())
 from bookscan.core import fonts as FNT  # noqa: E402

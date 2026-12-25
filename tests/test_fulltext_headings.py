@@ -65,6 +65,10 @@ checks += [("parts above numbered chapters", hs[:2] == [(1, "ERSTER TEIL"), (2, 
 marked = O.fulltext_markdown("T", [("7", [para("Ein Absatz.", 1, 20)])], "de", True)
 plain = O.fulltext_markdown("T", [("7", [para("Ein Absatz.", 1, 20)])], "de")
 checks += [("visible page marks on request", "*[S. 7]*" in marked and "*[S. 7]*" not in plain), ("english marks", "*[p. 7]*" in O.fulltext_markdown("T", [("7", [para("A.", 1, 20)])], "en", True))]
+from bookscan.text import heading_edits as HE
+pgx = [("1", [{"kind": "body", "text": "Ein  Neuer\nAbschnitt"}, {"kind": "body", "text": "Text."}])]
+got = HE.apply(pgx, {"add": {"Ein Neuer Abschnitt": 2}, "drop": [], "level": {}})[0][1]
+checks.append(("a line named by hand becomes a heading of that depth", got[0]["kind"] == "heading" and got[0]["level"] == 2 and got[1]["kind"] == "body"))
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

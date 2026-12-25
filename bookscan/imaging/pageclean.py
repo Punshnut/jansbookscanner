@@ -541,3 +541,35 @@ def wipe_above_band(img: np.ndarray) -> tuple[np.ndarray, int]:
     out = img.copy()
     out[: y0 - 1] = tone
     return out, 1
+
+
+def wipe_foot_streaks(img: np.ndarray) -> tuple[np.ndarray, int]:
+    """Thin dark dashes along the foot of the page, below the last print and with nothing above them: the edge of the sheet or of the mat
+    that the straightening left in the picture (Kryptographie 116_R, 127_R). Only long, thin, isolated lines in the lowest 12 % go; a rule
+    that belongs to the print (a table's bottom line, a footnote rule) has print above it and stays."""
+    H, W = img.shape[:2]
+    top = int(0.88 * H)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    dark = (g[top:] < 110).astype(np.uint8)
+    lines = cv2.morphologyEx(dark, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, int(0.03 * W)), 1)))
+    if not lines.any():
+        return img, 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(lines, connectivity=8)
+    out, removed = img, 0
+    pix = img[: int(0.6 * H)].reshape(-1, 3)[:: 211]
+    pix = pix[pix.min(axis=1) > 170]
+    tone = np.median(pix, axis=0) if len(pix) > 200 else np.array([245, 245, 245])
+    for i in range(1, n):
+        x, y, w, h, _a = st[i]
+        if w < 0.03 * W or h > 0.012 * H:
+            continue
+        y += top
+        above = (g[max(0, y - int(0.05 * H)): max(0, y - int(0.008 * H)), max(0, x - int(0.05 * W)): x + w + int(0.05 * W)] < 110).mean()
+        if above > 0.002:                                       # print stands above it: the line belongs to the page
+            continue
+        if out is img:
+            out = img.copy()
+        pad = max(2, int(0.004 * H))
+        out[max(0, y - pad): y + h + pad, max(0, x - 2): x + w + 2] = tone
+        removed += 1
+    return out, removed

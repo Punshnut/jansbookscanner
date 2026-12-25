@@ -444,7 +444,7 @@ def band_folio(image: Path, side: str, cache: Path) -> tuple[str | None, float]:
     right page; both ends when the side is not known) is read as digits. (None, 0) where the page has no such band."""
     import cv2
     from ..imaging.layout import _head_band
-    key = f"{file_hash(image)}:{side}:band1"
+    key = f"{file_hash(image)}:{side}:band2"
     if cache.exists():
         k, _, rest = cache.read_text().partition("\n")
         if k == key:
@@ -478,6 +478,27 @@ def band_folio(image: Path, side: str, cache: Path) -> tuple[str | None, float]:
                 _, t, c = toks[0] if outer == "L" else toks[-1]
                 if c > bc:
                     best, bc = t, c
+            if bc < 0.75:                              # a grey band (not near black): the digits are lighter than the band; cut them out by that and read again
+                c0 = img[y0:y1, x0:x1].astype(np.float32)
+                dim = c0[c0 < np.percentile(c0, 60)]
+                med = float(np.median(dim)) if dim.size else 100.0
+                bw = cv2.resize(np.where(c0 > med + 28, 0, 255).astype(np.uint8), None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                tmp = cache.with_suffix(".band.png")
+                cv2.imwrite(str(tmp), bw)
+                for psm in ("7",):
+                    r = subprocess.run([tool("tesseract"), str(tmp), "-", "--psm", psm, "-c", "tessedit_char_whitelist=0123456789", "tsv"],
+                                       capture_output=True, text=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+                    alt = []
+                    for line in r.stdout.splitlines()[1:]:
+                        parts = line.split("\t")
+                        if len(parts) >= 12 and re.fullmatch(r"\d{1,4}", parts[11].strip()):
+                            alt.append((int(parts[6]), parts[11].strip(), float(parts[10]) / 100.0))
+                    alt.sort()
+                    if alt:
+                        _, t, c = alt[0] if outer == "L" else alt[-1]
+                        if c > bc:
+                            best, bc = t, c
+                tmp.unlink(missing_ok=True)
     cache.write_text(f"{key}\n{best or ''}\t{bc}")
     return best, bc
 

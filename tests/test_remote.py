@@ -77,6 +77,29 @@ check("after five wrong tries even the right code waits", last == 429 and call("
 eng.running = False
 check("no scan running: the page is told", json.loads(call("GET", "/state", cookie=ck)[2]) == {"running": False})
 check("and an action says so", call("POST", "/do", {"action": "trigger"}, cookie=ck)[0] == 400)
+import tempfile
+import cv2
+import numpy as np
+import sqlite3
+from pathlib import Path
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    (root / "raw").mkdir()
+    cv2.imwrite(str(root / "raw" / "a.jpg"), np.full((300, 400, 3), 200, np.uint8))
+    con = sqlite3.connect(root / "project.db")
+    con.execute("CREATE TABLE captures (id INTEGER PRIMARY KEY, file TEXT)")
+    con.execute("INSERT INTO captures VALUES (7, 'raw/a.jpg')")
+    con.commit()
+    con.close()
+    eng.p = type("P", (), {"root": root})()
+    base = eng.snapshot
+    eng.snapshot = lambda: {**base(), "last_scan": 7}
+    eng.running = True
+    check("the last picture is not given without the code", call("GET", "/last.jpg")[0] == 401)
+    got = call("GET", "/last.jpg", cookie=ck)
+    check("the last capture comes as a small picture", got[0] == 200 and got[2][:2] == b"\xff\xd8", got[2][:80])
+    eng.snapshot = base
+    eng.running = False
 r.stop()
 import bookscan.app.remote as RM
 RM.IDLE_OFF_S = 0.2

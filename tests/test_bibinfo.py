@@ -36,5 +36,7 @@ check("a year that stands further from the copyright sign", got2["year"] and got
 check("a publisher that was not in the list", got2["publisher"] and got2["publisher"][0]["value"] == "Propyläen", got2["publisher"])
 nothing = B.from_pages([(9, 9, [("© Verlag, ISBN 978-3-8362-2018-4", 40, 90), ("Der Aufbau des Buches", 41, 90)])])
 check("no year from the digits of an ISBN, no publisher from a common word", not nothing["year"] and not nothing["publisher"], nothing)
+both = B.from_pages([(1, 1, [("Springer Vieweg", 30, 90), ("ISBN 978-3-8362-2018-4 © 2020", 20, 90)]), (2, 2, [("Springer", 30, 90), ("Impressum ISBN 978-3-8362-2018-4", 20, 90)])])
+check("'Springer' beside 'Springer Vieweg' is one publisher, the full name", [h["value"] for h in both["publisher"]] == ["Springer Vieweg"], both["publisher"])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

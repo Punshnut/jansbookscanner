@@ -52,7 +52,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px
 .modal .big{width:100%;max-height:68vh;object-fit:contain;background:#000;border-radius:var(--r)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel2);box-shadow:var(--shadow);padding:10px 18px;border-radius:var(--r);z-index:30}
 .toast.bad{border-left:4px solid var(--bad)}.toast.ok{border-left:4px solid var(--ok)}
-.job{margin:8px 0}.job .bar{margin-top:6px}.bar.all{background:var(--line)}.bar.all>i{background:var(--ok,var(--acc));opacity:.85}.seg{display:inline-flex;background:var(--panel2);border-radius:var(--r);overflow:hidden}
+.job{margin:8px 0}.job .bar{margin-top:6px}.bar.all{background:var(--line);height:4px}.bar.all>i{background:color-mix(in srgb,var(--acc) 55%,var(--dim));opacity:1}.seg{display:inline-flex;background:var(--panel2);border-radius:var(--r);overflow:hidden}
 .seg button{background:none;border:0;color:var(--dim);padding:8px 14px;font:inherit;cursor:pointer}.seg button.on{background:var(--acc);color:var(--accfg);font-weight:600}
 kbd{background:var(--panel2);border-radius:2px;padding:1px 6px;font-size:12px}
 .set{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
@@ -321,7 +321,7 @@ html{scrollbar-gutter:stable}
 .drawer ul{list-style:none;margin:0;padding:0;overflow:auto;flex:1}.drawer li{display:flex;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}.drawer time{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}.drawer .nmsg{flex:1}
 #banner{position:fixed;left:18px;right:18px;bottom:84px;z-index:28;max-width:720px;margin:0 auto;box-shadow:var(--shadow);border-radius:var(--r);animation:tin .3s var(--ease)}
 #work{position:fixed;left:18px;bottom:18px;z-index:24;flex-basis:auto;width:min(440px,calc(100vw - 36px));background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:8px 12px}
-.wrow{flex-wrap:wrap}.wrow .bar{order:5;flex-basis:100%}.wrow .bar.all{order:4}.wrow .b{margin-inline-start:auto}
+.wrow{flex-wrap:wrap}.wrow .bar{order:5;flex-basis:100%}.wrow .bar.all{order:6}.wrow .b{margin-inline-start:auto}
 /* ---- the scan view holds still ---- */
 .count,.chip,#cnt small{font-variant-numeric:tabular-nums}
 .ctl #cnt{white-space:nowrap;overflow:hidden}.ctl #cnt small{font-size:14px}
@@ -973,8 +973,9 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .qbars .bar{height:6px;overflow:visible;background:var(--panel2);border-radius:0}
 .qbars .bar>i{border-radius:0;transition:none;background:linear-gradient(90deg,var(--acc) 0%,color-mix(in srgb,var(--acc) 15%,#fff) 50%,var(--acc) 100%) 0 0/200px 100%;animation:barrun 2.8s linear infinite;
   box-shadow:0 0 9px 1px color-mix(in srgb, var(--acc) 55%, transparent)}
-.qbars .bar.all>i{background-image:linear-gradient(90deg,var(--ok,var(--acc)) 0%,color-mix(in srgb,var(--ok,var(--acc)) 15%,#fff) 50%,var(--ok,var(--acc)) 100%);box-shadow:0 0 9px 1px color-mix(in srgb, var(--ok, var(--acc)) 55%, transparent)}
+.qbars .bar.all{height:4px}.qbars .bar.all>i{--tot:color-mix(in srgb,var(--acc) 55%,var(--dim));background-image:linear-gradient(90deg,var(--tot) 0%,color-mix(in srgb,var(--tot) 80%,#fff) 50%,var(--tot) 100%);box-shadow:none}
 .qbars .bar.paused>i{box-shadow:none;animation:none;background:var(--warn)}
 @keyframes barrun{from{background-position:-200px 0}to{background-position:0 0}}
 @media (prefers-reduced-motion:reduce){.qbars .bar>i{animation:none}}
 .wrow .bar>i,.wmini>i{transition:width .9s linear}
+.chipb.xdel{padding:4px 8px;margin-inline-start:-6px;color:var(--dim)}.chipb.own{background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line)}

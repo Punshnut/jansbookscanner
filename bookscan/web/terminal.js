@@ -2,7 +2,7 @@
 // The terminal of jbs, mirrored in the browser: read-only, the same text, with colours, carriage returns and progress bars
 // drawn the way a terminal draws them. The server keeps the latest text (core/termlog.py); this panel asks for what is new.
 
-const TERM = { seq: 0, lines: [[]], row: 0, col: 0, style: "", open: false, follow: true, timer: null, unread: 0, dirty: new Set(), filter: "" };
+const TERM = { seq: 0, lines: [[]], row: 0, col: 0, style: "", open: false, follow: true, timer: null, unread: 0, dirty: new Set(), filter: "", kind: "" };
 const TERM_MAX = 30000;                                                  // lines kept in the page
 const ANSI16 = ["k", "r", "g", "y", "b", "m", "c", "w"];
 
@@ -105,10 +105,11 @@ function termDraw() {
   const empty = document.querySelector("#termEmpty"); if (empty) empty.classList.toggle("hidden", TERM.lines.some((l) => l.length));
   const jump = document.querySelector("#termJump"); if (jump) jump.classList.add("hidden");
 }
+const TERMKIND = { error: /error|traceback|exception|failed|abort|fehler/, warn: /warn|skipped|not found|missing|could not|uncertain/, task: /export|ocr|check|process|job|backup|survey|repair|queue|import|render|straighten/ };
 function termFilter() {
   const box = document.querySelector("#termBody"); if (!box) return;
-  const q = TERM.filter.toLowerCase();
-  for (const d of box.children) d.classList.toggle("hidden", !!q && !d.textContent.toLowerCase().includes(q));
+  const q = TERM.filter.toLowerCase(), kind = TERMKIND[TERM.kind];
+  for (const d of box.children) { const x = d.textContent.toLowerCase(); d.classList.toggle("hidden", (!!q && !x.includes(q)) || (!!kind && !kind.test(x))); }
 }
 
 async function termPoll() {
@@ -133,6 +134,7 @@ function termToggle(on) {
   if (TERM.open && !p) {
     p = document.createElement("aside"); p.id = "termPanel"; p.setAttribute("aria-label", t("Terminal"));
     p.innerHTML = `<div class="thead" id="termGrip" title="${esc(t("Drag to change the height"))}"><b>${esc(t("Terminal"))}</b><span class="hint">${esc(t("a mirror of the terminal where jbs runs, read-only"))}</span><span class="sp"></span>
+      <select id="termKind" aria-label="${esc(t("Kind of line"))}"><option value="">${esc(t("All lines"))}</option><option value="error">${esc(t("Errors"))}</option><option value="warn">${esc(t("Warnings"))}</option><option value="task">${esc(t("Tasks"))}</option></select>
       <input id="termFind" type="search" placeholder="${esc(t("Filter lines"))}" aria-label="${esc(t("Filter lines"))}">
       <button class="b sm" id="termFollow" aria-pressed="true">${esc(t("Follow"))}</button><button class="b sm" id="termCopy">${esc(t("Copy"))}</button><button class="b sm" id="termClear">${esc(t("Clear"))}</button><button class="b sm" id="termNotes">${esc(t("Messages"))}</button><button class="b sm ic" id="termClose" aria-label="${esc(t("Close"))}">×</button></div>
       <div id="termBody" class="tbody" tabindex="0" role="log" aria-live="off"></div><div id="termEmpty" class="tempty hidden">${esc(t("Nothing printed yet in this run of jbs."))}</div><button class="b sm hidden" id="termJump">${esc(t("Jump to the end"))}</button>`;
@@ -146,6 +148,7 @@ function termToggle(on) {
     p.querySelector("#termClose").onclick = () => termToggle(false);
     p.querySelector("#termClear").onclick = () => { TERM.lines = [[]]; TERM.row = TERM.col = 0; TERM.all = true; termDraw(); };
     p.querySelector("#termCopy").onclick = () => navigator.clipboard.writeText(TERM.lines.map((l) => l.map((c) => c[0]).join("").replace(/\s+$/, "")).join("\n").replace(/\n+$/, "\n")).then(() => toast(t("Copied"), "ok"));
+    p.querySelector("#termKind").onchange = (e) => { TERM.kind = e.target.value; termFilter(); };
     p.querySelector("#termFind").oninput = (e) => { TERM.filter = e.target.value; termFilter(); };
     const grip = p.querySelector("#termGrip");                                    // drag the head to change the height
     grip.onpointerdown = (e) => {

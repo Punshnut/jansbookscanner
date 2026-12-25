@@ -8,7 +8,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/projects/{name}/scans` | the separate scans of the book this project belongs to (name, label, pages, last) |
 | `POST /api/projects/{name}/scans` | `{"action": "add", "label", "source": "scan"\|"import"}` starts another scan of the book (a project of its own with the same details and setup); `{"action": "detach"}` makes this project a book of its own again |
 | `GET /api/projects/{name}/outline` | the headings of the book of the last export: level, text, printed page, place in the book, `dropped`, `original` depth |
-| `GET/POST /api/projects/{name}/headings` | the corrections to the headings; POST `{"action": "level"\|"drop"\|"restore"\|"original"\|"reset", "text", "level"}` |
+| `GET/POST /api/projects/{name}/headings` | the corrections to the headings; POST `{"action": "level"\|"drop"\|"restore"\|"original"\|"add"\|"unadd"\|"reset", "text", "level"}` (`add`: this line of the text becomes a heading of that depth) |
 | `GET /api/projects/{name}/precision` | the equal-precision table of the last export (per chapter) |
 | `GET /api/health` | tools, OCR languages, free space |
 | `GET /api/projects` · `POST /api/projects` `{name, layout, title, …}` | list · create |
@@ -19,7 +19,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{p}/pages/{pos}/stitch` `{positions}` or `{clear:true}` | combine captures |
 | `POST /api/projects/{p}/restore` `{scan}` · `GET …/trash` | restore · trash |
 | `GET /api/projects/{p}/issues` · `GET …/toc` | findings · table of contents |
-| `POST /api/projects/{p}/jobs` `{kind: process\|check\|export, force, ocr, variants}` | background job |
+| `POST /api/projects/{p}/jobs` `{kind: process\|check\|export\|repair, force, ocr, variants}` | background job (`repair` applies the sure repairs of `jbs repair`) |
 | `GET /api/remote` · `POST /api/remote {on}` | the phone remote (beta): state, addresses and code; switch it, see [phone-remote.md](phone-remote.md) |
 | `GET /api/jobs[/{id}]` | job progress |
 | `GET/POST /api/shutdown` | POST closes the program like Ctrl+C, GET says how far that is |
@@ -30,6 +30,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/projects/{name}/bibliography` | ISBN, title, author, publisher, year as read off the book, with the scan each comes from |
 | `POST /api/jobs/{id}/pause`, `/resume`; `GET /api/projects/{name}/perf` | see [Processing](processing.md#small-steps-pause-continue-redo-measure) |
 | `GET /api/projects/{name}/science` | tables and formulas of the last export; `/science/table/{n}.csv`, see [Science](science.md) |
+| `POST /api/projects/{name}/formulas/edit` | LaTeX typed by hand for a formula: `{page, share, latex}`; kept in `formula_edits.json` and put on the formula at that place at every export (an empty text forgets it) |
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |

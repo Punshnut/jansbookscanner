@@ -32,7 +32,14 @@ function queueRow(j, waiting) {
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
     <span class="qt"><span class="qh"><b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small></span>
     <span class="qa">${move}${act}</span>
-    ${j.state === "running" && j.total ? `<div class="qbars">${overallBar(j)}<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div></div>` : ""}</div>`;
+    ${j.state === "running" && j.total ? `<div class="qbars"><div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${overallBar(j)}</div>` : ""}</div>`;
+}
+
+/** The work in the background (reading and rendering of new captures) is part of the line too, below the tasks. */
+function bgRow() {
+  const bg = typeof bgActive === "function" ? bgActive() : null; if (!bg) return "";
+  return `<div class="qrow running"><span class="qn"><span class="spin"></span></span><span class="qt"><span class="qh"><b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}</span><small>${bgSay(bg)}</small></span><span class="qa"></span>
+    <div class="qbars"><div class="bar"><i style="width:${Math.round((1000 * bg.done) / bg.total) / 10}%"></i></div></div></div>`;
 }
 
 /** The line itself, redrawn every second while the tab is open. */
@@ -43,7 +50,7 @@ function paintQueue() {
     .sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3) || (a.order ?? 0) - (b.order ?? 0) || a.started - b.started);
   let waiting = 0;
   const left = jobs.some((j) => j.state === "interrupted");
-  setHtml(box, `<div class="row qhead"><b>${esc(t("Line of tasks"))}</b><span class="hint">${esc(queueSummary(jobs) || t("Nothing is waiting"))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}`);
+  setHtml(box, `<div class="row qhead"><b>${esc(t("Line of tasks"))}</b><span class="hint">${esc(queueSummary(jobs) || (bgRow() ? "" : t("Nothing is waiting")))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}${bgRow()}`);
 }
 
 let QCAND = [];
@@ -68,9 +75,9 @@ function paintQueueForm() {
     <div class="rlist qlist">${QCAND.map((b) => `<label class="rrow"><input type="checkbox" data-book="${esc(b.name)}" ${(first ? false : keep.has(b.name)) ? "checked" : ""}><span class="rt"><b>${esc(b.title)}</b><small>${esc(t("{n} pages", { n: b.pages }))} · ${esc(NAME()[b.state])}${b.behind.length ? ": " + esc(b.behind.map(GROUP).join(" + ")) : ""}</small></span><em class="qest" data-est="${esc(b.name)}"></em></label>`).join("")}</div>`
     : `<div class="empty">${esc(t("There are no books with pages yet."))}</div>`;
   $("#qOpts").innerHTML = `<b>${esc(t("What to do"))}</b>
-    <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
+    <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")], ["repair", t("Repair what is sure")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
     <div class="qopts">
-      <label class="chk"><input type="checkbox" id="qPart" ${o.part ? "checked" : ""}> ${esc(t("only what is out of date"))}<small class="hint">${esc(t("a book that is behind renews only its PDFs or only its text files where that is enough"))}</small></label>
+      <div class="seg" id="qScope" title="${esc(t("a book that is behind renews only its PDFs or only its text files where that is enough"))}"><button data-p="part" class="${o.part ? "on" : ""}">${esc(t("only what is out of date"))}</button><button data-p="all" class="${o.part ? "" : "on"}">${esc(t("Renew all files"))}</button></div>
       <label class="chk"><input type="checkbox" id="qForce" ${o.force ? "checked" : ""}> ${esc(t("recompute everything"))}<small class="hint">${esc(t("straighten and render every page again (long)"))}</small></label>
       <label class="chk"><input type="checkbox" id="qRedo" ${o.redo ? "checked" : ""}> ${esc(t("read the text again"))}<small class="hint">${esc(t("after changing the languages: every page is read again"))}</small></label>
       <label class="chk"><input type="checkbox" id="qOcr" ${o.ocr ? "checked" : ""}> ${esc(t("with text recognition (OCR)"))}</label>
@@ -78,10 +85,10 @@ function paintQueueForm() {
     </div>
     <div class="row qgo"><button class="b pri" id="qGo">${esc(t("Put into the queue"))}</button><span class="hint" id="qSum"></span></div>`;
   const reflect = () => {
-    o.kind = $("#qKind .on").dataset.k; o.part = $("#qPart").checked; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked; o.ocr = $("#qOcr").checked; o.varsAuto = $("#qVarAuto").checked;
+    o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked; o.ocr = $("#qOcr").checked; o.varsAuto = $("#qVarAuto").checked;
     o.vars = [...document.querySelectorAll("[data-var]:checked")].map((x) => x.dataset.var);
     document.querySelectorAll("[data-var]").forEach((x) => (x.disabled = o.varsAuto));
-    $("#qPart").disabled = o.kind !== "export" || o.force; $("#qRedo").disabled = o.kind !== "export"; $("#qOcr").disabled = o.kind !== "export"; $("#qVars").classList.toggle("hidden", o.kind !== "export");
+    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qOcr").disabled = o.kind !== "export"; $("#qVars").classList.toggle("hidden", o.kind !== "export");
     let total = 0, n = 0;
     document.querySelectorAll("#qBooks input[data-book]").forEach((x) => {
       const b = QCAND.find((c) => c.name === x.dataset.book), est = o.force || o.redo ? b.est_full_s : b.est_s;
@@ -93,6 +100,7 @@ function paintQueueForm() {
   };
   document.querySelectorAll("#qBooks [data-ab]").forEach((b) => (b.onclick = () => { document.querySelectorAll("#qBooks input[data-book]").forEach((x) => (x.checked = b.dataset.ab === "all" ? true : b.dataset.ab === "none" ? false : QCAND.find((l) => l.name === x.dataset.book).state !== "current")); reflect(); }));
   $("#qBooks").onchange = reflect; $("#qOpts").onchange = reflect;
+  $("#qScope").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.disabled) return; document.querySelectorAll("#qScope button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
   $("#qKind").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#qKind button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
   $("#qGo").onclick = async () => {
     reflect();
