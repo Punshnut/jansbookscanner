@@ -482,7 +482,7 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
 @keyframes countup{0%{transform:translateY(.35em);opacity:0}}
 .strip img.new{animation:slidein .4s cubic-bezier(.2,.8,.3,1)}
 @keyframes slidein{from{transform:translateX(-24px) scale(.85);opacity:0}}
-.progress{height:4px;margin-top:6px;border-radius:2px;background:var(--line);overflow:hidden}.progress i{display:block;height:100%;background:var(--ok);transition:width .6s ease}
+.progress{height:7px;margin-top:8px;border-radius:999px;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent);overflow:visible}
 
 /* ---- editor: selection, panning, areas to other pages ---- */
 .z.sel{outline:2px solid var(--acc);outline-offset:2px}
@@ -650,7 +650,7 @@ header{align-items:flex-start}
 #work .wsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--dim);display:flex;align-items:center;gap:6px}
 #work .wsum b{color:var(--fg);font-weight:600}#work .wsum .wp{color:var(--acc);font-variant-numeric:tabular-nums}
 #work .wcol{background:none;border:0;color:var(--dim);cursor:pointer;font-size:14px;line-height:1;padding:4px 7px;border-radius:var(--r)}#work .wcol:hover{background:var(--panel2);color:var(--fg)}
-#work .wmini{display:none;height:3px;margin:0 -14px;background:var(--line)}#work .wmini i{display:block;height:100%;background:var(--acc);transition:width .4s}
+#work .wmini{display:none;margin:0 -14px;background:var(--line)}
 #work.col{width:min(440px,calc(100vw - 36px));padding:0 14px;border-radius:var(--r) var(--r) 0 0}#work.col .wrows{display:none}#work.col .wmini{display:block}#work.col .whead{padding:6px 0 7px}
 #work .wrow:first-child{padding-top:4px}
 @media(prefers-reduced-motion:reduce){#work .wmini i{transition:none}}
@@ -969,13 +969,106 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .qrow .qbars{grid-column:2 / -1;display:flex;flex-direction:column;gap:4px;margin-top:2px}
 .wrow .ww{grid-column:2 / 4;text-align:right;color:var(--dim);opacity:.8;font-size:12px;font-variant-numeric:tabular-nums;line-height:1.3}
 
-/* the bars of the queue tab: square, smooth, a glow round the progress and a calm light that runs through it in the direction it fills */
-.qbars .bar{height:6px;overflow:visible;background:var(--panel2);border-radius:0}
-.qbars .bar>i{border-radius:0;transition:none;background:linear-gradient(90deg,var(--acc) 0%,color-mix(in srgb,var(--acc) 15%,#fff) 50%,var(--acc) 100%) 0 0/200px 100%;animation:barrun 2.8s linear infinite;
-  box-shadow:0 0 9px 1px color-mix(in srgb, var(--acc) 55%, transparent)}
-.qbars .bar.all{height:4px}.qbars .bar.all>i{--tot:color-mix(in srgb,var(--acc) 55%,var(--dim));background-image:linear-gradient(90deg,var(--tot) 0%,color-mix(in srgb,var(--tot) 80%,#fff) 50%,var(--tot) 100%);box-shadow:none}
-.qbars .bar.paused>i{box-shadow:none;animation:none;background:var(--warn)}
-@keyframes barrun{from{background-position:-200px 0}to{background-position:0 0}}
-@media (prefers-reduced-motion:reduce){.qbars .bar>i{animation:none}}
-.wrow .bar>i,.wmini>i{transition:width .9s linear}
+/* the colours of the progress bars (what is being done), in the order of the work: blue, cyan, violet, rose, amber. Neighbours are close in hue, so the
+   blends between them stay clear (no grey in between); one set for each look */
+:root{--p-geo:#4a74c9;--p-render:#2fa9bd;--p-ocr:#8a6fd1;--p-text:#d4659b;--p-pdf:#e0a03a;--p-base:#7d93bd;--p-light:#ffffff;--p-shine:#ffffff66}
+:root[data-skin=clean][data-theme=light]{--p-geo:#2f6fe8;--p-render:#14b4d6;--p-ocr:#8a55f0;--p-text:#ee4f95;--p-pdf:#f5a31a;--p-base:#8aa4d8;--p-shine:#ffffff99}
+:root[data-theme=dark]{--p-geo:#7fa4ee;--p-render:#62cfe2;--p-ocr:#b49af0;--p-text:#ee8fbd;--p-pdf:#efc264;--p-base:#5c7099;--p-light:#e9efff;--p-shine:#ffffff33}
+:root[data-skin=clean][data-theme=dark]{--p-geo:#6a9cff;--p-render:#46e0f2;--p-ocr:#a98bff;--p-text:#ff7fb6;--p-pdf:#ffc247;--p-base:#52638f;--p-shine:#ffffff40}
+
+/* The bars of the queue tab, the floating bar and the export view. The colours of a bar are one picture laid over the whole track (`--waves`, stops in
+   shares of the track) and the fill shows its left part (`--w` is the fill's share, so the colours stay where they are while it grows). Over that:
+   a second copy of the colours that drifts slowly to and fro and is blurred (the colours move through the bar), and a soft light that sweeps in the
+   direction of the filling. Only transform, opacity and background position move: nothing flickers or jumps. The whole is the thick bar, the step
+   the thin one. The thick one keeps the colour of what was done in each part, as segments that melt into each other. */
+@property --w{syntax:"<number>";inherits:false;initial-value:1}
+.qbars .bar,.wrow .bar,.job .bar,#work .wmini,.closing .bar{height:6px;overflow:visible;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));border-radius:999px;box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent)}
+.qbars .bar.all,.wrow .bar.all,.job .bar.all,.closing .bar{height:11px}
+#work .wmini{height:5px;border-radius:0}
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{--tone:var(--p-geo);position:relative;overflow:hidden;display:block;border-radius:inherit;height:100%;
+  background-image:var(--waves,linear-gradient(in oklab 90deg,var(--tone),var(--tone)));background-size:calc(10000% / var(--w)) 100%;background-repeat:no-repeat;
+  box-shadow:0 0 0 0 transparent;animation:barglow 6s ease-in-out infinite,barhue 15s ease-in-out infinite alternate;transition:width .9s linear,--w .9s linear}
+.qbars .bar>i{transition:none}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before{content:"";position:absolute;top:-30%;bottom:-30%;left:0;width:70%;pointer-events:none;filter:blur(5px);
+  background:linear-gradient(90deg,transparent 0%,var(--p-shine) 50%,transparent 100%);transform:translateX(-100%);animation:barsweep 4.6s cubic-bezier(.4,.1,.5,.9) infinite;animation-delay:var(--ph,0s)}
+.qbars .bar>i::after,.wrow .bar>i::after,.job .bar>i::after,#work .wmini>i::after,.closing .bar>i::after,.progress>i::after{content:"";position:absolute;inset:-60% -10%;pointer-events:none;filter:blur(6px);opacity:.7;
+  background:radial-gradient(ellipse 38% 55% at 30% 50%,color-mix(in srgb,var(--p-light) 55%,transparent),transparent 100%),radial-gradient(ellipse 30% 50% at 75% 50%,color-mix(in srgb,var(--tone) 55%,var(--p-light)),transparent 100%);
+  background-size:140% 100%;background-repeat:no-repeat;animation:bardrift 12s ease-in-out infinite alternate;animation-delay:var(--pd,0s)}
+.qbars .bar.all>i,.wrow .bar.all>i,.job .bar.all>i{--tone:var(--p-base)}
+.qbars .bar.paused>i,.wrow .bar.paused>i,.job .bar.paused>i{box-shadow:none;animation:none;background-image:none;background:var(--warn)}
+.bar.paused>i::before,.bar.paused>i::after{display:none}
+/* the more is being worked on at once in the background, the quicker the light sweeps (never faster than twice as quick) */
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before{animation-duration:calc(3.8s / var(--busy,1))}
+@keyframes barsweep{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@keyframes bardrift{from{background-position:0% 0,100% 0}to{background-position:100% 0,0% 0}}
+@keyframes barhue{from{filter:hue-rotate(-10deg) saturate(1)}to{filter:hue-rotate(10deg) saturate(1.12)}}
+@keyframes barglow{0%,100%{box-shadow:0 0 5px 0 color-mix(in srgb,var(--tone) 35%,transparent)}50%{box-shadow:0 0 13px 1px color-mix(in srgb,var(--tone) 50%,transparent)}}
+@media (prefers-reduced-motion:reduce){.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.bar>i::before,.bar>i::after,.wmini>i::before,.wmini>i::after{animation:none}}
+
 .chipb.xdel{padding:4px 8px;margin-inline-start:-6px;color:var(--dim)}.chipb.own{background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line)}
+.wmini>i{transition:width .9s linear}
+
+/* the calm of the book: zones from the thresholds, a dot for the movement now, a line that fills while the book has been calm */
+.calm{--a:30%;--b:70%;--cp:0%;--ready:0;--zone:var(--dim);position:relative;height:16px;margin:8px 0 6px}
+.calm[data-zone=calm]{--zone:var(--p-pdf)}.calm[data-zone=mid]{--zone:var(--p-render)}.calm[data-zone=moving]{--zone:var(--red)}
+.calmzones{position:absolute;inset:4px 0;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--p-pdf) 34%,var(--panel2)) 0,color-mix(in srgb,var(--p-pdf) 34%,var(--panel2)) calc(var(--a) - 4%),
+  color-mix(in srgb,var(--p-render) 30%,var(--panel2)) calc(var(--a) + 6%),color-mix(in srgb,var(--p-render) 30%,var(--panel2)) calc(var(--b) - 6%),color-mix(in srgb,var(--red) 34%,var(--panel2)) calc(var(--b) + 6%),color-mix(in srgb,var(--red) 34%,var(--panel2)) 100%);
+  transition:box-shadow .6s ease}
+.calmfill{position:absolute;left:0;top:4px;bottom:4px;width:var(--cp);border-radius:5px;background:linear-gradient(90deg,transparent 0,var(--zone) 70%);opacity:.55;transition:width .35s cubic-bezier(.3,.7,.3,1),background .5s ease}
+.calmdot{position:absolute;top:50%;left:var(--cp);width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);background:var(--panel);border:2px solid var(--zone);
+  box-shadow:0 0 8px color-mix(in srgb,var(--zone) 55%,transparent);transition:left .35s cubic-bezier(.3,.7,.3,1),border-color .5s ease,box-shadow .5s ease}
+.calmready{position:absolute;left:0;bottom:0;height:2px;width:calc(var(--ready) * 100%);border-radius:2px;background:var(--p-pdf);opacity:.8;transition:width .3s linear}
+.calm.ready .calmzones{box-shadow:0 0 12px color-mix(in srgb,var(--p-pdf) 50%,transparent)}.calm.ready .calmready{opacity:1;box-shadow:0 0 8px var(--p-pdf)}
+.calm[data-zone=idle] .calmdot{border-color:var(--line);box-shadow:none}.calm[data-zone=idle] .calmfill{opacity:0}
+@media (prefers-reduced-motion:reduce){.calmfill,.calmdot,.calmready,.calmzones{transition:none}}
+
+/* the button of a message: a soft pill in the colour of the message, no raw button */
+.tact{font:inherit;font-size:13px;font-weight:600;border:0;border-radius:999px;padding:5px 14px;margin-left:12px;cursor:pointer;color:var(--fg);background:color-mix(in srgb,var(--fg) 9%,transparent);
+  transition:background .2s ease,box-shadow .2s ease}
+.tcard.warn .tact,li.warn .tact{background:color-mix(in srgb,var(--warn) 22%,transparent);color:var(--fg)}.tcard.bad .tact,li.bad .tact{background:color-mix(in srgb,var(--bad) 20%,transparent)}.tcard.ok .tact,li.ok .tact{background:color-mix(in srgb,var(--ok) 22%,transparent)}
+.tact:hover{background:color-mix(in srgb,var(--acc) 24%,transparent)}.tact:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* colours of the lamp and the calm of the book: no traffic light, mixed colours that belong to the look (teal, orchid, coral) */
+:root{--m-ok:#3fa59d;--m-mid:#9078cf;--m-hot:#df7466}
+:root[data-skin=clean][data-theme=light]{--m-ok:#16b3a5;--m-mid:#8b69ee;--m-hot:#ff6b5c}
+:root[data-theme=dark]{--m-ok:#6fd0c6;--m-mid:#b39bf0;--m-hot:#f2928a}
+:root[data-skin=clean][data-theme=dark]{--m-ok:#4fe3d4;--m-mid:#a98bff;--m-hot:#ff8a7a}
+.lamp,.lamp.green,.lamp.yellow,.lamp.red{background:radial-gradient(circle at 34% 28%,color-mix(in srgb,var(--c) 45%,#fff) 0,var(--c) 62%);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 40%,transparent),0 0 10px color-mix(in srgb,var(--c) 45%,transparent);transition:background .6s ease,box-shadow .6s ease}
+.lamp{--c:var(--dim)}.lamp.green{--c:var(--m-ok)}.lamp.yellow{--c:var(--m-mid)}.lamp.red{--c:var(--m-hot);animation:lampbreath 3.4s ease-in-out infinite}
+@keyframes lampbreath{0%,100%{box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 40%,transparent),0 0 8px color-mix(in srgb,var(--c) 40%,transparent)}50%{box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 40%,transparent),0 0 16px color-mix(in srgb,var(--c) 70%,transparent)}}
+.calm[data-zone=calm]{--zone:var(--m-ok)}.calm[data-zone=mid]{--zone:var(--m-mid)}.calm[data-zone=moving]{--zone:var(--m-hot)}
+.calmzones{background:linear-gradient(90deg,color-mix(in srgb,var(--m-ok) 34%,var(--panel2)) 0,color-mix(in srgb,var(--m-ok) 34%,var(--panel2)) calc(var(--a) - 4%),
+  color-mix(in srgb,var(--m-mid) 30%,var(--panel2)) calc(var(--a) + 6%),color-mix(in srgb,var(--m-mid) 30%,var(--panel2)) calc(var(--b) - 6%),color-mix(in srgb,var(--m-hot) 34%,var(--panel2)) calc(var(--b) + 6%),color-mix(in srgb,var(--m-hot) 34%,var(--panel2)) 100%)}
+.calmready{background:var(--m-ok)}.calm.ready .calmzones{box-shadow:0 0 12px color-mix(in srgb,var(--m-ok) 50%,transparent)}.calm.ready .calmready{box-shadow:0 0 8px var(--m-ok)}
+@media (prefers-reduced-motion:reduce){.lamp.red{animation:none}}
+
+/* the strip of the last captures: the pages that were made of them, sideways scrolling, a click opens them large */
+.strip{scroll-snap-type:x proximity;scrollbar-width:thin;gap:10px;padding:6px 2px 8px}
+.strip .cap{all:unset;box-sizing:border-box;position:relative;flex:none;display:flex;gap:4px;cursor:pointer;border-radius:var(--r);scroll-snap-align:start;min-width:64px;height:100px;padding:3px;
+  background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line);transition:box-shadow .25s ease,transform .25s ease}
+.strip .cap:hover{transform:translateY(-1px);box-shadow:inset 0 0 0 1px var(--acc),var(--shadow)}.strip .cap:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.strip .cap.ready{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--m-ok) 55%,var(--line))}
+.strip .capph{position:absolute;inset:3px;border-radius:calc(var(--r) - 1px);background-size:cover;background-position:center;filter:blur(3px) saturate(.8);opacity:.45;transition:opacity .4s ease}
+.strip .cap.ready .capph{opacity:0}
+.strip .capimgs{position:relative;display:flex;gap:4px;align-items:stretch}
+.strip .capp{position:relative;display:block}.strip .capp img{height:92px;width:auto;min-width:50px;display:block;border-radius:calc(var(--r) - 1px);background-color:var(--panel);opacity:1;transition:opacity .4s ease}
+.strip .capp img.waiting{opacity:.2}
+.strip .chip{position:absolute;left:4px;bottom:4px;font:600 11px/1 var(--font,system-ui);font-style:normal;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--fg);backdrop-filter:blur(3px)}
+.strip .chip.found{box-shadow:inset 0 0 0 1px var(--m-ok);color:var(--fg)}.strip .chip.none{box-shadow:inset 0 0 0 1px var(--m-hot)}
+.strip .capimgs>.chip.wait{position:static;align-self:center;margin:0 8px}
+.bigpages{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}.bigp{margin:0;flex:1 1 360px;max-width:720px}.bigp img{width:100%;display:block;border-radius:var(--r);box-shadow:var(--shadow)}.bigp figcaption{text-align:center;color:var(--dim);font-size:13px;padding-top:6px}
+
+/* more to read from the bars, and calm at every moment: fine borders between the stages of the whole, the stage that runs as a light field on the track,
+   the percentage at the end of the fill, a breathing light on the empty track at the start, a soft glow when it is full */
+:root{--p-field:#ffffff55;--p-tick:#ffffff88}
+:root[data-theme=dark]{--p-field:#ffffff14;--p-tick:#ffffff40}
+.qbars .bar,.wrow .bar,.job .bar{position:relative}
+.qbars .bar>i,.wrow .bar>i,.job .bar>i,#work .wmini>i,.closing .bar>i,.progress>i{min-width:14px}
+.bar.all{background-image:var(--here,none)}
+.bar.all::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:var(--ticks,none)}
+.bar .pct{white-space:nowrap;position:absolute;top:50%;transform:translate(-100%,-50%);padding-right:8px;font:700 8.5px/1 system-ui,sans-serif;letter-spacing:.03em;color:#fff;
+  text-shadow:0 0 4px #0006;pointer-events:none;transition:left .9s linear;font-variant-numeric:tabular-nums}
+.bar.starting{background-image:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--p-geo) 24%,transparent) 50%,transparent 100%),var(--here,none);background-size:45% 100%,100% 100%;background-repeat:no-repeat;animation:barwait 3.2s ease-in-out infinite}
+@keyframes barwait{0%{background-position:-45% 0,0 0}100%{background-position:145% 0,0 0}}
+.bar.full{box-shadow:0 0 12px color-mix(in srgb,var(--p-pdf) 45%,transparent)}
+@media (prefers-reduced-motion:reduce){.bar.starting{animation:none}}

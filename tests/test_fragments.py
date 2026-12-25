@@ -116,6 +116,19 @@ def main() -> int:
     ok = nf == 1 and got[955:970, 150:600].min() > 200 and got[560:563, 150:600].max() < 100 and nk == 0 and kept[940:943, 90:600].max() < 100
     print("OK  " if ok else "FAIL", " a lone dash line at the foot is wiped, a rule that belongs to print stays")
     bad += 0 if ok else 1
+    from bookscan.imaging.pageclean import clamp_mask, prune_interior
+    cl = np.full((1000, 800, 3), 245, np.uint8)
+    cl[300:420, 380:470] = (20, 20, 20)
+    cl[380:420, 390:460] = (30, 30, 230)                    # a black clamp with a red head, hanging into the middle of the page
+    om = np.zeros((1000, 800), np.uint8)
+    om[300:420, 380:470] = 255
+    pr, nd = prune_interior(om, flat=cl)
+    pic = np.full((1000, 800, 3), 245, np.uint8)
+    pic[300:420, 380:470] = (90, 140, 90)                   # a green patch of a picture of about the same size
+    pp, npc = prune_interior(om, flat=pic)
+    ok = nd == 0 and pr.any() and clamp_mask(om, cl).any() and npc == 1 and not pp.any() and not clamp_mask(om, pic).any()
+    print("OK  " if ok else "FAIL", " a black and red clamp in the middle of the page is kept in the mask, a patch of a picture is not")
+    bad += 0 if ok else 1
     print("Result:", "all ok" if not bad else f"{bad} failures")
     return 1 if bad else 0
 

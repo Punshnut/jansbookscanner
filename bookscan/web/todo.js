@@ -90,15 +90,12 @@ async function countOpen() {
   paint();
 }
 
-/** Once per book and visit: the pages that must be scanned before the book goes back. */
-const TOLD = new Set();
+/** The pages that must be scanned before the book goes back: one note that follows the book (see liveNote), gone when they are in. */
 function tellOpen() {
   const info = S.info; if (!info) return;
   const first = (info.todo || []).find((i) => i.kind === "missing" || i.kind === "unfinished");
   document.querySelectorAll(".exportBadge").forEach((x) => x.classList.toggle("hidden", !(info.stale || []).length));
-  if (!first || TOLD.has(S.project + todoText(first))) return;
-  TOLD.add(S.project + todoText(first));
-  toast(todoText(first), "warn", { label: t("Show"), fn: () => go("scan") });
+  liveNote("todo:" + S.project, first ? todoText(first) : "", "warn", first ? { label: t("Show"), fn: () => go("scan") } : null);
 }
 
 /** The card on top of the export view. */

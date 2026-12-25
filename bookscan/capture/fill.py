@@ -273,7 +273,7 @@ def place(p, capture_id: int, gap: dict | None, numbers: dict[str, int] | None =
     _set_info(p, capture_id, fill="placed", fill_numbers=numbers)
 
 
-DEFECTS = ("hand_in_picture", "object_on_text", "glare", "cropped", "text_at_gutter", "number_covered", "gutter_tight", "wavy_lines", "lines_tilted")
+DEFECTS = ("hand_in_picture", "object_on_text", "glare", "cropped", "text_at_gutter", "number_covered", "gutter_tight", "wavy_lines", "lines_tilted", "print_outside")
 
 
 def _quality(p, capture_id: int) -> float:

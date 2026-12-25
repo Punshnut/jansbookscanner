@@ -17,6 +17,31 @@ function toast(msg, kind = "", action = null) {
   if (action) { note.entry = { msg, fn: action.fn }; (S.undo = S.undo || []).push(note.entry); if (S.undo.length > 20) S.undo.shift(); }
   float(note); paintNotes();
 }
+/** A message that belongs to a condition ("pages are still to be scanned"): one note per key, it floats once when it first appears, follows the
+ * condition by itself (new text in place, gone when the condition is gone, also while scanning) and never pops up again and again; a
+ * condition that comes back within five minutes returns quietly into the column and the bell. `msg` empty: the condition is over. */
+const LIVE_GONE = new Map();
+function liveNote(key, msg, kind = "warn", action = null) {
+  const note = NOTES.find((x) => x.key === key);
+  if (!msg) {
+    if (!note) return;
+    NOTES.splice(NOTES.indexOf(note), 1); LIVE_GONE.set(key, Date.now());
+    document.querySelectorAll(`[data-note="${note.id}"]`).forEach((x) => x.remove());
+    if (note.entry) S.undo = (S.undo || []).filter((x) => x !== note.entry);
+    paintNotes(); return;
+  }
+  if (note) {
+    const changed = note.msg !== msg;
+    note.msg = msg; note.kind = kind;
+    if (action && !note.action) note.action = action;
+    if (changed) { document.querySelectorAll(`[data-note="${note.id}"] .nmsg`).forEach((x) => (x.textContent = msg)); paintNotes(); }
+    return;
+  }
+  const quiet = Date.now() - (LIVE_GONE.get(key) || 0) < 5 * 60 * 1000;
+  toast(msg, kind, action);
+  const made = NOTES[0]; made.key = key;
+  if (quiet) { document.querySelectorAll(`[data-note="${made.id}"]`).forEach((x) => x.remove()); made.seen = true; paintNotes(); }
+}
 function noteBody(note) {
   const d = el(`<span class="nmsg">${esc(note.msg)}${note.n > 1 ? ` <small>×${note.n}</small>` : ""}</span>`);
   return d;

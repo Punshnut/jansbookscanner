@@ -30,7 +30,7 @@ from ..core.log import swallowed
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
-RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
+RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "print_outside", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
 HEAVY = {"no_page", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
@@ -97,6 +97,8 @@ class Background:
             try:
                 busy = self._tick()
                 self.stat.pop("error", None)
+            except PG.Cancelled:                            # the program is closing: not a crash
+                return
             except Exception as e:  # noqa: BLE001
                 swallowed("background._loop")
                 self.stat["error"] = f"{type(e).__name__}: {e}"
@@ -137,7 +139,7 @@ class Background:
                 if not running and not self.stat.get("waiting"):     # covers to their places, never under a running scan
                     covers.arrange(p)
             todo = p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, "
-                                "CASE WHEN kind='geo' THEN -capture_id ELSE capture_id END LIMIT ?",
+                                "-capture_id LIMIT ?",
                                 (background_workers(s),)).fetchall()
             if not todo:
                 if self._pool and time.time() - self._last_work > 90:      # idle: give the memory of the workers back

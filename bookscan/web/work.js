@@ -11,11 +11,77 @@ function overallLeft(j) {
   return j.left_s < 90 ? t("less than a minute left") : t("about {m} min left", { m: Math.round(j.left_s / 60) });
 }
 
-/** Second bar over the one of the current run: how far the whole export is (finished runs plus the share of this one). */
+/** The kind of work of each stage of an export, in the order of the server (PHASES in core/progress.py): the colour of its part of the bars. */
+const PHASE_TONE = ["geo", "geo", "render", "ocr", "text", "text", "pdf", "pdf", "pdf", "text"];
+/** What is being done now, as the colour token of the palette (the --p-* colours in style.css). */
+function stageTone(j) {
+  if (j && j.phase >= 1 && PHASE_TONE[j.phase - 1]) return PHASE_TONE[j.phase - 1];
+  const st = String(j && j.stage || "").toLowerCase();
+  return /ocr|text recognition|reading/.test(st) ? "ocr" : /render/.test(st) ? "render" : /pdf/.test(st) ? "pdf" : /table|formula|full text|page numbers|extras/.test(st) ? "text" : "geo";
+}
+/** The colours of a bar are one picture laid over the whole track (stops in shares of the track, so they stay where they are while the bar grows);
+ * the fill shows its left part. Blended in OKLab: the colours melt into each other without grey in between. */
+const waves = (stops) => `--waves:linear-gradient(in oklab 90deg,${stops.map(([p, c]) => `${c} ${Math.max(0, Math.min(100, p)).toFixed(1)}%`).join(",")})`;
+const tone = (tn) => `var(--p-${tn})`;
+/** The whole export: one colour for each stage that is part of it, at the middle of its share of the track (the shares are the weights the
+ * server works out). A stage that is done keeps its colour; the bar needs no memory, so it looks the same after a reload. */
+function overallWaves(j) {
+  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
+  if (!sum) return waves([[0, tone(stageTone(j))], [100, tone(stageTone(j))]]);
+  const stops = []; let c = 0;
+  w.forEach((x, k) => { if (x > 0) { stops.push([100 * (c + x / 2) / sum, tone(PHASE_TONE[k] || "geo")]); } c += x; });
+  return waves(stops.length > 1 ? stops : [[0, stops[0][1]], [100, stops[0][1]]]);
+}
+/** The step that is running: the colour of the stage that came before at the start, that of this stage further on: it flows in as the bar fills. */
+function stepWaves(j, pct) {
+  const w = (j.weights || []).map(Number), k = (j.phase || 1) - 1;
+  let prev = null;
+  for (let i = k - 1; i >= 0; i--) if (w[i] > 0 || !w.length) { prev = PHASE_TONE[i]; break; }
+  const cur = stageTone(j);
+  if (!prev || prev === cur) return waves([[0, tone(cur)], [100, tone(cur)]]);
+  return waves([[0, tone(prev)], [Math.max(14, pct * 0.62), tone(cur)], [100, tone(cur)]]);
+}
+/** A bar that knows no stages (the background, the folded bar): it remembers how far it was and what it did, and shows the colours of the kinds of
+ * work in the parts where they happened. */
+const WAVES = new Map();
+function historyWaves(key, pct, tn) {
+  const h = WAVES.get(key) || [], last = h[h.length - 1];
+  if (last && pct < last.p - 1) h.length = 0;                      // it started again
+  if (!h.length || Math.abs(pct - h[h.length - 1].p) >= 0.8 || h[h.length - 1].tone !== tn) h.push({ p: pct, tone: tn });
+  if (h.length > 300) h.splice(1, 1);
+  WAVES.set(key, h); if (WAVES.size > 80) WAVES.delete(WAVES.keys().next().value);
+  const runs = [];
+  h.forEach((e, i) => { const prev = runs[runs.length - 1]; if (prev && prev.tone === e.tone) prev.p1 = e.p; else runs.push({ tone: e.tone, p0: i ? h[i - 1].p : 0, p1: e.p }); });
+  const stops = runs.map((r) => [(r.p0 + r.p1) / 2, tone(r.tone)]);
+  let at = -1; stops.forEach((s) => { s[0] = Math.max(s[0], at); at = s[0]; });
+  return waves(stops.length > 1 ? stops : [[0, tone(tn)], [100, tone(tn)]]);
+}
+/** The bar of the work in the background: thick, segments by what it did (straightening, reading, rendering), the same colours and light as the others. */
+function bgBar(bg) {
+  const pct = Math.round((1000 * bg.done) / Math.max(1, bg.total)) / 10, tn = { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo";
+  return `<div class="bar all"><i style="width:${pct}%;--w:${Math.max(1, pct)};--busy:${Math.min(2, Math.max(1, ((bg.active || []).length + 1) / 2))};${historyWaves("bg:" + bg.project, pct, tn)}"></i></div>`;
+}
+/** The stages of an export as parts of the track: [start, end] in percent for the stage that runs and the borders between all stages that are part of it. */
+function stageSpans(j) {
+  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
+  if (!sum) return { here: null, borders: [] };
+  let c = 0, here = null; const borders = [];
+  w.forEach((x, k) => { if (x > 0) { if (k + 1 === j.phase) here = [100 * c / sum, 100 * (c + x) / sum]; c += x; if (c < sum - 0.01) borders.push(100 * c / sum); } });
+  return { here, borders };
+}
+const hair = (p, c) => `linear-gradient(90deg,transparent calc(${p.toFixed(2)}% - .5px),${c} calc(${p.toFixed(2)}% - .5px),${c} calc(${p.toFixed(2)}% + .5px),transparent calc(${p.toFixed(2)}% + .5px))`;
+/** The thin bar of the step that is running. At the very start it breathes (a light runs over the empty track), so it is never a dead line. */
+function stepBar(j, pct) {
+  return `<div class="bar ${j.paused ? "paused" : ""} ${pct < 1.5 && !j.paused ? "starting" : ""} ${pct >= 100 ? "full" : ""}"><i style="width:${pct}%;--w:${Math.max(1, pct)};${stepWaves(j, pct)}"></i></div>`;
+}
+/** Second bar under the one of the current step: how far the whole export is. The borders between its stages are drawn as fine lines, the stage that runs
+ * has a light field on the track (you see how much of it is still to come), the percentage stands at the end of the fill. */
 function overallBar(j) {
   if (!j.phase || j.state !== "running") return "";
-  const pct = Math.min(100, Math.round((j.overall || 0) * 10) / 10);
-  return `<div class="bar all" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%"></i></div>`;
+  const pct = Math.min(100, Math.round((j.overall || 0) * 10) / 10), sp = stageSpans(j);
+  const here = sp.here ? `--here:linear-gradient(90deg,transparent ${sp.here[0].toFixed(2)}%,var(--p-field) ${sp.here[0].toFixed(2)}% ${sp.here[1].toFixed(2)}%,transparent ${sp.here[1].toFixed(2)}%);` : "";
+  const ticks = sp.borders.length ? `--ticks:${sp.borders.map((p) => hair(p, "var(--p-tick)")).join(",")};` : "";
+  return `<div class="bar all ${j.paused ? "paused" : ""} ${pct < 1.5 && !j.paused ? "starting" : ""} ${pct >= 100 ? "full" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${pct} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i>${pct >= 12 && pct < 97 ? `<span class="pct" style="left:${pct}%">${Math.round(pct)} %</span>` : ""}</div>`;
 }
 
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
@@ -67,7 +133,7 @@ function workHead() {
 function workMini() {
   const lead = liveJobs().find((j) => j.state === "running") || liveJobs()[0], bg = S.bg || {};
   const pct = lead ? Math.round(10 * (lead.overall || (lead.total ? (100 * lead.done) / lead.total : 0))) / 10 : bg.total ? Math.round((1000 * bg.done) / bg.total) / 10 : 0;
-  return `<div class="wmini"><i style="width:${pct}%"></i></div>`;
+  return `<div class="wmini"><i style="width:${pct}%;--w:${Math.max(1, pct)};${lead && lead.weights ? overallWaves(lead) : historyWaves("mini", pct, lead ? stageTone(lead) : "geo")}"></i></div>`;
 }
 /** Puts the bar where it belongs: unfolded wherever it was dragged, folded at the bottom edge (only along it). */
 function placeWork() {
@@ -111,7 +177,7 @@ function paintWork() {
   const rows = liveJobs().map((j) => {
     const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
     return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
-      bars: `<div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${overallBar(j)}`,
+      bars: `${stepBar(j, pct)}${overallBar(j)}`,
       actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
   });
   if (typeof queueLeft === "function" && queueLeft().count > 1) rows.push(workRow({ cls: "qsum", title: `<b>${esc(t("Queue"))}</b>`, hint: esc(queueSummary()) }));      // the times of all of them added up
@@ -122,7 +188,7 @@ function paintWork() {
   }
   const bgr = bgActive();
   if (bgr) rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
-    tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: `<div class="bar"><i style="width:${Math.round((1000 * bgr.done) / bgr.total) / 10}%"></i></div>` }));
+    tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: bgBar(bgr) }));
   const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
   setHtml(bar, here || !rows.length ? "" : workHead() + `<div class="wrows">${rows.join("")}</div>` + workMini());
   placeWork();

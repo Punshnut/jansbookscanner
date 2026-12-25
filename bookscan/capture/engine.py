@@ -208,6 +208,10 @@ class OverlayWorker:
 REPEAT_NOTE = 0.30          # a hand shot that matches this much of a page already in the book is announced (same as repair.REPEAT)
 
 
+SMOOTH_S = 0.5            # seconds over which the movement is averaged for the decision 'calm'
+CALM_MARGIN = 1.15        # the average may be this much over the calm limit before the book counts as moving
+
+
 class ScanEngine:
     """The live scanning state machine, shared by the web UI and the terminal preview.
 
@@ -243,6 +247,8 @@ class ScanEngine:
         self.rejected = 0
         self.report: Q.FrameReport | None = None
         self.motion = 0.0
+        self._scores: list[float] = []             # the scores of the captures of this scan, to tell what is usual
+        self.motion_avg = 0.0                     # the movement smoothed over about half a second: single frames that jump above the calm limit do not break the calm
         self.events: deque = deque(maxlen=200)
         self.ev_id = 0
         self.t_start = time.time()
@@ -518,7 +524,12 @@ class ScanEngine:
         self.state = "wait_turn"
         first = self.pages_total - len(pids) + 1
         score = rep.score if rep else 90.0
-        grade = "good" if score >= 88 else "fair" if score >= 75 else "low"
+        # the sharpness measure follows the content (a page with little print scores lower than a full one): next to the absolute limit the capture
+        # is also good when it is as good as the usual ones of this scan (Assembler 2026-12-25: 8 of 14 "fair" with no fault in the pictures)
+        usual = sorted(self._scores[-12:])
+        near_usual = len(usual) >= 5 and score >= 78 and score >= usual[len(usual) // 2] - 4.5
+        self._scores.append(score)
+        grade = "good" if score >= 88 or near_usual else "fair" if score >= 75 else "low"
         a, b = first, self.pages_total
         span = f"positions {a}-{b}" if len(pids) > 1 else f"position {b}"      # place in the book, not the printed number
         self.status = {"good": f"Saved {span} in good quality - please turn the page",
@@ -1105,6 +1116,13 @@ class ScanEngine:
             from .audio import KnockListener
             self.knock = KnockListener(self.trigger, ratio=float(self.s.get("knock_ratio", 6.0)))
 
+    def _not_calm(self) -> bool:
+        """The picture is not calm: a real jump (above the limit for a page turn) or movement that stays over the calm limit for a while. The
+        automatic mode used to start the waiting again with every single frame above the calm limit: a page that settles with a flutter
+        (values between 0.7 and 3 for ten seconds, no hand in the picture) kept it waiting for 10 to 14 seconds a page (the Assembler scan of
+        2026-12-25); the average over half a second stays under the limit there."""
+        return self.motion > self.s["motion_on"] or self.motion_avg > self.s["motion_off"] * CALM_MARGIN
+
     def _auto_step(self, cam, sg, last_motion_t):
         """One look of the automatic mode: the page turn cycle wait_turn, moving, settling, burst, driven by the motion between frames."""
         if self.paused or self.mode != "auto":
@@ -1129,7 +1147,7 @@ class ScanEngine:
             if time.time() - last_motion_t > 0.15:
                 self.state, self.status = "settling", "Hold still …"
         elif self.state == "settling":
-            if self.motion > self.s["motion_off"]:
+            if self._not_calm():
                 self.state, self.status = "moving", "Turning the page …"
             elif time.time() - last_motion_t >= self._calm():
                 if self.report and self.report.coverage < 0.08:
@@ -1280,11 +1298,14 @@ class ScanEngine:
                 if frame is not None and seq != last_seq:
                     last_seq = seq
                     sg = Q.small_gray(frame)
+                    now_m = time.time()
                     if prev_small is not None:
                         self.motion = Q.motion(sg, prev_small)
+                        self.motion_avg += (self.motion - self.motion_avg) * min(1.0, (now_m - getattr(self, "_motion_t", now_m - 0.2)) / SMOOTH_S)
+                    self._motion_t = now_m
                     prev_small = sg
-                    if self.motion > self.s["motion_off"]:
-                        last_motion_t = time.time()
+                    if self._not_calm():
+                        last_motion_t = now_m
                     if time.time() - rep_t > 1.0:
                         self.report = Q.analyze(frame, full_sharpness=False)
                         rep_t = time.time()

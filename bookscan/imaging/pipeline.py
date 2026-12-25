@@ -30,7 +30,7 @@ from ..capture.presence import _skin_from_outside
 from .gloss import clear_cones, combine_glare, crop_to_colour, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
-from .pageclean import (wipe_above_band, wipe_foot_streaks, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
+from .pageclean import (clamp_mask, wipe_above_band, wipe_foot_streaks, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
@@ -420,7 +420,8 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
         return _faithful_page(m, flat, pm, skew, settings)
     attached = attached_to_outside(obj, pm)                   # a clamp lying on the mat with its head on the page
     flat, (obj, pm, attached) = G.trim_beyond_paper(flat, m.part, [obj, pm, attached], hidden=hands_to_the_edge(flat, m.part)[0])
-    obj, n_int = prune_interior(obj)
+    clamps = clamp_mask(obj, flat)                              # kept through the steps below that protect pictures
+    obj, n_int = prune_interior(obj, flat=flat)
     junk = O.border_junk(flat)
     if junk.any():
         obj = np.maximum(obj, junk)
@@ -439,6 +440,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     skin, hands = hands_to_the_edge(flat, m.part)
     figures = pictures_without_hands(figure_mask(flat), skin, hands)
     obj = np.where(figures > 0, 0, obj).astype(np.uint8)                    # never paint over a picture
+    obj = np.maximum(obj, clamps)                                           # (a red and black clamp is none)
     # a hand beside the text is filled away, but it is no "object on the page": the findings look at everything else
     illum, imask, lst = Lt.estimate_illumination(flat, exclude=np.maximum(obj, hands))
     lst_net = limit_removal(obj)[1]
@@ -673,6 +675,7 @@ def _turn_content(o: dict, settings: dict, ov: dict, od: Path) -> None:
         return
     turned = cv2.rotate(flat, TURNS[turn])
     turned, _ = wipe_ruler_sides(turned)                      # the mat's ruler now lies beside the page
+    turned, _ = wipe_ruler_strips(turned, gap_min=0.012)        # and the ruler that was beside the page lies above it now
     cv2.imwrite(o["flat"], turned, [cv2.IMWRITE_JPEG_QUALITY, 93])
     for suffix in ("imask", "omask"):
         f = od / f"{o['key']}_{suffix}.png"

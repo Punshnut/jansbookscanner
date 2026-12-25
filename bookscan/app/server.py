@@ -735,8 +735,8 @@ def after_scan(name: str):
         p.db.close()
     if folder:
         JOBS.create(name, "backup", {"folder": folder})
-    if check:
-        JOBS.create(name, "check", {})
+    if check and not any(j.get("project") == name and j.get("kind") == "check" and j.get("state") == "queued" for j in list(JOBS.items.values())):
+        JOBS.create(name, "check", {})                      # (one waiting check is enough, it looks at everything when it starts: a series of single captures made a check for each)
 
 
 def resized_jpeg(path: Path, width: int | None) -> bytes:

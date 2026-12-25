@@ -47,7 +47,8 @@ function connect() {
       if (!muted()) warnSound();
     }
   });
-  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
+  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); }      // the numbers of the new captures were read: what is still missing is asked again
+    if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
   function takeJobs(list) {
     const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = list; paintJobs(); paintWork();

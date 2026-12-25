@@ -32,14 +32,14 @@ function queueRow(j, waiting) {
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
     <span class="qt"><span class="qh"><b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small></span>
     <span class="qa">${move}${act}</span>
-    ${j.state === "running" && j.total ? `<div class="qbars"><div class="bar ${j.paused ? "paused" : ""}"><i style="width:${pct}%"></i></div>${overallBar(j)}</div>` : ""}</div>`;
+    ${j.state === "running" && j.total ? `<div class="qbars">${stepBar(j, pct)}${overallBar(j)}</div>` : ""}</div>`;
 }
 
 /** The work in the background (reading and rendering of new captures) is part of the line too, below the tasks. */
 function bgRow() {
   const bg = typeof bgActive === "function" ? bgActive() : null; if (!bg) return "";
   return `<div class="qrow running"><span class="qn"><span class="spin"></span></span><span class="qt"><span class="qh"><b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}</span><small>${bgSay(bg)}</small></span><span class="qa"></span>
-    <div class="qbars"><div class="bar"><i style="width:${Math.round((1000 * bg.done) / bg.total) / 10}%"></i></div></div></div>`;
+    <div class="qbars">${bgBar(bg)}</div></div>`;
 }
 
 /** The line itself, redrawn every second while the tab is open. */

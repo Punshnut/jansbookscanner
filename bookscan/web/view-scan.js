@@ -50,7 +50,7 @@ function viewScan() {
   <div class="scanmain">
     <div class="preview"><img id="pv" alt=""><div class="ph" id="pvph">${esc(t("Preview off"))}</div>
       <div class="seg" id="ovStyle" title="${esc(t("Look of the live overlay"))}"><button data-os="calm">${esc(t("Calm"))}</button><button data-os="hud">HUD</button><button data-os="minimal">${esc(t("Minimal"))}</button></div></div>
-    <div class="bar" style="margin:6px 0 0"><i id="mot"></i></div>
+    <div class="calm" id="calm" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(t("Calm of the book"))}"><span class="calmzones"></span><i class="calmfill"></i><b class="calmdot"></b><u class="calmready"></u></div>
     <div class="toolbar">
       <button class="b pri" id="bStart" title="${esc(t("Scan on: the page turns are detected by themselves. Scan off: you take every picture yourself (space bar, button or pedal) - with the same previews and the same processing."))}">${esc(t("Scan on"))} <kbd>S</kbd></button>
       <button class="b bad hidden" id="bStop" title="${esc(t("Scan off: from now on every picture is taken by you"))}">${esc(t("Scan off"))} <kbd>S</kbd></button>
@@ -226,12 +226,36 @@ function paintSetup() {
   setHtml(box, items.length ? `<div class="card setup"><b>${esc(t("Set-up check"))}</b>${items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span>${esc(SETUP()[i.key] || i.key)}</span></div>`).join("")}</div>` : "");
 }
 /** The lamp traffic light: from the scan while it runs, else from the preview picture. */
+/** The meter of the calm of the book. The scale bends so that small movements show; the zones are the thresholds of the settings (calm below the
+ * lower, moving above the upper); the dot is the movement now, the thin line under it fills while the book has been calm and is full when the
+ * picture may be taken (the calm time of the settings). */
+function paintCalm(s, run) {
+  const box = $("#calm"); if (!box) return;
+  const st = (S.info && S.info.settings) || {}, on = Number(st.motion_on) || 6, off = Number(st.motion_off) || 1.8, settle = Number(s.settle_s ?? st.settle_s) || 0;
+  const pos = (m) => Math.min(1, Math.log1p(Math.max(0, m)) / Math.log1p(on * 2.2));
+  const m = run ? s.motion || 0 : 0, zone = m <= off ? "calm" : m >= on ? "moving" : "mid", now = Date.now();
+  if (run && m <= off) S.calmAt = S.calmAt || now; else S.calmAt = 0;
+  const calm = S.calmAt ? (now - S.calmAt) / 1000 : 0, ready = run && S.calmAt && (!settle || calm >= settle) ? 1 : settle ? Math.min(1, calm / settle) : 0;
+  box.dataset.zone = run ? zone : "idle"; box.classList.toggle("ready", ready >= 1);
+  box.style.setProperty("--a", (100 * pos(off)).toFixed(1) + "%"); box.style.setProperty("--b", (100 * pos(on)).toFixed(1) + "%");
+  box.style.setProperty("--cp", (100 * pos(m)).toFixed(1) + "%"); box.style.setProperty("--ready", ready.toFixed(2));
+  box.setAttribute("aria-valuenow", String(Math.round(100 * pos(m))));
+  box.title = t("The picture is taken when the book has been calm for {s} s", { s: settle || 0 });
+}
 function paintLight() {
   if (!$("#lamp")) return;
-  const L = S.scan.running ? S.scan.light : S.previewLight;
-  $("#lamp").className = "lamp " + (L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "");
+  const run = S.scan.running, L = run ? S.scan.light : S.previewLight;
+  const ord = { "": 0, green: 1, yellow: 2, red: 3 }, worst = (...v) => v.reduce((a, b) => (ord[b] > ord[a] ? b : a), "");
+  // the lamp says how the book lies as well, not only the light: rotated (a page turned by 3 degrees is seen in every picture) and moving
+  const st = (S.info && S.info.settings) || {}, on = Number(st.motion_on) || 6, off = Number(st.motion_off) || 1.8, m = run ? S.scan.motion || 0 : 0;
+  const angle = Math.abs(L && L.angle ? L.angle : 0), pose = angle > 7 ? "red" : angle > 3 ? "yellow" : "green";
+  const moving = !run ? "" : m >= on ? "red" : m > off ? "yellow" : "green";
+  const light = L ? (L.hints && L.hints.length && L.level === "green" ? "yellow" : L.level) : "";
+  const level = L ? worst(light, pose, moving) : "";
+  $("#lamp").className = "lamp " + level;
+  const extra = [moving === "red" ? t("The book is moving") : moving === "yellow" ? t("Hold the book still") : ""].filter(Boolean);
   $("#lightTxt").textContent = L ? tsrv(L.text) + "  " + t("(brightness {b})", { b: L.brightness }) : t("Light: measured as soon as the camera runs");
-  $("#hints").textContent = L ? L.hints.filter((h) => !/^(Switch|Raise|Lower) the lamp/.test(h)).map(tsrv).join("  ·  ") : "";
+  $("#hints").textContent = L ? [...extra, ...L.hints.filter((h) => !/^(Switch|Raise|Lower) the lamp/.test(h)).map(tsrv)].join("  ·  ") : "";
 }
 /** The scanning slackens (the watch in core/fatigue.py): a notice that stays until it is clicked away, and may return every 30 minutes while it holds. */
 const TIRED_AGAIN_MS = 30 * 60 * 1000;
@@ -292,7 +316,7 @@ function paintScan() {
   if (typeof nPages === "number") S.shownPages = nPages;
   setHtml($("#cnt"), `<div class="ct"><div class="ct1"><b>${caps}</b><span>${esc(t("Captures"))}</span></div>
     <div class="ct2"><i>${nPages}</i><span>${esc(t("Pages found"))}${exp ? " " + esc(t("of {n}", { n: exp })) : ""}${esc(eta)}${bgRead ? ` <em>${esc(t("{d} of {n} read", { d: bgRead.done, n: bgRead.total }))}</em>` : ""}</span></div>
-    ${S.info && S.info.last_label ? `<div class="ct2"><i><button type="button" class="fixn" title="${esc(t("Correct the page number"))}">${esc(S.info.last_label)}</button></i><span>${esc(t("Last printed page"))}</span></div>` : ""}</div>${done === null ? "" : `<div class="progress"><i style="width:${done.toFixed(1)}%"></i></div>`}`);
+    ${S.info && S.info.last_label ? `<div class="ct2"><i><button type="button" class="fixn" title="${esc(t("Correct the page number"))}">${esc(S.info.last_label)}</button></i><span>${esc(t("Last printed page"))}</span></div>` : ""}</div>${done === null ? "" : `<div class="progress"><i style="width:${done.toFixed(1)}%;--w:${Math.max(1, done).toFixed(1)};${historyWaves("scan:" + S.project, done, "pdf")}"></i></div>`}`);
   if (stepped || (typeof caps === "number" && S.shownCaps !== undefined && caps > S.shownCaps)) restart($("#cnt .ct1 b"), "up");
   S.shownCaps = caps;
   const fix = $("#cnt .fixn"); if (fix) fix.onclick = fixNumber;
@@ -314,7 +338,7 @@ function paintScan() {
   $("#bStart").classList.toggle("hidden", run); $("#bStop").classList.toggle("hidden", !run); $("#bPause").classList.toggle("hidden", !run);
   $("#bPause").innerHTML = `${esc(s.paused ? t("Resume") : t("Pause"))} <kbd>P</kbd>`; $("#bShot").disabled = !!(run && s.once && !s.shift_pending); $("#bShot").innerHTML = `${esc(run ? t("Capture") : t("Single capture"))} <kbd>␣</kbd>`; $("#bUndo").disabled = !run; $("#bDoc").disabled = !run; $("#bDoc").classList.toggle("pri", !!(run && s.new_document));
   paintLight();
-  $("#mot").style.width = Math.min(100, (s.motion || 0) * 8) + "%";
+  paintCalm(s, run);
   document.querySelectorAll("#placeSeg button").forEach((b) => { b.classList.toggle("on", b.dataset.p === S.place); b.disabled = run; });
   $("#placeWrap").classList.toggle("hidden", S.place === "append"); $("#placeN").disabled = run;
   const i = S.info;
@@ -382,9 +406,69 @@ function paintMonitor() {
     <div class="mstat">${esc(big)}</div><div class="msub">${esc(sub)}</div><div class="lamp ${lvl}" style="width:54px;height:54px;margin-top:20px"></div>
     <div class="msub" style="margin-top:30px">${esc(t("Click or press Esc to close"))}</div>`;
 }
+/** The last captures of this session, as the pages that were made of them (straightened, evened) - not the raw pictures. Each capture is there at
+ * once with its raw picture faded behind it, and the pages come in as soon as the background has made them; a chip says which page was found
+ * (L, R) or that none was. It scrolls sideways; a click opens the pages large, with what was filled in tinted (a clamp or a hand too close to the
+ * print shows there) and the raw picture. */
+const STRIP = { pages: {}, at: 0, timer: 0 };
+async function stripPages(force) {
+  if (!force && Date.now() - STRIP.at < 1500) return;
+  STRIP.at = Date.now();
+  try { const list = await api(P("pages")); STRIP.pages = {}; list.forEach((pg) => (STRIP.pages[pg.scan] = STRIP.pages[pg.scan] || []).push(pg)); } catch { /* the next round */ }
+}
 function renderStrip() {
-  const st = $("#strip"); if (!st) return; st.innerHTML = "";
+  const st = $("#strip"); if (!st) return;
   if (!S.shots.length) { st.innerHTML = `<span class="hint">${esc(t("The captures of this session appear here."))}</span>`; return; }
-  S.shots.slice(-14).reverse().forEach((id) => st.append(el(`<img ${id === S.newShot ? 'class="new"' : ""} src="/api/${P("images/thumb/" + id)}" title="Scan ${scanId(id)}">`)));
+  const ids = S.shots.slice(-14).reverse();
+  if (st.dataset.book !== S.project) { st.replaceChildren(); st.dataset.book = S.project; }
+  [...st.children].forEach((c) => { if (!c.dataset || !ids.includes(Number(c.dataset.scan))) c.remove(); });          // the hint, undone captures
+  ids.forEach((id, i) => {
+    let cap = st.querySelector(`[data-scan="${id}"]`);
+    if (!cap) {
+      cap = el(`<button type="button" class="cap ${id === S.newShot ? "new" : ""}" data-scan="${id}" title="${esc(t("Capture {n}: click to see the pages large", { n: scanId(id) }))}"><span class="capph" style="background-image:url(/api/${P("images/thumb/" + id)})"></span><span class="capimgs"></span></button>`);
+      cap.onclick = () => openCapture(id);
+    }
+    if (st.children[i] !== cap) st.insertBefore(cap, st.children[i] || null);
+  });
   S.newShot = null;
+  stripFill();
+}
+/** Puts the pages into the captures of the strip; asks again while some are still being made (the pages of a capture come a few seconds after it). */
+async function stripFill() {
+  const st = $("#strip"); if (!st) return;
+  await stripPages();
+  let waiting = false;
+  st.querySelectorAll(".cap").forEach((cap) => {
+    const id = Number(cap.dataset.scan), box = cap.querySelector(".capimgs"), pages = STRIP.pages[id] || [];
+    if (!pages.length) { waiting = true; box.dataset.keys = ""; box.innerHTML = `<i class="chip wait">${esc(t("reading …"))}</i>`; return; }
+    const want = pages.map((x) => x.key).join(",");
+    if (box.dataset.keys !== want) {
+      box.dataset.keys = want;
+      box.replaceChildren(...pages.map((pg) => {
+        const w = el(`<span class="capp"><img alt="" class="waiting"><i class="chip wait">${esc(pg.part === "F" ? t("page") : pg.part)}</i></span>`), img = w.querySelector("img"), chip = w.querySelector(".chip");
+        let tries = 0;
+        const load = () => { img.src = `/api/${P("images/page/" + pg.key)}?w=260&try=${tries}`; };
+        img.onload = () => { img.classList.remove("waiting"); chip.className = "chip found"; cap.classList.add("ready"); };
+        img.onerror = () => { if (++tries < 60 && img.isConnected) setTimeout(load, 1500); else chip.className = "chip none"; };
+        load();
+        return w;
+      }));
+    }
+    if (box.querySelector("img.waiting")) waiting = true;
+  });
+  clearTimeout(STRIP.timer);
+  if (waiting && S.view === "scan") STRIP.timer = setTimeout(() => { STRIP.at = 0; stripFill(); }, 2000);
+}
+/** A capture large: its pages straightened, the same with what was filled in tinted, or the raw picture; to judge whether the masks sit right. */
+async function openCapture(id) {
+  await stripPages(true);
+  const pages = STRIP.pages[id] || [];
+  const show = (mode) => pages.map((pg) => `<figure class="bigp"><img alt="" src="/api/${P(mode === "raw" ? "images/raw/" + id : (mode === "fill" ? "images/changes/" : "images/page/") + pg.key)}?w=1400"><figcaption>${esc(pg.part === "F" ? t("Page") : t("Page {n}", { n: pg.label || pg.part }))}</figcaption></figure>`).join("");
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Capture {n}", { n: scanId(id) }))}</h2><span class="sp"></span><div class="seg" id="bigMode"><button data-m="page" class="on">${esc(t("Page"))}</button><button data-m="fill">${esc(t("Filled in"))}</button><button data-m="raw">${esc(t("Raw"))}</button></div>
+    ${pages.length ? `<button class="b" id="bigRetake">${esc(t("Retake"))}</button>` : ""}<button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    <div class="hint" style="margin:6px 0 10px">${esc(t("Tinted: what was filled in. A clamp or a hand that is close to the print shows here."))}</div>
+    <div class="bigpages" id="bigPages">${pages.length ? show("page") : `<div class="hint">${esc(t("No page was found in this capture yet."))}</div>`}</div>`);
+  $("#modalBody").classList.add("wide");
+  $("#bigMode").onclick = (e) => { const b = e.target.closest("[data-m]"); if (!b) return; document.querySelectorAll("#bigMode button").forEach((x) => x.classList.toggle("on", x === b)); $("#bigPages").innerHTML = show(b.dataset.m); };
+  const rt = $("#bigRetake"); if (rt) rt.onclick = () => { closeModal(); retake(pages[0].pos); };
 }

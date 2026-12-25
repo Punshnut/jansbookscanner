@@ -290,9 +290,41 @@ def limit_removal(obj: np.ndarray) -> tuple[np.ndarray, bool]:
     return out, True
 
 
-def prune_interior(obj: np.ndarray, inset: float = 0.12) -> tuple[np.ndarray, int]:
+def _clamp_like(flat: np.ndarray, lab: np.ndarray, i: int, x: int, y: int, w: int, h: int, area: int) -> bool:
+    """An object that is black with red or orange in it, long and thin, or small with a good deal of both: a clamp or a weight, whatever it is
+    attached to. Print and pictures are not like that."""
+    H, W = lab.shape[:2]
+    if area > 0.04 * H * W:
+        return False
+    thin = max(w, h) >= 2.5 * min(w, h)
+    hsv = cv2.cvtColor(flat[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
+    m = lab[y:y + h, x:x + w] == i
+    if int(m.sum()) < 400:
+        return False
+    hh, ss, vv = hsv[..., 0][m], hsv[..., 1][m], hsv[..., 2][m]
+    red = float(((ss > 140) & (vv > 110) & ((hh < 12) | (hh > 168))).mean())
+    dark = float((vv < 70).mean())
+    return (thin and red >= 0.03 and dark >= 0.2) or (area <= 0.02 * H * W and red >= 0.15 and dark >= 0.15)     # the arm, or the red head with its black
+
+
+def clamp_mask(obj: np.ndarray, flat: np.ndarray) -> np.ndarray:
+    """The objects of the mask that are clamps or weights by their looks (see `_clamp_like`): later steps that protect pictures must not give
+    them back (a red and black clamp looks like a coloured picture to them)."""
+    out = np.zeros(obj.shape[:2], np.uint8)
+    if obj is None or not obj.any() or flat.shape[:2] != obj.shape[:2]:
+        return out
+    n, lab, st, _ = cv2.connectedComponentsWithStats((obj > 0).astype(np.uint8), 8)
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if _clamp_like(flat, lab, i, x, y, w, h, a):
+            out[lab == i] = 255
+    return out
+
+
+def prune_interior(obj: np.ndarray, inset: float = 0.12, flat: np.ndarray | None = None) -> tuple[np.ndarray, int]:
     """Weights/clamps/fingers sit at the edge, never in the middle of text or a picture: candidates lying completely in
-    the interior (distance to the page edge > inset) are very probably picture content and are not masked."""
+    the interior (distance to the page edge > inset) are very probably picture content and are not masked. Except a long thin black
+    object with red in it (`flat` given): that is a clamp that hangs into the page from the mat."""
     if obj is None or not obj.any():
         return obj, 0
     H, W = obj.shape[:2]
@@ -303,6 +335,8 @@ def prune_interior(obj: np.ndarray, inset: float = 0.12) -> tuple[np.ndarray, in
     for i in range(1, n):
         x, y, w, h, a = st[i]
         if x > mx and y > my and x + w < W - mx and y + h < H - my:
+            if flat is not None and flat.shape[:2] == (H, W) and _clamp_like(flat, lab, i, x, y, w, h, a):
+                continue
             out[lab == i] = 0
             dropped += 1
     return out, dropped

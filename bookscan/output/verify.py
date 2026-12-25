@@ -46,6 +46,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "strongly_rotated": ("Book strongly rotated ({deg:.0f}°).", "Lay it straighter"),
     "few_lines": ("Only {n} text lines detected - dewarping is estimated.", "Check"),
     "lines_tilted": ("Part of the text lines still run uphill or downhill after dewarping (up to {deg:.0f} degrees in {cells} places of the page).", "Hold the page flat and rescan"),
+    "print_outside": ("The print reaches beyond the edge of the page by {pct:.1f} % of its width: part of the text is cut off.", "The page was stretched by the straightening: hold it flat and rescan"),
     "wavy_lines": ("Lines not quite straight after dewarping (residual {rms:.1f} px).", "Press the book flatter / rescan"),
     "size_deviates": ("Page size deviates from the others ({w}×{h} instead of ≈{ref_w:.0f}×{ref_h:.0f}).", "Make this page again (page view); if it stays odd, check edges and corners"),
     "fragments_removed": ("{n} stray fragment(s) outside text/picture removed ({area:.2f} % of the page).",
@@ -497,6 +498,21 @@ def settled_labels(project, labels: list | None) -> list | None:
     return out
 
 
+def _print_outside(f, layout: dict, key: str) -> dict | None:
+    """The text box of a page as it stands on the canvas of the book: where it runs beyond the edge, print is cut off in the pages (a page
+    whose text is wider than the rest because the dewarping stretched it)."""
+    pl = (layout.get("place") or {}).get(key)
+    cw_ch = (pl or {}).get("canvas") or layout.get("canvas")
+    me = ((f or {}).get("measure") or {}) if f else {}
+    tb = me.get("text_box")
+    if not pl or not cw_ch or not tb or me.get("mode") in ("fullbleed", "spread") or me.get("turned") or me.get("ptype") in ("image", "blank"):      # (wide tables, plates and maps have a place of their own)
+        return None
+    cw, ch = cw_ch
+    sc = pl["scale"]
+    over = max(pl["dx"] + tb[2] * sc - cw, -(pl["dx"] + tb[0] * sc), pl["dy"] + tb[3] * sc - ch, -(pl["dy"] + tb[1] * sc))
+    return {"mm": round(over / max(1.0, cw) * 133.0, 1), "pct": round(100.0 * over / max(1.0, cw), 1)} if over > 0.012 * cw else None
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
@@ -529,7 +545,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
             files["analysis"] = str(dbg[0])
         if f and f.get("flat"):
             files["page"] = f["flat"]
-        for sev, code, params in page_issues(f, raw, ref):
+        cut = _print_outside(f, (getattr(res, "layout", None) or {}), p.key)
+        for sev, code, params in page_issues(f, raw, ref) + ([("warn", "print_outside", cut)] if cut else []):
             # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
             # do not tell the number either
             lab_now = known[pos - 1] if known and len(known) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)

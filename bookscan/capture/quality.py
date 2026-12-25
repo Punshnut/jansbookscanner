@@ -209,7 +209,7 @@ def analyze(img: np.ndarray, full_sharpness: bool = True) -> FrameReport:
                 r.hints.append("Book fills the frame - maybe too large / too close")
             else:
                 r.hints.append("Move the book slightly to the " + " / ".join(opposite[t] for t in r.touches))
-        if abs(r.angle) > 8:
+        if abs(r.angle) > 3:                  # (8 degrees was far too much: a page turned by 3 is already visible in every picture)
             r.hints.append(f"Straighten the book ({r.angle:+.0f}°)")
 
     # overall score for best-of-N
