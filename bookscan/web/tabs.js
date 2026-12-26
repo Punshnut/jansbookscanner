@@ -41,7 +41,7 @@ function tabNew(project, view) {
   const tb = { id: ++TABS.seq, project: project || null, view: view || (project ? "pages" : "projects"), y: 0, at: 0, hl: null, page: null };
   TABS.list.push(tb); return tb;
 }
-const BOOKVIEWS = ["pages", "read", "issues", "export"];
+const BOOKVIEWS = ["pages", "read", "edit", "issues", "export"];
 const viewForNew = () => (BOOKVIEWS.includes(S.view) ? S.view : "pages");
 async function tabOpen(id) {
   const tb = TABS.list.find((x) => x.id === id); if (!tb) return;

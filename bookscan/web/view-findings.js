@@ -243,7 +243,23 @@ async function viewExport() {
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a>${(i.stale || []).length && /\.(pdf|epub|cbz|txt|md)$/.test(n) ? `<span class="redo" title="${esc(t("These changes are not in the files yet:") + " " + changeLines(i.stale).join(" · "))}">↻</span>` : ""}<span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
   paintJobs();
-  paintToc(); paintChapters(); paintPassages(); paintLinks();
+  paintToc(); paintChapters(); paintPassages(); paintLinks(); paintCheck();
+}
+/** What the export looks like from outside: the files opened again after writing (page count, metadata, text layer, EPUB container) and, where installed, the independent validators. Printable. */
+async function paintCheck() {
+  const d = await api(P("selfcheck")).catch(() => null), files = $("#files");
+  if (!d || !d.checked || !files || $("#chk")) return;
+  const bad = d.problems.some((x) => x.level === "bad"), used = Object.keys(d.validators || {}).filter((k) => d.validators[k]);
+  const verdict = d.problems.length ? t("{n} problems found when the files were opened again", { n: d.problems.length }) : t("all {n} files checked, no problems", { n: d.checked });
+  const list = d.problems.map((x) => `<li class="${esc(x.level)}"><b>${esc(x.file)}</b>: ${esc(x.text)}</li>`).join("");
+  const note = used.length ? t("Independent validators used: {v}", { v: used.join(", ") }) : t("No independent validator is installed (epubcheck for EPUB, veraPDF for PDF/A)");
+  const box = el(`<div id="chkW"><h3 id="chkH">${esc(t("Check of the written files"))}</h3><div class="card" id="chk"><span class="chip hl ${bad ? "bad" : d.problems.length ? "warn" : "ok"}">${esc(verdict)}</span>${list ? `<ul class="steps" style="margin-top:8px">${list}</ul>` : ""}<div class="hint" style="margin-top:6px">${esc(note)}</div><div class="row" style="margin-top:8px"><button class="b" id="chkPrint">${esc(t("Print this report"))}</button></div></div></div>`);
+  files.after(box);
+  $("#chkPrint").onclick = () => {
+    const w = window.open("", "_blank"); if (!w) return;
+    w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(t("Check of the written files"))}</title><style>body{font:14px system-ui,sans-serif;margin:24px;color:#111}li{margin:4px 0}h1{font-size:18px}</style><h1>${esc(bookTitle(S.project))} - ${esc(t("Check of the written files"))}</h1><p>${esc(verdict)}</p><ul>${list}</ul><p>${esc(note)}</p>`);
+    w.document.close(); w.focus(); w.print();
+  };
 }
 // the passages harvested from the colour marks, each to copy with its page
 async function paintPassages() {
@@ -264,6 +280,14 @@ function finishedCard(i, issues) {
     ${look.length ? `<div class="hint" style="margin-top:8px">${esc(t("Worth a look:"))} ${look.map((x) => `${peekHtml({ scan: x.capture }, false)}<a href="#" data-see="${x.pos}">${esc(t("page {n}", { n: x.pos }))}</a>`).join(" · ")}</div>` : ""}</div>`;
 }
 // Chapters of the book as their own PDFs (cut from the finished PDF, named after the table of contents)
+/** A long list shows its first rows and a button for the rest: one screen per view (the list of a big book has hundreds of entries). */
+function capRows(box, rows, keep) {
+  rows = [...rows]; if (rows.length <= keep + 2) return;
+  const hide = (on) => rows.forEach((r, i) => { if (i >= keep) r.hidden = on; });
+  const b = el(`<button class="b" style="margin-top:6px"></button>`); let open = false;
+  const paint = () => { hide(!open); b.textContent = open ? t("Show fewer") : t("Show all {n}", { n: rows.length }); };
+  b.onclick = () => { open = !open; paint(); }; paint(); box.append(b);
+}
 async function paintChapters() {
   const box = $("#chBox"); if (!box) return;
   const list = await api(P("chapters")).catch(() => []);
@@ -273,6 +297,7 @@ async function paintChapters() {
     <table>${list.map((c) => `<tr><td>${esc(c.title)}</td><td class="hint">${esc(t("pages {a}-{b}", { a: c.from, b: c.to }))}${c.label_from ? " · " + esc(t("printed {a}-{b}", { a: c.label_from, b: c.label_to || "?" })) : ""}</td>
       <td><button class="b" data-ch="${c.n}">${esc(t("Cut out"))}</button> <button class="b" data-chredo="${c.n}" title="${esc(t("Forget what was made of the pages of this chapter and make them again from the raw pictures."))}">${esc(t("Make again"))}</button> ${c.files.map((f) => `<a href="/api/${P("files/chapters/" + encodeURIComponent(f))}" target="_blank">${esc(f.split("_").pop().replace(".pdf", ""))}</a>`).join(" ")}</td></tr>`).join("")}</table>`;
   const cut = async (body) => { const r = await api(P("chapters"), "POST", { variant: $("#chVar", box).value, ...body }); toast(t("{n} PDF(s) written to pdf/chapters", { n: r.files.length }), "ok"); paintChapters(); };
+  capRows(box, box.querySelectorAll("table tr"), 5);
   $("#chAll", box).onclick = () => cut({ all: true });
   box.querySelectorAll("[data-chredo]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(P("jobs"), "POST", { kind: "process", redo: { chapter: Number(b.dataset.chredo), from: "geometry" } }); toast(t("The chapter is made again"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } b.disabled = false; }));
   box.querySelectorAll("[data-ch]").forEach((b) => (b.onclick = () => { const c = list[Number(b.dataset.ch) - 1]; cut({ from: c.from, to: c.to, title: c.title }); }));
@@ -288,6 +313,7 @@ async function paintToc() {
     `<div style="padding:2px 0 2px ${e.level * 18}px">${e.target !== null ? `<a href="#" data-tp="${e.target + 1}">${esc(e.title)}</a>` : `<span style="color:var(--dim)">${esc(e.title)}</span>`} ${e.number ? `<span style="color:var(--dim)">… ${esc(e.number)}</span>` : ""}</div>`).join("");
   box.insertAdjacentHTML("beforeend", `<div class="row" style="margin-top:8px"><button class="b" id="tocEdit">${esc(t("Edit the list"))}</button>${d.edited ? `<button class="b" id="tocReset">${esc(t("Back to the recognised one"))}</button>` : ""}</div>`);
   $("#tocEdit").onclick = () => editToc(d);
+  capRows(box, box.querySelectorAll(":scope > div[style*='padding:2px']"), 12);
   if ($("#tocReset")) $("#tocReset").onclick = async () => { await api(P("toc"), "POST", { text: null }); paintToc(); };
   box.onclick = async (ev) => { const a = ev.target.closest("[data-tp]"); if (!a) return; ev.preventDefault(); const pages = await api(P("pages")); S.pages = pages; S.issues = S.issues || []; const pg = pages[Number(a.dataset.tp) - 1]; if (pg) pageDetail(pg); };
 }

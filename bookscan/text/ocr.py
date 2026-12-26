@@ -1291,6 +1291,21 @@ def apply_manual(h: _Hocr, fixes: dict) -> int:
                     h.words[idx] = (f[1], 100, *h.words[idx][2:])
                 done += 1
             idx += 1
+    if any(f[1] == "" for f in fixes.values() if f):                   # words taken out by hand (a paragraph edited as a whole): gone from the words and the lines
+        gone = {int(i) for i, f in fixes.items() if f and f[1] == "" and int(i) < len(h.words) and h.words[int(i)][0] == ""}
+        if gone:
+            idx = 0
+            for line in h.lines:
+                n = len(line["words"])
+                keep = [k for k in range(n) if idx + k not in gone]
+                line["at"] = idx - sum(1 for g in gone if g < idx)
+                line["words"] = [line["words"][k] for k in keep]
+                if line.get("confs"):
+                    line["confs"] = [line["confs"][k] for k in keep if k < len(line["confs"])]
+                idx += n
+            if len(h.angles) == len(h.words):
+                h.angles[:] = [a for i, a in enumerate(h.angles) if i not in gone]
+            h.words[:] = [w for i, w in enumerate(h.words) if i not in gone]
     return done
 
 

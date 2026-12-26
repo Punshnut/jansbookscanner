@@ -77,6 +77,10 @@ Open a page in the Pages view and sort like photos in a photo library: **P** kee
 
 **Edit page** (key **M** in the page window) opens one page with its tools: **H** highlight, **N** note, **S** black out (done on the straightened page, gone from picture and text in every export), **R** erase, **B** picture area, **C** keep only an area. Every area is drawn at once as it will look. Drag an area to move it, drag its corner to resize it, remove it in the list beside the page. **−** and **+** make a single page darker or lighter, **Z** zooms in. **G** renders this one page as it will be exported (the book must have been processed once), **Enter** approves it and opens the next. The raw pictures are never changed.
 
+### The Editor view
+
+**Book > Editor** is a view of its own next to Pages and Read: a strip of the pages along the left edge (small pictures in book order, a dot where findings wait; click one to open it), the page in the middle, the tools on the right. Everything fits one screen. *Edit page* in the page window opens the page here; the address `#view=edit&page=12` goes straight to a page. Leaving the view makes blacking out final, as closing the old window did.
+
 ### More in the page editor
 
 The tools are one row of small icons (the name and key are in the tooltip, the key is also printed on the icon), in groups: write (highlight **H**, note **N**, text **T**), clean (black out **S**, erase **R**, spot **P**, crop **C**), colour (recolour **F**) and page (picture area **B**, corners **E**).
@@ -85,6 +89,11 @@ The tools are one row of small icons (the name and key are in the tooltip, the k
 - **Recolour (F):** drag an area. *Aa* gives text and lines the colour (the soft edges stay soft), the picture button turns pictures to the hue, the arrows swap one colour for another (pick it with Alt+click on the page or the dropper). The swap can be done on every page of the book at once, for example all red headings.
 - **Image:** sliders for tilt (degrees), contrast and black point (double-click resets). **Spot** paints over a stain with the paper around it. **Corners** lets you drag the four corners onto the real corners of the page.
 - **Handling:** Ctrl/Cmd + wheel or two fingers zoom, two fingers also move the page; **Shift+click** adds areas to a selection that moves and deletes together; the eye in the list shows or hides an area while you work.
+- **Paragraph (Alt+click in the Text tool):** the whole paragraph becomes one text. Words can be changed, taken out and added; the text flows through the lines of the page, so the paragraph can get shorter or longer. Ctrl+Enter saves. The picture stays as it is; the text layer, the full text and the search follow at the next export.
+- **Layer order:** where several areas of one kind lie on each other (recolour, erase, picture area, spots), the arrows in the list bring one forward or send it back; the later one lies on top.
+- **Live colours:** recolour areas show their result at once on the page - text colour, hue of pictures and colour swaps.
+- **Before / after:** after *Make preview* the button *Before / after* lays the page as it was rendered before your changes over the preview; drag the line to compare.
+- **Keys:** the **?** button in the head (or the key **?**) shows every key of the editor on one small sheet; the list of all shortcuts shows the same keys. Recolour areas that give text a colour show the colour at once, before the next preview.
 
 ## Sorting by page numbers
 

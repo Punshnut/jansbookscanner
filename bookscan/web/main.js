@@ -48,7 +48,7 @@ async function followHash() {
   const hp = new URLSearchParams(location.hash.slice(1)), project = hp.get("project"), view = hp.get("view") || "home";
   if (project && project !== S.project) { setProject(project); try { await refreshInfo(); } catch {} }
   if (view !== S.view || !document.querySelector(".view.on")) go(view);
-  if (hp.get("page") && S.project) {               // a link to one page: open it
+  if (hp.get("page") && S.project && view !== "edit") {               // a link to one page: open it
     try { S.pages = await api(P("pages")); S.issues = S.issues || []; const pg = S.pages[Number(hp.get("page")) - 1]; if (pg) pageDetail(pg); } catch {}
   }
 }

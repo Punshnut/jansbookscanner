@@ -948,6 +948,17 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
         progress.callback = None
         say.end()
         progress.keep(p.root)                    # also of a run broken off: what was measured is measured
+    try:                                         # the written files are opened again and looked at (page count, metadata, text layer, EPUB)
+        from ..output import selfcheck
+        left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
+        seen = selfcheck.check(out, None if page_range else len(p.pages()) - left, ocr)
+        selfcheck.save(p.root, seen)
+        if not quiet:
+            console.print(f"[green]Check of the written files: {seen['checked']} files, no problems[/]" if not seen["problems"]
+                          else f"[yellow]Check of the written files: {len(seen['problems'])} problem(s): " + "; ".join(f"{x['file']}: {x['text']}" for x in seen["problems"][:5]) + "[/]")
+    except Exception:  # noqa: BLE001
+        from ..core.log import swallowed
+        swallowed("cli.selfcheck")
     if not quiet:
         blocks = EX.BLOCKS
         console.print(f"[bold green]Finished[/] [green]in {say.finish()}[/]" + (f" · PDF blocks: {blocks['built']} made again, {blocks['reused']} kept" if blocks["reused"] else ""))

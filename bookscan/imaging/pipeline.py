@@ -1102,7 +1102,17 @@ def retype_words(root: Path, key: str, flat: str, pl: dict, canvas) -> list:
         return []
     sc = pl.get("scale", 1.0)
     sx, sy, dx, dy = fw * sc / w, fh * sc / hh, pl.get("dx", 0.0) / w, pl.get("dy", 0.0) / hh
-    return [[t, dx + x0 / pw * sx, dy + y0 / ph * sy, dx + x1 / pw * sx, dy + y1 / ph * sy] for t, _c, x0, y0, x1, y1 in h.words]
+    from .render import hand_transform
+    m = hand_transform(fw, fh, pl)                    # corners and tilt by hand move the print: the words are placed where it went
+    out = []
+    for t, _c, x0, y0, x1, y1 in h.words:
+        a, b, c, d = x0 / pw * fw, y0 / ph * fh, x1 / pw * fw, y1 / ph * fh
+        if m is not None:
+            pts = np.array([[a, b, 1], [c, b, 1], [c, d, 1], [a, d, 1]], np.float64) @ m.T
+            pts = pts[:, :2] / pts[:, 2:3]
+            a, b, c, d = pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()
+        out.append([t, dx + a / fw * sx, dy + b / fh * sy, dx + c / fw * sx, dy + d / fh * sy])
+    return out
 
 
 def preview_page(project: Project, key: str) -> str:

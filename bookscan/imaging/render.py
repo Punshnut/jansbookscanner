@@ -488,6 +488,21 @@ def warp_corners(flat: np.ndarray, corners) -> np.ndarray:
     return cv2.warpPerspective(flat, cv2.getPerspectiveTransform(src, dst), (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
+def hand_transform(w: int, h: int, pl: dict) -> np.ndarray | None:
+    """Where a point of the straightened page goes when the hand work on its geometry (corners, then tilt) is applied: the 3 x 3 matrix of
+    `warp_corners` and `tilt_flat` together, in pixels of a picture w x h. None when there is none. Words read from the untouched page are
+    placed through it."""
+    m = np.eye(3)
+    if pl.get("corners"):
+        src = np.array([[x * (w - 1), y * (h - 1)] for x, y in pl["corners"]], np.float32)
+        dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
+        m = cv2.getPerspectiveTransform(src, dst).astype(np.float64) @ m
+    if pl.get("tilt"):
+        r = cv2.getRotationMatrix2D((w / 2, h / 2), -float(pl["tilt"]), 1.0)
+        m = np.vstack([r, [0, 0, 1]]).astype(np.float64) @ m
+    return None if np.allclose(m, np.eye(3)) else m
+
+
 def tilt_flat(flat: np.ndarray, deg: float) -> np.ndarray:
     """The picture turned by `deg` degrees (positive: clockwise) around its middle; what comes in at the edges is the paper colour."""
     h, w = flat.shape[:2]

@@ -111,11 +111,11 @@ function setHash(change = {}) {
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
-const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
+const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, edit: viewEdit, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
 // by what it is about: books as objects (Start), getting pages in (Scan), working on the open book (Book), what waits across books (Tasks), setup
-const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "issues", "export"]], ["Tasks", ["todo", "queue"]], ["Settings", ["settings", "storage"]]];
-const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", issues: "Check", export: "Export", storage: "Storage", queue: "Queue", bin: "Bin", settings: "Settings" };
+const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "edit", "issues", "export"]], ["Tasks", ["todo", "queue"]], ["Settings", ["settings", "storage"]]];
+const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", edit: "Editor", issues: "Check", export: "Export", storage: "Storage", queue: "Queue", bin: "Bin", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge todoBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
@@ -128,8 +128,10 @@ function paintNav(v) {
 }
 function go(v) {
   if (typeof peekGo === "function") peekGo(v);
+  if (S.view === "edit" && v !== "edit" && typeof edLeave === "function") edLeave();      // what was blacked out is made final before the editor is left
   S.view = v;
   document.body.classList.toggle("v-scan", v === "scan");
+  document.body.classList.toggle("v-edit", v === "edit");
   document.body.classList.toggle("v-pages", v === "pages");
   setHash({ page: null });
   paintNav(v);

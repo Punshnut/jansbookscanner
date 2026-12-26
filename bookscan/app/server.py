@@ -426,6 +426,20 @@ class Jobs:
                         out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")), only=prm.get("only") or None)
                         job["result"] = {k: str(v) for k, v in out.items()}
                         job["result"]["blocks_built"], job["result"]["blocks_reused"] = EXPORT_BLOCKS["built"], EXPORT_BLOCKS["reused"]
+                        try:                           # the facts for the message at the end: what was made, how big, how long
+                            from ..output import selfcheck
+                            from ..core import tracker as TRACKER
+                            left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
+                            npages = (rng[1] - rng[0] + 1) if rng else len(p.pages())
+                            seen = selfcheck.check(out, None if rng else npages - left, bool(prm.get("ocr", bool(p.setting("ocr")))))
+                            selfcheck.save(p.root, seen)
+                            job["result"]["checked"], job["result"]["problems"] = seen["checked"], seen["problems"][:20]
+                            sizes = [Path(v).stat().st_size for v in out.values() if isinstance(v, (str, Path)) and Path(v).is_file()]
+                            job["result"]["summary"] = {"files": len(sizes), "mb": round(sum(sizes) / 1e6), "seconds": round(time.time() - float(job.get("started") or time.time())),
+                                                        "pages": npages - left, "checked": seen["checked"], "problems": len(seen["problems"]),
+                                                        "watch": (TRACKER.watch(p.root, time.time() - float(job.get("started") or time.time()), npages - left, TRACKER.issue_counts(p.root)) if not rng else [])}
+                        except Exception:  # noqa: BLE001
+                            swallowed("server._run.summary")
                         target = str(p.setting("export_dir") or "").strip()
                         job.update(stage="Copying and tidying", beat=time.time())
                         if target:
@@ -1441,7 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
                 "evenness": "_p_evenness",
                 "scans": "_p_scans",
                 "outline": "_p_outline", "headings": "_p_headings",
-                "health": "_p_health", "precision": "_p_precision", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
+                "health": "_p_health", "precision": "_p_precision", "selfcheck": "_p_selfcheck", "find": "_p_find", "hits": "_p_find", "chapters": "_p_chapters", "files": "_p_files", "hit": "_p_hit", "marks": "_p_marks"}
 
     def _p_hit(self, p: Project, method: str, seg: list[str], q: dict):
         """GET hit?n=<page of the export, from 0>&q=<words>: a picture of the place."""
@@ -1693,6 +1707,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("This page has no picture yet: process or export the book first.")
                 w = h.words[i]
                 rect = [geo[2] + w[2] / pw * geo[0], geo[3] + w[3] / ph * geo[1], geo[2] + w[4] / pw * geo[0], geo[3] + w[5] / ph * geo[1]]
+                if pg.overrides.get("corners") or pg.overrides.get("tilt"):            # the print moved with the corners and the tilt: the box with it
+                    try:
+                        from ..imaging.pipeline import HAND_KEYS, retype_words
+                        lay = json.loads((p.root / "cache" / "layout.json").read_text(encoding="utf-8"))
+                        pl = dict(lay["place"][pg.key], **{k: pg.overrides[k] for k in HAND_KEYS if pg.overrides.get(k)})
+                        moved = retype_words(p.root, pg.key, str(p.root / "cache" / "processed" / f"{pg.key}_flat.jpg"), pl, pl.get("canvas") or lay["canvas"])
+                        rect = moved[i][1:5]
+                    except (OSError, ValueError, KeyError, IndexError):
+                        swallowed("server.retype.moved")
                 z = {"rect": [round(v, 5) for v in rect], "text": text, "mode": mode, "index": i, "was": w[0]}
                 if b.get("font"):
                     z["font"] = str(b["font"])
@@ -1700,6 +1723,18 @@ class Handler(BaseHTTPRequestHandler):
                 if " " not in text and len(text) <= 80:                              # the text layer follows the picture
                     CO.set_word(p, pg.key, i, w[0], text)
             ov.pop("retype", None) if not zones else ov.__setitem__("retype", zones)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "layer":                         # the order of the areas of one kind: {kind, i, to}; the later one lies on top, the renderer works in this order
+            kind = str(b.get("kind", ""))
+            if kind not in ("erase", "picture", "recolor", "spots", "retype", "redact"):
+                raise ValueError("Not an area")
+            ov = dict(pg.overrides)
+            zones = list(ov.get(kind) or [])
+            i, to = int(b["i"]), int(b["to"])
+            if not (0 <= i < len(zones) and 0 <= to < len(zones)):
+                raise ValueError("Not an area")
+            zones.insert(to, zones.pop(i))
+            ov[kind] = zones
             p.update_page(pg.id, overrides=ov)
         elif act == "recolor":                       # an area in another colour: {rect, mode: ink|hue, color: "#rrggbb"}; {remove: i} takes one back
             ov = dict(pg.overrides)
@@ -2095,7 +2130,11 @@ class Handler(BaseHTTPRequestHandler):
                 fx = fixes.get(str(i))
                 ok = fx and fx[0] == w[0]
                 words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
-            return self._json({"page": [pw, ph], "words": words, "ready": True})
+            pars: dict[int, list] = {}                                  # paragraphs: the words (by index) of their lines, in reading order
+            for ln in h.lines:
+                a0 = ln.get("at", 0)
+                pars.setdefault(ln.get("par", 0), []).extend(range(a0, a0 + len(ln["words"])))
+            return self._json({"page": [pw, ph], "words": words, "ready": True, "pars": [v for v in pars.values() if v]})
         if method == "GET" and len(seg) >= 3 and seg[2] == "regions":
             pg = p.pages()[int(seg[1]) - 1]
             f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
@@ -2122,9 +2161,12 @@ class Handler(BaseHTTPRequestHandler):
             h = O.parse_hocr(f)
             items = []
             for fx in (b.get("fixes") or [])[:400]:
-                text = str(fx.get("text", "")).strip()
+                text = " ".join(str(fx.get("text", "")).split()) if b.get("multi") else str(fx.get("text", "")).strip()
                 i = int(fx["index"])
-                if not text or len(text) > 80 or any(c.isspace() for c in text) or not 0 <= i < len(h.words):
+                if b.get("multi"):                          # a paragraph edited as a whole: a word may be taken out (empty) or carry added words (spaces)
+                    if len(text) > 240 or not 0 <= i < len(h.words):
+                        raise ValueError("A word: no spaces, at most 80 characters")
+                elif not text or len(text) > 80 or any(c.isspace() for c in text) or not 0 <= i < len(h.words):
                     raise ValueError("A word: no spaces, at most 80 characters")
                 items.append((i, h.words[i][0], text))
             CO.set_many(p, pg.key, items)
@@ -2389,6 +2431,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Unknown action")
         HE.save(p.root, ed)
         return self._json(ed)
+
+    def _p_selfcheck(self, p: Project, method: str, seg: list[str], q: dict):
+        """What the self-check found when it opened the files of the last export again (cache/selfcheck.json)."""
+        try:
+            return self._json(json.loads((p.root / "cache" / "selfcheck.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return self._json({"checked": 0, "problems": [], "validators": {}})
 
     def _p_precision(self, p: Project, method: str, seg: list[str], q: dict):
         """The equal-precision table of the last export (cache/precision.json): per chapter reading, placement, straightening, findings."""

@@ -14,6 +14,7 @@ Works on the hOCR of every page (see `ocr._Hocr`) and the printed page numbers (
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import asdict, dataclass, field
 
@@ -289,15 +290,21 @@ def rescan_number_column(h, image, min_conf: int = 40) -> int:
             continue
         existing = [(w[0], float(w[1]), w) for w in r["words"] if w[3] >= lo and w[1] >= lo - 20]
         pad = max(3, (y1 - y0) // 4)
+        todo.append((r, existing, (lo, y0 - pad, hi, y1 + pad)))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 1, len(todo) or 1))) as ex:         # every strip is read by Tesseract in a process of its own: side by side
+        strips = list(ex.map(lambda t: _read_strip(img, t[2]), todo))
+    ready = []
+    for (r, existing, _box), read in zip(todo, strips):
         cands = [(n, c) for n, c in (((normalize_number(t) or ""), cf) for t, cf, _w in existing) if n]
-        cands += [(n, c) for n, c in _read_strip(img, (lo, y0 - pad, hi, y1 + pad))]
+        cands += [(n, c) for n, c in read]
         # old-style figures: a leading 1 (ı) is often dropped ("15" read as "5"): offer the repaired reading as a weaker candidate
         cands += [("1" + n, 55.0) for n, _c in list(cands) if len(n) == 1 and n.isdigit()]
         cands = [(n, max(c, 30.0)) for n, c in cands]       # confidence 0.0 means "unknown" for single glyphs, not "wrong"
-        todo.append((r, existing, cands))
-    chosen = choose_monotonic([c for _r, _e, c in todo])
+        ready.append((r, existing, cands))
+    chosen = choose_monotonic([c for _r, _e, c in ready])
     changed = 0
-    for (r, existing, _c), pick in zip(todo, chosen):
+    for (r, existing, _c), pick in zip(ready, chosen):
         keep_old = [w for _t, _cf, w in existing if pick is not None and normalize_number(w[0]) == pick]
         for _t, _cf, w in existing:                                   # drop old words of the column that were not chosen
             if w not in keep_old:

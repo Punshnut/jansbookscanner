@@ -29,7 +29,7 @@ async function main() {
   await sleep(2500);
   await ev("localStorage.setItem('lang','en')"); await send("Page.reload"); await sleep(2500);
   const shots = process.env.SHOTS; const { writeFileSync } = await import("node:fs");
-  const views = ["home", "projects", "scan", "pages", "read", "issues", "export", "library", "settings"];
+  const views = ["home", "projects", "scan", "pages", "read", "edit", "issues", "export", "library", "settings"];
   for (const [w, h, touch] of [[400, 800, true], [800, 1000, false], [1280, 800, false]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: touch });
     for (const v of views) {
@@ -60,16 +60,15 @@ async function main() {
   await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
   await ev("go('pages')"); await sleep(700);
   await ev("openEditor(S.pages[0])"); await sleep(2500);
-  const eh = await ev("(() => { const m = document.querySelector('#modalBody'); return m ? Math.round(m.getBoundingClientRect().bottom) : -1; })()");
-  const esc_ = await ev("(() => { const m = document.querySelector('#modalBody'); return m ? m.scrollHeight - m.clientHeight : -1; })()");
-  check("the page editor at 1024x768 fits one screen", eh > 0 && eh <= 768 && esc_ <= 4, `bottom ${eh}, hidden ${esc_}`);
-  await ev("closeModal()");
-  // the page editor (a modal) at phone width
+  const eh = await ev("(() => { const m = document.querySelector('#ed'); return m ? Math.round(m.getBoundingClientRect().bottom) : -1; })()");
+  const pageScroll = await ev("document.documentElement.scrollHeight - innerHeight");
+  check("the Editor view at 1024x768 fits one screen", eh > 0 && eh <= 768 && pageScroll <= 4, `bottom ${eh}, page scrolls ${pageScroll}`);
+  // the Editor view at phone width
   await send("Emulation.setDeviceMetricsOverride", { width: 400, height: 800, deviceScaleFactor: 1, mobile: true });
   await ev("go('pages')"); await sleep(700);
   await ev("openEditor(S.pages[0])"); await sleep(2500);
   const eov = await ev("document.documentElement.scrollWidth - innerWidth");
-  check("the page editor at 400px does not scroll sideways", eov <= 1, String(eov));
+  check("the Editor view at 400px does not scroll sideways", eov <= 1, String(eov));
   if (shots) writeFileSync(`${shots}/r_editor.png`, Buffer.from((await send('Page.captureScreenshot', {})).result.data, 'base64'));
   ws.close();
 }

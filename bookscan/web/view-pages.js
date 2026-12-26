@@ -235,7 +235,7 @@ function pageDetail(p, view) {
     <div class="row" style="margin-top:8px"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="dDoc" ${p.overrides.doc_start ? "checked" : ""}> ${esc(t("A new document begins with this page"))}</label></div>
     <div class="row" style="margin-top:8px;gap:6px"><span class="hint">${esc(t("Sort"))}:</span><button class="b" data-mk="keep">${esc(t("Keep"))} (P)</button><button class="b" data-mk="retake">${esc(t("Retake"))} (X)</button><button class="b" data-mk="none">${esc(t("Clear"))} (U)</button>
       <span class="hint">${p.overrides.mark === "retake" ? esc(t("marked: retake")) : p.overrides.mark === "keep" ? esc(t("marked: keep")) : ""}</span></div>`);
-  $("#dEdit").onclick = () => openEditor(p);
+  $("#dEdit").onclick = () => { closeModal(); openEditor(p); };
   paintShots(p);
   if ($("#dDup")) $("#dDup").onclick = () => duplicateCompare(p, iss.find((i) => i.code === "duplicate_image").params.other);
   if ($("#dSide")) $("#dSide").onchange = async () => { await api(P(`pages/${p.pos}/side`), "POST", { value: $("#dSide").value }); closeModal(); toast(t("Saved"), "ok"); if (S.view === "pages") viewPages(); };

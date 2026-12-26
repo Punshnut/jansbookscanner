@@ -152,3 +152,25 @@ def issue_counts(root: Path) -> dict:
         return out
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def watch(root: Path, seconds: float, pages: int, issues: dict | None = None) -> list[dict]:
+    """The development export tracker compares the run that has just ended with the last one of the same book and says what got worse: a clearly
+    longer time per page (only against a run that did the same work, not one that took most from the cache) or clearly more findings.
+    Notes are small records the message window words in the language of the user; nothing when there is nothing to compare."""
+    notes: list[dict] = []
+    try:
+        old = history(root)
+        prev = next((r for r in reversed(old) if r.get("state") == "done" and r.get("kind") == "export" and r.get("pages")), None)
+        if not prev or not pages or not seconds:
+            return notes
+        cached = max([float(s_.get("cached_share") or 0) for s_ in prev.get("stages", []) if str(s_.get("stage", "")).startswith("Rendering")] or [0])
+        was, now = float(prev["seconds"]) / prev["pages"], seconds / pages
+        if cached < 0.3 and float(prev["seconds"]) >= 60 and now > 1.3 * was:
+            notes.append({"kind": "slower", "now": round(now, 1), "was": round(was, 1)})
+        old_warn, new_warn = int((prev.get("issues") or {}).get("warn") or 0), int((issues or {}).get("warn") or 0)
+        if new_warn - old_warn >= 3 and new_warn > 1.25 * old_warn:
+            notes.append({"kind": "findings", "now": new_warn, "was": old_warn})
+    except Exception:  # noqa: BLE001
+        swallowed("tracker.watch")
+    return notes

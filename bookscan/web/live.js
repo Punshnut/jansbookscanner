@@ -52,10 +52,16 @@ function connect() {
   es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); }      // the numbers of the new captures were read: what is still missing is asked again
     if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
+  function exportDone(j) {                // a finished export tells what it made and whether the files were checked, so the bell holds the details as an unread message
+    const m = j.result.summary, sec = m.seconds || 0;
+    const head = t("Export finished: {book} - {pages} pages, {files} files ({mb} MB), {time}", { book: bookTitle(j.project), pages: m.pages, files: m.files, mb: m.mb, time: sec >= 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec} s` });
+    return head + " - " + (m.problems ? t("{n} problems found when the files were opened again", { n: m.problems }) : t("all {n} files checked, no problems", { n: m.checked }));
+  }
   function takeJobs(list) {
     const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = list; paintJobs(); paintWork();
     S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
-      if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? t("{k} finished", { k: t(j.kind) }) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? "ok" : "bad"); if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
+      if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? (j.kind === "export" && j.result && j.result.summary ? exportDone(j) : t("{k} finished", { k: t(j.kind) })) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? (j.result && j.result.summary && j.result.summary.problems ? "bad" : "ok") : "bad"); for (const w of (j.state === "done" && j.result && j.result.summary && j.result.summary.watch) || []) toast(w.kind === "slower" ? t("Development export tracker (it compares each export with the last one of this book): slower, {now} s per page against {was} s", w) : t("Development export tracker (it compares each export with the last one of this book): more findings, {now} warnings against {was}", w), "warn");
+        if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
       refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "todo") viewTodo(); }
     });
   }

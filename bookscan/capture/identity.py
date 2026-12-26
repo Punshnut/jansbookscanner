@@ -3,6 +3,8 @@ capture, kept in the project, so that a new capture can be compared with ALL ear
 makes paging back and forth, retakes and second shots safe: the same page is recognised wherever it lies in the book."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -180,6 +182,14 @@ def _hand_on_old(p, file) -> bool:
         return False
 
 
+def _stat(path: Path) -> list:
+    try:
+        st = path.stat()
+        return [st.st_size, st.st_mtime_ns]
+    except OSError:
+        return [0, 0]
+
+
 def repeated_pages_of(project, pages: list, near: int = 8) -> dict[int, int]:
     """Pages that show a page photographed shortly before (a second shot that stayed in the book): index of the page ->
     index of the first one. Compared by the whole capture, so both halves of a double page repeat together. They stay in
@@ -193,6 +203,15 @@ def repeated_pages_of(project, pages: list, near: int = 8) -> dict[int, int]:
             at[p.capture_id] = {}
             order.append((p.capture_id, p.file))
         at[p.capture_id][p.part] = i
+    # the answer only changes with the captures (order, the parts of each, the raw files): kept, the comparison of every capture with its neighbours is not done again at each export
+    memo = project.root / "cache" / "repeats.json"
+    stamp = hashlib.sha1(json.dumps([near, SURE, SAME, WIDTH, N_FEATURES, [(c, f, sorted(at[c].items()), _stat(project.root / f)) for c, f in order]]).encode()).hexdigest()
+    try:
+        kept = json.loads(memo.read_text(encoding="utf-8"))
+        if kept.get("stamp") == stamp:
+            return {int(i): int(j) for i, j in kept["repeats"].items()}
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
     first: dict[int, int] = {}                     # repeated capture -> the capture it repeats
     for n, (cid, file) in enumerate(order):
         for other, path in order[max(0, n - near): n + 1]:
@@ -204,4 +223,9 @@ def repeated_pages_of(project, pages: list, near: int = 8) -> dict[int, int]:
         same, share = store.find(store.get(cid), cids=list(dict.fromkeys(before)))
         if same is not None and share >= SURE and set(at[same]) == set(at[cid]):
             first[cid] = same
-    return {i: at[old][part] for cid, old in first.items() for part, i in at[cid].items()}
+    found = {i: at[old][part] for cid, old in first.items() for part, i in at[cid].items()}
+    try:
+        memo.write_text(json.dumps({"stamp": stamp, "repeats": {str(i): j for i, j in found.items()}}), encoding="utf-8")
+    except OSError:
+        pass
+    return found
