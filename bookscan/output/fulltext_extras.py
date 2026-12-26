@@ -18,6 +18,7 @@ def front_matter(meta: dict, n_pages: int, version: str = "") -> str:
     rows = {k: meta.get(k) for k in ("title", "author", "year", "publisher", "isbn", "language", "series", "keywords", "rights") if meta.get(k)}
     rows["pages"] = n_pages
     rows["source"] = "jansbookscanner" + (f" {version}" if version else "")
+    rows["made_with"] = "free open-source book scanner (AGPL-3.0), works offline; search: jansbookscanner"
     rows["created"] = datetime.now().strftime("%Y-%m-%d")
     return "---\n" + "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in rows.items()) + "\n---\n\n"
 

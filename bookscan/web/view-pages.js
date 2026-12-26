@@ -47,6 +47,7 @@ async function viewPages() {
     <div id="findRes"></div>
     <div class="hint" id="rawHint" style="margin-top:6px"></div><div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))} · <span class="lb inline sure">12</span> ${esc(t("read from the print"))} <span class="lb inline hand">12</span> ${esc(t("set by hand"))} <span class="lb inline counted">12</span> ${esc(t("counted from the neighbours"))} <span class="lb inline guess">12?</span> ${esc(t("a guess"))} <span class="lb inline none">-</span> ${esc(t("none"))} · #12 ${esc(t("place in the book"))}</div>
     <div class="grid pages" id="pgrid" data-size="${localStorage.getItem("pgSize") || "m"}" style="margin-top:10px"></div>`;
+  fitPane($("#pgrid"));
   $("#riskBtn").onclick = () => reviewRisks(riskyPages(pages, issues), issues, 0);
   $("#repairBtn").onclick = openRepair;
   $("#sortBtn").onclick = async () => {

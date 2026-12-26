@@ -77,6 +77,15 @@ Open a page in the Pages view and sort like photos in a photo library: **P** kee
 
 **Edit page** (key **M** in the page window) opens one page with its tools: **H** highlight, **N** note, **S** black out (done on the straightened page, gone from picture and text in every export), **R** erase, **B** picture area, **C** keep only an area. Every area is drawn at once as it will look. Drag an area to move it, drag its corner to resize it, remove it in the list beside the page. **−** and **+** make a single page darker or lighter, **Z** zooms in. **G** renders this one page as it will be exported (the book must have been processed once), **Enter** approves it and opens the next. The raw pictures are never changed.
 
+### More in the page editor
+
+The tools are one row of small icons (the name and key are in the tooltip, the key is also printed on the icon), in groups: write (highlight **H**, note **N**, text **T**), clean (black out **S**, erase **R**, spot **P**, crop **C**), colour (recolour **F**) and page (picture area **B**, corners **E**).
+
+- **Text (T):** every recognised word is a box. Click one to correct it (Enter stores the correction, Tab jumps to the next doubtful word, Esc cancels). **Ctrl+Enter** sets the new word into the picture instead: either with letters cut from other words of the same page (the look of the book) or in the closest shipped font; it sits on the baseline of its line, with the size and ink of the line. Pages with such words are named in the report and in the PDF metadata, the raw picture is untouched. **Shift+click** opens the whole line as one field (same number of words). *Replace in the whole book* searches and replaces words over all pages; it shows how many words it finds first.
+- **Recolour (F):** drag an area. *Aa* gives text and lines the colour (the soft edges stay soft), the picture button turns pictures to the hue, the arrows swap one colour for another (pick it with Alt+click on the page or the dropper). The swap can be done on every page of the book at once, for example all red headings.
+- **Image:** sliders for tilt (degrees), contrast and black point (double-click resets). **Spot** paints over a stain with the paper around it. **Corners** lets you drag the four corners onto the real corners of the page.
+- **Handling:** Ctrl/Cmd + wheel or two fingers zoom, two fingers also move the page; **Shift+click** adds areas to a selection that moves and deletes together; the eye in the list shows or hides an area while you work.
+
 ## Sorting by page numbers
 
 **Sort by page numbers** in the Pages view puts captures that were taken out of order where their printed numbers belong. Only the order changes, nothing is computed again; it needs numbers on enough of the captures, and covers stay where they are.

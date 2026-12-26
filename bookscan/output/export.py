@@ -48,6 +48,7 @@ from ..core.log import swallowed
 from ..core.memo import Memo
 
 from ..core import term  # noqa: E402
+from . import stamp as STAMP
 console = Console()
 PT = 72.0
 RUNNING = "export.running"      # file in cache/ while an export is under way
@@ -80,7 +81,7 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
 def _retouched(res, pages: list) -> str:
     """Positions of the pages on which objects were taken out and the paper filled in, e.g. "3, 7"; empty if none.
     Written into the PDFs, so that a reader knows where the picture is not what the camera saw."""
-    hit = [str(i) for i, p in enumerate(pages, 1) if (res.feats.get(p.key, {}).get("light") or {}).get("occluded", 0) > 0.002]
+    hit = [str(i) for i, p in enumerate(pages, 1) if (res.feats.get(p.key, {}).get("light") or {}).get("occluded", 0) > 0.002 or (p.overrides or {}).get("retype")]
     return ", ".join(hit)
 
 
@@ -116,7 +117,8 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
         desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}", meta.get("retouched") and f"areas filled in on pages {meta['retouched']}",
                                       f"{n_pages} pages", f"variant: {variant}"] if x)
         xmp["dc:description"] = desc
-        xmp["xmp:CreatorTool"] = APP_NAME
+        xmp["xmp:CreatorTool"] = STAMP.tool()
+        xmp["pdf:Producer"] = STAMP.producer("img2pdf, Tesseract, pikepdf")
     pdf.docinfo["/Title"] = title
     # for screen readers: the language of the text (they choose the voice by it) and the title instead of the file name
     pdf.Root.Lang = pikepdf.String(language_code(meta.get("language")))
@@ -130,8 +132,8 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     pdf.docinfo["/Subject"] = desc
     if meta.get("retouched"):
         pdf.docinfo["/Retouched"] = f"areas filled in on pages {meta['retouched']}"
-    pdf.docinfo["/Creator"] = APP_NAME
-    pdf.docinfo["/Producer"] = f"{APP_NAME} (img2pdf, Tesseract, pikepdf)"
+    pdf.docinfo["/Creator"] = STAMP.tool()
+    pdf.docinfo["/Producer"] = STAMP.producer("img2pdf, Tesseract, pikepdf")
 
 
 def _page_rect(e: dict, canvas, dpi: float) -> tuple[float, float, float, float]:
@@ -1197,6 +1199,20 @@ def _geometry_lines(pages: list, res) -> list[str]:
     return md
 
 
+def _hand_lines(pages: list) -> list[str]:
+    """Pages where something was set into the picture or recoloured in the editor: said in the report, the words with what they replaced."""
+    out: list[str] = []
+    typed = [(i, p.overrides["retype"]) for i, p in enumerate(pages, 1) if (p.overrides or {}).get("retype")]
+    if typed:
+        out.append(f"- Words set into the picture by hand on {len(typed)} pages ({', '.join(str(i) for i, _ in typed[:12])}{' ...' if len(typed) > 12 else ''}): "
+                   + "; ".join(f"p. {i} \"{z.get('was', '')}\" -> \"{z.get('text', '')}\"" for i, zs in typed[:6] for z in zs[:2])
+                   + " - set in the look of the book; the raw pictures are untouched")
+    tinted = [i for i, p in enumerate(pages, 1) if (p.overrides or {}).get("recolor")]
+    if tinted:
+        out.append(f"- Recoloured by hand on {len(tinted)} pages ({', '.join(str(i) for i in tinted[:12])}{' ...' if len(tinted) > 12 else ''})")
+    return out
+
+
 def _retouch_lines(project: Project, pages: list, res) -> list[str]:
     """Where areas were filled in by imitating the paper."""
     md: list[str] = []
@@ -1320,6 +1336,7 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
+    md += _hand_lines(pages)
     try:
         from ..text import register as _RG
         if _RG.unverified_language(project.get_meta("language") or ""):

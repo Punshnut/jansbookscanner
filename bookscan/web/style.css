@@ -1301,3 +1301,89 @@ body{min-height:100vh;display:flex;flex-direction:column}main{flex:1 0 auto;widt
 
 /* long lists inside dialogs stay a few rows high and scroll */
 #modalBody details table{display:block;max-height:264px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+
+/* touch: on a phone every button, chip and tick box is at least about 36 px (the finger is bigger than the pointer); the desktop keeps its dense look */
+@media(max-width:700px){
+  button,.chipb,.reset,select,.act,[role=button],.b{min-height:38px!important}
+  button:not(.act),.reset,.b{min-width:38px!important}
+  label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:36px;display:inline-flex;align-items:center;gap:8px}
+  input[type=checkbox],input[type=radio]{width:20px;height:20px}
+}
+/* phone: the header must not eat the screen - no motto, the status chips and icons in one swipeable row */
+@media(max-width:700px){
+  #motto{display:none}
+  .status{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;max-width:100%;padding-bottom:2px}
+  .status::-webkit-scrollbar{display:none}
+  .status>*{flex:none}
+}
+
+.sxg.off{display:none}
+
+/* one screen: on a laptop or desktop the start page shows the search, the buttons and the recent books together; the news fold away */
+@media(min-width:900px) and (min-height:560px){
+  .home.calm .hstart{min-height:0;padding:12px 0 4px;gap:8px}
+  .home.calm .hstart .big{font-size:56px}
+  .home.calm .hstart p{margin-bottom:6px;font-size:15px}
+  .home.calm .hdown{display:none}
+  .hrecent{max-width:660px;gap:clamp(12px,2vw,28px)}
+  .hnew summary{cursor:pointer;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);list-style:none;padding:6px 0}
+  .hnew summary::-webkit-details-marker{display:none}
+  .hnew summary::before{content:"\25B8  "}.hnew details[open] summary::before{content:"\25BE  "}
+}
+
+/* export: the metadata in two columns, the preview card slim - the buttons and options stay on the first screen */
+@media(min-width:900px){
+  #v-export .set{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 12px}
+  #v-export>.card:first-of-type,#v-export .card:has(>ul.steps){padding:10px 16px}
+  #v-export ul.steps{display:flex;flex-wrap:wrap;gap:4px 22px;margin:4px 0 0}
+}
+.pane{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px}
+
+/* no second scrollbar: while a view has its own scrolling pane the page itself stands still; behind the closing screen nothing scrolls either */
+@media(min-width:900px) and (min-height:560px){html:has(body.v-pages){overflow:hidden}body.v-pages footer,body.v-pages #links{display:none}}
+html:has(body.closing-on){overflow:hidden}
+.closing{overflow:hidden;overscroll-behavior:contain;touch-action:none}
+html:has(#modal:not(.hidden)){overflow:hidden}
+
+/* editor, text tool: a box over every word; outlined = unsure, green = corrected by you; the field takes the place of the word */
+#edLayer .w{position:absolute;pointer-events:auto;cursor:text;border-radius:2px}
+#edLayer .w:hover{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+#edLayer .w.unsure{outline:1.5px solid var(--warn)}
+#edLayer .w.fixed{background:color-mix(in srgb,var(--ok) 22%,transparent);outline:1.5px solid var(--ok)}
+#edLayer input.wi{position:absolute;pointer-events:auto;z-index:3;box-sizing:border-box;font:inherit;font-size:max(13px,1.4vw);line-height:1;padding:0 4px;border:2px solid var(--acc);border-radius:3px;background:var(--panel);color:var(--fg)}
+
+/* editor toolbox: small icon buttons in one row, the name and key in the tooltip, colours only where they matter */
+.ed-tools{display:flex;flex-wrap:nowrap;gap:3px}
+.ed-tools .b.tl{display:inline-flex;align-items:center;justify-content:center;flex:1 1 0;max-width:36px;height:32px;padding:0;min-width:0;min-height:0}
+.ed-tools .b.tl svg{width:18px;height:18px}
+.ed-tools .b.tl.on{background:var(--acc);color:var(--accfg)}
+.ed-colours.hidden{display:none}
+.ed-colours .sw{width:20px;height:20px}
+
+/* editor, recolour tool: ink or picture mode, a few colours; the box on the page is tinted with the colour it will get */
+.ed-rc{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.ed-rc.hidden{display:none}
+.ed-rc .seg{display:inline-flex;gap:2px}.ed-rc .seg .b{min-width:0;padding:4px 8px;font-size:13px}.ed-rc .seg .b.on{background:var(--acc);color:var(--accfg)}
+.ed-rc .sw{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.ed-rc .sw.on{outline:2px solid var(--acc);outline-offset:1px}
+.z.recolor{outline:1.5px dashed var(--acc);mix-blend-mode:multiply}
+.z.retype{outline:1.5px dashed var(--ok);pointer-events:none}
+
+/* editor, text tool: replace in the whole book */
+.ed-fr{font-size:13px}.ed-fr summary{cursor:pointer;color:var(--dim)}.ed-fr.hidden{display:none}
+.ed-frb{display:flex;flex-direction:column;gap:6px;margin-top:6px}.ed-frb input[type=text],.ed-frb input:not([type]){width:100%;box-sizing:border-box}
+
+/* editor, image tools: sliders, spot strokes, corner handles */
+.ed-sl{display:flex;flex-direction:column;gap:2px;font-size:12.5px;color:var(--dim)}
+.ed-sl label{display:grid;grid-template-columns:92px 1fr 28px;align-items:center;gap:6px}.ed-sl input{width:100%;height:18px;margin:0}.ed-sl b{text-align:end;font-variant-numeric:tabular-nums}
+#edLayer .spotdot{border-radius:50%;background:color-mix(in srgb,var(--warn) 45%,transparent);transform:translate(-50%,-50%);pointer-events:none}
+.z.spots{outline:1.5px dashed var(--warn);pointer-events:none}
+#edLayer .ch{position:absolute;pointer-events:auto;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--acc);border:2px solid var(--panel);cursor:grab;z-index:3}
+#edLayer .cq{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#edLayer .cq polygon{fill:none;stroke:var(--acc);stroke-width:.4;stroke-dasharray:1.5 1;vector-effect:non-scaling-stroke}
+
+/* editor toolbox: groups with a gap, the key as a tiny badge, touch pinch on the stage */
+.ed-tools .b.tl.gs{margin-inline-start:5px}
+.ed-tools .b.tl{position:relative}
+.ed-tools .b.tl::after{content:attr(data-key);position:absolute;right:2px;bottom:0;font-size:8px;line-height:1;opacity:.55}
+.ed-stage{touch-action:none}
+
+.ed-rc input[type=color]{width:22px;height:22px;padding:0;border:2px solid var(--line);border-radius:50%;background:none;cursor:pointer}
+.ed-rc .sw[hidden]{display:none}.ed-item .eye{opacity:.5}.ed-item .eye.off{opacity:.25}

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..core import places
 from ..core.config import SCANS_ROOT
+from . import stamp as STAMP
 
 PAGE_MARK = re.compile(r"^<!-- (?:Page|Seite) (.*?) -->$")
 
@@ -243,6 +244,7 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
            + f'<dc:source id="src">{html.escape("urn:isbn:" + meta["isbn"] if meta.get("isbn") else title + " (print edition)")}</dc:source>'
            + '<meta property="source-of" refines="#src">pagination</meta>'
            + "".join(f'<meta property="schema:{k}">{v}</meta>' for k, v in ACCESSIBILITY)
+           + f'<meta property="schema:producer">{html.escape(STAMP.line())}</meta>'
            + '<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>'
            + f'<manifest>{"".join(items)}</manifest>'
            + ('<spine page-progression-direction="rtl">' if rtl else "<spine>") + "".join(spine) + "</spine></package>")

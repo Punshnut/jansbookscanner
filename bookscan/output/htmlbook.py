@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import re
 from pathlib import Path
+from . import stamp as STAMP
 
 PAGE = re.compile(r"^<!--\s*Page\s+(.+?)\s*-->$")
 ANCHOR = re.compile(r'^<a id="([^"]+)"></a>$')
@@ -113,6 +114,7 @@ def convert(md: str, title: str = "") -> str:
     if body.startswith("<h1>"):                                      # the Markdown has its own title line
         body = body.split("</h1>", 1)[1]
     return (f'<!DOCTYPE html>\n<html lang="{lang or "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta name="generator" content="{html.escape(STAMP.line())}">'
             f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>{head}\n{body}\n</body></html>\n")
 
 

@@ -196,6 +196,10 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         flat = remove_clamps(flat)
     elif pl.get("plate") and not q.get("keep_original"):
         flat = clear_around_plate(flat)
+    if pl.get("corners"):                          # said by hand: where the four corners of the page are (shares of the straightened picture)
+        flat = warp_corners(flat, pl["corners"])
+    if pl.get("tilt"):                             # said by hand: turned by a few degrees
+        flat = tilt_flat(flat, float(pl["tilt"]))
     sc = pl["scale"]
     if abs(sc - 1.0) > 1e-3:
         flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sc))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)
@@ -220,6 +224,14 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     if pl.get("bright"):                               # said by hand: this page lighter or darker (mid tones; black and white stay)
         curve = (255.0 * (np.arange(256) / 255.0) ** (1.6 ** (-float(pl["bright"]) / 2.0))).round().astype(np.uint8)
         flat = cv2.LUT(flat, curve)
+    if pl.get("blackpt") or pl.get("contrast"):        # said by hand: the black point (what is nearly black becomes black) and the contrast
+        x = np.arange(256, dtype=np.float32)
+        bp = float(pl.get("blackpt") or 0)
+        y = np.clip((x - bp) / max(1.0, 255.0 - bp), 0, 1)
+        c = float(pl.get("contrast") or 0) * 0.35
+        if c:
+            y = np.clip(0.5 + (y - 0.5) * (1 + c), 0, 1) if c > 0 else np.clip(0.5 + (y - 0.5) / (1 - c), 0, 1)
+        flat = cv2.LUT(flat, (y * 255).round().astype(np.uint8))
     paper = np.median(flat[flat.mean(axis=2) > 200].reshape(-1, 3), axis=0) if (flat.mean(axis=2) > 200).any() else np.array([245, 245, 245])
     if not keep_tone:
         paper = np.array([245, 245, 245])
@@ -258,6 +270,23 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         outside[area(pl["crop"])] = False
         canvas_img[outside] = paper.astype(np.uint8)
         mcan[outside] = 0
+    if pl.get("retype"):                                          # said by hand: words set into the picture, in the look of the book
+        from . import retype
+        retype.apply(canvas_img, pl["retype"], pl.get("retype_words") or [], paper)
+    for sp in pl.get("spots") or []:                              # said by hand: spots painted over with the paper around them
+        m = np.zeros((ch, cw), np.uint8)
+        pts = [(int(x * cw), int(y * ch)) for x, y in sp["pts"]]
+        r = max(2, int(sp.get("r", 0.006) * cw))
+        for a_, b_ in zip(pts, pts[1:] or pts):
+            cv2.line(m, a_, b_, 255, 2 * r)
+        cv2.circle(m, pts[0], r, 255, -1)
+        box = cv2.boundingRect(m)
+        pad = 12
+        xa, ya, xb, yb = max(0, box[0] - pad), max(0, box[1] - pad), min(cw, box[0] + box[2] + pad), min(ch, box[1] + box[3] + pad)
+        canvas_img[ya:yb, xa:xb] = cv2.inpaint(canvas_img[ya:yb, xa:xb], m[ya:yb, xa:xb], 5, cv2.INPAINT_TELEA)
+        mcan[ya:yb, xa:xb][m[ya:yb, xa:xb] > 0] = 0
+    for z in pl.get("recolor") or []:                               # said by hand: this area in another colour
+        recolor_area(canvas_img, area(z["rect"]), z.get("mode", "ink"), z.get("color", "#c0392b"), paper, z.get("from", "#000000"), float(z.get("tol", 70)))
     return enhance_and_save(canvas_img, mcan, out_base, black, q)
 
 
@@ -408,3 +437,60 @@ def quality_params(s: dict, dpi: float) -> dict:
             "jpeg": int(s.get("jpeg_out", 90)),
             **({"keep_original": True} if s.get("keep_original") else {}),
             **({"bw_method": s["bw_method"]} if s.get("bw_method", "adaptive") != "adaptive" else {})}
+
+
+def hex_bgr(colour: str) -> np.ndarray:
+    """"#rrggbb" -> (b, g, r); anything else gives a dark red."""
+    c = str(colour).lstrip("#")
+    try:
+        r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+    except (ValueError, IndexError):
+        r, g, b = 192, 57, 43
+    return np.array([b, g, r], np.float32)
+
+
+def recolor_area(img: np.ndarray, area, mode: str, colour: str, paper: np.ndarray, src_colour: str = "#000000", tol: float = 70.0) -> None:
+    """Recolours one area of the finished page in place.
+    mode "ink": text and line art take the colour. How much ink a pixel carries (its darkness against the paper) stays, so the soft
+    edges of the letters stay soft: new = paper + (colour - paper) * ink.
+    mode "swap": every colour near `from` (within `tol`) takes the new colour, the more strongly the nearer it was.
+    mode "hue": pictures take the hue of the colour, their brightness and the strength of their colours stay (the paper stays paper)."""
+    reg = img[area]
+    if reg.size == 0:
+        return
+    target = hex_bgr(colour)
+    if mode == "swap":                                          # one colour for another: what is near `src` moves by the difference, the more the nearer it is
+        src = hex_bgr(src_colour)
+        d = np.sqrt(((reg.astype(np.float32) - src) ** 2).sum(axis=2))
+        w = np.clip(1.0 - d / max(1.0, tol), 0, 1)[..., None]
+        img[area] = np.clip(reg.astype(np.float32) + (target - src) * w, 0, 255).astype(np.uint8)
+        return
+    if mode == "hue":
+        hsv = cv2.cvtColor(reg, cv2.COLOR_BGR2HSV)
+        want = cv2.cvtColor(target.astype(np.uint8).reshape(1, 1, 3), cv2.COLOR_BGR2HSV)[0, 0]
+        hsv[..., 0] = want[0]
+        out = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        # a grey or white pixel has no hue to turn: the colour comes in with the saturation of the target, weighted by how coloured it was
+        weight = np.clip(hsv[..., 1].astype(np.float32) / 40.0, 0, 1)[..., None]
+        img[area] = (reg * (1 - weight) + out * weight).astype(np.uint8)
+        return
+    lum = reg.astype(np.float32).mean(axis=2)
+    paper_lum = float(np.mean(paper))
+    ink = np.clip((paper_lum - lum) / max(1.0, paper_lum - 30.0), 0, 1)[..., None]
+    img[area] = np.clip(paper.astype(np.float32) * (1 - ink) + target * ink, 0, 255).astype(np.uint8)
+
+
+def warp_corners(flat: np.ndarray, corners) -> np.ndarray:
+    """The quadrilateral of `corners` (top left, top right, bottom right, bottom left, as shares of the picture) is stretched over the whole picture."""
+    h, w = flat.shape[:2]
+    src = np.array([[x * (w - 1), y * (h - 1)] for x, y in corners], np.float32)
+    dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
+    return cv2.warpPerspective(flat, cv2.getPerspectiveTransform(src, dst), (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def tilt_flat(flat: np.ndarray, deg: float) -> np.ndarray:
+    """The picture turned by `deg` degrees (positive: clockwise) around its middle; what comes in at the edges is the paper colour."""
+    h, w = flat.shape[:2]
+    paper = np.median(flat.reshape(-1, 3)[::97], axis=0)
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), -deg, 1.0)
+    return cv2.warpAffine(flat, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=tuple(float(v) for v in paper))

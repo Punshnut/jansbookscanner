@@ -239,7 +239,7 @@ async function viewExport() {
       input.addEventListener("input", paint); paint();
     });
   }).catch(() => {});
-  foldable(v, "export");
+  foldable(v, "export", (card) => !Object.keys(i.files || {}).length && ["files", "chBox", "tocBox"].includes(card.id));   // nothing made yet: the lists below start folded
   const f = $("#files"); const names = Object.keys(i.files || {});
   f.innerHTML = names.length ? names.map((n) => `<div class="row" style="padding:4px 0"><a class="b" target="_blank" href="/api/${P("files/" + encodeURIComponent(n))}">${esc(n)}</a>${(i.stale || []).length && /\.(pdf|epub|cbz|txt|md)$/.test(n) ? `<span class="redo" title="${esc(t("These changes are not in the files yet:") + " " + changeLines(i.stale).join(" · "))}">↻</span>` : ""}<span style="color:var(--dim)">${(i.files[n].size > 1e6 ? (i.files[n].size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(i.files[n].size / 1e3)) + " KB")}</span></div>`).join("") : esc(t("Nothing exported yet."));
   paintJobs();

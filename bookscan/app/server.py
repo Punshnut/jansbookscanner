@@ -1670,6 +1670,61 @@ class Handler(BaseHTTPRequestHandler):
             ov = dict(pg.overrides)
             ov.pop("mark", None) if v == "none" else ov.__setitem__("mark", v)
             p.update_page(pg.id, overrides=ov)
+        elif act == "retype":                        # a word or words set into the picture: {index, text, mode: glyphs|font, font?}; {remove: i} takes one back
+            ov = dict(pg.overrides)
+            zones = list(ov.get("retype") or [])
+            if "remove" in b:
+                zones = [z for i, z in enumerate(zones) if i != int(b["remove"])]
+            else:
+                text = str(b.get("text", "")).strip()
+                mode = str(b.get("mode", "glyphs"))
+                if not text or len(text) > 120 or mode not in ("glyphs", "font"):
+                    raise ValueError("Invalid mark")
+                f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+                if not f.is_file():
+                    raise ValueError("The text of this page has not been read yet - export the book first.")
+                h = O.parse_hocr(f)
+                i = int(b["index"])
+                if not 0 <= i < len(h.words):
+                    raise ValueError("Not an area")
+                _, _, pw, ph = h.page
+                geo = self._render_map(p, [pg.key]).get(pg.key)
+                if not geo:
+                    raise ValueError("This page has no picture yet: process or export the book first.")
+                w = h.words[i]
+                rect = [geo[2] + w[2] / pw * geo[0], geo[3] + w[3] / ph * geo[1], geo[2] + w[4] / pw * geo[0], geo[3] + w[5] / ph * geo[1]]
+                z = {"rect": [round(v, 5) for v in rect], "text": text, "mode": mode, "index": i, "was": w[0]}
+                if b.get("font"):
+                    z["font"] = str(b["font"])
+                zones = [x for x in zones if x.get("index") != i] + [z]             # one change per word: a second one replaces the first
+                if " " not in text and len(text) <= 80:                              # the text layer follows the picture
+                    CO.set_word(p, pg.key, i, w[0], text)
+            ov.pop("retype", None) if not zones else ov.__setitem__("retype", zones)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "recolor":                       # an area in another colour: {rect, mode: ink|hue, color: "#rrggbb"}; {remove: i} takes one back
+            ov = dict(pg.overrides)
+            zones = list(ov.get("recolor") or [])
+            if "remove" in b:
+                zones = [z for i, z in enumerate(zones) if i != int(b["remove"])]
+            elif b.get("rect") is None:
+                zones = []
+            else:
+                rect = [min(1.0, max(0.0, float(v))) for v in b["rect"]]
+                mode, colour = str(b.get("mode", "ink")), str(b.get("color", ""))
+                if len(rect) != 4 or rect[2] <= rect[0] or rect[3] <= rect[1]:
+                    raise ValueError("Not an area")
+                if mode not in ("ink", "hue", "swap") or not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+                    raise ValueError("Invalid mark")
+                z = {"rect": rect, "mode": mode, "color": colour.lower()}
+                if mode == "swap":
+                    src = str(b.get("from", ""))
+                    if not re.fullmatch(r"#[0-9a-fA-F]{6}", src):
+                        raise ValueError("Invalid mark")
+                    z["from"] = src.lower()
+                    z["tol"] = min(160, max(20, int(b.get("tol", 70))))
+                zones.append(z)
+            ov.pop("recolor", None) if not zones else ov.__setitem__("recolor", zones)
+            p.update_page(pg.id, overrides=ov)
         elif act in ("erase", "picture", "crop", "redact"):    # zones set by hand (redact: on the dewarped page); no rect takes them back
             ov = dict(pg.overrides)
             if "remove" in b and act != "crop":       # one area of several
@@ -1704,6 +1759,36 @@ class Handler(BaseHTTPRequestHandler):
             v = max(-2, min(2, int(b.get("value") or 0)))
             ov = dict(pg.overrides)
             ov.__setitem__("bright", v) if v else ov.pop("bright", None)
+            p.update_page(pg.id, overrides=ov)
+        elif act in ("tilt", "contrast", "blackpt"):  # numbers set by hand: turned by a few degrees, the contrast, the black point; 0 takes it back
+            lim = {"tilt": (-6.0, 6.0), "contrast": (-2, 2), "blackpt": (0, 60)}[act]
+            v = max(lim[0], min(lim[1], float(b.get("value") or 0)))
+            v = round(v, 2) if act == "tilt" else int(v)
+            ov = dict(pg.overrides)
+            ov.__setitem__(act, v) if v else ov.pop(act, None)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "spots":                         # a spot painted over with the paper around it: {pts: [[x, y], ...], r} as shares of the page; {remove: i}
+            ov = dict(pg.overrides)
+            sp = list(ov.get("spots") or [])
+            if "remove" in b:
+                sp = [x for i, x in enumerate(sp) if i != int(b["remove"])]
+            else:
+                pts = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))] for x, y in (b.get("pts") or [])[:400]]
+                if not pts:
+                    raise ValueError("Not an area")
+                sp.append({"pts": pts, "r": min(0.05, max(0.002, float(b.get("r", 0.006))))})
+            ov.pop("spots", None) if not sp else ov.__setitem__("spots", sp)
+            p.update_page(pg.id, overrides=ov)
+        elif act == "corners":                       # the four corners of the page by hand (top left, top right, bottom right, bottom left, shares of the straightened page); null takes it back
+            ov = dict(pg.overrides)
+            c = b.get("points")
+            if c is None:
+                ov.pop("corners", None)
+            else:
+                c = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))] for x, y in c]
+                if len(c) != 4:
+                    raise ValueError("Not an area")
+                ov["corners"] = c
             p.update_page(pg.id, overrides=ov)
         elif act == "turn":                          # this page turned by hand: 0 keeps it as it lies, "auto" decides again
             v = b.get("value")
@@ -2028,6 +2113,41 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and len(seg) >= 3 and seg[2] == "second":
             d = SC.diff_for_page(p, p.pages()[int(seg[1]) - 1])
             return self._json({"ready": d is not None, "diff": d or []})
+        if method == "POST" and len(seg) >= 3 and seg[2] == "words":          # several words of one page (a line corrected as a whole): {fixes: [{index, text}]}
+            b = self._body()
+            pg = p.pages()[int(seg[1]) - 1]
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            if not f.is_file():
+                raise ValueError("The text of this page has not been read yet - export the book first.")
+            h = O.parse_hocr(f)
+            items = []
+            for fx in (b.get("fixes") or [])[:400]:
+                text = str(fx.get("text", "")).strip()
+                i = int(fx["index"])
+                if not text or len(text) > 80 or any(c.isspace() for c in text) or not 0 <= i < len(h.words):
+                    raise ValueError("A word: no spaces, at most 80 characters")
+                items.append((i, h.words[i][0], text))
+            CO.set_many(p, pg.key, items)
+            return self._json({"ok": True, "corrections": CO.count(p)})
+        if method == "POST" and len(seg) >= 2 and seg[1] == "replace":        # search and replace over the words of the whole book: {find, replace, whole, apply}
+            b = self._body()
+            find, rep = str(b.get("find", "")), str(b.get("replace", ""))
+            if not find or len(find) > 80 or len(rep) > 80 or any(c.isspace() for c in find + rep):
+                raise ValueError("A word: no spaces, at most 80 characters")
+            fixes_all = CO.load(p)["pages"]
+
+            def pages_words():
+                for pos, pg in enumerate(p.pages(), 1):
+                    f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+                    if not f.is_file():
+                        continue
+                    fixes = fixes_all.get(pg.key, {})
+                    out = []
+                    for i, w in enumerate(O.parse_hocr(f).words):
+                        fx = fixes.get(str(i))
+                        out.append((i, w[0], fx[1] if fx and fx[0] == w[0] else w[0]))
+                    yield pos, pg.key, out
+            return self._json(CO.replace_in_book(p, find, rep, bool(b.get("whole", True)), bool(b.get("apply")), pages_words()))
         if method == "POST" and len(seg) >= 3 and seg[2] == "word":
             b = self._body()
             pos = int(seg[1])

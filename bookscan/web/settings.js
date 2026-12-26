@@ -30,6 +30,7 @@ const LOCALSET = () => [
   ["ui_skin", t("Style"), [["cozy", "Cozy"], ["clean", "Clean"]], () => SKIN.choice, (x) => SKIN.set(x)],
   ["ui_rings", t("Progress on pictures"), [["together", t("Rings together")], ["apart", t("Rings apart")]], () => RINGS.choice, (x) => RINGS.set(x)],
 ];
+let SETCUR = (() => { try { return localStorage.getItem("setCur") || ""; } catch (_) { return ""; } })();   // the group that shows
 let SETQ = "";                                           // the search text survives a redraw (every change redraws)
 /** "Camera resolution (width, 0 = largest)" -> title and the smaller explanation under it. */
 const splitLabel = (l) => { const m = l.match(/^(.*?)\s*\((.*)\)\s*$/); return m ? [m[1], m[2]] : [l, ""]; };
@@ -109,21 +110,18 @@ async function viewSettings() {
       sec.classList.toggle("hidden", !keep); any = any || !!keep;
       const nb = v.querySelector(`[data-go="${sec.id}"]`); nb.classList.toggle("hidden", !keep); nb.querySelector("em").textContent = n || "";
     });
+    // one group at a time (a search shows every group that has a hit): the page is one screen, not three
+    const first = [...v.querySelectorAll(".sxg:not(.hidden)")].map((x) => x.id);
+    if (!first.includes(SETCUR)) SETCUR = first[0] || "";
+    v.querySelectorAll(".sxg").forEach((sec) => sec.classList.toggle("off", !q && sec.id !== SETCUR));
+    v.querySelectorAll("[data-go]").forEach((b) => b.classList.toggle("on", b.dataset.go === SETCUR || (!!q && !b.classList.contains("hidden"))));
     $("#setNone").classList.toggle("hidden", any);
   };
   $("#setFind").oninput = sift;
-  v.querySelector(".sxnav").onclick = (e) => { const b = e.target.closest("[data-go]"); if (b) document.getElementById(b.dataset.go).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); };
-  // the list on the left follows the scrolling
+  v.querySelector(".sxnav").onclick = (e) => { const b = e.target.closest("[data-go]"); if (!b) return; SETCUR = b.dataset.go; try { localStorage.setItem("setCur", SETCUR); } catch (_) {} $("#setFind").value = ""; sift(); window.scrollTo(0, 0); };
   window.removeEventListener("scroll", window.setSpy);
-  window.setSpy = () => {
-    if (S.view !== "settings") return window.removeEventListener("scroll", window.setSpy);
-    const line = (parseInt(getComputedStyle(document.documentElement).getPropertyValue("--hdr")) || 0) + 90; let cur = null;
-    v.querySelectorAll(".sxg:not(.hidden)").forEach((sec) => { if (sec.getBoundingClientRect().top <= line) cur = sec.id; });
-    v.querySelectorAll("[data-go]").forEach((b) => b.classList.toggle("on", b.dataset.go === cur));
-  };
-  window.addEventListener("scroll", window.setSpy, { passive: true });
   $("#setLevel").onclick = (e) => { const b = e.target.closest("[data-lv]"); if (!b) return; localStorage.setItem("setLevel", b.dataset.lv); $("#setLevel").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); sift(); };
-  sift(); window.setSpy();
+  sift();
   if (profs.length) {
     const hint = () => { const x = profs.find((q) => q.name === $("#profSel").value); $("#profHint").textContent = x ? x.description : ""; };
     $("#profSel").onchange = hint; hint();

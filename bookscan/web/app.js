@@ -85,13 +85,13 @@ async function refreshInfo() {
 }
 function badge() { const n = S.issues.filter(needsAttention).length; document.querySelectorAll(".issueBadge").forEach((b) => { b.textContent = n; b.classList.toggle("hidden", !n); }); }
 /** Headings followed by a card can be folded away; what was folded stays folded. */
-function foldable(view, id) {
+function foldable(view, id, shutAtFirst) {
   view.querySelectorAll("h3").forEach((h, n) => {
     const card = h.nextElementSibling;
     if (!card || !card.classList.contains("card") || h.dataset.fold) return;
     const key = `fold:${id}:${n}`;
     const set = (shut) => { card.classList.toggle("shut", shut); h.classList.toggle("shut", shut); h.setAttribute("aria-expanded", String(!shut)); };
-    h.dataset.fold = key; h.tabIndex = 0; h.setAttribute("role", "button"); set(localStorage.getItem(key) === "1");
+    h.dataset.fold = key; h.tabIndex = 0; h.setAttribute("role", "button"); set(localStorage.getItem(key) === null ? !!(shutAtFirst && shutAtFirst(card)) : localStorage.getItem(key) === "1");
     h.onclick = () => { const shut = !card.classList.contains("shut"); localStorage.setItem(key, shut ? "1" : "0"); set(shut); };
     h.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); h.onclick(); } };
   });
@@ -130,6 +130,7 @@ function go(v) {
   if (typeof peekGo === "function") peekGo(v);
   S.view = v;
   document.body.classList.toggle("v-scan", v === "scan");
+  document.body.classList.toggle("v-pages", v === "pages");
   setHash({ page: null });
   paintNav(v);
   document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
@@ -148,4 +149,16 @@ for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { c
     for (const a of document.getAnimations()) if (a.animationName === "turn" && a.startTime !== 0 && a.playState === "running") a.startTime = 0;
   };
   new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(lock); } }).observe(document.body, { childList: true, subtree: true });
+}
+
+// a pane that fills the screen below its own top edge and scrolls inside (desktop, tablet and laptop sizes); the frame around it stays put
+function fitPane(el) {
+  if (!el) return;
+  const fit = () => {
+    if (!el.isConnected) return window.removeEventListener("resize", fit);
+    if (!matchMedia("(min-width:900px) and (min-height:560px)").matches) { el.style.maxHeight = ""; el.classList.remove("pane"); return; }
+    const top = el.getBoundingClientRect().top + window.scrollY - window.scrollY;     // distance from the top of the window
+    el.classList.add("pane"); el.style.maxHeight = Math.max(240, Math.round(innerHeight - top - 14)) + "px";
+  };
+  fit(); window.addEventListener("resize", fit); requestAnimationFrame(fit); setTimeout(fit, 400);
 }

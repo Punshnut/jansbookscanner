@@ -105,7 +105,7 @@ async function viewHome() {
     ${books.length ? `<section id="books" class="hbooks"><div class="hhead"><h3>${esc(t("Recent"))}</h3></div><div class="hgrid hrecent" id="hRecent"></div>
       <div class="hhead"><h3>${esc(t("All books"))}</h3><span class="hint" id="hCount"></span><span class="sp"></span><a href="#" id="hProj">${esc(t("Projects"))}</a><a href="#" id="hLib">${esc(t("Library"))}</a></div><div id="hRows" class="hrows"></div></section>` : ""}
     ${startCard(all)}
-    <section class="hnew"><h3>${esc(t("New in {v}", { v: (HEALTH && HEALTH.version) || $("#ver").textContent || "" }))}</h3><ul class="news">${NEWS.slice(0, 9).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></section></div>`;
+    <section class="hnew"><details><summary>${esc(t("New in {v}", { v: (HEALTH && HEALTH.version) || $("#ver").textContent || "" }))}</summary><ul class="news">${NEWS.slice(0, 9).map((n) => `<li>${esc(t(n))}</li>`).join("")}</ul></details></section></div>`;
   const open = async (b, view) => { setProject(b.name); await refreshInfo(); go(view); };
   if (cur) $("#hCont", v).onclick = () => open(cur._items.find((q) => q.name === S.project) || cur._items[cur._items.length - 1], "scan");
   $("#hNew", v).onclick = () => { S.newProject = true; go("projects"); };

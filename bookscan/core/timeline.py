@@ -30,6 +30,7 @@ class Timeline:
 
     def __init__(self, root: Path, job: dict, header: dict):
         self.job = job
+        self.root = Path(root)
         self.t0 = time.time()
         self.lock = threading.Lock()
         self.stopping = threading.Event()
@@ -83,6 +84,12 @@ class Timeline:
         except OSError:
             swallowed("timeline.close")
         self.f = None
+        try:                                                  # the development export tracker: this run joins the earlier ones (core/tracker.py)
+            from . import tracker
+            rows = read(self.root)
+            tracker.record(self.root, rows, analyse(rows), tracker.issue_counts(self.root))
+        except Exception:  # noqa: BLE001
+            swallowed("timeline.tracker")
 
 
 def read(root: Path) -> list[dict]:

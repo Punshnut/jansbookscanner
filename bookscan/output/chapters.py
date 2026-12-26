@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from . import stamp as STAMP
 
 MIN_CONFIDENCE = 0.5
 
@@ -67,8 +68,12 @@ def extract(project, first: int, last: int, variant: str = "gray", title: str | 
         name = (f"{number:02d}_" if number else "") + slug(title or f"pages_{first}-{last}")
         dest = project.root / "pdf" / "chapters" / f"{name}_{variant}.pdf"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with out.open_metadata() as meta:
+        with out.open_metadata(set_pikepdf_as_editor=False) as meta:
             meta["dc:title"] = title or f"{project.get_meta('title', project.name)}, pages {first}-{last}"
             meta["dc:creator"] = [project.get_meta("author") or ""]
+            meta["xmp:CreatorTool"] = STAMP.tool()
+            meta["pdf:Producer"] = STAMP.producer("pikepdf")
+        out.docinfo["/Creator"] = STAMP.tool()
+        out.docinfo["/Producer"] = STAMP.producer("pikepdf")
         out.save(dest)
     return dest

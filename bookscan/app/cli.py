@@ -1469,6 +1469,45 @@ def cmd_perf(a):
     console.print(t)
 
 
+def cmd_tracker(a):
+    """The development export tracker: the runs of every export side by side, from the record each finished export leaves (cache/export_history.jsonl of its book).
+    It exists to judge a change of the program on the same book (time per stage, core use, findings, program version); it keeps timings and counts, nothing of the content."""
+    from ..core import clean, tracker as TR
+    names = [a.project] if a.project else [x["name"] for x in clean.all_projects()]
+    shown = 0
+    for name in names:
+        try:
+            p = _open(name)
+        except Exception:  # noqa: BLE001
+            continue
+        hist = TR.history(p.root)
+        if not hist:
+            continue
+        if a.json:
+            console.print_json(json.dumps({name: hist})); shown += 1
+            continue
+        stages = []
+        for h in hist:
+            for s_ in h.get("stages", []):
+                if s_["stage"] not in stages:
+                    stages.append(s_["stage"])
+        t = Table("When", "Kind", "Min", "Pages", "Load", "Overlap?", *[s_[:14] for s_ in stages], "Commit", "Find.", title=f"Development export tracker - {name}")
+        for h in hist[-(a.last or 12):]:
+            by = {s_["stage"]: s_ for s_ in h.get("stages", [])}
+            t.add_row((h.get("at") or "")[5:16], str(h.get("kind") or ""), f"{(h.get('seconds') or 0) / 60:.1f}", str(h.get("pages") or ""),
+                      f"{h.get('load_mean')}/{h.get('cpus')}", f"~{(h.get('overlap_guess_s') or 0) / 60:.0f} min",
+                      *[(f"{by[s_]['seconds']:.0f}s " + (f"{int(100 * by[s_]['core_use'])}%" if by[s_].get('core_use') is not None else "")) if s_ in by else "" for s_ in stages],
+                      str(h.get("commit") or h.get("version")), " ".join(f"{k[0]}{v}" for k, v in (h.get("issues") or {}).items()))
+        console.print(t); shown += 1
+    if not shown and not a.json:
+        console.print("[yellow]Development export tracker: no run recorded yet. Every finished export or processing run adds a row to cache/export_history.jsonl of its book; "
+                      "the tracker puts these rows side by side so that a change of the program can be judged on the same book.")
+    elif shown and not a.json:
+        console.print("[dim]Development export tracker: a record of every finished export, kept to judge changes of the program on the same book; it stores timings and counts, nothing of the content. "
+                      "Stage columns: seconds and the share of the cores that were busy. 'Overlap?' is a guess of what overlapping stages could save (idle core time, at most half the run).")
+    return 0
+
+
 def cmd_timeline(a):
     """The fine record of the last export of a book: time per stage, how far the promised end was from the real one, jumps."""
     from ..core import timeline as TLN
@@ -1838,6 +1877,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("cover", cmd_cover, "make the cover (or --side back) again: its shots are settled once more, reflections and hands filled from the other shots; no export", project,
         ("--side", {"choices": ["front", "back"], "default": "front"}))
     cmd("scanreport", cmd_scanreport, "how the scanning went, session by session: captures by hand and automatic, what a hand or the picture moving cost", project)
+    cmd("devtracker", cmd_tracker, "development export tracker: the runs of every export side by side (time per stage, core use, findings, program version) to judge a change of the program on the same book; timings and counts only",
+        ("project", {"nargs": "?"}), ("--last", {"type": int}), ("--json", {"action": "store_true"}), aliases=("tracker",))
     cmd("timeline", cmd_timeline, "the fine record of the last export (stages, clock against the real end)", project, ("--json", {"action": "store_true"}))
     cmd("perf", cmd_perf, "where the time of the last run went", project, ("--json", {"action": "store_true"}))
     cmd("science", cmd_science, "show the tables and formulas found (after export)", project, ("--json", {"action": "store_true"}))

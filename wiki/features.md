@@ -25,7 +25,7 @@ jansbookscanner is meant for both: someone who scans **one book or one huge docu
 | **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
 | **Clickable contents** | The table of contents is found and linked, with or without page numbers. | [Export](export.md#table-of-contents) |
 | **Full text and EPUB** | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
-| **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness per page; drawn as they will look, with a one-page preview and approve-and-next. | [Web UI](web-ui.md#the-page-editor) |
+| **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness, contrast, tilt and corners per page; correct words, set words into the picture in the look of the book, recolour text, pictures or one colour over the whole book; drawn as they will look, with a one-page preview and approve-and-next. | [Web UI](web-ui.md#the-page-editor) |
 | **Nothing thrown away** | Pictures the automatic mode did not take are kept and looked at again on every export. | [Scanning](scanning.md#which-page-is-this) |
 | **Self-check** | Findings for crooked, covered, missing, duplicate, swapped and badly lit pages, each with a suggestion and a one-click rescan. | [Checks](checks.md) |
 | **Built for long books** | Scan in sessions over days. The computer stays awake, the disk is watched, the database is backed up, finished work is kept between exports. | [Practical tips](tips.md#long-books-and-several-sessions) |

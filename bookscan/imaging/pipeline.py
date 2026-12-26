@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
+from PIL import Image
 import numpy as np
 from rich.console import Console
 
@@ -37,6 +38,8 @@ from ..core.project import Page, Project
 from .render import quality_params, render_page
 from ..core.system import available_gb, keeps_awake, worker_init
 from ..core.utils import GEOMETRY_VERSION, MEASURE_VERSION, MEASURED, PARAMS_VERSION, stable_hash, workers
+
+HAND_KEYS = ("erase", "picture", "crop", "bright", "recolor", "retype", "tilt", "contrast", "blackpt", "spots", "corners")      # what the editor sets by hand and the renderer applies
 from ..core.log import swallowed
 
 from ..core import term  # noqa: E402
@@ -759,7 +762,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start", "doc_name")} for p in plist}      # these sort and cut documents, they change no picture
+    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start", "doc_name", "recolor", "retype", "tilt", "contrast", "blackpt", "spots", "corners")} for p in plist}      # these sort and cut documents or colour the finished page, they change no geometry
     h = stable_hash(GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
                     s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True))
     out = project.root / "cache" / "processed"
@@ -1039,14 +1042,16 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         if not f or not f.get("ok"):
             continue
         pl = lay["place"][p.key]
-        zones = {k: p.overrides[k] for k in ("erase", "picture", "crop", "bright") if p.overrides.get(k)}
+        zones = {k: p.overrides[k] for k in HAND_KEYS if p.overrides.get(k)}
         if zones:
             pl = dict(pl, **zones)
+        if zones.get("retype"):                                   # the line the new words stand in is read from the words of the page
+            pl = dict(pl, retype_words=retype_words(project.root, p.key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
         canvas_p = pl.get("canvas") or lay["canvas"]
         bp = page_black.get(p.key, black)
         h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
         fixed = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, s["keep_paper_tone"], qp,
-                            pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"))
+                            pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"), pl.get("recolor"), pl.get("retype"), [pl.get(k) for k in HAND_KEYS[6:]])
         ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": bp}
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
@@ -1079,6 +1084,27 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
     return renders
 
 
+def retype_words(root: Path, key: str, flat: str, pl: dict, canvas) -> list:
+    """The recognised words of a page as [text, x0, y0, x1, y1] in shares of the finished picture (the editor's "set into the picture" reads the line from them)."""
+    f = Path(root) / "cache" / "ocr" / f"{key}.hocr"
+    if not f.is_file():
+        return []
+    from ..text import ocr as O
+    h = O.parse_hocr(f)
+    _, _, pw, ph = h.page
+    w, hh = canvas
+    try:
+        with Image.open(flat) as im:
+            fw, fh = im.size
+    except OSError:
+        return []
+    if not pw or not ph:
+        return []
+    sc = pl.get("scale", 1.0)
+    sx, sy, dx, dy = fw * sc / w, fh * sc / hh, pl.get("dx", 0.0) / w, pl.get("dy", 0.0) / hh
+    return [[t, dx + x0 / pw * sx, dy + y0 / ph * sy, dx + x1 / pw * sx, dy + y1 / ph * sy] for t, _c, x0, y0, x1, y1 in h.words]
+
+
 def preview_page(project: Project, key: str) -> str:
     """One page as it will be exported, from what the last run of the book worked out (its layout and straightened page):
     a matter of a second, for looking at changes made by hand. Written to cache/preview/, the book's files stay."""
@@ -1093,7 +1119,9 @@ def preview_page(project: Project, key: str) -> str:
     f = next((x for x in json.loads(geo.read_text())["pages"] if x["key"] == key and x.get("ok")), None)
     if f is None or key not in lay["place"]:
         raise ValueError("Process or export the book first, then single pages can be previewed")
-    pl = dict(lay["place"][key], **{k: page.overrides[k] for k in ("erase", "picture", "crop", "bright") if page.overrides.get(k)})
+    pl = dict(lay["place"][key], **{k: page.overrides[k] for k in HAND_KEYS if page.overrides.get(k)})
+    if pl.get("retype"):
+        pl = dict(pl, retype_words=retype_words(root, key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
     out = root / "cache" / "preview"
     out.mkdir(parents=True, exist_ok=True)
     flat = f["flat"]

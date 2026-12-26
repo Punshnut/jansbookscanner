@@ -587,7 +587,7 @@ class Project:
                 did = True
             if "areas" in fields:                          # what was erased, kept as a picture or cut off by hand on the source page
                 ov = dict(self.pages()[i].overrides)
-                found = {k: src.overrides[k] for k in ("erase", "picture", "crop") if (src.overrides or {}).get(k)}
+                found = {k: src.overrides[k] for k in ("erase", "picture", "crop", "recolor") if (src.overrides or {}).get(k)}
                 if found:
                     self.update_page(q.id, overrides={**ov, **found})
                     did = True
