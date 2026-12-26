@@ -37,7 +37,8 @@ def change(values: dict | None = None, reset: list | str = ()) -> dict:
     with _LOCK:
         now = {} if reset == "all" else {k: v for k, v in load().items() if k not in set(reset)}
         now.update(checked)
-        _path().parent.mkdir(parents=True, exist_ok=True)
+        from . import places
+        places.make_dirs(_path().parent)
         tmp = _path().with_suffix(".tmp")
         tmp.write_text(json.dumps(now, indent=1, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, _path())

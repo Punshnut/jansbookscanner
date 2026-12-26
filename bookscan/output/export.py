@@ -416,9 +416,7 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
     """Read and reconcile the printed page numbers, store them on the pages and return (label, confidence) per page."""
     root = project.root
     # page numbers
-    raw = []
-    for n, p in enumerate(pages):
-        PG.report("Text and page numbers", n, len(pages))
+    def read_number(p):
         man = p.overrides.get("label") if p.overrides else None
         if p.key in hocrs:
             lab, c = O.page_label_candidate(hocrs[p.key])
@@ -436,7 +434,15 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
                     lab, c = bl, bc
             except Exception:  # noqa: BLE001
                 swallowed("export.band_folio")
-        raw.append((lab, c, man))
+        return lab, c, man
+
+    from concurrent.futures import ThreadPoolExecutor
+    from ..core import governor as GV
+    with ThreadPoolExecutor(max(2, min(8, GV.allowed(os.cpu_count() or 4)))) as ex:       # every page is read alone (the reading runs in Tesseract's own process), the answers come back in book order
+        raw = []
+        for n, r in enumerate(ex.map(read_number, pages)):
+            PG.report("Text and page numbers", n, len(pages))
+            raw.append(r)
     again = repeated_pages_of(project, pages)                              # second shots of a page are not counted
     PG.report("Text and page numbers", len(pages), len(pages))
     pos_idx, c_ = [], 0
@@ -1206,7 +1212,7 @@ def _retouch_lines(project: Project, pages: list, res) -> list[str]:
             def risk(i):
                 lt = res.feats[pages[i - 1].key]["light"]
                 return float(lt.get("print_lost") or 0), float(lt.get("occluded_core") or 0)
-            big = sorted(((max(pl * 10, oc), i) for o, i in touched if o > 0.05 for pl, oc in [risk(i)] if pl > 0.002 or oc > 0.05), reverse=True)
+            big = sorted(((max(pl * 10, oc), i) for o, i in touched if o > 0.05 for pl, oc in [risk(i)] if (pl > 0.004 or oc > 0.05) and res.feats[pages[i - 1].key]["measure"].get("ptype") != "blank"), reverse=True)
             wide = sum(1 for o, i in touched if o > 0.05)
             if wide:
                 md.append(f"- Large fills ({wide} pages over 5 %): mostly hands, clamps and the mat on the empty margin"
@@ -1314,6 +1320,12 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
+    try:
+        from ..text import register as _RG
+        if _RG.unverified_language(project.get_meta("language") or ""):
+            md.append(f"- Headings: the words that start an index, bibliography or list of figures were not checked against real books of this language ({project.get_meta('language')}) yet; check these sections")
+    except Exception:  # noqa: BLE001
+        pass
     from ..capture import survey as _SV
     from ..core import autofix as _AF
     md += _SV.lines(project.root)

@@ -41,6 +41,7 @@ async function main() {
   // start from English whatever the language of this machine is
   await ev("localStorage.setItem('lang','en')"); await send("Page.reload"); await sleep(2500);
   check("page loads, nav translated (EN)", (await ev(pagesLabel)) === "Pages");
+  check("only the language in use is fetched, not all of them", (await ev("Object.keys(TABLES).length")) === 0, String(await ev("Object.keys(TABLES)")));
 
   const views = ["projects", "scan", "pages", "read", "issues", "export", "library", "settings"];
   for (const v of views) {
@@ -52,14 +53,19 @@ async function main() {
   await ev("window.pickLanguage=(c)=>{if(document.querySelector('#langPop').classList.contains('hidden'))document.querySelector('#langBtn').click();document.querySelector(`#langPop li[data-code=${c}]`).click()}");
   await ev("document.querySelector('#langBtn').click()");
   const names = await ev("document.querySelector('#langPop ul').innerText");
-  check("picker lists all languages by their own names", ["Deutsch", "English", "Español", "Irish"].every((n) => names.includes(n)), names);
+  check("picker lists all languages by their own names", ["Deutsch", "English", "Español", "Irish", "Français", "Italiano", "Nederlands", "Português (Portugal)", "Português (Brasil)", "Español (México)", "Polski", "Čeština", "Svenska", "Dansk", "Suomi", "Magyar", "Română", "Türkçe"].every((n) => names.includes(n)), names);
   await ev("const q=document.querySelector('#langPop input');q.value='espanol';q.dispatchEvent(new Event('input'))");
-  check("picker search ignores accents", (await ev("document.querySelectorAll('#langPop li').length")) === 1);
+  check("picker search ignores accents", (await ev("[...document.querySelectorAll('#langPop li')].filter((l) => l.dataset.code.startsWith('es')).length")) === (await ev("document.querySelectorAll('#langPop li').length")) && (await ev("document.querySelectorAll('#langPop li').length")) >= 1);
   await ev("document.querySelector('#langBtn').click()");
   for (const [c, word] of [["es", "Páginas"], ["ga", "Leathanaigh"], ["en", "Pages"]]) {
     await ev(`window.pickLanguage('${c}')`); await sleep(500);
     check(`switches to ${c}`, (await ev(pagesLabel)) === word);
   }
+  for (const [c, word] of [["fr", "Réglages"], ["it", "Impostazioni"], ["nl", "Instellingen"], ["pt-PT", "Definições"], ["pt-BR", "Configurações"], ["es-MX", "Ajustes"], ["pl", "Ustawienia"], ["cs", "Nastavení"], ["sv", "Inställningar"], ["da", "Indstillinger"], ["fi", "Asetukset"], ["hu", "Beállítások"], ["ro", "Setări"], ["tr", "Ayarlar"]]) {
+    await ev(`window.pickLanguage('${c}')`); await sleep(600);
+    check(`switches to ${c} (fetched when chosen)`, (await ev("t('Settings')")) === word && (await ev("document.documentElement.lang")) === c, await ev("t('Settings')"));
+  }
+  await ev("window.pickLanguage('en')"); await sleep(400);
   // live language switch: re-render without reload
   for (const v of views) {
     await ev(`go('${v}')`); await sleep(500);
@@ -90,6 +96,17 @@ async function main() {
   } else console.log("SKIP page detail (no pages)");
   // layout stability: the preview must not grow while thumbnails pile up in the strip (regression: the grid column stretched)
   await ev("go('scan')"); await sleep(700);
+  // a book with pages opened for scanning shows the screen to continue, and the earlier captures stand in the strip
+  const hasPages = await ev("!!(S.info && S.info.pages)");
+  if (hasPages) {
+    const card = await ev("(()=>{const c=document.querySelector('#resumeCard');return c&&!c.classList.contains('hidden')&&c.textContent.length>20})()");
+    check("the screen to continue scanning opens for a book with pages", card === true, String(card));
+    const old_ = await ev("document.querySelectorAll('#strip .cap.old').length");
+    check("the strip shows the last captures of earlier sessions", old_ > 0, String(old_));
+    await ev("document.querySelector('#rClose').click()"); await sleep(200);
+    check("the screen can be closed and called again by the button", await ev("document.querySelector('#resumeCard').classList.contains('hidden')") && (await ev("document.querySelector('#bResume').click(); !document.querySelector('#resumeCard').classList.contains('hidden')")), "");
+    await ev("document.querySelector('#rClose').click()");
+  }
   const w0 = await ev("Math.round(document.querySelector('.preview').getBoundingClientRect().width)");
   await ev("S.shots=Array.from({length:40},(_, i)=>1);renderStrip()"); await sleep(900);
   const w1 = await ev("Math.round(document.querySelector('.preview').getBoundingClientRect().width)");

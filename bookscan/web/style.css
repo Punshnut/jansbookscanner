@@ -95,7 +95,7 @@ mark{background:var(--mk);color:var(--mkfg);border-radius:3px;padding:0 2px}
 .monitor .mstat{font-size:44px;font-weight:700;margin-top:24px}.monitor .msub{font-size:22px;color:var(--dim);max-width:900px;margin-top:6px}
 #langBox{position:relative}#langBtn{border:0;color:var(--fg);cursor:pointer;font:inherit;font-size:12.5px}
 #langPop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:60;width:230px;background:var(--panel2);box-shadow:var(--shadow);border-radius:var(--r);padding:8px;box-shadow:0 12px 30px #0008}
-#langPop input{width:100%;box-sizing:border-box}#langPop ul{list-style:none;margin:8px 0 0;padding:0;max-height:min(360px,60vh);overflow:auto}
+#langPop input{width:100%;box-sizing:border-box}#langPop ul{list-style:none;margin:8px 0 0;padding:0;max-height:min(264px,50vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable}#langPop li.newgroup{margin-top:4px;border-top:1px solid var(--line);border-top-left-radius:0;border-top-right-radius:0}
 #langPop li{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:var(--r);cursor:pointer}
 #langPop li.at,#langPop li:hover{background:var(--bg)}#langPop li[aria-selected="true"]{font-weight:600}#langPop small{color:var(--dim)}
 
@@ -1132,7 +1132,9 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .calmfill::before{width:60%;filter:blur(8px);background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--p-run) 22%,transparent),transparent);animation:barsoft 6s ease-in-out infinite}
 .band .hero::after{background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--p-run) 28%,transparent) 50%,transparent 100%) -60% 0/60% 100% no-repeat,linear-gradient(in oklab 90deg,var(--s1),var(--s2),var(--s1)) 0 0/200% 100%;animation:herorun 5.5s ease-in-out infinite}
 @keyframes herorun{from{background-position:-60% 0,0 0}to{background-position:160% 0,0 0}}
-.calmdot{background:var(--zone)}
+/* the position on the calm bar: a thin upright line a little taller than the bar, dark grey on light, near white on dark */
+.calmdot{top:0;bottom:0;width:2px;height:auto;border:0;border-radius:1px;transform:translateX(-50%);background:color-mix(in srgb,var(--fg) 88%,transparent);box-shadow:none}
+.calm[data-zone=idle] .calmdot{background:color-mix(in srgb,var(--fg) 40%,transparent)}
 .lamp,.lamp.green,.lamp.yellow,.lamp.red{background:var(--c);box-shadow:0 0 10px color-mix(in srgb,var(--c) 50%,transparent)}
 
 /* the running light is only the glow AROUND the bar: behind the fill, a blurred copy of its colours (the same picture, so it has the colour of the bar at that place)
@@ -1288,3 +1290,14 @@ body{min-height:100vh;display:flex;flex-direction:column}main{flex:1 0 auto;widt
 .peek{all:unset;cursor:zoom-in;line-height:0;border-radius:var(--r);box-shadow:0 0 0 1px var(--line)}.peek:hover{box-shadow:0 0 0 2px var(--acc)}.peek img{height:38px;width:auto;display:block;border-radius:var(--r);background:var(--panel2)}
 .jumpnum{padding:1px 8px;min-width:0}
 .peekback{position:fixed;left:16px;bottom:18px;z-index:70;padding:10px 16px;border-radius:999px;border:0;background:var(--acc);color:var(--accfg);font:600 14px/1 var(--font,system-ui);box-shadow:var(--shadow);cursor:pointer;animation:tin .3s var(--ease)}
+
+/* continue scanning: the screen with the last pages, and the earlier captures in the strip */
+.resume{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;margin-top:8px}
+.resume .rimgs{display:flex;gap:6px}
+.resume .rimg{height:132px;max-width:46vw;object-fit:contain;border:1px solid var(--line);border-radius:var(--r);cursor:zoom-in;background:var(--panel2)}
+.resume .rwhere{margin-bottom:4px}
+.strip .cap.old{opacity:.72}
+.strip .cap.old:hover{opacity:1}
+
+/* long lists inside dialogs stay a few rows high and scroll */
+#modalBody details table{display:block;max-height:264px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}

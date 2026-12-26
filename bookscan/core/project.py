@@ -110,6 +110,7 @@ class Project:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
         self.name = self.root.name
+        places.require_connected(self.root)
         for sub in ("raw", "cache/geometry", "cache/processed", "cache/ocr", "calibration", "pdf", "debug", "pages"):
             (self.root / sub).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "project.db", timeout=10, isolation_level=None, check_same_thread=False)

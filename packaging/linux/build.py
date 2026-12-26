@@ -4,7 +4,7 @@ runner ubuntu-22.04 does that.
 
 UNTESTED - run on Linux:
 
-    sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-spa tesseract-ocr-gle tesseract-ocr-osd
+    sudo apt install tesseract-ocr $(python3 -c "import sys; sys.path.insert(0, 'packaging'); import pkgcommon; print(pkgcommon.apt_packages())")
     .venv/bin/pip install pyinstaller
     # for the AppImage, once: download appimagetool-x86_64.AppImage from github.com/AppImage/appimagetool/releases, chmod +x,
     # and put it on the PATH as `appimagetool` (or set APPIMAGETOOL=/path). Without it only the .tar.gz and the .deb are made.
@@ -21,7 +21,7 @@ import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # packaging/ itself (a folder named packaging at the root would shadow the PyPI package)
-from pkgcommon import NAME, ROOT, LOGO, pyinstaller, readme_text, run, stage_tools  # noqa: E402
+from pkgcommon import FULL, LANGS, NAME, SUFFIX, ROOT, LOGO, apt_packages, pyinstaller, readme_text, run, stage_tools  # noqa: E402
 
 ARCH = {"x86_64": "x86_64", "aarch64": "aarch64"}.get(platform.machine(), platform.machine())
 DEB_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
@@ -73,7 +73,7 @@ def appimage(app: Path, out: Path, version: str, work: Path) -> Path | None:
     (adir / "AppRun").chmod(0o755)
     (adir / f"{NAME}.desktop").write_text(DESKTOP.format(exec=NAME))
     shutil.copy(LOGO, adir / f"{NAME}.png")
-    target = out / f"{NAME}-{version}-linux-{ARCH}.AppImage"
+    target = out / f"{NAME}-{version}-linux-{ARCH}{SUFFIX}.AppImage"
     run(tool, *(["--appimage-extract-and-run"] if tool.endswith(".AppImage") else []), adir, target, env={**os.environ, "ARCH": ARCH})
     target.chmod(0o755)
     return target
@@ -98,7 +98,7 @@ def deb(app: Path, out: Path, version: str, work: Path) -> Path | None:
         f"Package: {NAME}\nVersion: {version}\nSection: graphics\nPriority: optional\nArchitecture: {DEB_ARCH}\n"
         "Maintainer: Jan Feuerbacher <noreply@users.noreply.github.com>\n"
         "Depends: tesseract-ocr, tesseract-ocr-eng, libgl1, libglib2.0-0\n"
-        "Recommends: tesseract-ocr-deu, tesseract-ocr-spa, tesseract-ocr-gle, ffmpeg\n"
+        f"Recommends: {', '.join('tesseract-ocr-' + c for c in LANGS if c not in ('eng', 'osd'))}, ffmpeg\n"
         "Homepage: https://github.com/Punshnut/jansbookscanner\n"
         "Description: Book scanner for any webcam\n Straightens and cleans the pages, reads the text (OCR) and makes searchable PDFs\n and an EPUB. Everything stays on your computer.\n")
     target = out / f"{NAME}_{version}_{DEB_ARCH}.deb"
@@ -118,12 +118,12 @@ def main() -> int:
     (app / "README.txt").write_text(readme_text(
         f"Run ./{NAME} (double-click in the file manager; if nothing happens, right-click > Properties > Allow executing).\n"
         "The browser opens by itself. Close the terminal window, or press Ctrl+C, to quit.\n"
-        "Needs Tesseract: sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng",
+        "Needs Tesseract: sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng (more languages: tesseract-ocr-fra and so on)",
         f"./{NAME} starten (Doppelklick im Dateimanager; tut sich nichts: Rechtsklick > Eigenschaften > Ausführen erlauben).\n"
         "Der Browser öffnet sich von selbst. Zum Beenden das Terminalfenster schließen oder Strg+C.\n"
-        "Braucht Tesseract: sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng"), encoding="utf-8")
-    made = [appimage(app, out, version, work), deb(app, out, version, work)]
-    tgz = out / f"{NAME}-{version}-linux-{ARCH}.tar.gz"
+        "Braucht Tesseract: sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng (weitere Sprachen: tesseract-ocr-fra usw.)"), encoding="utf-8")
+    made = [appimage(app, out, version, work)] + ([] if FULL else [deb(app, out, version, work)])      # the .deb uses the language packages of apt: no fulloffline variant
+    tgz = out / f"{NAME}-{version}-linux-{ARCH}{SUFFIX}.tar.gz"
     with tarfile.open(tgz, "w:gz") as t:
         t.add(app, arcname=NAME)
     made.append(tgz)

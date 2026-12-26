@@ -98,7 +98,8 @@ def _send_folder(t: dict, outputs: dict, meta: dict, name: str) -> list[str]:
     dest = Path(t["path"]).expanduser()
     if t.get("subfolder"):
         dest = dest / name
-    dest.mkdir(parents=True, exist_ok=True)
+    from ..core import places
+    places.make_dirs(dest)
     msgs = []
     for kind, f in _files(t, outputs):
         new = dest / (f"{_title(meta, name)}{f.suffix}" if t.get("rename", True) and kind in ("pdf", "epub") else f.name)

@@ -16,6 +16,7 @@ are rejected.
 | `orientation` | short | the path "jbs > book > view" for orientation: `short`, `long` (whole folder and group, page), `held` / `held_long` (only while Ctrl or Option is held), `off`; for all books or one book |
 | `orientation_place` | tabbar | where the path is shown: `tabbar` (right in the tab bar) or `corner` (bottom left of each pane, also in a second book) |
 | `repair_mode` | auto | check and repair: `auto` = what is sure is done by itself, `ask` = nothing without a question |
+| `temp_in_scans` | off | short-lived work files of the text recognition and the PDF tools go into `.tmp` inside the Scans folder instead of the system temp folder (for all books; slower on a slow drive) |
 | `bin_days` | 0 | the bin for books empties itself after this many days (0 = never; for all books) |
 | `background`, `power_save`, `mute` | check, off, off | work while scanning (`off` = only at export), fewer workers, silence everything |
 | `expected_pages` | 0 | printed length of the book (0 = unknown): the scan screen shows progress and time left |

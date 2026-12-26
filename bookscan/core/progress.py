@@ -218,7 +218,8 @@ def keep(project_root, fp: str = "") -> None:
         for r in rows:
             if r["units"] >= 3:
                 avg[r["stage"]] = round(0.6 * r["per_unit"] + 0.4 * avg.get(r["stage"], r["per_unit"]), 3)
-        history_file().parent.mkdir(parents=True, exist_ok=True)
+        from . import places
+        places.make_dirs(history_file().parent)
         history_file().write_text(json.dumps(avg), encoding="utf-8")
     except (OSError, ValueError):
         swallowed("progress.keep")

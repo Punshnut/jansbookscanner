@@ -47,9 +47,9 @@ def project_info(p: Project) -> dict:
 
 def build(project: Project | None = None, out_dir: Path | None = None) -> Path:
     """Writes jbs-report-<time>.zip with report.json and a short note on what is (not) inside; returns its path."""
-    desk = Path.home() / "Desktop"
     env = os.environ.get("JBS_REPORT_DIR")
-    out_dir = Path(out_dir) if out_dir else Path(env) if env else (desk if desk.is_dir() else Path.home())
+    out_dir = Path(out_dir).expanduser() if out_dir else Path(env) if env else SCANS_ROOT.expanduser() / "reports"      # inside the Scans folder: nothing is written where the program was not given access
+    out_dir.mkdir(parents=True, exist_ok=True)
     info = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "system": system_info()}
     if project is not None:
         info["project"] = project_info(project)

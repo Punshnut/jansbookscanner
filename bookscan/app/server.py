@@ -554,6 +554,13 @@ def project_info(p: Project) -> dict:
     s["last_scan"] = last["id"] if last else None
     pg = p.pages()
     s["last_label"] = next((x.label for x in reversed(pg) if x.label), None)
+    rows = p.db.execute("SELECT id, ts, session_id FROM captures WHERE status='ok' ORDER BY id DESC LIMIT 16").fetchall()
+    s["recent"] = [{"id": r["id"], "ts": r["ts"]} for r in rows]              # where the book was last scanned (for the strip and the screen to continue)
+    if rows:
+        ses = p.db.execute("SELECT * FROM sessions WHERE id=?", (rows[0]["session_id"],)).fetchone() if rows[0]["session_id"] else None
+        n = p.db.execute("SELECT COUNT(*) FROM captures WHERE status='ok' AND session_id=?", (rows[0]["session_id"],)).fetchone()[0] if ses else 0
+        s["last_session"] = {"started": ses["started"], "ended": ses["ended"], "mode": ses["mode"], "captures": n} if ses else None
+    s["session_count"] = len(p.sessions())
     s["forecast"] = p.forecast()
     return s
 
@@ -578,14 +585,8 @@ def side_thumb(p: Project, scan: int, part: str, width: int = 360) -> bytes:
 
 def languages() -> list[dict]:
     """Every web/lang/<code>.json is a UI language; dropping a file there is all it takes to add one."""
-    out = []
-    for f in sorted((WEB / "lang").glob("*.json")):
-        try:
-            meta = json.loads(f.read_text(encoding="utf-8"))["_meta"]
-            out.append({"code": f.stem, "name": meta["name"], "beta": bool(meta.get("beta"))})        # beta: not read through by a native speaker yet
-        except (ValueError, KeyError, OSError):
-            continue                        # a broken contribution must not take the UI down
-    return out
+    from ..core import languages as LG
+    return LG.listing()
 
 
 def evenness_rows(p: Project) -> list[dict]:
@@ -1003,7 +1004,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- API
     G_ROUTES = {"fonts": "_g_fonts", "bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places",
-                "components": "_g_components", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
+                "components": "_g_components", "langdata": "_g_langdata", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events", "terminal": "_g_terminal"}
 
@@ -1224,6 +1225,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-JBS") != "1":          # a form on a foreign site cannot set this header
                 return self._err(403, "not from the program's own page")
             return self._json(COMP.install(seg[1]), 202)
+        raise KeyError("Unknown endpoint")
+
+    def _g_langdata(self, method: str, seg: list[str], q: dict):
+        """Language data of the text recognition. GET: the list; POST /langdata/<pack>/get: load one pack from the project's GitHub page (only on this click)."""
+        from ..core import langdata as LD
+        if method == "GET":
+            return self._json(LD.status())
+        if method == "POST" and len(seg) == 3 and seg[2] == "get":
+            if self.headers.get("X-JBS") != "1":
+                return self._err(403, "not from the program's own page")
+            try:
+                return self._json(LD.get(seg[1]), 202)
+            except ValueError as e:
+                return self._err(400, str(e))
         raise KeyError("Unknown endpoint")
 
     def _g_labels(self, method: str, seg: list[str], q: dict):

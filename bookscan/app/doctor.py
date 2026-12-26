@@ -55,7 +55,8 @@ def run_doctor(camera_name: str = "ET13S", test_camera: bool = True) -> bool:
         except Exception as e:  # noqa: BLE001
             row(f"Python {mod}", False, str(e))
 
-    SCANS_ROOT.mkdir(parents=True, exist_ok=True)
+    from ..core import places
+    places.make_dirs(SCANS_ROOT)
     free = shutil.disk_usage(SCANS_ROOT).free / 1e9
     row("Disk space", free > 5, f"{free:.1f} GB free in {SCANS_ROOT} (≈ {int(free * 1000 / 4.5)} captures)", warn=free > 1)
 

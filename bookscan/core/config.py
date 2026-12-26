@@ -43,6 +43,7 @@ DEFAULTS: dict = {
     "page_identity": True,      # recognise a page by its content: no duplicates, a better shot replaces an older one
     "mute": False,              # quick switch: no sound and no speech at all, whatever the two settings say
     "background": "check",      # work while scanning: "check" = geometry, text and early checks per capture, "off" = only at export
+    "temp_in_scans": False,     # short-lived work files (text recognition, PDF tools) go into <Scans>/.tmp instead of the system temp folder; slower on a drive that is slow
     "bin_days": 0,              # the bin for books empties itself after this many days (0 = never; books are only ever deleted from the bin)
     "repair_mode": "auto",      # check and repair: "auto" = what is sure is done by itself, "ask" = nothing without a question
     "power_save": False,        # fewer worker processes, for slow computers and batteries

@@ -6,6 +6,9 @@ optional; the program works with less. But a good set-up saves rescans.
 ## Keep both pages level
 The most common way to lose text: at the start or end of a book one side is much thinner and dives into the fold. The camera then sees the last letters of each line almost edge-on, and nothing can bring them back afterwards. Put a flat support under the thinner side until both pages lie at about the same height. The program warns after reading a page if the line ends at the fold cannot be read.
 
+## Large books
+If a big book does not fit into the picture (the edges are cut off, a closed cover fills the whole frame), raise the scanner: stand it on a small, stable book or a flat block. The camera is then further away, sees a wider field and the whole book fits with a little mat around it. Do it before the first capture and keep that height for the whole book (see below), also for the covers. The lower resolution per page costs little; a page that is cut off cannot be brought back.
+
 ## The surface
 - Use a **dark, matte, flat** surface. The program finds the book by contrast, and a dark background gives the cleanest
   outline and the sharpest cut at the page edge.

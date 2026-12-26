@@ -188,7 +188,7 @@ def cmd_report(a):
 
 def cmd_mat(a):
     from ..output import mat
-    out = mat.build(Path(a.out).expanduser() if a.out else Path.home() / "jbs-calibration-mat.pdf", a.size)
+    out = mat.build(Path(a.out).expanduser() if a.out else SCANS_ROOT.expanduser() / "jbs-calibration-mat.pdf", a.size)
     console.print(f"Written: {out}")
     console.print("Print it at 100 % (actual size, no 'fit to page'), measure the 100 mm bar with a ruler, and put it under the book: "
                   "the program reads the scale from its grid. A3 is best; on A4 the grid shows only next to a small book.")
@@ -308,28 +308,71 @@ def cmd_verify_copy(a):
 
 
 def cmd_lang(a):
-    from .langcheck import check, disagree, tidy
-    if getattr(a, "action", "check") == "tidy":
+    from .langcheck import broken, check, disagree, fork, new, show, tidy, too_long
+    action = getattr(a, "action", None) or "check"
+    if action == "tidy":
         off = tidy(write=True)
         console.print(f"[green]Rewrote {len(off)} language file(s): {', '.join(off)}[/]" if off else "[green]All language files are tidy.[/]")
+        return 0
+    if action in ("new", "fork", "show") and not a.code:
+        console.print(f"[red]jbs lang {action} needs a language code[/]")
+        return 2
+    if action == "new":
+        dest = new(a.code, a.name or "", a.base or "", getattr(a, "copy_from", "") or "", a.speech or "")
+        console.print(f"Written: {dest}. Translate the values, never the keys; then `jbs lang tidy` and `jbs lang check`.")
+        return 0
+    if action == "fork":
+        console.print(f"Written: {fork(a.code)} - the language is independent now (its base is let go).")
+        return 0
+    if action == "show":
+        for mark, key, value in show(a.code):
+            if a.only and mark != a.only:
+                continue
+            console.print(f"[{'green' if mark == 'own' else 'yellow' if mark == 'inherited' else 'red'}]{mark:9}[/] {key[:70]}  ->  {value[:70]}")
         return 0
     res = check()
     bad = 0
     for code, r in res.items():
         n = len(r["missing"])
         bad += n + len(r["extra"])
-        console.print(f"[bold]{code}[/bold]: {r['total'] - n} of {r['total']} texts, {n} missing, {len(r['extra'])} not in English, {r['same_as_english']} identical to English")
+        via = f", {r['inherited']} inherited from {r['base']}" if r["base"] else ""
+        console.print(f"[bold]{code}[/bold]: {r['total'] - n} of {r['total']} texts, {n} missing, {len(r['extra'])} not in English, {r['same_as_english']} identical to English{via}")
         for k in r["missing"][:10]:
             console.print(f"   missing: {k[:100]}")
     for code, keys in disagree().items():
         bad += len(keys)
         for k in keys[:5]:
             console.print(f"[yellow]{code}: translated differently in ui and server:[/] {k[:80]}")
+    for code, keys in broken().items():
+        bad += len(keys)
+        for k in keys[:5]:
+            console.print(f"[red]{code}: placeholders differ from English:[/] {k[:80]}")
+    for code, keys in too_long().items():
+        console.print(f"[dim]{code}: {len(keys)} short texts run much longer than in English (may overflow): {', '.join(k[:24] for k in keys[:3])} ...[/]")
     off = tidy()
     if off:
         bad += len(off)
         console.print(f"[yellow]Not written in the canonical way: {', '.join(off)} - run `jbs lang tidy`[/]")
     return 1 if bad else 0
+
+
+def cmd_langdata(a):
+    from ..core import langdata
+    if a.action == "get":
+        for pack in a.packs:
+            try:
+                path = langdata.download(pack)
+                console.print(f"Loaded {pack}: {path}")
+            except (ValueError, OSError) as e:
+                console.print(f"[red]{pack}: {e}[/]")
+                return 1
+        return 0
+    rows = langdata.status()
+    show = [r for r in rows if a.all or r["languages"]]
+    for r in show:
+        console.print(f"{r['pack']:14} {r['size'] / 1e6:6.1f} MB  {'installed' if r['installed'] else 'not installed':14} {', '.join(r['languages'])}")
+    console.print(f"{len(rows)} packs can be loaded from {langdata.manifest().get('base_url', '')}; `jbs langdata get <pack>` loads one (only on this command). --all lists all.")
+    return 0
 
 
 def cmd_camera_card(a):
@@ -1736,9 +1779,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("--deep", {"action": "store_true", "help": "also decode every raw picture and open every PDF"}),
         ("--seal", {"action": "store_true", "help": "record the checksums of the raw pictures; later runs notice changes"}))
     cmd("report", cmd_report, "write a diagnostic package for a bug report (no book content)", ("project", {"nargs": "?"}),
-        ("--out", {"help": "folder for the zip (default: Desktop)"}))
+        ("--out", {"help": "folder for the zip (default: the reports folder inside the Scans folder)"}))
     cmd("mat", cmd_mat, "write a printable calibration mat (10 mm grid, scale bar, step wedge) as PDF",
-        ("--size", {"choices": ["a3", "a4", "letter"], "default": "a3"}), ("--out", {"help": "file name (default ~/jbs-calibration-mat.pdf)"}))
+        ("--size", {"choices": ["a3", "a4", "letter"], "default": "a3"}), ("--out", {"help": "file name (default: inside the Scans folder)"}))
     cmd("profile", cmd_profile, "apply a profile (material: book, magazine, notebook, sheet, album, comic; quality: reading, research, archive, small) to a project; --list shows them",
         ("project", {"nargs": "?"}), ("name", {"nargs": "?"}), ("--list", {"action": "store_true"}),
         ("--save", {"help": "save the settings of this project as your own profile with this name (for the next volume of a series)"}),
@@ -1755,7 +1798,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("provenance", cmd_provenance, "write a seal that ties the exported files to the raw pictures (checksums); --sign KEY signs it with gpg", project,
         ("--sign", {"help": "gpg key id or e-mail to sign with"}))
     cmd("verify-copy", cmd_verify_copy, "check the exported files and the raw pictures against the seal", project)
-    cmd("lang", cmd_lang, "check the interface translations against English, or write the language files in their canonical order (tidy)", ("action", {"nargs": "?", "choices": ["check", "tidy"]}))
+    cmd("langdata", cmd_langdata, "language data for the text recognition: list, or get <pack> (loads one pack from the project's GitHub page, only when you run it)", ("action", {"nargs": "?", "choices": ["list", "get"], "default": "list"}),
+        ("packs", {"nargs": "*"}), ("--all", {"action": "store_true", "help": "list: every pack, not only those of the interface languages"}))
+    cmd("lang", cmd_lang, "interface languages: check against English, tidy the files, new <code> [--base X | --copy-from X], fork <code>, show <code>", ("action", {"nargs": "?", "choices": ["check", "tidy", "new", "fork", "show"]}), ("code", {"nargs": "?"}),
+        ("--name", {"help": "new: the language in its own words"}), ("--base", {"help": "new: inherit everything from this language and hold only the differences"}), ("--copy-from", {"dest": "copy_from", "help": "new: start as a copy of this language"}),
+        ("--speech", {"help": "new: code for the spoken page numbers, e.g. fr-FR"}), ("--only", {"choices": ["own", "inherited", "missing"], "help": "show: only these"}))
     cmd("camera-card", cmd_camera_card, "a few lines about your camera and what the program measured, to paste into an issue or the compatibility list",
         ("project", {"nargs": "?"}))
     cmd("preflight", cmd_preflight, "before a whole book: camera, text languages, disk space, length, metadata - what to do first", project)
@@ -1809,6 +1856,13 @@ def main(argv=None):
     if not args.cmd:
         args = build_parser().parse_args(["start"])
     exit_cleanly_on_signals()                       # "kill" and a closed terminal clean up like Ctrl+C
+    try:
+        from ..core import places
+        places.use_scans_for_temp()                 # only with the setting temp_in_scans
+        from ..core import langdata
+        langdata.prepare()                          # language data loaded earlier is found (only where some was loaded)
+    except Exception:  # noqa: BLE001 - a missing drive is reported by the command itself
+        pass
     try:
         return args.fn(args) or 0
     except KeyboardInterrupt:

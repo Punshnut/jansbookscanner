@@ -41,6 +41,8 @@ Moving or trashing a page asks no question: a message with **Undo** appears for 
 
 ## Like an app
 
+**Continuing a book.** Opening the scan view of a book that already has pages shows the card *Continue scanning* until the first capture of the visit: the last two captures as pictures, "Lay the book open after printed page N", when the book was scanned last and how many captures that session took, missing page numbers, open findings, and the reminder to keep the set-up of the last session (scanner height, lamp, mat). The button **Where was I?** brings the card back at any time. The strip of captures also shows the last captures of earlier sessions, paler, behind the new ones.
+
 On a desktop window the scan view is exactly one screen: the camera stays where it is, and only **More** and the messages scroll. A capture flashes on the camera, the page count steps up and, with the length of the book set, a line shows how far you are. While a scan runs the screen is kept on, and the tab title (and the icon of an installed app) carry the page count. **F** switches to full screen.
 
 jbs can be installed with its own window and icon: in Chrome or Edge with **Install** in the address bar, in Safari with **File > Add to Dock**. The program still has to be started with `jbs start`.

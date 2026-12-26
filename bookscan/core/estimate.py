@@ -44,6 +44,8 @@ def expected_units(p, kind: str, params: dict | None, units: dict[str, int]) -> 
     same = bool(last and (last["fp"] in (fingerprint(), _first_fingerprint()) or (not last["fp"] and missing == 0 and not last["stages"].get("OCR"))))      # (runs from before the fingerprint: trusted when they read nothing)
     if same:                                    # the pictures come out as before, so the text read before is found in the cache: only pages without text are read
         return {"OCR": missing}
+    if last and last["fp"] and not params.get("force"):             # newer image code than at the last run: nearly every picture changes, so nearly every page is read again
+        return {"OCR": n}
     return {"OCR": missing} if (missing < n and not params.get("force")) else {"OCR": n}
 
 

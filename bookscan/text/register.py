@@ -26,6 +26,15 @@ def _load_headings() -> dict[str, set[str]]:
     return out
 
 
+def unverified_language(code: str) -> bool:
+    """True when the heading words of a book's language (a two-letter code or a name like 'de-AT') are in headings.json but were not checked against real books yet."""
+    import json
+    from pathlib import Path
+    d = json.loads((Path(__file__).with_name("headings.json")).read_text(encoding="utf-8"))
+    c = (code or "").lower().split("-")[0][:2]
+    return bool(c) and c in d and c not in d.get("_verified", [])
+
+
 HEADINGS = _load_headings()
 TITLES = {"index": "Register", "bibliography": "Literatur", "figures": "Abbildungen", "abbrev": "Abkürzungen", "timeline": "Zeittafel", "glossary": "Glossar"}
 LONG_KINDS = {"index", "bibliography"}                 # run on until another section starts

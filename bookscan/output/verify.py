@@ -70,6 +70,8 @@ TEXT: dict[str, tuple[str, str]] = {
                    "Look at the page; if print is missing, take it again - a rest of the background can be erased by hand."),
     "duplicate_image": ("This capture shows the same page as scan {other} (compared by content).",
                         "Keep the sharper one and delete the other in the Pages view"),
+    "maybe_cover": ("The page split failed at the start or end of the book: this is probably a cover or spine taken as a double page.",
+                    "Set the capture kind to Cover or Spine in the Pages view (a book too big for the picture: raise the scanner a little)"),
     "book_small": ("The book fills only {pct:.0f} % of the picture (a closed book or a spine taken as a normal double page?).",
                    "Cover or spine: set the capture kind in the Pages view; otherwise retake with the open book filling the picture"),
     "soft_shot": ("This capture is much softer than the ones around it (sharpness {pct:.0f} % of theirs).",
@@ -516,6 +518,9 @@ def _print_outside(f, layout: dict, key: str) -> dict | None:
     return {"mm": round(over / max(1.0, cw) * 133.0, 1), "pct": round(100.0 * over / max(1.0, cw), 1)} if over > 0.012 * cw else None
 
 
+END_CAPTURES = 8          # the first and last captures of a book are where covers and spines are
+
+
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
     """Collect all problems of a project (after process/export).
 
@@ -646,8 +651,14 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         msg, act = describe("qr_dead", params)
         issues.append(Issue(pos, p.key, p.capture_id, "info", "qr_dead", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
     small = {i.capture for i in issues if i.code == "book_small"}
+    order = sorted({p.capture_id for p in pages})
+    ends = set(order[:END_CAPTURES]) | set(order[-END_CAPTURES:])
+    for i in [i for i in issues if i.code == "gutter_wrong" and i.severity == "error" and i.capture in ends and i.capture not in small]:
+        msg, act = describe("maybe_cover", {})                       # a failed split among the first or last captures: a cover shot as a double page
+        issues.append(Issue(i.pos, i.key, i.capture, "warn", "maybe_cover", msg, act, i.label, i.files, {}))
+        small.add(i.capture)
     for i in issues:                                  # a closed book (cover, back) split as if it were a double page: the split is no error, the capture kind is what to set
-        if i.code == "gutter_wrong" and i.severity == "error" and i.capture in small:
+        if i.code in ("gutter_wrong", "print_removed") and i.severity == "error" and i.capture in small:
             i.severity = "warn"
     from ..core import autofix as AF
     annotate(issues, feats)

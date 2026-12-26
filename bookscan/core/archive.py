@@ -26,9 +26,10 @@ def pack(project, out: Path | None = None) -> Path:
     """Writes the archive (default: <project>/pdf/<name>.jbs) and returns its path."""
     root = Path(project.root)
     out = Path(out) if out else root / "pdf" / f"{project.name}.jbs"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    from . import places
+    places.make_dirs(out.parent)
     sums, part = [], out.with_name(out.name + ".part")
-    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".pack-") as tmp, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
         db = Path(tmp) / "project.db"
         with sqlite3.connect(db) as copy:                       # a consistent copy, even while the project is open
             project.db.backup(copy)
@@ -50,7 +51,8 @@ def unpack(archive: Path, base: Path, name: str | None = None) -> Path:
     target, n = base / name, 2
     while target.exists():
         target, n = base / f"{name}-{n}", n + 1
-    base.mkdir(parents=True, exist_ok=True)
+    from . import places
+    places.make_dirs(base)
     tmp = Path(tempfile.mkdtemp(dir=base, prefix=".restore-"))
     try:
         with zipfile.ZipFile(archive) as z:

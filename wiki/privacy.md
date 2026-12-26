@@ -10,8 +10,9 @@ Short version: everything. The program has no account, no cloud and no analytics
 | Fonts, scripts and images of the interface | shipped with the program, nothing is loaded from the internet | no |
 | Update check | once a day the program asks GitHub for the newest release number (a plain request to `api.github.com`, no information about you or your books) | yes, only this request; switch it off with `JBS_NO_UPDATE_CHECK=1` or by creating the file `~/Scans/.no-update-check` |
 | Sending a book on | only when you run `jbs send`, `jbs export --send` or add a target yourself; goes to the place you named | only then, only there |
-| Diagnostic package | `jbs report` writes a zip on your computer; it holds version, system, camera names, settings and engine events, but no pictures, text, title, author or ISBN; you decide whether to attach it to an issue | no, unless you send it |
+| Diagnostic package | `jbs report` writes a zip into the `reports` folder inside your Scans folder; it holds version, system, camera names, settings and engine events, but no pictures, text, title, author or ISBN; you decide whether to attach it to an issue | no, unless you send it |
 | Text recognition | Tesseract runs on your computer | no |
+| Language data for the text recognition | only when you press **Download** for one language in Components (or run `jbs langdata get <pack>`); the file comes from the project's GitHub page (`github.com/Punshnut/jansbookscanner`, release `langdata-1`), is checked against a size and SHA-256 that ship with the program and is stored in `~/Scans/langdata/` | yes, only the request for that file, only then |
 | ISBN look-up | only when you press **Look up ISBN online** (or run `jbs bib <p> --online`); asks the German National Library | yes, only the ISBN, only then |
 
 If you share a book (the folder to hand on, a PDF), check what you are allowed to pass on; see [Export](export.md#handing-a-book-on) and [Legal notes](legal-notes.md).
@@ -37,3 +38,11 @@ What the program cannot reach: Time Machine and other backups, disk snapshots, s
 ## QR codes in a book
 
 The export reads QR codes on the pages but never opens an address. Only `jbs links BOOK --check` asks the web addresses of the codes, once each and after you have said yes; it sends an ordinary request without any data of the book.
+
+## Language data
+
+The packages carry the Tesseract language data of the interface languages; other languages are loaded one at a time, only when you click for that language (Components > Text recognition languages, or `jbs langdata get <pack>`). A file that does not match its checksum is refused and removed. The *fulloffline* packages carry all languages and need no download at all. Components also installs optional Python packages only when you click, and says so.
+
+## Where jbs writes
+
+jbs writes only inside the Scans folder you gave it (also when that folder is on an external drive), and to folders you name yourself (a copy target, a backup folder, `--out`). It does not change other files. Short-lived work files of the text recognition and the PDF tools live in the system's temporary folder and are removed again. If the drive of the Scans folder is not plugged in, jbs says so and creates nothing at its place. The third-party library for formulas (onnxruntime) may touch a marker file of its own in the user's library folder; it is not part of jbs.

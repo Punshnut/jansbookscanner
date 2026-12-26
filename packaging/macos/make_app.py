@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # packaging/ itself; not the repo root, a folder named packaging would shadow the PyPI package PyInstaller needs
-from pkgcommon import NAME, ROOT, icon_icns, pyinstaller, readme_text, run, stage_tools  # noqa: E402
+from pkgcommon import NAME, ROOT, SUFFIX, icon_icns, pyinstaller, readme_text, run, stage_tools  # noqa: E402
 
 
 def dylibs(binary: Path) -> list[str]:
@@ -127,7 +127,7 @@ def main() -> int:
             "jansbookscanner in den Ordner Programme ziehen. Beim ersten Mal: Rechtsklick (oder Ctrl-Klick) auf das Programm > Öffnen > Öffnen.\n"
             "macOS fragt einmal nach, weil diese Kopie nicht signiert ist. Danach öffnet es ganz normal.\n"
             "Beenden: Rechtsklick auf das Symbol im Dock > Beenden."), encoding="utf-8")
-    dmg = out / f"{NAME}-{version}-macos-arm64.dmg"
+    dmg = out / f"{NAME}-{version}-macos-arm64{SUFFIX}.dmg"
     dmg.unlink(missing_ok=True)
     run("hdiutil", "create", "-volname", f"jansbookscanner {version}", "-srcfolder", disk, "-ov", "-format", "UDZO", dmg)
     done = False

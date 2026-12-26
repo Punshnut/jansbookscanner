@@ -68,7 +68,9 @@ function issueText(i) {
   const [m, a] = L.issues[i.code];
   return { message: fmt(m, p), action: fmt(a, p) };
 }
-const TABLES = {};      // all translations are loaded at start: switching must not wait for the busy server
+const TABLES = {};      // the tables of the languages used so far (merged with their base); a language is fetched when it is chosen, never all at once
+const RAW = {};
+const SECTIONS = ["ui", "server", "patterns", "words", "issues", "reasons", "parts"];
 function setLang(l) {
   LANG = TABLES[l] ? l : "en";
   L = TABLES[LANG] || null;
@@ -77,35 +79,61 @@ function setLang(l) {
   document.documentElement.dir = (L && L._meta.dir) || "ltr";
 }
 const speechLang = () => (L && L._meta.speech) || "en-US";
-/** Load all languages of web/lang/ and pick the stored one, else the first the browser asks for. */
+/** One language file as it is on disk (fetched once). */
+const rawLang = (code) => (RAW[code] = RAW[code] || fetch(`lang/${code}.json`).then((r) => { if (!r.ok) throw new Error(code); return r.json(); }));
+/** Makes the table of a language ready: its file, and under it the file of its base, and so on. A file that cannot be had leaves the language at English. */
+async function ensureLang(code, depth = 0) {
+  if (code === "en" || TABLES[code] || depth > 4) return;
+  try {
+    const own = await rawLang(code), base = (own._meta || {}).base;
+    let table = own;
+    if (base && base !== code) {
+      await ensureLang(base, depth + 1);
+      if (TABLES[base]) { table = { _meta: own._meta }; for (const sec of SECTIONS) table[sec] = { ...(TABLES[base][sec] || {}), ...(own[sec] || {}) }; }
+    }
+    TABLES[code] = table;
+  } catch { delete RAW[code]; }
+}
+/** Switches to a language, fetching it first when it was not used yet. */
+async function useLang(code) { await ensureLang(code); setLang(code); }
+/** The list of languages, and the stored language, else the first the browser asks for. Only that one language is fetched. */
 async function initLanguages() {
   try { LANGUAGES = await (await fetch("api/languages")).json(); } catch {}
-  await Promise.all(LANGUAGES.filter((x) => x.code !== "en").map(async (x) => {
-    try { TABLES[x.code] = await (await fetch(`lang/${x.code}.json`)).json(); } catch {}
-  }));
   const known = (c) => LANGUAGES.find((x) => x.code.toLowerCase() === c.toLowerCase())
-    || LANGUAGES.find((x) => x.code.toLowerCase() === c.toLowerCase().split("-")[0]);
+    || LANGUAGES.find((x) => x.code.toLowerCase() === c.toLowerCase().split("-")[0])
+    || LANGUAGES.find((x) => x.code.toLowerCase().split("-")[0] === c.toLowerCase().split("-")[0]);
   const wanted = [localStorage.getItem("lang"), navigator.language, ...(navigator.languages || [])].filter(Boolean);
-  setLang((wanted.map(known).find(Boolean) || { code: "en" }).code);
+  await useLang((wanted.map(known).find(Boolean) || { code: "en" }).code);
 }
 
 // ---------------------------------------------------------------- language picker (made for many languages)
 const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();     // "espanol" finds "Español"
+/** The order of the language menu: Latin scripts first, then Cyrillic, Greek, right to left, the rest; inside a script alphabetical by name (accents and case ignored),
+ *  a variant (Português (Brasil)) right after its base. The same order at any number of languages. */
+const SCRIPT_RANK = ["Latin", "Fraktur", "Cyrillic", "Greek", "Georgian", "Armenian", "Hebrew", "Arabic"];
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const scriptRank = (x) => { const i = SCRIPT_RANK.indexOf(x.script || "Latin"); return i < 0 ? SCRIPT_RANK.length : i; };
+function languageOrder(a, b) {
+  const root = (x) => LANGUAGES.find((y) => y.code === x.base) || x;
+  const ra = root(a), rb = root(b);
+  return scriptRank(ra) - scriptRank(rb) || (ra.script || "").localeCompare(rb.script || "") || collator.compare(ra.name, rb.name) || (a.base ? 1 : 0) - (b.base ? 1 : 0) || collator.compare(a.name, b.name);
+}
 function languagePicker(onPick) {
   const btn = document.querySelector("#langBtn"), pop = document.querySelector("#langPop");
   const search = pop.querySelector("input"), list = pop.querySelector("ul");
   let shown = [], at = 0;
   const label = () => { document.querySelector("#langCur").textContent = (LANGUAGES.find((x) => x.code === LANG) || {}).name || LANG; };
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
-  const pick = (code) => { setLang(code); label(); close(); btn.focus(); onPick(); };
+  const pick = async (code) => { await useLang(code); label(); close(); btn.focus(); onPick(); };
   const mark = () => [...list.children].forEach((li, n) => { li.classList.toggle("at", n === at); if (n === at) li.scrollIntoView({ block: "nearest" }); });
   const draw = () => {
     const q = plain(search.value.trim());
-    shown = LANGUAGES.filter((x) => plain(x.name).includes(q) || x.code.toLowerCase().startsWith(q))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    shown = LANGUAGES.filter((x) => plain(x.name).includes(q) || x.code.toLowerCase().startsWith(q)).sort(languageOrder);
     at = Math.max(0, shown.findIndex((x) => x.code === LANG));
     list.replaceChildren(...shown.map((x) => {
       const li = document.createElement("li");
+      const prev = shown[shown.indexOf(x) - 1];
+      if (prev && (prev.script || "Latin") !== (x.script || "Latin") && !x.base) li.className = "newgroup";
       li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(x.code === LANG)); li.dataset.code = x.code;
       const name = document.createElement("span"), code = document.createElement("small");
       name.textContent = x.name; name.lang = x.code; code.textContent = x.beta ? `${x.code} · beta` : x.code; if (x.beta) li.title = t("Not read through by a native speaker yet: wording may be off. Corrections are welcome.");

@@ -324,6 +324,37 @@ def _snapshot(project, ids: list[int]) -> dict:
     return {"captures": caps, "pages": pages}
 
 
+def _memo_path(project, capture_id: int) -> Path:
+    return MD.dir_of(project.root) / f"s{capture_id:06d}.nomend.json"
+
+
+def _signature(project, files: list[str]) -> list:
+    out = []
+    for f in files:
+        try:
+            st = (project.root / f).stat()
+            out.append([f, st.st_size, int(st.st_mtime)])
+        except OSError:
+            out.append([f, 0, 0])
+    return out
+
+
+def _memo_valid(project, memo: Path, files: list[str]) -> bool:
+    try:
+        d = json.loads(memo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return d.get("v") == MEND_VERSION and d.get("sig") == _signature(project, files)
+
+
+def _memo_write(project, memo: Path, files: list[str]) -> None:
+    try:
+        memo.parent.mkdir(parents=True, exist_ok=True)
+        memo.write_text(json.dumps({"v": MEND_VERSION, "sig": _signature(project, files)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> dict:
     """One group: look at every shot, decide, and (when `act`) do it. Returns what was found and done."""
     for s in group:
@@ -347,10 +378,18 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
     if fresh:                                                               # made before from these very shots: not calculated again
         made = (None, meta.get("filled"), float(meta.get("sharpened") or 0.0), float(meta.get("deglared") or 0.0))
     else:
-        base_img = cv2.imread(str(project.root / base["file"]))
         others = sorted((s for s in group if s is not base), key=lambda s: (s["covered"], -(s["sharp"] or s["score"])))     # the freest, sharpest shot fills first, the rest what is left
-        donors = [cv2.imread(str(project.root / s["file"])) for s in others[:MAX_SHOTS - 1]]
-        made = mend(base_img, [d for d in donors if d is not None]) if base_img is not None else None
+        files = [base["file"]] + [s["file"] for s in others[:MAX_SHOTS - 1]]
+        memo = _memo_path(project, base["id"])
+        if _memo_valid(project, memo, files):                               # looked at before, these very pictures, and nothing was worth calculating: not tried again
+            made = None
+        else:
+            base_img = cv2.imread(str(project.root / base["file"]))
+            donors = [cv2.imread(str(project.root / s["file"])) for s in others[:MAX_SHOTS - 1]]
+            made = mend(base_img, [d for d in donors if d is not None]) if base_img is not None else None
+            worthless = (not made) or not ((made[1] is None or made[1] >= FILLED) and (made[1] is not None if base["covered"] else (made[2] >= SOFT_MIN or made[3] >= GLARE_FIXED)))
+            if worthless and act:
+                _memo_write(project, memo, files)
     if made:
         hand_ok = made[1] is None or made[1] >= FILLED
         worth = made[1] is not None if base["covered"] else (made[2] >= SOFT_MIN or made[3] >= GLARE_FIXED)   # a covered base must be mended; a free one only for the zones or a reflection

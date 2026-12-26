@@ -57,6 +57,7 @@ function viewScan() {
       <button class="b" id="bShot" disabled>${esc(t("Capture"))} <kbd>␣</kbd></button>
       <button class="b" id="bUndo" disabled>${esc(t("Undo"))} <kbd>U</kbd></button>
       <button class="b pri hidden" id="bFinishDoc" title="${esc(t("The document in hand is complete: name it, and the next capture starts a new one"))}">${esc(t("Finish document"))} <kbd>D</kbd></button>
+      <button class="b hidden" id="bResume" title="${esc(t("Where the book was scanned last, what is open, and where to go on"))}">${esc(t("Where was I?"))}</button>
       <button class="b hidden" id="bPause">${esc(t("Pause"))}</button>
       <span class="sp"></span>
     </div>
@@ -86,6 +87,7 @@ function viewScan() {
     <div id="flatCard" class="hidden"><div class="flat" id="flat"></div></div>
     <div class="strip" id="strip"></div>
     <div class="notices" tabindex="0" aria-label="${esc(t("Messages"))}">
+    <div class="card hidden" id="resumeCard"></div>
     <div id="tired"></div><div id="pinned" class="advice"></div><div id="setupCard"></div><div id="suggest"></div><div id="tips"></div>
     <div class="card hidden" id="retakeCard"></div>
     <div id="advice"></div>
@@ -113,6 +115,7 @@ function viewScan() {
     c.onchange = () => { api("camera/overlay", "POST", { [c.dataset.ov]: c.checked }); keep("overlay_" + c.dataset.ov, c.checked); };
   });
   $("#bStart").onclick = startScan;
+  $("#bResume").onclick = () => { const open_ = !$("#resumeCard").classList.contains("hidden"); S.resumeManual = !open_; S.resumeHidden = open_; paintResume(false); };
   $("#bTest").onclick = testSetup;
   $("#bRead").onclick = () => window.open(`#project=${encodeURIComponent(S.project)}&view=read&follow=1`, "jbs-read");
   refreshAdvice(); refreshGaps(); refreshRefused();
@@ -284,6 +287,42 @@ function paintSuggest() {                  // the program thinks the last captur
  * Re-render the live parts of the scan view from S.scan. Called on every state event of the engine.
  */
 // the retakes chosen in the Check view, one after another: name the next page and set the scan up for it
+/** The screen to continue a scan: where the book was scanned last, what is still open, and the first steps. It opens by itself when a book with pages is
+ *  opened for scanning and nothing was captured yet in this visit; the button "Where was I?" calls it again at any time. */
+function paintResume(run) {
+  const box = $("#resumeCard"), btn = $("#bResume"); if (!box) return;
+  const i = S.info || {}, has = !!(i.pages && i.recent && i.recent.length);
+  if (btn) btn.classList.toggle("hidden", !has || !!run);
+  if (run) S.resumeHidden = true;
+  const show = has && !run && (S.resumeManual || (!S.resumeHidden && !(S.shots || []).length));
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  const last = i.recent[0], when = new Date(last.ts * 1000), days = Math.floor((Date.now() - when.getTime()) / 864e5);
+  const ago = days <= 0 ? t("today") : days === 1 ? t("yesterday") : t("{n} days ago", { n: days });
+  const ses = i.last_session;
+  const gaps = (GAP.data.gaps || []).reduce((n, g) => n + g.numbers.length, 0), open_ = (S.advice || []).length;
+  const facts = [
+    t("Last capture: {when} ({ago})", { when: when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), ago }),
+    ses && ses.captures ? t("The last session took {n} captures", { n: ses.captures }) : "",
+    t("{n} pages in {s} sessions so far", { n: i.pages, s: i.session_count || 1 }),
+    gaps ? t("{n} pages are missing in the numbering: scan them while the book is at hand", { n: gaps }) : "",
+    open_ ? t("{n} findings to look at", { n: open_ }) : "",
+  ].filter(Boolean);
+  const where = i.last_label ? t("Lay the book open after printed page {l}.", { l: i.last_label }) : t("Last scanned: <b>position {n} in the book</b>", { n: i.pages });
+  const key = "resume:" + S.project + ":" + last.id + ":" + facts.join("|");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const thumbs = i.recent.slice(0, 2).reverse().map((c) => `<img class="rimg" data-scan="${c.id}" src="/api/${P("images/thumb/" + c.id)}" alt="" title="${esc(t("Capture {n}: click to see the pages large", { n: scanId(c.id) }))}">`).join("");
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><b>${esc(t("Continue scanning"))}</b><button class="b sm" id="rClose" title="${esc(t("Hide"))}">×</button></div>
+    <div class="resume"><div class="rimgs">${thumbs}</div><div><div class="rwhere"><b>${where}</b></div><ul class="steps">${facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+    <div class="hint">${esc(t("Keep the set-up of the last session: scanner height, lamp, mat. A test picture shows whether the light is the same."))}</div></div></div>
+    <div class="row" style="margin-top:8px"><button class="b pri" id="rStart">${esc(t("Start autoscan"))}</button><button class="b" id="rTest">${esc(t("Test the set-up"))}</button><button class="b" id="rMore">${esc(t("Insert or replace pages"))}</button></div>`;
+  box.querySelectorAll(".rimg").forEach((im) => { im.onclick = () => openCapture(Number(im.dataset.scan)); });
+  $("#rClose").onclick = () => { S.resumeHidden = true; S.resumeManual = false; paintResume(false); };
+  $("#rStart").onclick = () => { S.resumeHidden = true; S.resumeManual = false; startScan(); };
+  $("#rTest").onclick = testSetup;
+  $("#rMore").onclick = () => { const m = $("#moreBox"); m.open = true; m.scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+}
 function paintRetakeCard(run) {
   const box = $("#retakeCard"); if (!box) return;
   const key = "retakes:" + S.project, list = JSON.parse(localStorage.getItem(key) || "[]");
@@ -346,6 +385,7 @@ function paintScan() {
   if (i && i.last_scan) { $("#lastImg").src = `/api/${P("images/thumb/" + i.last_scan)}`; $("#lastImg").style.visibility = "visible"; } else if ($("#lastImg")) $("#lastImg").style.visibility = "hidden";
   const where = S.place === "fill" ? t("Turn to the missing pages, in any order.") : S.place === "append" ? t("Turn to the spot in the book that comes next.") : S.place === "after" ? t("New pages go after the given position.") : t("The capture of the given page is retaken (the old one stays in the archive).");
   paintRetakeCard(run);
+  paintResume(run);
   $("#lastTxt").innerHTML = i && i.pages ? `${!run && S.place === "append" && i.last_label ? `<b>${esc(t("Lay the book open after printed page {l}.", { l: i.last_label }))}</b><br>` : ""}${t("Last scanned: <b>position {n} in the book</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed page number {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
   const d = $("#doneCard");
   if (!run && S.doneSummary) {
@@ -419,8 +459,9 @@ async function stripPages(force) {
 }
 function renderStrip() {
   const st = $("#strip"); if (!st) return;
-  if (!S.shots.length) { st.innerHTML = `<span class="hint">${esc(t("The captures of this session appear here."))}</span>`; return; }
-  const ids = S.shots.slice(-14).reverse();
+  const older = ((S.info && S.info.recent) || []).map((c) => c.id).filter((id) => !S.shots.includes(id));          // the last captures of earlier sessions follow the new ones, a little paler
+  if (!S.shots.length && !older.length) { st.innerHTML = `<span class="hint">${esc(t("The captures of this session appear here."))}</span>`; return; }
+  const ids = [...S.shots.slice(-14).reverse(), ...older].slice(0, 14);
   if (st.dataset.book !== S.project) { st.replaceChildren(); st.dataset.book = S.project; }
   [...st.children].forEach((c) => { if (!c.dataset || !ids.includes(Number(c.dataset.scan))) c.remove(); });          // the hint, undone captures
   if (!st.dataset.watched) {                                    // somebody who is looking through the older captures is not pulled away
@@ -436,6 +477,7 @@ function renderStrip() {
       cap = el(`<button type="button" class="cap ${id === S.newShot ? "new" : ""}" data-scan="${id}" title="${esc(t("Capture {n}: click to see the pages large", { n: scanId(id) }))}"><span class="capph" style="background-image:url(/api/${P("images/thumb/" + id)})"></span><span class="capimgs"></span></button>`);
       cap.onclick = () => openCapture(id);
     }
+    cap.classList.toggle("old", !S.shots.includes(id));
     if (st.children[i] !== cap) st.insertBefore(cap, st.children[i] || null);
   });
   S.newShot = null;

@@ -16,7 +16,7 @@ brew install --cask Punshnut/jansbookscanner/jansbookscanner   # the macOS app (
 brew install Punshnut/jansbookscanner/jansbookscanner          # command line and browser interface (macOS and Linux); `jbs` starts it
 ```
 
-Both take Tesseract and its languages along or ask for them. Update with `brew upgrade`. Your scans in `~/Scans` are never touched by an update or an uninstall.
+The cask brings its own Tesseract with it (the languages below are inside the app); the command line formula uses the Tesseract of your Homebrew (`brew install tesseract-lang` for more languages). Update with `brew upgrade`. Your scans in `~/Scans` are never touched by an update or an uninstall.
 
 ## Needed (when you run from the source folder)
 
@@ -24,6 +24,11 @@ Both take Tesseract and its languages along or ask for them. Update with `brew u
 |---|---|---|---|
 | uv (fetches Python and all packages) | `brew install uv` | `winget install astral-sh.uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | Tesseract with German and English | `brew install tesseract tesseract-lang` | `winget install UB-Mannheim.TesseractOCR` (tick German and English) | `sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng` |
+
+## Text recognition languages
+
+- **The packages (.dmg, Windows, AppImage, .deb)** carry the Tesseract data for German, English, Spanish, Irish, French, Italian, Dutch, Portuguese, Polish, Czech, Swedish and Danish, plus the script detection (about 26 MB for the last eight). Nothing has to be installed. Another language can be loaded on a click: **Components > Text recognition languages** (or `jbs langdata get <pack>`) fetches that one file from the project's GitHub page into `~/Scans/langdata/`. The packages named *fulloffline* (a second download beside the normal one, several hundred MB larger) carry every language and need no network at all.
+- **Source folder and Homebrew:** the data of your own Tesseract is used (`brew install tesseract-lang` brings all of them; on Windows tick the languages in the installer; on Linux `sudo apt install tesseract-ocr-fra` and so on). `jbs preflight` and `jbs orient` say which language data a book needs.
 
 ## Optional
 

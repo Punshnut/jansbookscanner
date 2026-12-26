@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -9,8 +10,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGO = ROOT / "bookscan" / "web" / "icon-512.png"      # the one logo; every platform icon is made from it
-LANGS = ("deu", "eng", "spa", "gle", "osd")             # Tesseract language data that ships inside the packages
+LANGS = ("deu", "eng", "spa", "gle", "fra", "ita", "nld", "por", "pol", "ces", "swe", "dan", "fin", "hun", "ron", "tur", "osd")      # Tesseract language data that ships inside the packages (about 26 MB for the 8 of waves 1 and 2)
+ON_DEMAND: tuple[str, ...] = ()                   # packs of interface languages that are NOT bundled (a later decision: loaded on a click); tests/test_languages.py makes every pack one or the other
+
+
+def apt_packages(langs=LANGS) -> str:
+    """The Debian package names for the language data: tesseract-ocr-deu and so on (osd has its own)."""
+    return " ".join(f"tesseract-ocr-{c}" for c in langs)
 NAME = "jansbookscanner"
+FULL = "--full-offline" in sys.argv or os.environ.get("JBS_FULL_OFFLINE") == "1"      # the "fulloffline" variant: every language pack of the Tesseract folder is inside (a second download beside the normal one)
+if "--full-offline" in sys.argv:
+    sys.argv.remove("--full-offline")
+SUFFIX = "-fulloffline" if FULL else ""                                                  # added to the names of the files made
 
 
 BUILD_INFO = ROOT / "bookscan" / "_build.json"       # read by the program (bookscan/core/buildinfo.py); written only while a package is frozen
@@ -83,14 +94,25 @@ def stage_tools(tesseract_src: Path, into: Path, langs=LANGS) -> Path:
     dst = into / "tesseract"
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
-    (dst / "tessdata").mkdir()
-    for lang in langs:
-        f = tesseract_src / "tessdata" / f"{lang}.traineddata"
-        if f.exists():
-            shutil.copy(f, dst / "tessdata")
-        else:
-            print(f"warning: language data {lang} missing in {tesseract_src / 'tessdata'}")
+    copy_langdata(tesseract_src / "tessdata", dst / "tessdata", langs)
     return dst
+
+
+def copy_langdata(src: Path, dst: Path, langs=LANGS) -> None:
+    """The language data into the package: the listed packs, or with --full-offline every pack of the folder (and its script/ packs)."""
+    dst.mkdir(parents=True, exist_ok=True)
+    if FULL:
+        for f in src.glob("*.traineddata"):
+            shutil.copy(f, dst)
+        if (src / "script").is_dir():
+            shutil.copytree(src / "script", dst / "script", dirs_exist_ok=True)
+        return
+    for lang in langs:
+        f = src / f"{lang}.traineddata"
+        if f.exists():
+            shutil.copy(f, dst)
+        else:
+            print(f"warning: language data {lang} missing in {src}")
 
 
 def sha256(path: Path) -> str:

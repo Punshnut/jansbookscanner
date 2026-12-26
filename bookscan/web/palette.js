@@ -29,7 +29,7 @@
     add("act:report", t("Report a problem"), "", () => $("#repProb").click());
     add("act:update", t("Check for updates"), "", () => $("#chkUpd").click());
     add("act:keys", t("Keyboard shortcuts"), "?", () => help());
-    for (const l of LANGUAGES) add("lang:" + l.code, t("Language: {name}", { name: l.name }), "", () => { setLang(l.code); applyLanguage(); });
+    for (const l of LANGUAGES) add("lang:" + l.code, t("Language: {name}", { name: l.name }), "", async () => { await useLang(l.code); applyLanguage(); });
     const n = parseInt(q, 10);
     if (S.project && n > 0) add("page:" + n, t("Open page {n}", { n }), "", async () => { go("pages"); S.pages = await api(P("pages")); S.issues = S.issues || []; const pg = S.pages[n - 1]; if (pg) pageDetail(pg); });
     try { for (const p of await api("projects")) add("proj:" + p.name, t("Open project {name}", { name: p.title || niceName(p.name) }), "", async () => { setProject(p.name); await refreshInfo(); go("pages"); }); } catch {}

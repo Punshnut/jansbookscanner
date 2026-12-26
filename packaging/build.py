@@ -29,7 +29,7 @@ def main() -> int:
         sys.exit(f"No build for this system ({sys.platform}); macOS, Windows and Linux are supported.")
     ver = sys.argv[1] if len(sys.argv) > 1 else version()
     out = sys.argv[2] if len(sys.argv) > 2 else str(ROOT / "dist")
-    return subprocess.call([sys.executable, str(ROOT / "packaging" / script), ver, out])
+    return subprocess.call([sys.executable, str(ROOT / "packaging" / script), ver, out, *(["--full-offline"] if "--full-offline" in sys.argv else [])])
 
 
 if __name__ == "__main__":

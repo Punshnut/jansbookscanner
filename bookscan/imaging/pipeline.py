@@ -516,22 +516,26 @@ def _prepare_page(img: np.ndarray, stage: list, objmask, pagemask, layout: str, 
 
 
 def _tighten_boxes(img: np.ndarray, meas: dict) -> None:
-    """The measured boxes took the grey stripes of the book block (the cut edge of the other pages) for print; the cleaning
-    has removed them, so the sides of the boxes go back to where lines of print really stand."""
+    """The measured boxes took the grey stripes of the book block (the cut edge of the other pages) and the blocks filled in over a hand or
+    sleeve for print; the cleaning has removed them, so the sides of the boxes go back to where lines of print really stand.
+    A box is only ever made smaller (the bottom and the sides)."""
     tb = meas.get("text_box")
     if not tb or meas.get("ptype") not in ("text", "chapter", "mixed") or meas.get("image_frac", 0) > 0.2:
         return
-    W = img.shape[1]
+    H, W = img.shape[:2]
     fresh = measure_page(img).get("text_box")                 # the glyphs of the cleaned page: sparse pages are measured the same way
     if not fresh:
         return
     x0, x1 = max(tb[0], fresh[0]), min(tb[2], fresh[2])
-    if x1 - x0 < 0.2 * W or (x0 - tb[0] < 0.03 * W and tb[2] - x1 < 0.03 * W):
+    y1 = min(tb[3], fresh[3])                                 # (the top is left: a running head or head band counts there, as on every other page)
+    wide = x1 - x0 >= 0.2 * W and (x0 - tb[0] >= 0.03 * W or tb[2] - x1 >= 0.03 * W)
+    high = y1 - tb[1] >= 0.1 * H and tb[3] - y1 >= 0.03 * H
+    if not (wide or high):
         return                                                # nothing worth moving
     for k in ("text_box", "print_box"):
         b = meas.get(k)
         if b:
-            meas[k] = [max(b[0], x0), b[1], min(b[2], x1), b[3]]
+            meas[k] = [max(b[0], x0) if wide else b[0], b[1], min(b[2], x1) if wide else b[2], min(b[3], y1) if high else b[3]]
     meas["tightened"] = True
 
 

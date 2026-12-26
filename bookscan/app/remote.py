@@ -337,11 +337,12 @@ class Remote:
 
     def _tr(self, text: str, lang: str) -> str:
         """A message of the scan in the language of the computer's page (exact texts of the language files; anything else stays as it is)."""
-        if not text or lang not in ("de", "es", "ga"):
+        from ..core import languages as LG
+        if not text or lang == "en" or lang not in {r["code"] for r in LG.listing()}:
             return text
         if lang not in self._tables:
             try:
-                d = json.loads((Path(__file__).resolve().parent.parent / "web" / "lang" / f"{lang}.json").read_text(encoding="utf-8"))
+                d = LG.merged(lang)
                 self._tables[lang] = {**d.get("ui", {}), **d.get("server", {})}
             except (OSError, ValueError):
                 self._tables[lang] = {}
@@ -735,6 +736,155 @@ STRINGS = {
   "retry": "Ag athcheangal …"
  }
 }
+STRINGS.update({
+ "fr": {
+  "code": "Code affiché sur l'ordinateur", "go": "Se connecter", "wrong": "Code erroné", "none": "Aucune numérisation en cours sur l'ordinateur",
+  "next": "Page suivante", "undo": "Annuler", "pause": "Pause", "resume": "Reprendre", "retake": "Refaire la prise", "auto": "Auto", "manual": "À la main",
+  "newdoc": "Nouveau document", "pages": "pages", "shift": "Tournez la page", "paused": "En pause", "beta": "Bêta",
+  "scan_idle": "Aucune numérisation en cours. Lancez-la sur l'ordinateur.", "other": "L'ordinateur affiche : {view}", "closed": "La page jbs n'est pas ouverte sur l'ordinateur",
+  "reading": "Lecture", "prev": "Page précédente", "next_r": "Page suivante", "prev10": "10 en arrière", "next10": "10 en avant", "first": "Première page", "last": "Dernière page",
+  "loupe": "Loupe", "single": "Une page", "spread": "Deux pages", "up": "Haut", "down": "Bas", "top": "Début", "end": "Fin", "raw": "Brut / page", "size": "Taille",
+  "page": "Page", "of": "sur", "calm": "Calme du livre", "job": "Au travail",
+  "views": {"home": "Accueil", "scan": "Numériser", "pages": "Pages", "read": "Lecture", "issues": "Vérifier", "export": "Exporter", "queue": "File d'attente",
+            "library": "Bibliothèque", "todo": "À faire", "settings": "Réglages", "import": "Importer", "bin": "Corbeille"},
+  "bye": "jbs a été fermé", "byehint": "Relancez jbs sur l'ordinateur. Cette page se reconnecte toute seule dès qu'il est de retour.", "closing": "jbs se ferme …", "retry": "Reconnexion …"
+ },
+ "it": {
+  "code": "Codice mostrato sul computer", "go": "Collega", "wrong": "Codice errato", "none": "Nessuna scansione in corso sul computer",
+  "next": "Pagina successiva", "undo": "Annulla", "pause": "Pausa", "resume": "Riprendi", "retake": "Riprendi la pagina", "auto": "Auto", "manual": "A mano",
+  "newdoc": "Nuovo documento", "pages": "pagine", "shift": "Gira la pagina", "paused": "In pausa", "beta": "Beta",
+  "scan_idle": "Nessuna scansione in corso. Avviala sul computer.", "other": "Il computer mostra: {view}", "closed": "La pagina jbs non è aperta sul computer",
+  "reading": "Lettura", "prev": "Pagina precedente", "next_r": "Pagina successiva", "prev10": "10 indietro", "next10": "10 avanti", "first": "Prima pagina", "last": "Ultima pagina",
+  "loupe": "Lente", "single": "Una pagina", "spread": "Due pagine", "up": "Su", "down": "Giù", "top": "Inizio", "end": "Fine", "raw": "Grezzo / pagina", "size": "Dimensione",
+  "page": "Pagina", "of": "di", "calm": "Calma del libro", "job": "Al lavoro",
+  "views": {"home": "Inizio", "scan": "Scansione", "pages": "Pagine", "read": "Lettura", "issues": "Controlla", "export": "Esporta", "queue": "Coda",
+            "library": "Biblioteca", "todo": "Da fare", "settings": "Impostazioni", "import": "Importa", "bin": "Cestino"},
+  "bye": "jbs è stato chiuso", "byehint": "Riavvia jbs sul computer. Questa pagina si ricollega da sola appena torna.", "closing": "jbs si sta chiudendo …", "retry": "Riconnessione …"
+ },
+ "nl": {
+  "code": "Code van de computer", "go": "Verbinden", "wrong": "Verkeerde code", "none": "Er loopt geen scan op de computer",
+  "next": "Volgende pagina", "undo": "Ongedaan maken", "pause": "Pauze", "resume": "Verder", "retake": "Opnieuw nemen", "auto": "Auto", "manual": "Handmatig",
+  "newdoc": "Nieuw document", "pages": "pagina's", "shift": "Sla de pagina om", "paused": "Gepauzeerd", "beta": "Bèta",
+  "scan_idle": "Er loopt geen scan. Start hem op de computer.", "other": "De computer toont: {view}", "closed": "De jbs-pagina op de computer is niet open",
+  "reading": "Lezen", "prev": "Vorige pagina", "next_r": "Volgende pagina", "prev10": "10 terug", "next10": "10 vooruit", "first": "Eerste pagina", "last": "Laatste pagina",
+  "loupe": "Vergrootglas", "single": "Eén pagina", "spread": "Twee pagina's", "up": "Omhoog", "down": "Omlaag", "top": "Boven", "end": "Einde", "raw": "Ruw / pagina", "size": "Grootte",
+  "page": "Pagina", "of": "van", "calm": "Rust van het boek", "job": "Aan het werk",
+  "views": {"home": "Start", "scan": "Scannen", "pages": "Pagina's", "read": "Lezen", "issues": "Controleren", "export": "Exporteren", "queue": "Wachtrij",
+            "library": "Bibliotheek", "todo": "Te doen", "settings": "Instellingen", "import": "Importeren", "bin": "Prullenbak"},
+  "bye": "jbs is gesloten", "byehint": "Start jbs opnieuw op de computer. Deze pagina verbindt vanzelf weer zodra hij terug is.", "closing": "jbs sluit af …", "retry": "Opnieuw verbinden …"
+ },
+ "pt": {
+  "code": "Código do computador", "go": "Ligar", "wrong": "Código errado", "none": "Nenhuma digitalização em curso no computador",
+  "next": "Página seguinte", "undo": "Anular", "pause": "Pausa", "resume": "Continuar", "retake": "Repetir a captura", "auto": "Auto", "manual": "À mão",
+  "newdoc": "Novo documento", "pages": "páginas", "shift": "Vire a página", "paused": "Em pausa", "beta": "Beta",
+  "scan_idle": "Nenhuma digitalização em curso. Inicie-a no computador.", "other": "O computador mostra: {view}", "closed": "A página do jbs não está aberta no computador",
+  "reading": "Leitura", "prev": "Página anterior", "next_r": "Página seguinte", "prev10": "10 para trás", "next10": "10 para a frente", "first": "Primeira página", "last": "Última página",
+  "loupe": "Lupa", "single": "Uma página", "spread": "Duas páginas", "up": "Para cima", "down": "Para baixo", "top": "Início", "end": "Fim", "raw": "Em bruto / página", "size": "Tamanho",
+  "page": "Página", "of": "de", "calm": "Calma do livro", "job": "A trabalhar",
+  "views": {"home": "Início", "scan": "Digitalizar", "pages": "Páginas", "read": "Leitura", "issues": "Verificar", "export": "Exportar", "queue": "Fila de espera",
+            "library": "Biblioteca", "todo": "A fazer", "settings": "Definições", "import": "Importar", "bin": "Reciclagem"},
+  "bye": "o jbs foi fechado", "byehint": "Inicie o jbs de novo no computador. Esta página liga-se sozinha assim que ele voltar.", "closing": "o jbs está a fechar …", "retry": "A religar …"
+ },
+})
+
+STRINGS.update({
+ "fi": {
+  "code": "Koodi tietokoneelta", "go": "Yhdistä", "wrong": "Väärä koodi", "none": "Tietokoneella ei ole skannausta käynnissä",
+  "next": "Seuraava sivu", "undo": "Kumoa", "pause": "Tauko", "resume": "Jatka", "retake": "Ota uudelleen", "auto": "Auto", "manual": "Käsin",
+  "newdoc": "Uusi asiakirja", "pages": "sivua", "shift": "Käännä sivu", "paused": "Tauolla", "beta": "Beta",
+  "scan_idle": "Skannaus ei ole käynnissä. Aloita se tietokoneella.", "other": "Tietokone näyttää: {view}", "closed": "jbs-sivu ei ole auki tietokoneella",
+  "reading": "Lukeminen", "prev": "Edellinen sivu", "next_r": "Seuraava sivu", "prev10": "10 taakse", "next10": "10 eteen", "first": "Ensimmäinen sivu", "last": "Viimeinen sivu",
+  "loupe": "Suurennuslasi", "single": "Yksi sivu", "spread": "Kaksi sivua", "up": "Ylös", "down": "Alas", "top": "Alkuun", "end": "Loppuun", "raw": "Raaka / sivu", "size": "Koko",
+  "page": "Sivu", "of": "/", "calm": "Kirjan rauha", "job": "Työskentelee",
+  "views": {"home": "Alku", "scan": "Skannaa", "pages": "Sivut", "read": "Lukeminen", "issues": "Tarkista", "export": "Vienti", "queue": "Jono",
+            "library": "Kirjasto", "todo": "Tehtävät", "settings": "Asetukset", "import": "Tuo", "bin": "Roskakori"},
+  "bye": "jbs suljettiin", "byehint": "Käynnistä jbs uudelleen tietokoneella. Tämä sivu yhdistää itsestään heti, kun se on takaisin.", "closing": "jbs sulkeutuu …", "retry": "Yhdistetään uudelleen …"
+ },
+ "hu": {
+  "code": "A számítógép kódja", "go": "Csatlakozás", "wrong": "Rossz kód", "none": "A számítógépen nem fut beolvasás",
+  "next": "Következő oldal", "undo": "Visszavonás", "pause": "Szünet", "resume": "Tovább", "retake": "Újrafelvétel", "auto": "Auto", "manual": "Kézi",
+  "newdoc": "Új dokumentum", "pages": "oldal", "shift": "Lapozzon", "paused": "Szünetel", "beta": "Béta",
+  "scan_idle": "Nem fut beolvasás. Indítsa a számítógépen.", "other": "A számítógép ezt mutatja: {view}", "closed": "A jbs-oldal nincs nyitva a számítógépen",
+  "reading": "Olvasás", "prev": "Előző oldal", "next_r": "Következő oldal", "prev10": "10 vissza", "next10": "10 előre", "first": "Első oldal", "last": "Utolsó oldal",
+  "loupe": "Nagyító", "single": "Egy oldal", "spread": "Két oldal", "up": "Fel", "down": "Le", "top": "Eleje", "end": "Vége", "raw": "Nyers / oldal", "size": "Méret",
+  "page": "Oldal", "of": "/", "calm": "A könyv nyugalma", "job": "Dolgozik",
+  "views": {"home": "Kezdőlap", "scan": "Beolvasás", "pages": "Oldalak", "read": "Olvasás", "issues": "Ellenőrzés", "export": "Export", "queue": "Sor",
+            "library": "Könyvtár", "todo": "Teendők", "settings": "Beállítások", "import": "Importálás", "bin": "Kuka"},
+  "bye": "a jbs be lett zárva", "byehint": "Indítsa újra a jbs-t a számítógépen. Ez az oldal magától csatlakozik, amint visszatér.", "closing": "a jbs bezárul …", "retry": "Újracsatlakozás …"
+ },
+ "ro": {
+  "code": "Codul de pe calculator", "go": "Conectare", "wrong": "Cod greșit", "none": "Nicio scanare nu rulează pe calculator",
+  "next": "Pagina următoare", "undo": "Anulează", "pause": "Pauză", "resume": "Continuă", "retake": "Refă", "auto": "Auto", "manual": "Manual",
+  "newdoc": "Document nou", "pages": "pagini", "shift": "Întoarceți pagina", "paused": "În pauză", "beta": "Beta",
+  "scan_idle": "Nicio scanare nu rulează. Porniți-o pe calculator.", "other": "Calculatorul arată: {view}", "closed": "Pagina jbs de pe calculator nu este deschisă",
+  "reading": "Citire", "prev": "Pagina anterioară", "next_r": "Pagina următoare", "prev10": "10 înapoi", "next10": "10 înainte", "first": "Prima pagină", "last": "Ultima pagină",
+  "loupe": "Lupă", "single": "O pagină", "spread": "Două pagini", "up": "Sus", "down": "Jos", "top": "Început", "end": "Sfârșit", "raw": "Brut / pagină", "size": "Mărime",
+  "page": "Pagina", "of": "din", "calm": "Liniștea cărții", "job": "Lucrează",
+  "views": {"home": "Început", "scan": "Scanează", "pages": "Pagini", "read": "Citire", "issues": "Verifică", "export": "Export", "queue": "Coadă",
+            "library": "Bibliotecă", "todo": "De făcut", "settings": "Setări", "import": "Importă", "bin": "Coș"},
+  "bye": "jbs a fost închis", "byehint": "Porniți jbs din nou pe calculator. Această pagină se conectează singură de îndată ce revine.", "closing": "jbs se închide …", "retry": "Se reconectează …"
+ },
+ "tr": {
+  "code": "Bilgisayardaki kod", "go": "Bağlan", "wrong": "Yanlış kod", "none": "Bilgisayarda tarama çalışmıyor",
+  "next": "Sonraki sayfa", "undo": "Geri al", "pause": "Duraklat", "resume": "Devam", "retake": "Yeniden çek", "auto": "Oto", "manual": "Elle",
+  "newdoc": "Yeni belge", "pages": "sayfa", "shift": "Sayfayı çevirin", "paused": "Duraklatıldı", "beta": "Beta",
+  "scan_idle": "Tarama çalışmıyor. Bilgisayarda başlatın.", "other": "Bilgisayar şunu gösteriyor: {view}", "closed": "Bilgisayarda jbs sayfası açık değil",
+  "reading": "Okuma", "prev": "Önceki sayfa", "next_r": "Sonraki sayfa", "prev10": "10 geri", "next10": "10 ileri", "first": "İlk sayfa", "last": "Son sayfa",
+  "loupe": "Büyüteç", "single": "Tek sayfa", "spread": "İki sayfa", "up": "Yukarı", "down": "Aşağı", "top": "Baş", "end": "Son", "raw": "Ham / sayfa", "size": "Boyut",
+  "page": "Sayfa", "of": "/", "calm": "Kitabın sakinliği", "job": "Çalışıyor",
+  "views": {"home": "Başlangıç", "scan": "Tara", "pages": "Sayfalar", "read": "Okuma", "issues": "Denetle", "export": "Dışa aktar", "queue": "Kuyruk",
+            "library": "Kütüphane", "todo": "Yapılacaklar", "settings": "Ayarlar", "import": "İçe aktar", "bin": "Çöp"},
+  "bye": "jbs kapatıldı", "byehint": "jbs'i bilgisayarda yeniden başlatın. Bu sayfa döner dönmez kendiliğinden bağlanır.", "closing": "jbs kapanıyor …", "retry": "Yeniden bağlanıyor …"
+ },
+ "pl": {
+  "code": "Kod z komputera", "go": "Połącz", "wrong": "Zły kod", "none": "Na komputerze nie trwa skanowanie",
+  "next": "Następna strona", "undo": "Cofnij", "pause": "Pauza", "resume": "Dalej", "retake": "Powtórz", "auto": "Auto", "manual": "Ręcznie",
+  "newdoc": "Nowy dokument", "pages": "stron", "shift": "Przewróć stronę", "paused": "Wstrzymano", "beta": "Beta",
+  "scan_idle": "Skanowanie nie trwa. Uruchom je na komputerze.", "other": "Komputer pokazuje: {view}", "closed": "Strona jbs na komputerze nie jest otwarta",
+  "reading": "Czytanie", "prev": "Poprzednia strona", "next_r": "Następna strona", "prev10": "10 wstecz", "next10": "10 dalej", "first": "Pierwsza strona", "last": "Ostatnia strona",
+  "loupe": "Lupa", "single": "Jedna strona", "spread": "Dwie strony", "up": "W górę", "down": "W dół", "top": "Początek", "end": "Koniec", "raw": "Surowe / strona", "size": "Rozmiar",
+  "page": "Strona", "of": "z", "calm": "Spokój książki", "job": "Pracuje",
+  "views": {"home": "Start", "scan": "Skanuj", "pages": "Strony", "read": "Czytanie", "issues": "Sprawdź", "export": "Eksport", "queue": "Kolejka",
+            "library": "Biblioteka", "todo": "Do zrobienia", "settings": "Ustawienia", "import": "Importuj", "bin": "Kosz"},
+  "bye": "jbs został zamknięty", "byehint": "Uruchom jbs ponownie na komputerze. Ta strona połączy się sama, gdy tylko wróci.", "closing": "jbs się zamyka …", "retry": "Łączenie ponownie …"
+ },
+ "cs": {
+  "code": "Kód z počítače", "go": "Připojit", "wrong": "Špatný kód", "none": "Na počítači neběží skenování",
+  "next": "Další stránka", "undo": "Zpět", "pause": "Pauza", "resume": "Pokračovat", "retake": "Znovu", "auto": "Auto", "manual": "Ručně",
+  "newdoc": "Nový dokument", "pages": "stran", "shift": "Otočte stránku", "paused": "Pozastaveno", "beta": "Beta",
+  "scan_idle": "Skenování neběží. Spusťte ho na počítači.", "other": "Počítač ukazuje: {view}", "closed": "Stránka jbs na počítači není otevřená",
+  "reading": "Čtení", "prev": "Předchozí stránka", "next_r": "Další stránka", "prev10": "10 zpět", "next10": "10 dál", "first": "První stránka", "last": "Poslední stránka",
+  "loupe": "Lupa", "single": "Jedna stránka", "spread": "Dvě stránky", "up": "Nahoru", "down": "Dolů", "top": "Začátek", "end": "Konec", "raw": "Surové / stránka", "size": "Velikost",
+  "page": "Stránka", "of": "z", "calm": "Klid knihy", "job": "Pracuje",
+  "views": {"home": "Start", "scan": "Skenovat", "pages": "Stránky", "read": "Čtení", "issues": "Zkontrolovat", "export": "Export", "queue": "Fronta",
+            "library": "Knihovna", "todo": "Úkoly", "settings": "Nastavení", "import": "Importovat", "bin": "Koš"},
+  "bye": "jbs byl zavřen", "byehint": "Spusťte jbs znovu na počítači. Tato stránka se připojí sama, jakmile bude zpět.", "closing": "jbs se zavírá …", "retry": "Připojování znovu …"
+ },
+ "sv": {
+  "code": "Kod från datorn", "go": "Anslut", "wrong": "Fel kod", "none": "Ingen skanning pågår på datorn",
+  "next": "Nästa sida", "undo": "Ångra", "pause": "Paus", "resume": "Fortsätt", "retake": "Ta om", "auto": "Auto", "manual": "Manuellt",
+  "newdoc": "Nytt dokument", "pages": "sidor", "shift": "Vänd sidan", "paused": "Pausad", "beta": "Beta",
+  "scan_idle": "Ingen skanning pågår. Starta den på datorn.", "other": "Datorn visar: {view}", "closed": "jbs-sidan på datorn är inte öppen",
+  "reading": "Läsning", "prev": "Föregående sida", "next_r": "Nästa sida", "prev10": "10 bakåt", "next10": "10 framåt", "first": "Första sidan", "last": "Sista sidan",
+  "loupe": "Förstoringsglas", "single": "En sida", "spread": "Två sidor", "up": "Upp", "down": "Ner", "top": "Början", "end": "Slut", "raw": "Rå / sida", "size": "Storlek",
+  "page": "Sida", "of": "av", "calm": "Bokens lugn", "job": "Arbetar",
+  "views": {"home": "Start", "scan": "Skanna", "pages": "Sidor", "read": "Läsning", "issues": "Kontrollera", "export": "Exportera", "queue": "Kö",
+            "library": "Bibliotek", "todo": "Att göra", "settings": "Inställningar", "import": "Importera", "bin": "Papperskorg"},
+  "bye": "jbs har stängts", "byehint": "Starta jbs igen på datorn. Den här sidan ansluter av sig själv så fort det är tillbaka.", "closing": "jbs stängs …", "retry": "Ansluter igen …"
+ },
+ "da": {
+  "code": "Kode fra computeren", "go": "Opret forbindelse", "wrong": "Forkert kode", "none": "Ingen scanning kører på computeren",
+  "next": "Næste side", "undo": "Fortryd", "pause": "Pause", "resume": "Fortsæt", "retake": "Tag om", "auto": "Auto", "manual": "Manuelt",
+  "newdoc": "Nyt dokument", "pages": "sider", "shift": "Vend siden", "paused": "På pause", "beta": "Beta",
+  "scan_idle": "Ingen scanning kører. Start den på computeren.", "other": "Computeren viser: {view}", "closed": "jbs-siden på computeren er ikke åben",
+  "reading": "Læsning", "prev": "Forrige side", "next_r": "Næste side", "prev10": "10 tilbage", "next10": "10 frem", "first": "Første side", "last": "Sidste side",
+  "loupe": "Forstørrelsesglas", "single": "Én side", "spread": "To sider", "up": "Op", "down": "Ned", "top": "Begyndelse", "end": "Slutning", "raw": "Rå / side", "size": "Størrelse",
+  "page": "Side", "of": "af", "calm": "Bogens ro", "job": "Arbejder",
+  "views": {"home": "Start", "scan": "Scan", "pages": "Sider", "read": "Læsning", "issues": "Kontrollér", "export": "Eksportér", "queue": "Kø",
+            "library": "Bibliotek", "todo": "At gøre", "settings": "Indstillinger", "import": "Importér", "bin": "Papirkurv"},
+  "bye": "jbs er lukket", "byehint": "Start jbs igen på computeren. Denne side opretter forbindelse af sig selv, så snart det er tilbage.", "closing": "jbs lukker …", "retry": "Opretter forbindelse igen …"
+ },
+})
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>jbs remote</title><style>

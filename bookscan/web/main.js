@@ -106,6 +106,20 @@ async function showComponents() {
     <table class="clean comps"><tr><th>${esc(t("For"))}</th><th>${esc(t("Installed"))}</th><th>${esc(t("Command"))}</th><th></th></tr>
     ${list.map((c) => `<tr><td>${esc(t(c.for))}</td><td>${esc(state(c))}${c.job && c.job.state === "failed" ? ` <span class="hint" title="${esc(c.job.log)}">${esc(t("failed"))}</span>` : ""}</td><td><code>${esc(c.command)}</code></td>
       <td style="white-space:nowrap">${c.by_program ? `<button class="b" data-i="${esc(c.id)}">${esc(c.installed ? t("Update") : t("Install"))}</button> ` : ""}<button class="b" data-c="${esc(c.command)}">${esc(t("Copy"))}</button></td></tr>`).join("")}</table>`);
+  const ld = await api("langdata").catch(() => []);
+  if (ld.length) {                                                // language data of the text recognition, loaded on a click from the project's GitHub page
+    const mb = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.round(n / 1e3) + " kB");
+    const row = (r) => `<tr><td><code>${esc(r.pack)}</code> ${esc(r.languages.join(", "))}</td><td>${r.installed ? esc(t("Installed")) : r.job && r.job.state === "running" ? esc(t("downloading …")) : r.job && r.job.state === "failed" ? `<span class="hint" title="${esc(r.job.log)}">${esc(t("failed"))}</span>` : esc(t("not installed"))}</td>
+      <td>${r.installed ? "" : `<button class="b" data-pack="${esc(r.pack)}">${esc(t("Download ({size})", { size: mb(r.size) }))}</button>`}</td></tr>`;
+    const mine = ld.filter((r) => r.languages.length), rest = ld.filter((r) => !r.languages.length);
+    $("#modalBody").insertAdjacentHTML("beforeend", `<h3>${esc(t("Text recognition languages"))}</h3><p class="hint">${esc(t("Language data for the text recognition is loaded from the project's GitHub page, only when you click. Only the request for the file goes out, nothing of your books."))}</p>
+      <table class="clean">${mine.map(row).join("")}</table><details style="margin-top:8px"><summary>${esc(t("Show all languages"))}</summary><table class="clean">${rest.map(row).join("")}</table></details>`);
+    document.querySelectorAll("#modalBody [data-pack]").forEach((b) => (b.onclick = async () => {
+      if (!confirm(t("Load this language data from github.com/Punshnut/jansbookscanner?"))) return;
+      await api(`langdata/${b.dataset.pack}/get`, "POST").catch(() => {}); showComponents();
+    }));
+    if (ld.some((r) => r.job && r.job.state === "running")) setTimeout(() => { if (!$("#modal").classList.contains("hidden") && $(".comps")) showComponents(); }, 2000);
+  }
   $("#modalBody").classList.add("wide");
   document.querySelectorAll("#modalBody [data-c]").forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.c).then(() => toast(t("Copied"), "ok"))));
   document.querySelectorAll("#modalBody [data-i]").forEach((b) => (b.onclick = async () => {

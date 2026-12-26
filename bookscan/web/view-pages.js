@@ -373,7 +373,7 @@ function compareView(p) {
 window.closeModal = closeModal; window.go = go; window.banner = banner;
 
 // the few pages worth a second look: print gone, much filled in or cut, or the split doubtful - raw picture beside the result
-const RISKY = new Set(["print_removed", "large_removal", "object_on_text", "cropped", "gutter_wrong", "gutter_tight", "text_lost_at_fold", "few_lines", "size_deviates", "hand_in_picture", "no_page"]);
+const RISKY = new Set(["print_removed", "large_removal", "object_on_text", "cropped", "gutter_wrong", "maybe_cover", "gutter_tight", "text_lost_at_fold", "few_lines", "size_deviates", "hand_in_picture", "no_page"]);
 /** Worst first: errors before warnings, lost print before everything; pages already ticked off are left out. */
 const riskyPages = (pages, issues) => {
   const weight = new Map();

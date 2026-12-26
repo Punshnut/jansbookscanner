@@ -10,6 +10,7 @@
 | [workflows.md](workflows.md) | One book once, or many books and receipts day after day |
 | [quickstart.md](quickstart.md) | From an open book to a searchable PDF |
 | [tips.md](tips.md) | Practical tips: surface, light, holding the book, long books, what to do when something looks wrong |
+| [languages.md](languages.md) | Interface languages, text recognition and headings; how to add a language |
 | [privacy.md](privacy.md) | What stays on your computer and the one thing that does not (the update check) |
 | [feedback.md](feedback.md) | Which scanners are known to work, and how to tell me what works and what does not |
 | [research.md](research.md) | Using it for research: citing, page numbers, what to check by hand |

@@ -1,5 +1,6 @@
 {
  "_note": "Words that start a section of lists at the back of a book, by language. Add a language or a word here (lower case); run tests.test_register to check. Words that mean 'table of contents' in some language (indice, indice, innehåll ...) must not appear: they would turn the contents into an index.",
+ "_verified": ["de", "en"],
  "de": {
   "index": [
    "register",

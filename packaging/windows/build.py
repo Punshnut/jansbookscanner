@@ -5,7 +5,7 @@ UNTESTED so far - written on a Mac. Run it on Windows (or in the GitHub Actions 
     py -m pip install -e . pyinstaller
     py packaging/windows/build.py 2027.1.0 dist
 
-Needs once: Tesseract for Windows (winget install UB-Mannheim.TesseractOCR, tick German, English, Spanish, Irish) - its folder is
+Needs once: Tesseract for Windows (winget install UB-Mannheim.TesseractOCR, tick German, English, Spanish, Irish, French, Italian, Dutch, Portuguese, Polish, Czech, Swedish, Danish; the list is LANGS in packaging/pkgcommon.py) - its folder is
 copied into the package, so users install nothing. Set JBS_TESSERACT_DIR if it is not in C:\\Program Files\\Tesseract-OCR.
 """
 from __future__ import annotations
@@ -17,8 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # packaging/ itself
-from pkgcommon import ROOT, icon_ico  # noqa: E402
-LANGS = ("deu", "eng", "spa", "gle", "osd")
+from pkgcommon import LANGS, ROOT, SUFFIX, copy_langdata, icon_ico  # noqa: E402
 
 
 def run(*cmd, **kw):
@@ -54,13 +53,7 @@ def main() -> int:
         sys.exit(f"Tesseract not found in {tess} - install it or set JBS_TESSERACT_DIR")
     target = (app / "_internal" if (app / "_internal").is_dir() else app) / "tools" / "tesseract"     # bundle_dir() is _internal with PyInstaller 6
     shutil.copytree(tess, target, ignore=shutil.ignore_patterns("doc", "tessdata", "*.html"))
-    (target / "tessdata").mkdir(exist_ok=True)
-    for lang in LANGS:
-        f = tess / "tessdata" / f"{lang}.traineddata"
-        if f.exists():
-            shutil.copy(f, target / "tessdata")
-        else:
-            print(f"warning: language data {lang} missing in {tess / 'tessdata'}")
+    copy_langdata(tess / "tessdata", target / "tessdata", LANGS)
     for name in ("LICENSE", "README.md"):
         shutil.copy(ROOT / name, app / name)
     # English first, German below. utf-8-sig: the BOM lets older Windows editors show the umlauts.
@@ -73,13 +66,13 @@ def main() -> int:
         "Wenn Windows meldet, der Computer wurde geschützt: 'Weitere Informationen' > 'Trotzdem ausführen' (das Programm ist nicht signiert).\r\n",
         encoding="utf-8-sig", newline="")
 
-    zip_base = out / f"jansbookscanner-{version}-windows-x64"
+    zip_base = out / f"jansbookscanner-{version}-windows-x64{SUFFIX}"
     shutil.make_archive(str(zip_base), "zip", work / "dist", "jansbookscanner")
     print("ZIP:", zip_base.with_suffix(".zip"))
 
     iscc = shutil.which("iscc") or next((str(p) for p in (Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),) if p.exists()), None)
     if iscc:
-        run(iscc, f"/DAppVersion={version}", f"/DSourceDir={app}", f"/DOutDir={out}", ROOT / "packaging" / "windows" / "installer.iss")
+        run(iscc, f"/DAppVersion={version}", f"/DSuffix={SUFFIX}", f"/DSourceDir={app}", f"/DOutDir={out}", ROOT / "packaging" / "windows" / "installer.iss")
     else:
         print("note: Inno Setup not installed - only the ZIP was built (winget install JRSoftware.InnoSetup)")
     return 0

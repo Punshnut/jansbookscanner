@@ -2,6 +2,7 @@
 API, one CSV per table and one picture per formula beside the exports."""
 from __future__ import annotations
 
+import os
 import json
 import shutil
 from pathlib import Path
@@ -34,37 +35,56 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
     count = {"table": 0, "formula": 0}
     edits = table_edits.load(root) if root else []
     fedits = formula_edits.load(root) if root else []
-    for n, p in enumerate(pages):
-        PG.report("Tables and formulas", n, len(pages))
+    def look(p):
+        """Everything that needs only this page: the chemistry, the tables and the places that may hold a formula (pages do not depend on one another here)."""
         h, f = hocrs.get(p.key), feats.get(p.key)
         if h is None or not f or not f.get("flat") or f["measure"].get("mode") in ("fullbleed", "spread"):
-            continue
-        try:
-            if settings.get("chemistry", True):
-                chemistry.apply(h)
-            gray = _gray(f["flat"], h)
-            if gray is None:
-                continue
-            found = tables.find(p.key, gray, h, langs, memo) if settings.get("tables", True) else []
-            if settings.get("formulas", True):
-                found += [b for b in formulas.candidates(p.key, h)
-                          if not any(inside(t.box, (b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2) for t in found)]
-            for b in sorted(found, key=lambda b: b.box[1]):
-                if b.kind == "table" and edits:                           # a table corrected by hand keeps the correction
-                    rows = table_edits.for_table(edits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
-                    if rows:
-                        b.rows, b.text = rows, " ".join(c for r in rows for c in r if c)
-                count[b.kind] += 1
-                b.number = count[b.kind]
-                if b.kind == "formula" and how:
-                    b.latex = formulas.read(b, gray, how, memo)
-                if b.kind == "formula" and fedits:                         # LaTeX typed by hand wins over the reading
-                    typed = formula_edits.for_formula(fedits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
-                    if typed:
-                        b.latex = typed
-                out.setdefault(p.key, []).append(b)
-        except Exception:  # noqa: BLE001
-            swallowed("science.analyse")                     # one page that trips a recogniser never stops the export
+            return None
+        if settings.get("chemistry", True):
+            chemistry.apply(h)
+        gray = _gray(f["flat"], h)
+        if gray is None:
+            return None
+        found = tables.find(p.key, gray, h, langs, memo) if settings.get("tables", True) else []
+        if settings.get("formulas", True):
+            found += [b for b in formulas.candidates(p.key, h)
+                      if not any(inside(t.box, (b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2) for t in found)]
+        return gray, found
+
+    from concurrent.futures import ThreadPoolExecutor
+    from ..core import governor as GV
+    ahead = max(2, min(8, GV.allowed(os.cpu_count() or 4)))                 # the pages are looked at a few at a time (the picture work lets go of the interpreter lock); numbering and reading formulas stay in book order
+    with ThreadPoolExecutor(ahead) as ex:
+        queue: list = []
+        nxt = 0
+        for n, p in enumerate(pages):
+            while nxt < len(pages) and len(queue) < 2 * ahead:
+                queue.append(ex.submit(look, pages[nxt]))
+                nxt += 1
+            fut = queue.pop(0)
+            PG.report("Tables and formulas", n, len(pages))
+            h = hocrs.get(p.key)
+            try:
+                got = fut.result()
+                if got is None:
+                    continue
+                gray, found = got
+                for b in sorted(found, key=lambda b: b.box[1]):
+                    if b.kind == "table" and edits:                           # a table corrected by hand keeps the correction
+                        rows = table_edits.for_table(edits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
+                        if rows:
+                            b.rows, b.text = rows, " ".join(c for r in rows for c in r if c)
+                    count[b.kind] += 1
+                    b.number = count[b.kind]
+                    if b.kind == "formula" and how:
+                        b.latex = formulas.read(b, gray, how, memo)
+                    if b.kind == "formula" and fedits:                         # LaTeX typed by hand wins over the reading
+                        typed = formula_edits.for_formula(fedits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
+                        if typed:
+                            b.latex = typed
+                    out.setdefault(p.key, []).append(b)
+            except Exception:  # noqa: BLE001
+                swallowed("science.analyse")                     # one page that trips a recogniser never stops the export
     _join_across_pages(pages, hocrs, out)
     PG.report("Tables and formulas", len(pages), len(pages))
     return out

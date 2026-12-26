@@ -29,7 +29,7 @@ def _read() -> dict:
 
 
 def _write(d: dict):
-    main().mkdir(parents=True, exist_ok=True)
+    make_dirs(main())
     tmp = main() / "places.json.tmp"
     tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
     os.replace(tmp, main() / "places.json")
@@ -81,6 +81,35 @@ def filesystem(path: Path) -> str:
     real = str(Path(path).resolve())
     hits = [(m, t) for m, t in table if real == m or real.startswith(m.rstrip("/") + "/")]
     return max(hits, key=lambda h: len(h[0]))[1] if hits else ""
+
+
+MOUNT_BASES = (("Volumes",), ("media", "*"), ("run", "media", "*"), ("mnt",))      # where external drives appear (macOS, Linux)
+
+
+def mount_point(path: Path) -> Path | None:
+    """The folder a drive is mounted at, when the path lies on an external drive (/Volumes/X, /media/user/X, /mnt/X): else None."""
+    parts = Path(path).expanduser().parts
+    if not parts or parts[0] != "/":
+        return None
+    for base in MOUNT_BASES:
+        n = len(base)
+        if len(parts) > n + 1 and all(b in ("*", q) for b, q in zip(base, parts[1:n + 1])):
+            return Path(*parts[:n + 2])
+    return None
+
+
+def require_connected(path: Path) -> None:
+    """An unplugged drive must never get a folder of its own at its place (a mount point made on the inside disk hides the real drive later)."""
+    mp = mount_point(path)
+    if mp is not None and not mp.is_dir():
+        raise FileNotFoundError(f"The drive {mp.name} is not connected: {path} was not created")
+
+def make_dirs(path: Path) -> Path:
+    """mkdir -p, but never on a drive that is not connected."""
+    path = Path(path)
+    require_connected(path)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def check(path: Path) -> dict:
@@ -174,15 +203,38 @@ def move(name: str, target: str) -> Path:
     try:
         for i, f in enumerate(files):
             out = part / f.relative_to(source)
-            out.parent.mkdir(parents=True, exist_ok=True)
+            make_dirs(out.parent)
             shutil.copy2(f, out)
             if _sha(out) != _sha(f):
                 raise ValueError(f"The copy differs from the original: {f.name}")
             PG.report("Copying", i + 1, len(files))
-        part.mkdir(parents=True, exist_ok=True)
+        make_dirs(part)
         os.replace(part, dest)
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
         raise
     shutil.rmtree(source)
     return dest
+
+
+def use_scans_for_temp() -> None:
+    """With the setting `temp_in_scans` the work files that tools and libraries make for a moment (Tesseract, Ghostscript, Python's tempfile) are made in
+    <Scans>/.tmp, so that nothing is written outside the folder jbs was given. Files older than a day are swept away (a crash may leave some)."""
+    import os
+    import tempfile
+    import time
+    from . import prefs
+    if not prefs.base().get("temp_in_scans"):
+        return
+    try:
+        folder = make_dirs(main() / ".tmp")
+        for f in folder.iterdir():
+            try:
+                if time.time() - f.stat().st_mtime > 86400:
+                    shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except OSError:
+        return
+    os.environ["TMPDIR"] = str(folder)               # the tools started from here follow
+    tempfile.tempdir = str(folder)
