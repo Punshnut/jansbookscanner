@@ -47,7 +47,17 @@ check("the same page again, better shot: replaces the old capture", e._identify(
 e.replace = None
 check("a different page is new even after going back", e._identify(cv2.flip(b, 1), good) is True and e.replace is None)
 check("nothing was added meanwhile", len(p.pages()) == n)
-from bookscan.capture.identity import FingerprintStore, fingerprint, match  # noqa: E402
+from bookscan.capture.identity import FingerprintStore, fingerprint, half_repeat, halves, match  # noqa: E402
+
+# one page of the shot is there already, the other is new (a leaf turned): the shot is kept, whatever the whole picture says
+hh, ww = a.shape[:2]
+other = cv2.resize(b, (ww, hh))
+mixed = a.copy(); mixed[:, ww // 2:] = other[:, ww // 2:]
+check("the halves of a shot are judged one by one", half_repeat(fingerprint(mixed), fingerprint(a)) == "left" and half_repeat(fingerprint(mixed), fingerprint(other)) == "right",
+      halves(fingerprint(mixed), fingerprint(a)))
+check("a whole page again has no half that is new", half_repeat(fingerprint(moved), fingerprint(a)) is None)
+n_before = len(p.pages())
+check("a shot with one old and one new page is not taken out", e._identify(mixed, poor) is True and e.replace is None and len(p.pages()) == n_before)
 
 # a soft second shot is still the same page; fingerprints of the earlier method are made again from the raw picture
 soft = cv2.GaussianBlur(a, (0, 0), 2.0)

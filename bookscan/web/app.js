@@ -96,8 +96,28 @@ function foldable(view, id, shutAtFirst) {
     h.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); h.onclick(); } };
   });
 }
-function openModal(html) { $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); $("#modalBody").classList.remove("wide"); setHash({ page: null }); }
+let modalFrom = null;                                 // what had the focus before the window opened: it gets it back
+function openModal(html) {
+  if ($("#modal").classList.contains("hidden")) modalFrom = document.activeElement;
+  $("#modalBody").innerHTML = html; $("#modal").classList.remove("hidden");
+  const b = $("#modalBody"); b.tabIndex = -1;
+  if (!b.contains(document.activeElement)) (b.querySelector("input:not([type=hidden]),select,textarea,button,a[href]") || b).focus({ preventScroll: true });
+}
+function closeModal() {
+  $("#modal").classList.add("hidden"); $("#modalBody").classList.remove("wide"); setHash({ page: null });
+  if (modalFrom && modalFrom.isConnected) modalFrom.focus({ preventScroll: true });
+  modalFrom = null;
+}
+// Tab stays inside the open window
+document.addEventListener("keydown", (e) => {
+  const m = $("#modal"); if (e.key !== "Tab" || m.classList.contains("hidden")) return;
+  const f = [...m.querySelectorAll("a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])")].filter((x) => x.offsetParent);
+  if (!f.length) { e.preventDefault(); return; }
+  const a = document.activeElement;
+  if (!m.contains(a)) { e.preventDefault(); f[0].focus(); }
+  else if (e.shiftKey && (a === f[0] || a === $("#modalBody"))) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && a === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+});
 // the address always says where you are (project, view, page): copy it, bookmark it, or follow a link from a report
 /**
  * Mirror project, view and page into the URL hash (replaceState), so a reload restores the place.

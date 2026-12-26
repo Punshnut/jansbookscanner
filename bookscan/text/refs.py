@@ -125,3 +125,39 @@ def rewrite(text: str, mapping: Mapping, known_pages: set[str] | None = None, lo
             changes.append({"old": old, "new": new, "kind": r.kind, "state": state if r.state != "skip" else "skip", "why": r.why})
     out.append(text[pos:])
     return "".join(out), changes, links
+
+
+INDEX_NUM = re.compile(r"(?<![\w.\-/(])(?P<a>\d{1,4})(?:\s*(?P<dash>[-\u2013])\s*(?P<b>\d{1,4}))?(?:\s*(?P<mark>ff?\.))?(?!\w)")
+
+
+def rewrite_index(text: str, mapping: Mapping, known_pages: set[str] | None = None, lo: int | None = None, hi: int | None = None) -> tuple[str, list[dict], list[tuple[int, int, int | None]]]:
+    """An entry of an index or register ("Walchner, Kasimir 245, 292"): every page number of the book is set to the NEW page it falls on, a run of
+    numbers that now land on one page becomes one number, a range is kept as a range. Same result as `rewrite`. A number that is no page of this
+    book (a year, a measure) or that no page was read for stays as it is."""
+    res, links, changes, pos, last = "", [], [], 0, None
+    for m in INDEX_NUM.finditer(text):
+        sep, a = text[pos:m.start()], m.group("a")
+        pos = m.end()
+        if (known_pages is not None and a not in known_pages) or (lo is not None and hi is not None and not lo <= int(a) <= hi):
+            res += sep + m.group(0)
+            last = None
+            continue
+        new_a = mapping.page(a)
+        new_b = mapping.page(m.group("b")) if m.group("b") else None
+        if new_a is None or (m.group("b") and new_b is None):
+            res += sep + m.group(0)
+            changes.append({"old": m.group(0), "new": None, "kind": "index", "state": "ask", "why": "no page with this number was read"})
+            last = None
+            continue
+        token = str(new_a) + (f"\u2013{new_b}" if new_b is not None and new_b != new_a else "") + (m.group("mark") if m.group("mark") and new_b is None else "")
+        if any(c.isalpha() for c in sep):
+            last = None                                                  # a new entry starts
+        if last == token and sep.strip(" ,;") == "":
+            changes.append({"old": m.group(0), "new": "", "kind": "index", "state": "done", "why": "now on the same page as the number before"})
+            continue
+        res += sep
+        links.append((len(res), len(res) + len(token), new_a))
+        res += token
+        last = token
+        changes.append({"old": m.group(0), "new": token, "kind": "index", "state": "done", "why": "index entry"})
+    return res + text[pos:], changes, links

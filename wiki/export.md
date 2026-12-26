@@ -11,7 +11,7 @@ The files fall into two groups: the **PDFs** (with what is made from the page pi
 |---|---|
 | `<p>_color.pdf`, `_gray.pdf`, `_bw.pdf` | searchable PDFs with identical metadata, bookmarks and page labels |
 | `<p>_compact.pdf` | (on request: `--variants compact` or the profile `small`) the text of every plain text page as a sharp 1-bit mask (CCITT) over a small paper picture, about a tenth of the size of the grey PDF; pages with pictures keep their colour image |
-| `<p>_fulltext.md` / `.txt` | text in paragraphs, hyphenation resolved, joined across pages |
+| `<p>_fulltext.md` / `.txt` | text in paragraphs, hyphenation resolved, joined across pages; in the Markdown (and the EPUB) footnotes whose number stands in the text become `[^id]` with a definition (Pandoc, Obsidian), italic and bold words are written as `*italic*` and `**bold**`, read from the shape of the print (leaning letters, thicker strokes than the rest of the page; setting `fulltext_emphasis`) |
 | `<p>_chunks.jsonl` | the text in chunks for search, notes and language models: one JSON line per paragraph with book, chapter, section, printed page, text and, to jump back to the picture, the page key and position (setting `fulltext_chunks`) |
 | `<p>.html` | the whole book as one HTML file with contents, page anchors and tables, readable in any browser (setting `fulltext_html`, off by default) |
 | `<p>_chapters_md/` | one Markdown file per chapter, `01_Title.md` ... (setting `fulltext_chapters`, off by default) |
@@ -199,7 +199,10 @@ Setting `reflow` (`off`, `pages`, `long`, `both`; command line `jbs export <p> -
 - **New page numbers everywhere:** the book is laid out, the places of the old printed pages, headings and figures are noted, and the contents (with dotted leaders and
   links), the bookmarks (nested headings) and the references in the text ("see page 47", "Figure 3.2", "Chapter 4") point to the new places; the book is laid out again
   until the numbers no longer move. A reference to another work ("Meier 2011, p. 45") is left alone. `<p>_reflow_refs.md` lists every reference with what became of it
-  (`done`, `ask` for the nearly sure ones, `skip`).
+  (`done`, `ask` for the nearly sure ones, `skip`); the check of the written files in the quality report says how many were not followed. The page numbers in the
+  **index** (register) are set to the new pages too: a range stays a range, numbers that now land on one page become one, years and numbers of pages that were not read stay.
+- **A look before the whole book:** `jbs export <p> --reflow-preview 8` sets only the first 8 pages anew (as `<p>_reflow_preview.pdf`, keeps your settings and the other
+  files), to judge format, size and look first.
 - **Old pages:** a small mark in the margin (`[S. 114]`) where the printed page began (`reflow_marks`); the front and back cover stay the scans.
 - **Pictures, tables, formulas** are cut from the scan and set in; replacing them by newly set ones comes later (roadmap R-9).
 - Needs `pip install "jansbookscanner[reflow]"` (fpdf2, pyphen) and the fonts (`python3 scripts/fetch_fonts.py`); without the fonts the standard PDF fonts are used.

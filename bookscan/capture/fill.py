@@ -318,6 +318,19 @@ def settle_pair(p, capture_id: int, numbers: dict[str, int], other: int, by_text
     return _settle_duplicate(p, capture_id, numbers, other=other, by_text=by_text)
 
 
+def better_shot(p, new: int, old: int) -> bool:
+    """Is shot `new` the better one of the same page than `old`? A shot with a hand over the print never beats a free one, however
+    sharp it is (the contents page of a book was lost this way)."""
+    mine_hand, old_hand = _covered(p, new), _covered(p, old)
+    return (not mine_hand) if mine_hand != old_hand else _quality(p, new) > _quality(p, old) + 1.0
+
+
+def verdict_of_pair(p, new: int, old: int) -> dict:
+    """Which of two shots of the same page stays and which goes to the bin - the same decision as settle_pair, without acting."""
+    keep, drop = (new, old) if better_shot(p, new, old) else (old, new)
+    return {"keep": keep, "drop": drop}
+
+
 def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | None = None, by_text: bool = False) -> tuple[int, int] | None:
     """The same pages twice: the better shot stays at the pages' place, the other goes to the trash (from where it can be
     taken back). Only when the pictures themselves agree as well - a misread number alone removes nothing.
@@ -332,10 +345,7 @@ def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | 
     old = old.pop()
     if not by_text and same_print(p, capture_id, old) < SURE:
         return None
-    mine_hand, old_hand = _covered(p, capture_id), _covered(p, old)
-    # a shot with a hand over the print never beats a free one, however sharp it is (the contents page of a book was lost this way)
-    better = (not mine_hand) if mine_hand != old_hand else _quality(p, capture_id) > _quality(p, old) + 1.0
-    if better:
+    if better_shot(p, capture_id, old):
         mine = [pg for pg in pages if pg.capture_id == capture_id]
         theirs = [pg for pg in pages if pg.capture_id == old]
         if [x.part for x in mine] != [x.part for x in theirs]:

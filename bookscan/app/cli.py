@@ -953,6 +953,7 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
         left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
         seen = selfcheck.check(out, None if page_range else len(p.pages()) - left, ocr)
         selfcheck.save(p.root, seen)
+        selfcheck.add_to_report(out, seen)
         if not quiet:
             console.print(f"[green]Check of the written files: {seen['checked']} files, no problems[/]" if not seen["problems"]
                           else f"[yellow]Check of the written files: {len(seen['problems'])} problem(s): " + "; ".join(f"{x['file']}: {x['text']}" for x in seen["problems"][:5]) + "[/]")
@@ -977,6 +978,9 @@ def cmd_export(a):
         p.set_setting("reflow", a.reflow)                   # the reflowed PDF from now on (setting `reflow`)
     if a.redo_ocr:
         _redo_ocr(p)
+    if getattr(a, "reflow_preview", None):                  # only this run, nothing is kept: the first pages of the reflowed PDF to judge the look
+        p._reflow_preview = max(1, int(a.reflow_preview))
+        a.only = a.only or "text"
     only = None
     if a.only:
         from ..output import stale
@@ -1773,6 +1777,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--reflow", {"choices": ["off", "pages", "long", "both"], "help": "also set the text anew as a reflowed PDF (pages of the chosen format, or one long page per chapter); keeps the setting"}),
+        ("--reflow-preview", {"type": int, "metavar": "N", "help": "set only the first N pages of the text anew as <name>_reflow_preview.pdf, to judge format and look before the whole book (sets nothing, keeps the other files; uses the settings reflow_*)"}),
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
         ("--then", {"help": "after the export run this command (it gets JBS_PROJECT, JBS_PDF, JBS_OUTPUTS ...); files ~/Scans/hooks/after_export* run too"}),
         ("--seal", {"action": "store_true", "help": "also write the provenance seal (checksums of the raw pictures and the files)"}),

@@ -49,6 +49,8 @@ before = [(q.id, q.label, q.sort_key) for q in p.pages()]
 r = repair.plan(p)
 kinds = sorted(f["fixer"] for f in r["findings"])
 check("the plan finds the double and the letter", kinds == ["doubles", "labels"], kinds)
+dd = next(f for f in r["findings"] if f["fixer"] == "doubles")["data"]
+check("a double says which shot stays and which goes to the bin", {dd.get("keep"), dd.get("drop")} == {dd["capture"], dd["other"]} and dd["keep"] != dd["drop"], dd)
 check("the plan changes nothing", before == [(q.id, q.label, q.sort_key) for q in p.pages()])
 check("both are sure", r["sure"] == 2, r["sure"])
 check("the plan says which parts of an export it touches", "PDF" in r["outputs"] and "contents" in r["outputs"], r["outputs"])

@@ -69,6 +69,27 @@ with tempfile.TemporaryDirectory() as tmp:
     bfound = tables.find("s3", bare, bhocr, "eng")
     brows = bfound[0].rows if bfound else []
     check("a table without rules is found", len(bfound) == 1 and len(brows) == 5 and all(len(r) == 3 for r in brows), brows)
+    # headers set on their side
+    turn = table_page()
+    turn[480:1000] = 255
+    for y in (500, 760, 1000):
+        cv2.line(turn, (110, y), (1190, y), 0, 3)
+    for x in (110, 330, 560, 790, 1190):
+        cv2.line(turn, (x, 500), (x, 1000), 0, 2)
+    for k, word in enumerate(("Voltage", "Current", "Power")):
+        patch = np.full((60, 200), 255, np.uint8)
+        cv2.putText(patch, word, (5, 42), cv2.FONT_HERSHEY_DUPLEX, 1.1, 0, 2, cv2.LINE_AA)
+        patch = cv2.rotate(patch, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        turn[520:720, 360 + k * 230: 420 + k * 230] = patch
+    for i, row in enumerate((("Iron", "12", "3", "36"), ("Gold", "24", "5", "120"))):
+        for j, cell in enumerate(row):
+            text(turn, cell, 140 + (0 if not j else 220 + (j - 1) * 230 + 40), 830 + i * 90)
+    cv2.imwrite(f"{tmp}/t.png", turn)
+    _tess(Path(tmp) / "t.png", Path(tmp) / "t", "eng", 300)
+    thocr = parse_hocr(Path(tmp) / "t.hocr")
+    tfound = tables.find("s5", turn, thocr, "eng")
+    head = " ".join(tfound[0].rows[0]) if tfound else ""
+    check("sideways headers are read", all(w in head for w in ("Voltage", "Current", "Power")), tfound[0].rows if tfound else tfound)
     check("a page of text only has none", not tables.find("s4", page[:450], parse_hocr(Path(tmp) / "p.hocr"), "eng"))
     if found:
         md = markdown(found[0])

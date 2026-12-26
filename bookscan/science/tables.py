@@ -27,6 +27,7 @@ ON_PAPER = 0.75          # a table stands on paper: the middle grey of its area 
 CELL_GAP = 2.2           # median word heights of free space between two cells of a line
 MIN_ROWS = 4             # lines of a table without rules
 NUMERIC = 0.3            # share of cells that are numbers: a list of words and their explanations is not asked for
+TALL = 2.5               # a sideways word: its blob is this many times higher than wide
 SURE = 45                # confidence from which a word counts when the two readings are compared
 
 
@@ -156,6 +157,52 @@ def _tesseract_block(crop: np.ndarray, langs: str) -> list:
             return []
 
 
+def _tilt_read(crop: np.ndarray, langs: str) -> tuple[str, float]:
+    """One word set on its side: read turned both ways, the reading with the better confidence wins."""
+    best = ("", 0.0)
+    for turn in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+        line = cv2.copyMakeBorder(cv2.rotate(crop, turn), 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "tilt.png"
+            cv2.imwrite(str(probe), line)
+            try:
+                _tess(probe, Path(tmp) / "read", langs, 300, psm=7)
+                words = parse_hocr(Path(tmp) / "read.hocr").words
+            except Exception:  # noqa: BLE001
+                swallowed("science.tables")
+                continue
+        text = " ".join(w[0] for w in words)
+        conf = sum(w[1] for w in words) / len(words) if words else 0.0
+        if len(text.strip()) >= 2 and conf > best[1]:
+            best = (text.strip(), conf)
+    return best
+
+
+def sideways(gray: np.ndarray, box: tuple, words: list[tuple], langs: str, horizontal: list, vertical: list) -> list[tuple]:
+    """Headers set on their side (circuit tables, narrow columns): the tall blobs of ink are turned and read; the
+    noise the first reading made there is replaced by the word, set on the lowest line of the header."""
+    x0, y0, x1, y1 = box
+    ink = cv2.adaptiveThreshold(gray[y0:y1, x0:x1], 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 41, 12)
+    for r in horizontal + [v for v in vertical if v[3] - v[1] >= 0.5 * (y1 - y0)]:            # the rules, but not the strokes of letters turned on their side
+        ink[max(0, r[1] - y0 - 3): max(0, r[3] - y0 + 3), max(0, r[0] - x0 - 3): max(0, r[2] - x0 + 3)] = 0
+    heights = sorted(w[5] - w[3] for w in words if w[1] >= SURE)
+    line = heights[len(heights) // 2] if heights else 20
+    blobs = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_RECT, (3, max(5, int(line * 0.8)))))
+    n, _, st, _ = cv2.connectedComponentsWithStats(blobs)
+    found = []
+    for i in range(1, n):
+        x, y, w, h = (int(v) for v in st[i, :4])
+        if h >= TALL * w and h >= 2.5 * line and w >= 0.5 * line and y < 0.5 * (y1 - y0):
+            text, conf = _tilt_read(gray[y0 + y: y0 + y + h, x0 + x: x0 + x + w], langs)
+            if text and conf >= READABLE:
+                found.append((text, conf, x0 + x, y0 + y, x0 + x + w, y0 + y + h))
+    if not found:
+        return words
+    keep = [w for w in words if not any(inside(f[2:], (w[2] + w[4]) / 2, (w[3] + w[5]) / 2) for f in found)]
+    low = min(f[5] for f in found)
+    return keep + [(f[0], f[1], f[2], low - int(line), f[4], low) for f in found]
+
+
 def _better(hocr, box: tuple, words: list[tuple]) -> list[tuple]:
     """The reading of this area that found more: the first one of the page, or the second one of the area alone."""
     old = [w for w in hocr.words if inside(box, (w[2] + w[4]) / 2, (w[3] + w[5]) / 2)]
@@ -266,6 +313,7 @@ def find(page: str, gray: np.ndarray, hocr, langs: str, memo: Memo | None = None
             continue
         again = _read_again(gray, mask, box, langs, memo or Memo(None)) if langs else []
         words = _better(hocr, box, again)
+        words = sideways(gray, box, words, langs, horizontal, vertical) if langs else words
         cells = grid(words, box, vertical)
         if cells:                              # only a table changes the page's text: what was not one keeps its first reading
             _take_over(hocr, box, words)

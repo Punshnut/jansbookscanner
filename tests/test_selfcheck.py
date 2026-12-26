@@ -33,6 +33,28 @@ with tempfile.TemporaryDirectory() as d:
     check("a broken EPUB is found", len(SC.check({"epub": d / "b.epub"}, 3)["problems"]) >= 3)
     (d / "c.pdf").write_bytes(b"not a pdf")
     check("a PDF that does not open is found", "does not open" in SC.check({"color": d / "c.pdf"}, 3)["problems"][0]["text"])
+    # bookmarks: counted, a dead one is found, a PDF without them next to one with them is named
+    pdf = pikepdf.open(d / "a.pdf")
+    with pdf.open_outline() as ol:
+        ol.root.append(pikepdf.OutlineItem("One", 0)); ol.root.append(pikepdf.OutlineItem("Two", 2))
+    pdf.docinfo["/Producer"] = "jansbookscanner"
+    pdf.save(d / "m.pdf")
+    r = SC.check({"color": d / "m.pdf"}, 3, ocr=False)
+    check("bookmarks are counted", r["bookmarks"] == {"m.pdf": 2} and r["problems"] == [])
+    r = SC.check({"color": d / "m.pdf", "gray": d / "a.pdf"}, 3, ocr=False)
+    check("a PDF without bookmarks beside one with them is named", any("no bookmarks" in p["text"] for p in r["problems"]))
+    pdf = pikepdf.open(d / "m.pdf")
+    with pdf.open_outline() as ol:
+        ol.root[0].destination = None
+        ol.root[0].action = pikepdf.Dictionary(S=pikepdf.Name("/GoTo"), D=pikepdf.Array([pikepdf.Dictionary(), pikepdf.Name("/Fit")]))
+    pdf.docinfo["/Producer"] = "jansbookscanner"
+    pdf.save(d / "n.pdf")
+    check("a bookmark that leads nowhere is found", any("lead nowhere" in p["text"] for p in SC.check({"color": d / "n.pdf"}, 3, ocr=False)["problems"]))
+    rep = d / "rep.md"; rep.write_text("# Report\n\n## Other\n\nx\n")
+    r = SC.check({"color": d / "m.pdf"}, 3, ocr=False)
+    SC.add_to_report({"report": rep}, r); SC.add_to_report({"report": rep}, r)
+    t = rep.read_text()
+    check("the check is added to the report once", t.count("## Check of the written files") == 1 and "Bookmarks: m.pdf 2" in t and "## Other" in t)
     import os, stat
     fake = d / "bin"; fake.mkdir()
     (fake / "epubcheck").write_text("#!/bin/sh\necho 'ERROR(RSC-005): File x.xhtml: bad'\necho 'Messages: 0 fatal / 1 error / 0 warnings / 0 infos'\nexit 1\n")
@@ -51,5 +73,11 @@ with tempfile.TemporaryDirectory() as d:
         check("the result says which validators exist", r["validators"]["epubcheck"] is True)
     finally:
         os.environ["PATH"] = old_path
+    refs = d / "b_reflow_refs.md"
+    refs.write_text("| Was | Now | Kind | State |\n| --- | --- | --- | --- |\n| 47 | 52 | page | done (found) |\n| 99 | - | page | open (no such page) |\n", encoding="utf-8")
+    r = SC.check({"reflow_refs": refs}, None)
+    check("references that were not followed are a problem to look at", len(r["problems"]) == 1 and "1 of 2 references" in r["problems"][0]["text"])
+    refs.write_text("| Was | Now | Kind | State |\n| --- | --- | --- | --- |\n| 47 | 52 | page | done (found) |\n", encoding="utf-8")
+    check("all followed: nothing to say", SC.check({"reflow_refs": refs}, None)["problems"] == [])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

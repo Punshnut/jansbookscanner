@@ -398,14 +398,20 @@ def outside_type_area(fill: np.ndarray, words: np.ndarray, part: str) -> np.ndar
 
 
 def print_lost(before: np.ndarray, after: np.ndarray, skin: np.ndarray) -> float:
-    """Share of the printed marks of the dewarped page that are gone (painted over) on the finished one: the guard against
-    a filling or cropping step that eats text. Skin is left out: a finger filled away is no lost print."""
+    return print_lost_share(before, after, skin)[0]
+
+
+def print_lost_share(before: np.ndarray, after: np.ndarray, skin: np.ndarray) -> tuple[float, float]:
+    """(share of the printed marks of the dewarped page that are gone (painted over) on the finished one, share of the page
+    that is print): the guard against a filling or cropping step that eats text. Skin is left out: a finger filled away is no
+    lost print. The second figure lets a report say "print may be covered" only on pages that have print worth speaking of."""
     marks = (print_mask(before) > 0) & (cv2.dilate(skin, np.ones((31, 31), np.uint8)) == 0)
     marks &= cv2.cvtColor(before, cv2.COLOR_BGR2GRAY) < 120                  # ink, not the grain of the paper
     n = int(marks.sum())
+    share = n / max(1, marks.size)
     if n < 2000 or before.shape != after.shape:
-        return 0.0
-    return float((cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)[marks] > 225).mean())
+        return 0.0, share
+    return float((cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)[marks] > 225).mean()), share
 
 
 def _faithful_page(m, flat, pm, skew, settings: dict) -> list:
@@ -478,7 +484,9 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     hands = outside_type_area(hands, words & (skin == 0), m.part)          # hyphens and full stops are print too
     hh, ww = obj.shape[:2]
     core = (obj > 0) & (hands == 0) & (words == 0)
-    lst["print_lost"] = round(print_lost(flat, corr, skin), 4)
+    lost, share = print_lost_share(flat, corr, skin)
+    lst["print_lost"] = round(lost, 4)
+    lst["print_share"] = round(share, 4)
     lst["core_without_hands"] = float(core[int(hh * 0.08): int(hh * 0.92), int(ww * 0.08): int(ww * 0.92)].mean())
     lst["_core"] = core.astype(np.uint8)                                   # where it counts: inside the type area (see _finish_page)
     hands = np.where(figures > 0, 0, hands).astype(np.uint8)                 # skin tones in a painting are no hand

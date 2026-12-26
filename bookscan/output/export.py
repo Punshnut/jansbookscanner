@@ -44,6 +44,7 @@ from ..core.config import APP_NAME, VARIANTS
 from ..core.project import Project, OUTSIDE
 from ..capture.identity import repeated_pages_of
 from ..text import outline as OL
+from ..text import emphasis as EMPH
 from ..core.log import swallowed
 from ..core.memo import Memo
 
@@ -644,7 +645,7 @@ def _write_list_files(pdf_dir: Path, name: str, reg_plan, labels: list) -> dict:
     return outputs
 
 
-def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: dict, labels: list, ocr_out: dict, toc, reg_plan, outline: list, meta: dict) -> dict:
+def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: dict, labels: list, ocr_out: dict, toc, reg_plan, outline: list, meta: dict, res=None) -> dict:
     """Full text (Markdown and plain), table of contents and EPUB; nothing without recognised text."""
     name, pdf_dir = project.name, project.root / "pdf"
     outputs = {}
@@ -655,7 +656,13 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
         if p.key in hocrs:
             found = getattr(project, "figures", {}).get(p.key, [])
             blocks = sorted(getattr(project, "science", {}).get(p.key, []) + getattr(project, "qrs", {}).get(p.key, []), key=lambda b: b.box[1])
-            paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks)), (p.overrides or {}).get("order"))
+            marks = None
+            if res is not None and s.get("fulltext_emphasis", True) and res.feats.get(p.key, {}).get("flat") and p.key in ocr_out:
+                try:                                                  # italic and bold words, read from the shape of the print
+                    marks = EMPH.load(project.root, p.key, Path(ocr_out[p.key]).with_suffix(".hocr"), Path(res.feats[p.key]["flat"]), hocrs[p.key])
+                except Exception:  # noqa: BLE001
+                    swallowed("export.emphasis")
+            paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks), marks=marks), (p.overrides or {}).get("order"))
             pg.append((lab, sblocks.insert(figures_text.insert(paras, found, meta.get("language")), blocks)))
             whole.append(False)
     pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
@@ -827,6 +834,9 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
     from . import reflow as RFL
     st = project._reflow
     pg, keys = st["pg"], st["keys"]
+    preview = int(getattr(project, "_reflow_preview", 0) or 0)           # a look at the first pages only: `jbs export --reflow-preview N`
+    if preview:
+        pg, keys = pg[:preview], keys[:preview]
     cache = project.root / "cache" / "reflow"
     cache.mkdir(parents=True, exist_ok=True)
     fig_dir = pdf_dir / f"{name}_figures"
@@ -855,7 +865,7 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
                         p["obj_path"] = str(f)
                         n_cut += 1
                 p["text"] = word.get(getattr(obj, "kind", ""), "")
-    mode = s.get("reflow", "pages")
+    mode = s.get("reflow", "pages") if not preview else ("pages" if s.get("reflow", "off") in ("off", "long") else s.get("reflow"))
     covers = {}
     for x, p_ in zip(entries, pages):
         role = outside_role(p_)
@@ -870,6 +880,8 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
                      justify=bool(s.get("reflow_justify", True)), hyphenate=bool(s.get("reflow_hyphenate", True)), marks=bool(s.get("reflow_marks", True)), lang=lang,
                      title=meta.get("title", ""), author=meta.get("author", ""))
         f = pdf_dir / (f"{name}_reflow.pdf" if which == "pages" else f"{name}_long.pdf")
+        if preview:
+            f = pdf_dir / f"{name}_{'reflow' if which == 'pages' else 'long'}_preview.pdf"          # never in place of the real file
         r = RFL.write(pg, f, o, covers, meta)
         out["reflow" if which == "pages" else "long"] = f
         rows = r["changes"] or rows
@@ -1001,7 +1013,7 @@ def _finish(run, outputs: dict) -> dict:
             console.print(f"[yellow]List of QR codes skipped: {e}")
     PG.report("Full text and extras", 1, steps)
     if do_text:
-        outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta))
+        outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta, res))
     PG.report("Full text and extras", 2, steps)
     try:
         found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
@@ -1010,7 +1022,7 @@ def _finish(run, outputs: dict) -> dict:
             outputs["figures"] = listed
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Pictures skipped: {e}")
-    if do_text and not page_range and s.get("reflow", "off") != "off" and getattr(project, "_reflow", None):
+    if do_text and not page_range and (s.get("reflow", "off") != "off" or getattr(project, "_reflow_preview", 0)) and getattr(project, "_reflow", None):
         try:
             outputs.update(_write_reflow(project, s, pages, entries, res, meta, pdf_dir, name))
         except Exception as e:  # noqa: BLE001
@@ -1213,6 +1225,9 @@ def _hand_lines(pages: list) -> list[str]:
     return out
 
 
+PRINT_WORTH = 0.01      # share of a page that must be print before "print may have been covered" is said about it
+
+
 def _retouch_lines(project: Project, pages: list, res) -> list[str]:
     """Where areas were filled in by imitating the paper."""
     md: list[str] = []
@@ -1227,6 +1242,9 @@ def _retouch_lines(project: Project, pages: list, res) -> list[str]:
             # a large area inside the type area was imitated, is named (and the number of the others is said once)
             def risk(i):
                 lt = res.feats[pages[i - 1].key]["light"]
+                # a page with next to no print (an empty left page with a thumb) has nothing to cover: figures of old runs lack the share
+                if float(lt.get("print_share", 1.0)) < PRINT_WORTH:
+                    return 0.0, 0.0
                 return float(lt.get("print_lost") or 0), float(lt.get("occluded_core") or 0)
             big = sorted(((max(pl * 10, oc), i) for o, i in touched if o > 0.05 for pl, oc in [risk(i)] if (pl > 0.004 or oc > 0.05) and res.feats[pages[i - 1].key]["measure"].get("ptype") != "blank"), reverse=True)
             wide = sum(1 for o, i in touched if o > 0.05)

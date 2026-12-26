@@ -67,6 +67,15 @@ def spread(optimal):
 so, ok_o = spread(True)
 sg, _ = spread(False)
 checks.append(("the lines of a paragraph are broken as a whole: the spaces are more even than line by line, no word is lost", so < sg and ok_o))
+pgi = pg + [("30", [{"text": "Register", "kind": "heading", "level": 1},
+                    {"text": "Alpha, Anna (1889-1950) 13, 14, 16–17", "kind": "body", "lines": 1, "indent": False},
+                    {"text": "Beta 99, 20", "kind": "body", "lines": 1, "indent": False}])]
+ri = RFL.write(pgi, tmp / "i.pdf", RFL.Opts(mode="pages", lang="de"))
+Li = RFL.typeset(RFL.build_model(pgi), RFL.Opts(mode="pages", lang="de"), "Inhaltsverzeichnis", {l for l, _ in pgi})
+idx = [c for c in ri["changes"] if c["kind"] == "index"]
+checks.append(("an index entry follows the new pages (a range stays a range, numbers on one page become one)", bool(idx) and any(c["old"] == "16–17" or c["old"] == "16-17" for c in idx)))
+checks.append(("years and pages that are not in the book stay as they are", not any(c["old"] in ("1889", "1950") and c["state"] == "done" for c in idx)))
+checks.append(("the number of old page 20 becomes the new one", any(c["old"] == "20" and c["new"] == str(Li.label_page["20"]) for c in idx)))
 bad = 0
 for name, ok in checks:
     print("OK  " if ok else "FAIL", name)

@@ -164,6 +164,9 @@ def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> li
                 esc = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc).replace("<br/>&gt; ", "<br/>")[5:]
                 out.append(f'<aside class="figure"><p>{esc}</p></aside>')
                 continue
+            esc = re.sub(r"\*\*\*(\S|\S.*?\S)\*\*\*", r"<b><i>\1</i></b>", esc)           # the italic and bold runs of the full text
+            esc = re.sub(r"\*\*(\S|\S.*?\S)\*\*", r"<b>\1</b>", esc)
+            esc = re.sub(r"(?<![\w*])\*(\S|\S.*?\S)\*(?![\w*])", r"<i>\1</i>", esc)
             out.append(f"<p>{esc}</p>")
     return out
 

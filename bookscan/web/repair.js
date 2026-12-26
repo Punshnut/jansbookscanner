@@ -3,8 +3,9 @@
 // rest is asked. Afterwards it says what is out of date and offers an export of just that.
 
 /** One finding as a row: tick, what, why, how sure. */
+const pairHtml = (d) => (d && d.keep && d.drop ? `<span class="rpair"><span class="rcell">${peekHtml({ scan: d.keep }, false)}<small>${esc(t("Stays: shot {n}", { n: d.keep }))}</small></span><span class="rcell drop">${peekHtml({ scan: d.drop }, false)}<small>${esc(t("Bin: shot {n}", { n: d.drop }))}</small></span></span>` : "");
 const repairRow = (f) => `<label class="rrow ${f.certain ? "sure" : ""}"><input type="checkbox" data-id="${esc(f.id)}" ${f.certain ? "checked" : ""}>
-  <span class="rt"><b>${esc(t(f.title, f.params))}</b><small>${esc(t(f.detail, f.params))}</small></span>
+  <span class="rt"><b>${esc(t(f.title, f.params))}</b><small>${esc(t(f.detail, f.params))}</small>${pairHtml(f.data)}</span>
   <em>${esc(f.certain ? t("sure") : t("please check"))}</em></label>`;
 
 const OUTPUT_NAME = () => ({ PDF: "PDF", EPUB: "EPUB", text: t("full text"), contents: t("table of contents"), "page labels": t("page labels") });

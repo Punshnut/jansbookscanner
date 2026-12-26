@@ -1060,6 +1060,9 @@ class ScanEngine:
             return True
         j = judge(self.p, self.ident, fp, rep.score, getattr(rep, "coverage", None))
         if j["verdict"] == "new":
+            if j.get("half"):
+                self._why("identity", f"the {j['half']} page is already in the book (position {j['position']}), the other one is new: the shot is kept",
+                          same_as_scan=cid, position=j["position"], match=score, half=j["half"])
             return True
         pos, old = j["position"], j["old_score"]
         better = j["verdict"] == "replace"

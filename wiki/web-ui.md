@@ -39,6 +39,12 @@ Press **Ctrl/Cmd + K** anywhere to open the command palette: type a few letters 
 
 Moving or trashing a page asks no question: a message with **Undo** appears for a few seconds. **Report a problem** in the footer writes a diagnostic package without the book and opens a prefilled GitHub issue.
 
+## Keyboard everywhere, reports on paper
+
+Everything that can be clicked can be reached with Tab and opened with Enter or Space: the buttons, the book cards, the covers in the library and the pages in the page grid. In the page grid only one page is a Tab stop (a book may have hundreds); the arrow keys, Home and End move between the pages. A window takes the focus when it opens, keeps Tab inside and gives the focus back where it came from when it closes. *Skip to the content* is the first Tab stop of every page. On a narrow screen tables with a header row read as cards, one per row, each value with the name of its column.
+
+Under the file list of the Export view, *Print the quality report* and *Print the summary* open the written report as a sheet laid out for paper (A4, tables that do not break across pages) and start the print dialog; the card *Check of the written files* has its own print button.
+
 ## Like an app
 
 **Continuing a book.** Opening the scan view of a book that already has pages shows the card *Continue scanning* until the first capture of the visit: the last two captures as pictures, "Lay the book open after printed page N", when the book was scanned last and how many captures that session took, missing page numbers, open findings, and the reminder to keep the set-up of the last session (scanner height, lamp, mat). The button **Where was I?** brings the card back at any time. The strip of captures also shows the last captures of earlier sessions, paler, behind the new ones.

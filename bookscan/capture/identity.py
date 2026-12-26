@@ -42,17 +42,58 @@ def _could_match(q: np.ndarray, q2: np.ndarray, desc: np.ndarray) -> bool:
     return passing >= max(10, SAME * min(len(q), len(d)))
 
 
-def match(a: dict | None, b: dict | None) -> float:
-    """Share (0..1) of the features of the smaller fingerprint that the other one shows again at consistent places."""
+def _inliers(a: dict | None, b: dict | None):
+    """(the features of `a` that `b` shows again at consistent places, as indices) or None."""
     if not a or not b:
-        return 0.0
+        return None
     pairs = one_to_one(a["desc"].astype(np.float32), b["desc"].astype(np.float32))
     if len(pairs) < 10:
-        return 0.0
+        return None
     src = np.float32([a["pts"][m.queryIdx] for m in pairs])
     dst = np.float32([b["pts"][m.trainIdx] for m in pairs])
     _, inliers = cv2.findHomography(src, dst, cv2.RANSAC, 12.0)
-    return float(inliers.sum() / min(len(a["pts"]), len(b["pts"]))) if inliers is not None else 0.0
+    if inliers is None:
+        return None
+    return [pairs[i].queryIdx for i in range(len(pairs)) if inliers[i]]
+
+
+def match(a: dict | None, b: dict | None) -> float:
+    """Share (0..1) of the features of the smaller fingerprint that the other one shows again at consistent places."""
+    hit = _inliers(a, b)
+    return float(len(hit) / min(len(a["pts"]), len(b["pts"]))) if hit else 0.0
+
+
+HALF_MIN_FEATURES = 40     # a half with fewer features (a blank page, a picture) cannot be judged on its own
+HALF_SAME, HALF_NEW = 0.2, 0.04
+
+
+def halves(a: dict | None, b: dict | None) -> tuple[float, float] | None:
+    """(left, right): the share of the features of each half of `a` that `b` shows again. None where a half has too few features
+    to tell. The halves are the two pages of an open book: one of them may be a page that is already there while the other is new
+    (a leaf that was turned, a shot that still shows one page of the one before)."""
+    if not a or len(a["pts"]) < 2 * HALF_MIN_FEATURES:
+        return None
+    xs = a["pts"][:, 0]
+    mid = float(xs.min() + xs.max()) / 2
+    left = xs < mid
+    if left.sum() < HALF_MIN_FEATURES or (~left).sum() < HALF_MIN_FEATURES:
+        return None
+    hit = set(_inliers(a, b) or [])
+    got = np.zeros(len(xs), bool)
+    got[list(hit)] = True
+    return float(got[left].sum() / left.sum()), float(got[~left].sum() / (~left).sum())
+
+
+def half_repeat(a: dict | None, b: dict | None) -> str | None:
+    """"left" or "right" when only that half of `a` is a page that `b` shows, the other half is not: a new page that stands beside an old one."""
+    h = halves(a, b)
+    if h is None:
+        return None
+    if h[0] >= HALF_SAME and h[1] <= HALF_NEW:
+        return "left"
+    if h[1] >= HALF_SAME and h[0] <= HALF_NEW:
+        return "right"
+    return None
 
 
 class FingerprintStore:
@@ -149,6 +190,11 @@ def judge(p, ident: FingerprintStore, fp: dict | None, new_score: float, coverag
         return out
     row = p.db.execute("SELECT status, info, file FROM captures WHERE id=?", (cid,)).fetchone()
     if not row or row["status"] != "ok":
+        return out
+    half = half_repeat(fp, ident.get(cid))
+    if half:                         # one page of the shot is there already, the other is not: nothing may be taken out, a whole capture would lose that page
+        out["half"] = half
+        out["position"] = next((i for i, q in enumerate(p.pages(), 1) if q.capture_id == cid), None)
         return out
     try:
         info = json.loads(row["info"] or "{}")

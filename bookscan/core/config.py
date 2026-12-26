@@ -105,6 +105,7 @@ DEFAULTS: dict = {
     "fulltext_page_marks": False,   # also write the printed page visibly in the full text (*[S. 114]*), not only as a comment
     "fulltext_cite_keys": False,   # the visible page marks of the full text carry the BibTeX key of the book: *[@Pantle2024, S. 114]* (Pandoc, Obsidian, Zotero)
     "fulltext_html": False,     # also one HTML file of the whole book (contents, page anchors), to share without an e-book reader
+    "fulltext_emphasis": True,      # italic and bold words (read from the shape of the print) written as *italic* and **bold** in the full text
     "fulltext_chunks": True,    # a file of text chunks (one JSON line per paragraph: chapter, section, page, text) next to the full text
     "fulltext_chapters": False, # one Markdown file per chapter in <name>_chapters_md/
     "multi_scan": False,        # this book may have several separate scans (shown under one tab and one library entry)

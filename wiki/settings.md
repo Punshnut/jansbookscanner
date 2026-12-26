@@ -10,6 +10,7 @@ are rejected.
 | `jpeg_quality` | 95 | raw image quality |
 | `page_identity` | on | recognise pages by content: no duplicates, a better shot replaces an older one |
 | `fulltext_page_marks` | off | also write the printed page visibly in the full text (`*[S. 114]*`), not only as a comment |
+| `fulltext_emphasis` | on | italic and bold words (read from the shape of the print: leaning letters, thicker strokes than the rest of the page) are written as `*italic*` and `**bold**` in the full text |
 | `fulltext_frontmatter`, `fulltext_chunks`, `fulltext_chapters`, `fulltext_html`, `fulltext_cite_keys` | on, on, off, off, off | the full-text Markdown starts with a YAML front matter; also write `<p>_chunks.jsonl` (one JSON line per paragraph); also one Markdown file per chapter; also one HTML file of the whole book; the visible page marks carry the BibTeX key of the book (`*[@Pantle2024, S. 114]*`, with `fulltext_page_marks`; Pandoc and Obsidian resolve them with the `.bib` file) |
 | `multi_scan` | off | this book may have several separate scans (shown under one tab and one library entry; see [several-scans.md](several-scans.md)) |
 | `drop_duplicates` | on | at export, pages photographed twice are made once: the sharper shot stays, the other goes to the bin (restorable with `jbs repair --undo`) |

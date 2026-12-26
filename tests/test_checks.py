@@ -47,7 +47,7 @@ check("a mention in running text is no caption", V.caption_gaps(pages_[3:] * 3) 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from bookscan.imaging.pipeline import print_lost  # noqa: E402
+from bookscan.imaging.pipeline import print_lost, print_lost_share  # noqa: E402
 
 page_ = np.full((1200, 900, 3), 235, np.uint8)
 for i in range(14):
@@ -56,6 +56,7 @@ none = np.zeros(page_.shape[:2], np.uint8)
 holed = page_.copy()
 holed[300:600, 100:700] = 245
 check("an untouched page loses nothing", print_lost(page_, page_, none) == 0.0)
+check("the share of print is reported too", 0.0 < print_lost_share(page_, page_, none)[1] < 1.0)
 check("a filled hole in the text is noticed", print_lost(page_, holed, none) > 0.1, print_lost(page_, holed, none))
 # pages to scan again are named by their printed number, a presumed one with a tilde
 from types import SimpleNamespace as NS  # noqa: E402

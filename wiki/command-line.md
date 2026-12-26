@@ -36,6 +36,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `scan <p> [--mode auto\|manual] [--after N] [--replace N] [--kind page\|glossy\|cover] [--no-preview]` | scan |
 | `process <p> [--force]` | process pages without creating PDFs |
 | `check <p> [--force] [--no-ask]` | self-check, offers to rescan |
+| `export <p> --reflow-preview N` | set only the first N pages anew as `<p>_reflow_preview.pdf` to judge the look (keeps settings and other files) |
 | `export <p> --reflow off\|pages\|long\|both` | also set the text anew as a reflowed PDF and keep that setting (see [export.md](export.md)) |
 | `export <p> [--variants color,gray] [--no-ocr] [--redo-ocr] [--vitrine] [--iiif-base URL] [--force] [--no-ask]` | PDFs, text, report; `--redo-ocr` reads the text of every page again (pictures stay), e.g. after changing the OCR languages; `--vitrine` also writes the folder to hand on |
 | `export-all [p ...]` | export several projects one after another |

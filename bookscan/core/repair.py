@@ -139,6 +139,15 @@ def undo_runs(p, u: dict):
         undo_labels(p, x)
 
 
+def _verdict(p, new: int, old: int) -> dict:
+    """Which shot stays, which goes to the bin (the panel shows both pictures); nothing when it cannot be told."""
+    try:
+        from ..capture import fill
+        return fill.verdict_of_pair(p, new, old)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def find_doubles(p) -> list[Finding]:
     """The same printed numbers on two captures and the same picture: one of them is a shot too many. Only a picture
     that agrees makes it sure; a number alone (it may be misread) makes nothing."""
@@ -162,7 +171,7 @@ def find_doubles(p) -> list[Finding]:
             continue
         out.append(Finding(f"doubles:{cid}:{other}", "doubles", "Pages {pages} were captured twice",
                            "places {a} and {b}: the better picture stays, the other goes to the trash",
-                           where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "numbers": numbers},
+                           where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "numbers": numbers, **_verdict(p, cid, other)},
                            {"pages": f"{key[0]}-{key[-1]}" if key[0] != key[-1] else str(key[0]), "a": where[other][0], "b": where[cid][0]}))
     return out
 
@@ -205,7 +214,7 @@ def find_repeats(p) -> list[Finding]:
     """The same pages photographed twice in a row, also where no page number is read (front matter, blank pages, drawings): the pictures
     agree clearly and the shots lie close to each other. Sure, because the better shot stays and the other is only put into the bin."""
     from ..capture import fill
-    from ..capture.identity import FingerprintStore, fingerprint, match, other_view
+    from ..capture.identity import FingerprintStore, fingerprint, half_repeat, match, other_view
     pages = [q for q in p.pages() if not _special(q)]
     order: list[int] = []
     parts: dict[int, list] = {}
@@ -229,6 +238,8 @@ def find_repeats(p) -> list[Finding]:
                         store.put(c, fingerprint(img))
             a, b = store.get(cid), store.get(other)
             by_text = not (a and b and match(a, b) >= REPEAT)
+            if not by_text and (half_repeat(a, b) or half_repeat(b, a)):
+                continue                                                    # one page of the shot is the same, the other is not: a page would be lost
             if by_text and not same_text(p, pages, cid, other):
                 continue
             cov = lambda c: ((infos.get(c) or {}).get("report") or {}).get("coverage")           # noqa: E731
@@ -237,7 +248,7 @@ def find_repeats(p) -> list[Finding]:
             gone.add(cid)
             out.append(Finding(f"repeats:{cid}:{other}", "repeats", "Capture {a} shows the same pages as capture {b}",
                                "places {pa} and {pb}: the sharper picture stays, the other goes to the bin (it can be taken back)",
-                               where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "text": by_text},
+                               where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "text": by_text, **_verdict(p, cid, other)},
                                {"a": cid, "b": other, "pa": where[other][0], "pb": where[cid][0]}))
             break
     if len(out) > max(5, REPEAT_MAX_SHARE * len(order)):

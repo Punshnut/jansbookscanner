@@ -16,6 +16,7 @@ from ..core import governor as GV
 from ..core import progress as PG
 from ..core.log import swallowed
 from ..core.system import tool
+from . import emphasis as EM
 
 from ..core import term  # noqa: E402
 console = Console()
@@ -763,11 +764,12 @@ def footnote_paragraphs(notes: list[dict]) -> list[dict]:
     return out
 
 
-def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
+def page_paragraphs(hocr: _Hocr, strip_running: bool = True, marks: dict | None = None) -> list[dict]:
     """Lines -> paragraphs of one page. Header/footer lines (folio, running head) are returned separately.
 
     Paragraph boundary when Tesseract reports a new paragraph, the line starts indented, or the previous line ends
-    short. Returns a list of {"text", "kind": body|running, "lines": n, "indent": bool}.
+    short. Returns a list of {"text", "kind": body|running, "lines": n, "indent": bool}. With `marks` (box of a word -> "i", "b" or
+    "bi", see text/emphasis.py) a body paragraph also has "md": the same text with *italic* and **bold** runs.
     """
     _, _, PW, PH = hocr.page
     lines = [l for l in hocr.lines if l["words"]]
@@ -783,6 +785,12 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     right = rights[int(len(rights) * 0.8)]
     ragged = (rights[int(len(rights) * 0.8)] - rights[int(len(rights) * 0.2)]) > 6 * lh     # ragged setting, poem or list
     out, cur = [], None
+
+    def line_md(l: dict) -> str:
+        """The line with its italic and bold runs marked (None: nothing is marked on this page)."""
+        at, ws = l.get("at", 0), hocr.words
+        boxes = [tuple(ws[at + j][2:6]) if at + j < len(ws) and ws[at + j][0] == w else None for j, w in enumerate(l["words"])]
+        return EM.marked(l["words"], boxes, marks)
 
     def flush():
         nonlocal cur
@@ -821,8 +829,18 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
         if new_par:
             flush()
             cur = {"text": txt, "kind": "body", "lines": 1, "indent": indent, "y": y0, "box": (x0, y0, x1, y1)}
+            if marks:
+                cur["md"] = line_md(l)
         else:
             t = cur["text"]
+            if "md" in cur:
+                lm, m = line_md(l), cur["md"]
+                if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", t) and txt[:1].islower():
+                    cur["md"] = re.sub(r"[-\u00ac]([\u0002\u0004]*)$", r"\1", m) + lm
+                elif t.endswith(("-", "\u00ac")) and txt[:1].isupper():
+                    cur["md"] = m + lm
+                else:
+                    cur["md"] = m + " " + lm
             if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", t) and txt[:1].islower():
                 cur["text"] = t[:-1] + txt                      # resolve hyphenation (lowercase follows)
             elif t.endswith(("-", "\u00ac")) and txt[:1].isupper():
@@ -835,6 +853,12 @@ def page_paragraphs(hocr: _Hocr, strip_running: bool = True) -> list[dict]:
     flush()
     for p in out:
         p["text"] = _norm(p["text"])
+        if "md" in p:                                   # only where the marks and the text still agree word for word
+            md = _norm(p["md"])
+            if EM.plain(md) == p["text"] and (EM.I_OPEN in md or EM.B_OPEN in md):
+                p["md"] = EM.to_markdown(md)
+            else:
+                del p["md"]
     return out + footnote_paragraphs(notes)
 
 
@@ -1056,13 +1080,42 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:48] or "part"
 
 
+FOOT_NO = re.compile(r"^\(?(\d{1,3})[).]?\s+(\S.*)$", re.S)
+
+
+def _footnote_tag(text: str, lines: list[str], start: int, label: str | None, taken: set[str]) -> tuple[str, str] | None:
+    """A footnote that starts with its number and whose number stands (set small) behind a word on this page: the mark in the
+    text becomes [^id] and (id, text without the number) is returned for the definition. None when the mark is not found: the
+    note then stays a quotation at the foot of the page. A number after a capital letter (CO2) or after a space is no mark."""
+    m = FOOT_NO.match(text)
+    if not m:
+        return None
+    n = m.group(1)
+    mark = re.compile(r"(?<=[a-zäöüß.,;:!?)\"\u201d\u00bb])" + n + r"(?=[\s.,;:!?)]|$)")
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if not line or line.startswith(("<", "#", ">", "[^", "*[")):
+            continue
+        hit = mark.search(line)
+        if hit:
+            tag = f"{label}-{n}" if label else n
+            while tag in taken:
+                tag += "x"
+            taken.add(tag)
+            lines[i] = line[:hit.start()] + f"[^{tag}]" + line[hit.end():]
+            return tag, m.group(2).strip()
+    return None
+
+
 def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], language: str | None = None, page_marks: bool = False, cite_key: str = "") -> str:
     """Markdown with page markers as HTML comments (<!-- Page 114 -->) and flowing paragraphs."""
     lines = [f"# {title}", ""]
     carry_open = None
     contents: list[tuple[int, str, str, str | None]] = []
+    taken: set[str] = set()
     for label, paras in pages:
         lines.append(f"<!-- Page {label or '?'} -->")
+        page_start = len(lines)
         if page_marks and label:                                     # also visible, to quote by: *[S. 114]* (p. in other languages)
             where = f"{'S.' if (language or 'de')[:2].lower() == 'de' else 'p.'} {label}"
             lines += [f"*[@{cite_key}, {where}]*" if cite_key else f"*[{where}]*", ""]               # with the key of the BibTeX file: a citation that Pandoc and Obsidian resolve
@@ -1072,6 +1125,8 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], la
             lines.append(f"<!-- Header: {' | '.join(run)} -->")
         for idx, p in enumerate(body):
             t = p["text"]
+            if p["kind"] == "body" and p.get("md") and p["md"].replace("*", "") == t.replace("*", ""):
+                t = p["md"]                                           # with the italic and bold runs (only while it still says what the text says)
             if p["kind"] == "figure":
                 lines += [t, ""]
                 continue
@@ -1101,7 +1156,8 @@ def fulltext_markdown(title: str, pages: list[tuple[str | None, list[dict]]], la
             carry_open = None if entry else len(lines) - 2
         text = [p for p in body if p["kind"] == "body"]
         for note in (p for p in paras if p["kind"] == "footnote"):
-            lines += [f"> {note['text']}", ""]
+            tag = _footnote_tag(note["text"], lines, page_start, label, taken)
+            lines += [f"[^{tag[0]}]: {tag[1]}" if tag else f"> {note['text']}", ""]
         if text and text[-1]["text"].rstrip().endswith(END_PUNCT):
             carry_open = None
     if len(contents) >= 3:                                            # a clickable overview of the chapters at the start

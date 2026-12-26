@@ -433,6 +433,7 @@ class Jobs:
                             npages = (rng[1] - rng[0] + 1) if rng else len(p.pages())
                             seen = selfcheck.check(out, None if rng else npages - left, bool(prm.get("ocr", bool(p.setting("ocr")))))
                             selfcheck.save(p.root, seen)
+                            selfcheck.add_to_report(out, seen)
                             job["result"]["checked"], job["result"]["problems"] = seen["checked"], seen["problems"][:20]
                             sizes = [Path(v).stat().st_size for v in out.values() if isinstance(v, (str, Path)) and Path(v).is_file()]
                             job["result"]["summary"] = {"files": len(sizes), "mb": round(sum(sizes) / 1e6), "seconds": round(time.time() - float(job.get("started") or time.time())),

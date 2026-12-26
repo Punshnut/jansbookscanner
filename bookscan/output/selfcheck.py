@@ -40,12 +40,44 @@ def _has_text(page) -> bool:
         return True
 
 
-def _pdf(path: Path, pages: int | None, text: bool) -> list[dict]:
+def _bookmarks(pdf) -> tuple[int, int]:
+    """(number of bookmarks, how many of them point nowhere): every entry of the outline must lead to a page of the file."""
+    count = broken = 0
+    pages = {pdf.pages[i].objgen for i in range(len(pdf.pages))}
+
+    def walk(items):
+        nonlocal count, broken
+        for it in items:
+            count += 1
+            try:
+                dest = it.destination
+                if dest is None and it.action is not None:
+                    dest = it.action.get("/D")
+                target = dest[0] if dest is not None and len(dest) else None
+                if target is None or (hasattr(target, "objgen") and target.objgen not in pages):
+                    broken += 1
+            except Exception:  # noqa: BLE001
+                broken += 1
+            walk(it.children)
+    with pdf.open_outline() as ol:
+        walk(ol.root)
+    return count, broken
+
+
+def _pdf(path: Path, pages: int | None, text: bool, marks: dict | None = None) -> list[dict]:
     import pikepdf
     name, found = path.name, []
     try:
         with pikepdf.open(path) as pdf:
             n = len(pdf.pages)
+            try:
+                count, broken = _bookmarks(pdf)
+                if marks is not None:
+                    marks[name] = count
+                if broken:
+                    found.append(_problem(name, "bad", f"{broken} of {count} bookmarks lead nowhere"))
+            except Exception:  # noqa: BLE001
+                found.append(_problem(name, "warn", "bookmarks not readable"))
             if pages is not None and n != pages:
                 found.append(_problem(name, "bad", f"has {n} pages, expected {pages}"))
             info = pdf.docinfo
@@ -139,10 +171,22 @@ def _cbz(path: Path, pages: int | None) -> list[dict]:
     return []
 
 
+def _refs(path: Path) -> list[dict]:
+    """The list of references of the reflowed PDF: the ones that were not followed to a new page ("see page 47" may point elsewhere now)."""
+    try:
+        rows = [ln.split("|")[1:-1] for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("| ") and not ln.startswith(("| ---", "| Was"))]
+    except OSError:
+        return []
+    open_ = [r for r in rows if len(r) >= 4 and not r[3].strip().startswith("done")]
+    if not open_:
+        return []
+    return [_problem(path.name, "warn", f"{len(open_)} of {len(rows)} references in the reflowed PDF were not followed to a new page; check them (first: {open_[0][0].strip()})")]
+
+
 def check(outputs: dict, pages: int | None, ocr: bool = True) -> dict:
     """outputs: what export() returned (name -> path). pages: how many pages every picture file must have (None: not known,
     for an export of a page range). Returns {"checked": n, "problems": [...]}."""
-    problems, checked = [], 0
+    problems, checked, marks = [], 0, {}
     for key, value in outputs.items():
         if key in SKIP or not isinstance(value, (str, Path)):
             continue
@@ -158,16 +202,20 @@ def check(outputs: dict, pages: int | None, ocr: bool = True) -> dict:
                 if key in MUST_HAVE_CONTENT:
                     problems.append(_problem(path.name, "bad", "the file is empty"))
             elif key in PDF_KEYS and path.suffix.lower() == ".pdf":
-                problems += _pdf(path, pages, ocr and key in ("color", "gray", "bw", "compact"))
+                problems += _pdf(path, pages, ocr and key in ("color", "gray", "bw", "compact"), marks)
                 if key.endswith("_pdfa"):
                     problems += _pdfa(path)
             elif key == "epub":
                 problems += _epub(path) + _epubcheck(path)
             elif key == "cbz":
                 problems += _cbz(path, pages)
+            elif key == "reflow_refs":
+                problems += _refs(path)
         except Exception:  # noqa: BLE001
             swallowed("selfcheck.check")
-    return {"checked": checked, "problems": problems, "validators": validators()}
+    if marks and max(marks.values()) and min(marks.values()) == 0:      # the same book must carry the same bookmarks in every PDF
+        problems.append(_problem(", ".join(k for k, v in marks.items() if not v), "warn", "no bookmarks, while other PDFs of this export have them"))
+    return {"checked": checked, "problems": problems, "validators": validators(), "bookmarks": marks}
 
 
 def save(root: Path, result: dict) -> None:
@@ -182,9 +230,28 @@ def lines(result: dict) -> list[str]:
     out = ["", "## Check of the written files", ""]
     if not result.get("checked"):
         return out + ["No files to check.", ""]
+    if result.get("bookmarks"):
+        out += [f"Bookmarks: " + ", ".join(f"{k} {v}" for k, v in result["bookmarks"].items()) + ".", ""]
     if not result["problems"]:
         used = ", ".join(k for k, v in (result.get("validators") or {}).items() if v)
         return out + [f"All {result['checked']} files were opened again and are fine (page count, metadata, text layer)." + (f" Independent validators used: {used}." if used else " No independent validator is installed (epubcheck for EPUB, veraPDF for PDF/A)."), ""]
     out += [f"{len(result['problems'])} problem(s) in {result['checked']} files:", ""]
     out += [f"- {p['file']}: {p['text']}" for p in result["problems"]]
     return out + ["", "Independent validators used: " + (", ".join(k for k, v in (result.get("validators") or {}).items() if v) or "none installed (epubcheck for EPUB, veraPDF for PDF/A)"), ""]
+
+
+def add_to_report(outputs: dict, result: dict) -> None:
+    """Puts the check into the quality report that was written before the files were checked (an older block is replaced)."""
+    try:
+        path = Path(outputs.get("report") or "")
+        if not path.is_file():
+            return
+        text = path.read_text(encoding="utf-8")
+        head = "## Check of the written files"
+        if head in text:
+            before, _, rest = text.partition(head)
+            after = rest.split("\n## ", 1)
+            text = before.rstrip() + ("\n\n## " + after[1] if len(after) > 1 else "") + "\n"
+        path.write_text(text.rstrip() + "\n" + "\n".join(lines(result)).rstrip() + "\n", encoding="utf-8")
+    except OSError:
+        swallowed("selfcheck.add_to_report")

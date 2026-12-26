@@ -354,7 +354,10 @@ class Setter:
         text, marks = b["text"], b.get("marks", [])
         links: list = []
         if self.map is not None and self.map.pages:
-            text, ch, links = RF.rewrite(text, self.map, self.known, self.lo, self.hi, {k: set(v) for k, v in self.map.things.items()})
+            if b.get("idx"):                                           # an entry of the index: its page numbers follow the new pages
+                text, ch, links = RF.rewrite_index(text, self.map, self.known, self.lo, self.hi)
+            else:
+                text, ch, links = RF.rewrite(text, self.map, self.known, self.lo, self.hi, {k: set(v) for k, v in self.map.things.items()})
             self.L.changes += [{**c, "page": 0} for c in ch]
         if self.page is None:
             self.new_page()
@@ -606,6 +609,8 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
     if toc:
         blocks.append({"t": "toc"})
     carry, pending, n_head, n_fig = None, None, 0, 0
+    from ..text import register as RG
+    index_level = 0                                       # the level of the heading of an index or register that is open (0: none)
     for label, paras in pg:
         if str(label or "").lower().startswith(("cover", "back", "spine", "flap")):
             continue
@@ -617,6 +622,10 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
             mark = [(0, pending)] if pending else []
             if kind == "heading":
                 n_head += 1
+                if RG._norm(p["text"]) in RG.HEADINGS["index"]:
+                    index_level = p["level"]
+                elif index_level and p["level"] <= index_level:
+                    index_level = 0
                 blocks.append({"t": "h", "level": p["level"], "text": p["text"], "anchor": f"h{n_head}", "marks": mark})
                 carry, pending = None, None
             elif kind == "figure":
@@ -629,7 +638,7 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
                 carry, pending = None, None
             else:
                 t = p["text"]
-                cont = carry is not None and pending is not None and not p.get("indent") and (t[:1].islower() or t[:1].isdigit()) and not carry["text"].rstrip().endswith((".", "!", "?", ":"))
+                cont = not index_level and carry is not None and pending is not None and not p.get("indent") and (t[:1].islower() or t[:1].isdigit()) and not carry["text"].rstrip().endswith((".", "!", "?", ":"))
                 if cont:
                     prev = carry["text"]
                     if re.search(r"[A-Za-zÄÖÜäöüß]{2,}[-\u00ac]$", prev):
@@ -641,6 +650,8 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
                     carry["marks"].append((off, pending))
                 else:
                     carry = {"t": "p", "text": t, "marks": mark}
+                    if index_level:
+                        carry["idx"] = True
                     blocks.append(carry)
                 pending = None
     caps = [b["caption"] for b in blocks if b["t"] == "fig" and b["caption"]]
