@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import hashlib
 import shutil
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
@@ -1123,10 +1124,20 @@ def retype_words(root: Path, key: str, flat: str, pl: dict, canvas) -> list:
     return out
 
 
-def preview_page(project: Project, key: str) -> str:
+def paper_preview_file(project: Project, key: str, level: str) -> Path:
+    """Where the page at one paper level is kept: the name carries a stamp of the hand edits and the tone setting, so a changed page is made anew."""
+    page = next((p for p in project.pages() if p.key == key), None)
+    stamp = hashlib.md5(json.dumps([page.overrides if page else None, project.settings().get("keep_paper_tone")], sort_keys=True, default=str).encode()).hexdigest()[:8]
+    return project.root / "cache" / "preview" / f"{key}_pp{level}_{stamp}_color.jpg"
+
+
+def preview_page(project: Project, key: str, paper: str | None = None) -> str:
     """One page as it will be exported, from what the last run of the book worked out (its layout and straightened page):
-    a matter of a second, for looking at changes made by hand. Written to cache/preview/, the book's files stay."""
+    a matter of a second, for looking at changes made by hand. Written to cache/preview/, the book's files stay.
+    With `paper` (off, light, normal, strong) the page is made at that paper clean-up level instead of the book's setting, for comparing the levels."""
     s = project.settings()
+    if paper:
+        s = {**s, "paper_clean": paper}
     root = project.root
     page = next((p for p in project.pages() if p.key == key), None)
     lay_file = root / "cache" / "layout.json"
@@ -1150,7 +1161,10 @@ def preview_page(project: Project, key: str) -> str:
     old = _read_manifest(root / "cache" / "render" / f"{key}.json") or {}
     black = (old.get("ctx") or {}).get("black", 30.0)
     files = render_page(flat, str(root / "cache" / "processed" / f"{key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
-                        str(out / key), black, s["keep_paper_tone"], quality_params(s, float(lay["dpi"])))
+                        str(out / (f"{key}_pp{paper}" if paper else key)), black, s["keep_paper_tone"], quality_params(s, float(lay["dpi"])))
+    if paper:
+        shutil.move(files["color"], paper_preview_file(project, key, paper))
+        return str(paper_preview_file(project, key, paper))
     return files["color"]
 
 

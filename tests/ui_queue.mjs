@@ -53,6 +53,12 @@ async function main() {
   check("Open in all books renders", /Open in all books/.test(await text("#v-overview h2")));
   await ev("go('batch')"); await sleep(1200);
   check("Batch has the books and the options", !!(await ev("document.querySelector('#v-batch #qBooks') && document.querySelector('#v-batch #qOpts #qGo')")));
+  check("Batch offers the export presets and your own", !!(await ev("document.querySelectorAll('#qPre [data-pre]').length >= 5 && !!document.querySelector('#qSavePre')")));
+  await ev("document.querySelector('#qPre [data-pre=archive]').click()"); await sleep(300);
+  check("a chosen preset is kept and gives its settings", (await ev("QOPT.preset === 'archive' && JSON.stringify(presetSettings().variants)")) === '["color","gray","bw"]');
+  await ev("document.querySelector('#qKind [data-k=check]').click()"); await sleep(300);
+  check("the presets are hidden when the batch only checks", !!(await ev("document.querySelector('#qPre').classList.contains('hidden')")));
+  await ev("QOPT.preset = ''; paintQueueForm()");
   await ev("api('jobs/batch', 'POST', { kind: 'check', projects: ['" + project + "'] })"); await sleep(1500);
   const jid = await ev("(S.jobs || []).find((j) => j.state === 'running' || j.state === 'queued')?.id");        // a check takes long: it is stopped, a stopped task is finished work too
   await ev("api('jobs/" + jid + "/cancel', 'POST', {})");

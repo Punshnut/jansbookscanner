@@ -78,10 +78,12 @@ A profile is a named set of settings for a purpose. Pick one in **Settings > Pro
 
 | Profile | For | What it sets |
 |---|---|---|
-| `reading` | reading on a screen | grey PDF, 300 dpi, small |
-| `research` | research and citing | colour, grey and black and white at 400/600 dpi |
-| `archive` | keeping the book as it is | colour, 600 dpi, natural paper tone, little processing |
-| `small` | sending by mail | compact PDF: text as sharp black and white over a small paper picture |
+| `reading` | reading on a screen | 300 dpi, strong compression, small files |
+| `research` | research and citing | 400/600 dpi |
+| `archive` | keeping the book as it is | 600 dpi, natural paper tone, little processing, no paper clean-up |
+| `small` | sending by mail | lower resolution, stronger compression |
+
+The quality profiles leave the choice of PDFs alone (Export options, or the setting `variants`); only the material profiles (album, comic, notebook, ...) set it.
 
 A book that is already scanned keeps its page layout: a profile leaves `layout` alone then and says so. The setting `ocr` switches the text recognition of the export on or off.
 

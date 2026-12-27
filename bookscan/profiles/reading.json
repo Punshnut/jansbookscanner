@@ -6,10 +6,10 @@
   "ga": "Le léamh ar scáileán"
  },
  "description": {
-  "en": "Grey PDF at 300 dpi, small and quick to open.",
-  "de": "Graues PDF mit 300 dpi, klein und schnell geöffnet.",
-  "es": "PDF en grises a 300 ppp, pequeño y rápido de abrir.",
-  "ga": "PDF liath ag 300 dpi, beag agus tapa le hoscailt."
+  "en": "Small and quick to open: 300 dpi, strong compression.",
+  "de": "Klein und schnell geöffnet: 300 dpi, stärkere Kompression.",
+  "es": "Pequeño y rápido de abrir: 300 ppp, compresión fuerte.",
+  "ga": "Beag agus tapa le hoscailt: 300 dpi, comhbhrú láidir."
  },
  "settings": {
   "out_dpi": 300,
@@ -17,11 +17,8 @@
   "jpeg_out": 80,
   "denoise": 3,
   "sharpen": 0.6,
-  "paper_clean": "normal",
-  "keep_paper_tone": false,
-  "variants": [
-   "gray"
-  ]
+  "paper_clean": "light",
+  "keep_paper_tone": false
  },
  "group": "quality"
 }

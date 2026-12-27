@@ -139,7 +139,8 @@ function paintQueueForm() {
     : `<div class="empty">${esc(t("There are no books with pages yet."))}</div>`;
   $("#qOpts").innerHTML = `<b>${esc(t("What to do"))}</b>
     <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")], ["repair", t("Repair what is sure")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
-    <div class="qopts">
+<div class="xchips qpre ${o.kind === "export" ? "" : "hidden"}" id="qPre" role="group" aria-label="${esc(t("Presets"))}"><button type="button" class="chipb ${o.preset ? "" : "on"}" data-pre="">${esc(t("as set in each book"))}</button>${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${o.preset === id ? "on" : ""}" data-pre="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}${ownPresets().map((x, n) => `<button type="button" class="chipb own ${o.preset === "own:" + n ? "on" : ""}" data-pre="own:${n}" title="${esc(t("Your preset"))}">${esc(x.name)}</button><button type="button" class="chipb xdel" data-delown="${n}" aria-label="${esc(t("Delete preset"))}" title="${esc(t("Delete preset"))}">×</button>`).join("")}<button type="button" class="chipb" id="qSavePre" title="${esc(t("Keep the options as they are now as a preset of your own"))}">+ ${esc(t("Save as preset"))}</button></div>
+        <div class="qopts">
       <div class="seg" id="qScope" title="${esc(t("a book that is behind renews only its PDFs or only its text files where that is enough"))}"><button data-p="part" class="${o.part ? "on" : ""}">${esc(t("only what is out of date"))}</button><button data-p="all" class="${o.part ? "" : "on"}">${esc(t("Renew all files"))}</button></div>
       <label class="chk"><input type="checkbox" id="qForce" ${o.force ? "checked" : ""}> ${esc(t("recompute everything"))}<small class="hint">${esc(t("straighten and render every page again (long)"))}</small></label>
       <label class="chk"><input type="checkbox" id="qRedo" ${o.redo ? "checked" : ""}> ${esc(t("read the text again"))}<small class="hint">${esc(t("after changing the languages: every page is read again"))}</small></label>
@@ -151,7 +152,7 @@ function paintQueueForm() {
     o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked; o.ocr = $("#qOcr").checked; o.varsAuto = $("#qVarAuto").checked;
     o.vars = [...document.querySelectorAll("[data-var]:checked")].map((x) => x.dataset.var);
     document.querySelectorAll("[data-var]").forEach((x) => (x.disabled = o.varsAuto));
-    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qOcr").disabled = o.kind !== "export"; $("#qVars").classList.toggle("hidden", o.kind !== "export");
+    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qOcr").disabled = o.kind !== "export"; $("#qVars").classList.toggle("hidden", o.kind !== "export"); $("#qPre").classList.toggle("hidden", o.kind !== "export");
     let total = 0, n = 0;
     document.querySelectorAll("#qBooks input[data-book]").forEach((x) => {
       const b = QCAND.find((c) => c.name === x.dataset.book), est = o.force || o.redo ? b.est_full_s : b.est_s;
@@ -165,6 +166,23 @@ function paintQueueForm() {
   $("#qBooks").onchange = reflect; $("#qOpts").onchange = reflect;
   $("#qScope").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.disabled) return; document.querySelectorAll("#qScope button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
   $("#qKind").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#qKind button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
+  const pre = $("#qPre");
+  if (pre) pre.onclick = async (e) => {                          // a preset is written into every ticked book when the batch is put into the line
+    const del = e.target.closest("[data-delown]");
+    if (del) { const l = ownPresets(); l.splice(Number(del.dataset.delown), 1); saveOwnPresets(l); o.preset = ""; paintQueueForm(); return; }
+    if (e.target.closest("#qSavePre")) {                         // the options of the first ticked book, as in the export view
+      const first = document.querySelector("#qBooks input[data-book]:checked");
+      if (!first) return toast(t("Tick at least one book on the left"), "warn");
+      const name = (prompt(t("Name of the preset")) || "").trim().slice(0, 30); if (!name) return;
+      try {
+        const st = (await api(`projects/${encodeURIComponent(first.dataset.book)}`)).settings || {};
+        saveOwnPresets([...ownPresets().filter((x) => x.name !== name), { name, settings: Object.fromEntries(OWN_KEYS.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) }]);
+      } catch (err) { return toast(tsrv(err.message), "bad"); }
+      paintQueueForm(); return;
+    }
+    const b = e.target.closest("[data-pre]"); if (!b) return;
+    o.preset = b.dataset.pre; paintQueueForm();
+  };
   $("#qGo").onclick = async () => {
     reflect();
     const chosen = [...document.querySelectorAll("#qBooks input[data-book]:checked")].map((x) => QCAND.find((l) => l.name === x.dataset.book)); if (!chosen.length) return toast(t("Choose at least one book"), "warn");
@@ -173,6 +191,7 @@ function paintQueueForm() {
     try {
       for (const b of chosen) {                                                       // one by one: the line keeps the order of the list
         const body = { kind: o.kind, projects: [b.name] };
+        if (o.kind === "export" && presetSettings()) await api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { settings: presetSettings() });
         if (o.kind === "export") {
           if (o.force) body.force = true; if (o.redo) body.redo_ocr = true; body.ocr = o.ocr;
           if (!o.varsAuto && o.vars.length) body.variants = o.vars;
@@ -189,7 +208,13 @@ function paintQueueForm() {
   };
   reflect();
 }
-const QOPT = { kind: "export", part: true, force: false, redo: false, ocr: true, varsAuto: true, vars: ["color", "gray", "bw"] };
+/** The settings of the chosen preset (a built-in one or one of one's own), or null for "as set in each book". */
+function presetSettings() {
+  if (!QOPT.preset) return null;
+  if (QOPT.preset.startsWith("own:")) return (ownPresets()[Number(QOPT.preset.slice(4))] || {}).settings || null;
+  return (PRESETS().find(([id]) => id === QOPT.preset) || [])[3] || null;
+}
+const QOPT = { preset: "", kind: "export", part: true, force: false, redo: false, ocr: true, varsAuto: true, vars: ["color", "gray", "bw"] };
 
 document.addEventListener("click", async (e) => {                // move a waiting task
   const b = e.target.closest("[data-qmove]"); if (!b) return;

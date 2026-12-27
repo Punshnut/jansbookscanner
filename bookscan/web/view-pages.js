@@ -379,11 +379,22 @@ function scansView(p, pairs) {
   $("#dView").innerHTML = `<div class="hint">${esc(t("The same page in the other scans of this book."))}</div><div class="scanrow">${pic(S.project, p.key, name(S.project))}${pairs.map((x) => pic(x.name, x.key, name(x.name))).join("")}</div>`;
 }
 function compareView(p) {
-  // both pictures are the same page in the same geometry (straightened page below, finished output above), so the line moves over matching places
-  $("#dView").innerHTML = `<div class="cmp"><img class="big" id="cmpBase" src="/api/${P("images/page/" + p.key)}?w=1400"><img class="big top" id="cmpTop" src="/api/${P("images/render/" + p.key)}?w=1400"></div>
-    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Straightened page"))}</span><span class="sp"></span><span>${esc(t("Output (color)"))}</span></div>`;
+  // the same page in the same geometry twice: without the paper clean-up below, with the chosen level above; the line moves over matching places
+  const cur = (S.info && S.info.settings && S.info.settings.paper_clean) || "light";
+  let level = cur === "off" ? "light" : cur;
+  const img = (lv, cls, id) => `<img class="big ${cls}" id="${id}" src="/api/${P("images/paper/" + p.key)}?level=${lv}&w=1400">`;
+  const names = { light: t("Gentle"), normal: t("Normal"), strong: t("Strong") };
+  $("#dView").innerHTML = `<div class="seg" id="cmpLv" style="margin-bottom:8px">${Object.keys(names).map((k) => `<button data-k="${k}"${k === level ? ' class="on"' : ""}>${esc(names[k])}</button>`).join("")}</div>
+    <div class="cmp">${img("off", "", "cmpBase")}${img(level, "top", "cmpTop")}</div>
+    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Paper clean-up"))}: ${esc(t("Off"))}</span><span class="sp"></span><span id="cmpName">${esc(t("Paper clean-up"))}: ${esc(names[level])}</span></div>`;
   const upd = () => { $("#cmpTop").style.clipPath = `inset(0 0 0 ${$("#cmpR").value}%)`; };
   $("#cmpR").oninput = upd; upd();
+  $("#cmpLv").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    level = b.dataset.k;
+    document.querySelectorAll("#cmpLv button").forEach((x) => x.classList.toggle("on", x === b));
+    $("#cmpTop").src = `/api/${P("images/paper/" + p.key)}?level=${level}&w=1400`; $("#cmpName").textContent = `${t("Paper clean-up")}: ${names[level]}`;
+  };
 }
 window.closeModal = closeModal; window.go = go; window.banner = banner;
 

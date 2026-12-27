@@ -6,10 +6,10 @@
   "ga": "Taighde"
  },
  "description": {
-  "en": "Colour, grey and black and white at 400/600 dpi, with text for searching and citing.",
-  "de": "Farbe, Grau und Schwarzweiß mit 400/600 dpi, mit Text zum Suchen und Zitieren.",
-  "es": "Color, grises y blanco y negro a 400/600 ppp, con texto para buscar y citar.",
-  "ga": "Dath, liath agus dubh-agus-bán ag 400/600 dpi, le téacs chun cuardach agus lua."
+  "en": "Fine resolution (400/600 dpi) for searching and citing.",
+  "de": "Feine Auflösung (400/600 dpi) zum Suchen und Zitieren.",
+  "es": "Resolución fina (400/600 ppp) para buscar y citar.",
+  "ga": "Taifeach mhín (400/600 dpi) le haghaidh cuardaigh agus luaigh."
  },
  "settings": {
   "out_dpi": 400,
@@ -18,11 +18,7 @@
   "denoise": 3,
   "sharpen": 0.6,
   "keep_paper_tone": false,
-  "variants": [
-   "color",
-   "gray",
-   "bw"
-  ]
+  "paper_clean": "light"
  },
  "group": "quality"
 }

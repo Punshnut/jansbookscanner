@@ -6,10 +6,10 @@
   "ga": "Beag (le seoladh)"
  },
  "description": {
-  "en": "Text as sharp black and white, the paper as a small picture: the smallest PDF that still reads well (pictures stay as they are).",
-  "de": "Text scharf in Schwarzweiß, Papier als kleines Bild: das kleinste PDF, das noch gut lesbar ist (Bilder bleiben wie sie sind).",
-  "es": "Texto nítido en blanco y negro, el papel como una imagen pequeña: el PDF más pequeño que aún se lee bien (las imágenes se conservan).",
-  "ga": "Téacs géar dubh-agus-bán, an páipéar mar íomhá bheag: an PDF is lú a léitear go maith fós (fanann pictiúir mar atá)."
+  "en": "A small file to send by mail: lower resolution and stronger compression.",
+  "de": "Eine kleine Datei zum Versenden per Mail: geringere Auflösung, stärkere Kompression.",
+  "es": "Un archivo pequeño para enviar por correo: menor resolución y compresión más fuerte.",
+  "ga": "Comhad beag le seoladh trí ríomhphost: taifeach níos ísle agus comhbhrú níos láidre."
  },
  "settings": {
   "out_dpi": 300,
@@ -17,11 +17,8 @@
   "jpeg_out": 70,
   "denoise": 3,
   "sharpen": 0.5,
-  "paper_clean": "normal",
-  "keep_paper_tone": false,
-  "variants": [
-   "compact"
-  ]
+  "paper_clean": "light",
+  "keep_paper_tone": false
  },
  "group": "quality"
 }

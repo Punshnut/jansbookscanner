@@ -53,6 +53,9 @@ def chapters_of(root: Path) -> list[tuple[int, str]]:
     return sorted(out.items())
 
 
+HEAD_NEAR_MM = 3.0           # a first line this close to where the heads stand is a head
+
+
 def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, issues: list, chapters: list | None = None, fig_boxes: dict | None = None) -> dict:
     """{"book": {...}, "blocks": [{first, last, title, pages, conf, top_dev_mm, rms, issues_per_page, flags: [...]}]}"""
     from ..text import ocr as O
@@ -63,33 +66,55 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
         f = feats.get(p.key) or {}
         me, mo = f.get("measure") or {}, f.get("model") or {}
         text = f.get("ok") and me.get("ptype") in ("text", "chapter", "mixed") and me.get("mode") == "normal"
-        row = {"pos": i, "conf": None, "top": None, "rms": None}
+        row = {"pos": i, "conf": None, "top": None, "rms": None, "kind": None}
         if text and p.key in hocrs and len(hocrs[p.key].words) > 20:
             row["conf"] = O.mean_conf(hocrs[p.key], (fig_boxes or {}).get(p.key))
         tb, pl = me.get("text_box"), place.get(p.key)
         if text and tb and pl:
-            row["top"] = (tb[1] * pl["scale"] + pl["dy"]) * mm
+            hd = me.get("header")
+            row["top"] = ((hd[1] if hd else tb[1]) * pl["scale"] + pl["dy"]) * mm      # where the page was held: by its running head or by its first line
+            row["kind"] = "head" if hd else "text"
         if text and mo.get("rms_typical") is not None:
             row["rms"] = float(mo["rms_typical"])
         per.append(row)
+    # a running head and a first line of body are two anchors: each page is compared with the pages held by the same anchor (a head the
+    # page analysis missed, standing where the heads stand, counts as a head)
+    heads = [r["top"] for r in per if r.get("kind") == "head"]
+    if len(heads) >= 6:
+        mh = statistics.median(heads)
+        for r in per:
+            if r.get("kind") == "text" and abs(r["top"] - mh) < HEAD_NEAR_MM:
+                r["kind"] = "head"
+    ref = {}
+    for kind in ("head", "text"):
+        v = [r["top"] for r in per if r.get("kind") == kind]
+        if len(v) >= 6:
+            ref[kind] = statistics.median(v)
+    for r in per:
+        r["dev"] = abs(r["top"] - ref[r["kind"]]) if r["top"] is not None and r["kind"] in ref else None
     tops = [r["top"] for r in per if r["top"] is not None]
     confs = [r["conf"] for r in per if r["conf"] is not None]
     rmss = [r["rms"] for r in per if r["rms"] is not None]
     top0 = statistics.median(tops) if tops else None
     book = {"conf": statistics.median(confs) if confs else None, "top_mm": top0, "rms": statistics.median(rmss) if rmss else None,
-            "issues_per_page": len(issues) / max(1, len(pages))}
+            "issues_per_page": 0.0}
+    # cover, spine and back are photographed under other conditions than the pages (the book at the image border, another light): their
+    # findings are listed, but they do not make a stretch of pages look worse
+    is_page = {i: not p.key.endswith("_F") for i, p in enumerate(pages, 1)}
     by_page: dict[int, int] = {}
     for it in issues:
-        by_page[it.pos] = by_page.get(it.pos, 0) + 1
+        if is_page.get(it.pos, True):
+            by_page[it.pos] = by_page.get(it.pos, 0) + 1
+    book["issues_per_page"] = sum(by_page.values()) / max(1, sum(is_page.values()))
     out = []
     for a, b, title in blocks(len(pages), chapters):
         rows = per[a - 1: b]
         c = [r["conf"] for r in rows if r["conf"] is not None]
-        t = [abs(r["top"] - top0) for r in rows if r["top"] is not None] if top0 is not None else []
+        t = [r["dev"] if r["dev"] is not None else abs(r["top"] - top0) for r in rows if r["top"] is not None] if top0 is not None else []
         r_ = [r["rms"] for r in rows if r["rms"] is not None]
         n_issues = sum(by_page.get(q, 0) for q in range(a, b + 1))
         blk = {"first": a, "last": b, "title": title, "pages": b - a + 1, "conf": statistics.mean(c) if c else None,
-               "top_dev_mm": statistics.median(t) if t else None, "rms": statistics.median(r_) if r_ else None, "issues_per_page": n_issues / (b - a + 1), "flags": []}
+               "top_dev_mm": statistics.median(t) if t else None, "rms": statistics.median(r_) if r_ else None, "issues_per_page": n_issues / max(1, sum(is_page[q] for q in range(a, b + 1))), "flags": []}
         if blk["conf"] is not None and book["conf"] is not None and blk["conf"] < book["conf"] - CONF_GAP and len(c) >= 3:
             blk["flags"].append("read")
         front = a == 1 and b - a + 1 <= 12              # title, dedication and contents stand where the designer put them: no usual place to compare with
@@ -97,7 +122,7 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
             blk["flags"].append("placed")
         if blk["rms"] is not None and book["rms"] is not None and blk["rms"] > max(RMS_MIN, RMS_FACTOR * book["rms"]) and len(r_) >= 3:
             blk["flags"].append("straightened")
-        if blk["issues_per_page"] > ISSUE_FACTOR * book["issues_per_page"] + 0.3 and (b - a + 1) >= 3:
+        if blk["issues_per_page"] > ISSUE_FACTOR * book["issues_per_page"] + 0.3 and sum(is_page[q] for q in range(a, b + 1)) >= 3:
             blk["flags"].append("findings")
         out.append(blk)
     return {"book": book, "blocks": out}

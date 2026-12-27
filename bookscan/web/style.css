@@ -1527,3 +1527,4 @@ body[data-flow=fwd] .view.on{animation:m-flow-fwd var(--m-base) var(--ease)}body
 @keyframes ringglow{0%,100%{filter:none}42%{filter:drop-shadow(0 0 5px var(--c))}56%{filter:drop-shadow(0 0 2px var(--c))}}
 .wring-svg{animation:ringglow 9s ease-in-out infinite;animation-delay:calc(-1s * mod(var(--now,0),9))}
 @media (prefers-reduced-motion:reduce){.wring-svg{animation:none}}
+.qpre{margin:8px 0}

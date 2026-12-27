@@ -166,12 +166,21 @@ def measure_page(flat: np.ndarray) -> dict:
     if res["header"] is None and len(segs) > 8:
         # a running head: one line near the top with the title at one end and the page number at the other, so a wide gap inside it - found even where
         # the body starts right below it (no gap to set it apart) or a picture follows
-        a, b = segs[0]
-        if a < h * 0.17 and (b - a) < pitch * 1.8:
-            cols = np.nonzero(text[a:b].sum(axis=0))[0]
-            if len(cols) > 1 and np.diff(cols).max() > 0.22 * w and (cols.max() - cols.min()) > 0.55 * w:
-                res["header"] = [int(cols.min() * f), int(a * f), int(cols.max() * f), int(b * f)]
-                segs = segs[1:]
+        for k in range(len(segs)):
+            a, b = segs[k]
+            if a >= h * 0.17:
+                break
+            if k and a - segs[k - 1][1] <= 2.5 * pitch:      # marks above count as junk (the mat's ruler above the page) only when well apart from the head
+                continue
+            if a < h * 0.17 and (b - a) < pitch * 1.8:
+                cols = np.nonzero(text[a:b].sum(axis=0))[0]
+                rest = np.nonzero(text[segs[k + 1][0]:segs[-1][1]].sum(axis=0))[0] if k + 1 < len(segs) else cols
+                span = cols.max() - cols.min() if len(cols) else 0
+                pw = max(w * 0.5, rest.max() - rest.min() if len(rest) else 0)     # the page is as wide as the text below it where the flat shows more than the page
+                if len(cols) > 1 and np.diff(cols).max() > 0.22 * pw and span > 0.7 * pw and span > 0.35 * w:
+                    res["header"] = [int(cols.min() * f), int(a * f), int(cols.max() * f), int(b * f)]
+                    segs = segs[k + 1:]
+                    break
     if not segs:
         return res
     # blocks (gap > 2.2 lines)
@@ -450,7 +459,8 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
                 if abs(top - med_head) < 0.012 * ch and med_gap > 0.03 * ch:     # (the body of the other pages starts clearly lower)
                     hy[i] = top
         for i, p in enumerate(plist):
-            if hy[i] is not None and offs_x[i] is not None and abs(hy[i] - med_head) < 0.03 * ch:
+            # (a book that lies lower or higher in the picture for a stretch has its heads there: what counts is the usual gap between head and body)
+            if hy[i] is not None and offs_x[i] is not None and (abs(hy[i] - med_head) < 0.03 * ch or abs(ty[i] - hy[i] - med_gap) < 0.012 * ch):
                 offs_y[i] = float(np.median(gy)) - med_gap - hy[i]
     # A page whose text top is far from the usual (a heading, a figure at the top, a guessed flat edge) cannot be held by its text. Where
     # the top edge of the paper was found, the paper itself is the anchor: the print stands on the same place of every sheet (to a

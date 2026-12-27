@@ -30,7 +30,7 @@ try:
     check("ten profiles in two groups", len(names) >= 10 and {d["group"] for d in profiles.describe()} == {"material", "quality"}, names)
     p = Project.create("pr", base=tmp, layout="single")
     ch = profiles.apply(p, "archive")
-    check("archive changes resolution and tone", p.setting("out_dpi") == 600 and p.setting("keep_paper_tone") is True and p.setting("variants") == ["color"], ch)
+    check("archive changes resolution and tone", p.setting("out_dpi") == 600 and p.setting("keep_paper_tone") is True and p.setting("variants") == ["color", "gray", "bw"], ch)       # quality never changes which PDFs are written
     check("applying again changes nothing", profiles.apply(p, "archive") == {})
     fresh = Project.create("pr2", base=tmp, layout="double")
     ch = profiles.apply(fresh, "sheet")

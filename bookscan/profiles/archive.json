@@ -6,10 +6,10 @@
   "ga": "Cartlann"
  },
  "description": {
-  "en": "Colour at 600 dpi with the natural paper tone, little processing, high JPEG quality.",
-  "de": "Farbe mit 600 dpi im natürlichen Papierton, wenig Bearbeitung, hohe JPEG-Qualität.",
-  "es": "Color a 600 ppp con el tono natural del papel, poco procesado, calidad JPEG alta.",
-  "ga": "Dath ag 600 dpi le tone nádúrtha an pháipéir, beagán próiseála, cáilíocht JPEG ard."
+  "en": "600 dpi with the natural paper tone, little processing, high JPEG quality.",
+  "de": "600 dpi mit dem natürlichen Papierton, wenig Bearbeitung, hohe JPEG-Qualität.",
+  "es": "600 ppp con el tono natural del papel, poco procesamiento, calidad JPEG alta.",
+  "ga": "600 dpi le tón nádúrtha an pháipéir, próiseáil bheag, ardchaighdeán JPEG."
  },
  "settings": {
   "out_dpi": 600,
@@ -19,10 +19,7 @@
   "sharpen": 0.3,
   "paper_clean": "off",
   "keep_paper_tone": true,
-  "paper_texture": true,
-  "variants": [
-   "color"
-  ]
+  "paper_texture": true
  },
  "group": "quality"
 }

@@ -2113,6 +2113,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
         if kind == "preview":
             return self._send(200, resized_jpeg(p.root / "cache" / "preview" / f"{key}_color.jpg", w or 1400), "image/jpeg")
+        if kind == "paper":                          # this page at one paper clean-up level, made when asked (to compare the levels)
+            level = (q.get("level", [""])[0])
+            if level not in ("off", "light", "normal", "strong") or not re.fullmatch(r"s\d{6}_[A-Z]", key):
+                raise ValueError("level: off, light, normal or strong")
+            f = pipeline.paper_preview_file(p, key, level)
+            newest = max((x.stat().st_mtime for x in (p.root / "cache" / "layout.json", p.root / "cache" / "processed" / f"{key}_flat.jpg") if x.exists()), default=0)
+            if not f.is_file() or f.stat().st_mtime < newest:
+                pipeline.preview_page(p, key, level)
+            return self._send(200, resized_jpeg(f, w or 1400), "image/jpeg")
         if kind == "analysis":
             row = p.db.execute("SELECT file FROM captures WHERE id=?", (int(key.lstrip("s").split("_")[0]),)).fetchone()
             stem = Path(row["file"]).stem if row else ""
