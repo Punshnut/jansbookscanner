@@ -33,14 +33,15 @@ from ..capture.presence import _skin_from_outside
 from .gloss import clear_cones, combine_glare, crop_to_colour, flatten_cover
 from .spine import stitch_spine
 from .layout import book_layout, measure_page
-from .pageclean import (clamp_mask, wipe_above_band, wipe_foot_streaks, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
+from .pageclean import (outside_to_paper, clamp_mask, wipe_above_band, wipe_foot_streaks, wipe_mat_strips, wipe_ruler_sides, wipe_ruler_strips, clean_fragments, clean_outer_edge, crop_to_pagemask, detect_mode, edge_ink, prune_interior,
                         remove_edge_clamps, trim_paper_strip, intruding_only, limit_removal, band_cover, attached_to_outside, gutter_squeeze, gutter_ink, text_columns)
 from ..core.project import Page, Project
 from .render import quality_params, render_page
 from ..core.system import available_gb, keeps_awake, worker_init
-from ..core.utils import GEOMETRY_VERSION, MEASURE_VERSION, MEASURED, PARAMS_VERSION, stable_hash, workers
+from ..core.utils import GEOMETRY_VERSION, MEASURE_VERSION, MEASURED, PARAMS_VERSION, RENDER_VERSION, stable_hash, workers
 
 HAND_KEYS = ("erase", "picture", "crop", "bright", "recolor", "retype", "tilt", "contrast", "blackpt", "spots", "corners")      # what the editor sets by hand and the renderer applies
+NO_GEOMETRY = (*HAND_KEYS, "label", "mark", "separator", "doc_start", "doc_name", "doc_type")      # said about a page, but nothing process_capture looks at: a corrected page number or a wiped spot must not straighten the capture again
 from ..core.log import swallowed
 
 from ..core import term  # noqa: E402
@@ -127,12 +128,40 @@ def brighten_print(img: np.ndarray) -> np.ndarray:
     return np.clip(img.astype(np.float32) * gain, 0, 255).astype(np.uint8)
 
 
+def auto_erase(pl: dict, f: dict, canvas: tuple) -> dict:
+    """The placement of a page with the strip above its running head wiped out where the measuring found marks of the cutting mat there (`junk_top`, in the straightened page):
+    as an area to be rubbed out, in shares of the finished page, so that it is part of what the render hash looks at."""
+    jt = (f.get("measure") or {}).get("junk_top")
+    if not jt or not canvas or not canvas[1]:
+        return pl
+    share = (float(jt) * float(pl.get("scale", 1.0)) + float(pl.get("dy", 0.0))) / float(canvas[1])
+    if not 0.0 < share < 0.3:
+        return pl
+    return {**pl, "erase": list(pl.get("erase") or []) + [[0.0, 0.0, 1.0, round(share + 0.002, 4)]]}
+
+
+def write_same(path: Path, img: np.ndarray, params: list | None = None) -> None:
+    """Writes a picture only if the file is not the same already: a straightening that comes out as before keeps the file (and its time), so that what was made from
+    it (the finished pages) is found in the cache instead of made again."""
+    ext = Path(path).suffix or ".jpg"
+    ok, buf = cv2.imencode(ext, img, params or [])
+    if not ok:
+        raise OSError(f"could not encode {path}")
+    data = buf.tobytes()
+    try:
+        if Path(path).stat().st_size == len(data) and Path(path).read_bytes() == data:
+            return
+    except OSError:
+        pass
+    Path(path).write_bytes(data)
+
+
 def cover_page(img: np.ndarray, out: Path, key: str, flat_already: bool = False, reason: str = "cover") -> dict:
     """Closed book: straightened to its outline, colours kept, no paper processing."""
     flat = brighten_print(img if flat_already else flatten_cover(img))
     fp = out / f"{key}_flat.jpg"
-    cv2.imwrite(str(fp), flat, [cv2.IMWRITE_JPEG_QUALITY, 93])
-    cv2.imwrite(str(out / f"{key}_imask.png"), np.zeros((flat.shape[0] // 4, flat.shape[1] // 4), np.uint8))
+    write_same(fp, flat, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    write_same(out / f"{key}_imask.png", np.zeros((flat.shape[0] // 4, flat.shape[1] // 4), np.uint8))
     meas = {"W": flat.shape[1], "H": flat.shape[0], "ink": 0.0, "image_frac": 1.0, "folio": None, "header": None,
             "pitch": None, "ptype": "image", "text_box": None, "image_boxes": [], "mode": "fullbleed",
             "mode_auto": "fullbleed", "mode_reason": reason, "mode_manual": True, "margin_slope": 0.0, "edge_ink": {}}
@@ -500,6 +529,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     corr[words] = clean[words]                                  # the fill may grow; letters stay
     corr = clear_plate_margin(corr, m.part)                     # pictures with wide margins: a hand or the page block there goes
     corr = _keep_head_strip(flat, corr)
+    corr = outside_to_paper(corr, pm, flat)                    # what the mask puts outside the page along the borders and is black (the mat): paper - the white numerals of its ruler were left
     return [m, flat, obj, imask, lst, corr, skew]
 
 
@@ -601,6 +631,9 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od:
         if meas.get("ptype") in ("text", "mixed", "chapter") and meas.get("image_frac", 0) < 0.2:
             corr, rulers = wipe_ruler_strips(corr)
             mats += rulers
+        elif meas.get("ptype") in ("image", "mixed"):          # a page with pictures: the mat's ruler above it all the same, but only a low, sparse strip of marks that ends in paper (the pictures are put back below)
+            corr, rulers = wipe_ruler_strips(corr, strict=True)
+            mats += rulers
         corr[pictures] = before[pictures]
         if meas.get("ptype") in ("text", "mixed", "chapter"):
             corr, ruler_above = wipe_above_band(corr)          # the mat's ruler above a printed head band
@@ -622,10 +655,10 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od:
     lst["unevenness_after"] = float(np.std(paper) / max(1.0, np.mean(paper))) if paper.size else 0.0
     lst["glare"] = Lt.glare_fraction(flat)
     fp = od / f"{key}_flat.jpg"
-    cv2.imwrite(str(fp), corr, [cv2.IMWRITE_JPEG_QUALITY, 93])
-    cv2.imwrite(str(od / f"{key}_omask.png"), (obj > 0).astype(np.uint8)[::2, ::2] * 255)      # what was filled, for "Changes"
+    write_same(fp, corr, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    write_same(od / f"{key}_omask.png", (obj > 0).astype(np.uint8)[::2, ::2] * 255)      # what was filled, for "Changes"
     mp = od / f"{key}_imask.png"
-    cv2.imwrite(str(mp), cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
+    write_same(mp, cv2.resize(imask, (imask.shape[1] // 4, imask.shape[0] // 4), interpolation=cv2.INTER_NEAREST))
     return {"key": key, "ok": True, "model": {k: v for k, v in m.to_dict().items()},
                 "skew": skew, "shear": shear, "light": lst, "measure": meas, "flat": str(fp),
                 "attempts": attempts, "spine_score": round(score, 3)}
@@ -653,8 +686,8 @@ def sheet_page(flat: np.ndarray, info: dict, od: Path, key: str, settings: dict)
     illum, _imask, lst = Lt.estimate_illumination(flat)
     out = Lt.correct(flat, illum, keep_tone=settings.get("keep_paper_tone", False))
     fp = od / f"{key}_flat.jpg"
-    cv2.imwrite(str(fp), out, [cv2.IMWRITE_JPEG_QUALITY, 93])
-    cv2.imwrite(str(od / f"{key}_imask.png"), np.zeros((out.shape[0] // 4, out.shape[1] // 4), np.uint8))
+    write_same(fp, out, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    write_same(od / f"{key}_imask.png", np.zeros((out.shape[0] // 4, out.shape[1] // 4), np.uint8))
     meas = measure_page(out)
     meas.update({"mode": "fullbleed", "mode_auto": "fullbleed", "mode_reason": "single sheet", "mode_manual": False, "edge_ink": {},
                  "sheet": info["mm"], "sheet_dpi": sheets.DPI, "margin_slope": 0.0})
@@ -771,7 +804,7 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
-    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in ("mark", "doc_start", "doc_name", "recolor", "retype", "tilt", "contrast", "blackpt", "spots", "corners")} for p in plist}      # these sort and cut documents or colour the finished page, they change no geometry
+    ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in NO_GEOMETRY} for p in plist}
     h = stable_hash(GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
                     s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True))
     out = project.root / "cache" / "processed"
@@ -844,16 +877,14 @@ RENDER_TOL = 0.75        # a finished render stays valid if its placement moved 
 def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, suffix: str = "", only_new: bool = True,
               progress: bool = True, nworkers: int | None = None, weight: dict[int, int] | None = None) -> None:
     """Run the pending captures in a process pool, reusing cached geometry whose input hash still matches; fills `feats`."""
-    geo_dir = project.root / "cache" / "geometry"
     todo = {}
     for cid, (args, h) in jobs.items():
-        gp = geo_dir / f"s{cid:06d}{suffix}.json"
-        if only_new and gp.exists():
-            d = json.loads(gp.read_text())
-            if d.get("hash") == h and all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
-                for x in d["pages"]:
-                    feats[x["key"]] = x
-                continue
+        PG.checkpoint()
+        have = read_geometry(project, cid, h, suffix) if only_new else None       # (measures the straightened pages again where only the measuring changed)
+        if have is not None:
+            for x in have:
+                feats[x["key"]] = x
+            continue
         todo[cid] = (args, h)
     if not todo:
         return
@@ -1039,8 +1070,10 @@ def _read_manifest(path: Path) -> dict | None:
 
 
 def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi: float, black: float, page_black: dict, page_tone: dict,
-            progress: bool, nworkers: int | None) -> dict:
-    """Render the pages whose inputs changed (in a process pool); returns the files by page key."""
+            progress: bool, nworkers: int | None, limit: int | None = None) -> dict:
+    """Render the pages whose inputs changed (in a process pool); returns the files by page key.
+    `limit`: at most that many pages in this call, the ones never rendered first, then the newest (work while scanning: a pass must not hold the
+    machine, and the pages of the next captures wait for it); what is left is counted in `project._render_left`."""
     proc_dir = project.root / "cache" / "processed"
     rnd_dir = project.root / "cache" / "render"
     qp = quality_params(s, dpi)
@@ -1057,9 +1090,12 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         if zones.get("retype"):                                   # the line the new words stand in is read from the words of the page
             pl = dict(pl, retype_words=retype_words(project.root, p.key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
         canvas_p = pl.get("canvas") or lay["canvas"]
+        pl = auto_erase(pl, f, canvas_p)
         bp = page_black.get(p.key, black)
-        h = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
-        fixed = stable_hash(PARAMS_VERSION, f.get("flat"), Path(f["flat"]).stat().st_mtime, canvas_p, s["keep_paper_tone"], qp,
+        imask_f = proc_dir / f"{p.key}_imask.png"
+        stamp = (Path(f["flat"]).stat().st_mtime, imask_f.stat().st_mtime if imask_f.exists() else 0)      # the straightened page and its mask of what is not paper
+        h = stable_hash(RENDER_VERSION, f.get("flat"), stamp, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
+        fixed = stable_hash(RENDER_VERSION, f.get("flat"), stamp, canvas_p, s["keep_paper_tone"], qp,
                             pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"), pl.get("recolor"), pl.get("retype"), [pl.get(k) for k in HAND_KEYS[6:]])
         ctx = {"fixed": fixed, "pl": {k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "black": bp}
         base = rnd_dir / p.key
@@ -1074,6 +1110,11 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 renders[p.key] = d["files"]
                 continue
         todo.append((p, f, pl, h, base, man, ctx))
+    project._render_left = 0
+    if limit and len(todo) > limit:
+        todo.sort(key=lambda t: (t[5].exists(), -t[0].sort_key if hasattr(t[0], "sort_key") else 0))      # never rendered first, then the newest
+        project._render_left = len(todo) - limit
+        todo = todo[:limit]
     if todo:
         with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else _start_priority) as ex, term.progress(console, disable=not progress) as prog:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
@@ -1149,6 +1190,7 @@ def preview_page(project: Project, key: str, paper: str | None = None) -> str:
     if f is None or key not in lay["place"]:
         raise ValueError("Process or export the book first, then single pages can be previewed")
     pl = dict(lay["place"][key], **{k: page.overrides[k] for k in HAND_KEYS if page.overrides.get(k)})
+    pl = auto_erase(pl, f, pl.get("canvas") or lay["canvas"])
     if pl.get("retype"):
         pl = dict(pl, retype_words=retype_words(root, key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
     out = root / "cache" / "preview"
@@ -1197,7 +1239,7 @@ def _cover_sides(project: Project, pages: list, feats: dict):
 
 
 def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
-        freeze: bool = False) -> ProcessResult:
+        freeze: bool = False, render_limit: int | None = None) -> ProcessResult:
     """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
     pages fit in and the finished renders stay valid."""
     s = project.settings()
@@ -1223,7 +1265,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     lay, dpi, black, page_black, page_tone = _layout_and_tones(project, s, pages, feats, dpi, freeze)
 
     # pass 4: render (target resolution, post-processing)
-    renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers)
+    renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers, render_limit)
     for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok"):

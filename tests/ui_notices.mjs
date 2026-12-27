@@ -55,6 +55,20 @@ async function main() {
   await ev("toggleDrawer(true)"); await sleep(300);
   await ev("document.querySelector('#drawerClear').click()"); await sleep(900);
   check("Empty takes everything away in one go", (await ev("NOTES.length")) === 0 && !!(await ev("document.querySelector('#drawerList .hint')")));
+  // a browser that was not looking when a job ended is told afterwards (history), once, and one that already knows it is not told again
+  await ev("sessionStorage.clear(); localStorage.setItem('jbsAliveAt', String(Date.now() / 1000 - 1))");
+  await ev("api('jobs/batch', 'POST', { kind: 'check', projects: ['" + project + "'] })");
+  for (let i = 0; i < 60 && (await ev("api('jobs/live').then((l) => l.filter((x) => x.state === 'queued' || x.state === 'running').length)")) > 0; i++) await sleep(1000);
+  await ev("sessionStorage.clear()");                          // the page that was open knew nothing of it: this one is a page that slept
+  await ev("localStorage.setItem('jbsAliveAt', String(Date.now() / 1000 - 120))");
+  await send("Page.reload"); await sleep(4000);
+  check("a job that ended while the page was away is told afterwards", (await ev("NOTES.filter((x) => /finished/.test(x.msg)).length")) === 1, await ev("NOTES.map((x) => x.msg).join(' | ')"));
+  await send("Page.reload"); await sleep(3000);
+  check("and not told again after a reload", (await ev("NOTES.filter((x) => /finished/.test(x.msg)).length")) === 0, await ev("NOTES.map((x) => x.msg).join(' | ')"));
+  // a page made from older files than the server has now offers a reload
+  check("the page carries the mark of its files", !!(await ev("document.querySelector('meta[name=jbs-web]') && document.querySelector('meta[name=jbs-web]').content.length > 5")));
+  await ev("document.querySelector('meta[name=jbs-web]').content = 'old'; banner('')"); await sleep(11000);
+  check("a page from older files offers a reload", !!(await ev("!document.querySelector('#banner').classList.contains('hidden') && /Reload/.test(document.querySelector('#banner').textContent)")));
   check("no JavaScript errors", errors.length === 0, errors.join(" | "));
   ws.close();
 }

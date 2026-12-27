@@ -15,6 +15,7 @@ from rich.console import Console
 from ..core import governor as GV
 from ..core import progress as PG
 from ..core.log import swallowed
+from ..core.memo import key
 from ..core.system import tool
 from . import emphasis as EM
 
@@ -381,7 +382,12 @@ def page_label_candidate(hocr: _Hocr) -> tuple[str | None, float]:
     _, _, W, H = hocr.page
     best, bconf = None, 0.0
     previous = ""
-    for text, conf, x0, y0, x1, y1 in hocr.words:
+    inside = set()                                             # words in the middle of a line of three or more: a folio stands at an end of its line (or alone), a number in the middle of a line of code or text is none
+    for ln in hocr.lines:
+        at, n = ln.get("at", 0), len(ln["words"])
+        inside.update(range(at + 1, at + n - 1))
+    cands: list[tuple[float, str, bool]] = []
+    for k, (text, conf, x0, y0, x1, y1) in enumerate(hocr.words):
         caption, previous = previous.rstrip(".").lower() in ("abb", "fig", "abbildung", "figure", "tafel", "plate"), text
         if caption:                                            # "Abb. 8" is the number of a picture, not of the page
             continue
@@ -401,7 +407,9 @@ def page_label_candidate(hocr: _Hocr) -> tuple[str | None, float]:
             cand = t.lower()
         if cand is None:
             continue
-        c = conf / 100.0
+        cands.append((conf / 100.0, cand, k in inside))
+    alone = [c for c in cands if not c[2]]                     # (the last line of a full page of code can read "TLSv1. 2 enabled": it was taken for page 2)
+    for c, cand, _ in (alone or cands):
         if c > bconf:
             best, bconf = cand, c
     return best, bconf
@@ -1269,7 +1277,7 @@ def fold_ends(h: "_Hocr", part: str) -> list[tuple[int, int]]:
     return [(i, len(x["words"]) - 1 if end == -1 else 0) for i, x in full if x["confs"][end] < 70]
 
 
-def reread_fold(h: "_Hocr", image: Path, part: str, langs: str, dpi: float) -> int:
+def reread_fold(h: "_Hocr", image: Path, part: str, langs: str, dpi: float, memo=None) -> int:
     """The words at the fold of a page that dives steeply: the strip along the fold is stretched sideways and read again; a word that comes
     out clearly surer replaces the old reading (in the words and the lines, so the text layer and the full text have it). Returns the number
     of words changed."""
@@ -1286,12 +1294,15 @@ def reread_fold(h: "_Hocr", image: Path, part: str, langs: str, dpi: float) -> i
     x0 = int(PW * (1 - FOLD_STRIP)) if part == "L" else 0
     x1 = PW if part == "L" else int(PW * FOLD_STRIP)
     strip = cv2.resize(img[:, x0:x1], None, fx=FOLD_STRETCH, fy=1.0, interpolation=cv2.INTER_CUBIC)
-    with tempfile.TemporaryDirectory() as tmp:
-        png, base = Path(tmp) / "fold.png", Path(tmp) / "fold"
-        cv2.imwrite(str(png), strip)
-        _tess(png, base, langs, dpi, psm=6)
-        h2 = parse_hocr(base.with_suffix(".hocr"))
-    new = [(w[0], w[1], x0 + w[2] / FOLD_STRETCH, x0 + w[4] / FOLD_STRETCH, w[3], w[5]) for w in h2.words if w[0].strip()]
+
+    def read() -> list:
+        with tempfile.TemporaryDirectory() as tmp:
+            png, base = Path(tmp) / "fold.png", Path(tmp) / "fold"
+            cv2.imwrite(str(png), strip)
+            _tess(png, base, langs, dpi, psm=6)
+            return [list(w[:6]) for w in parse_hocr(base.with_suffix(".hocr")).words]
+    words = memo.get(key("fold", strip.shape, strip.tobytes(), langs, dpi, 6), read) if memo is not None else read()        # the same strip is read once
+    new = [(w[0], w[1], x0 + w[2] / FOLD_STRETCH, x0 + w[4] / FOLD_STRETCH, w[3], w[5]) for w in words if w[0].strip()]
     changed = 0
     for li, wi in sorted(ends, reverse=True):                   # from the back: replacing words shifts the ones after them
         ln = h.lines[li]

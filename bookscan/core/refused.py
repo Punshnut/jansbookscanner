@@ -91,10 +91,26 @@ def reconcile(project) -> list[int]:
                 store.put(row["id"], fingerprint(img))
         have.append(row["id"])
     taken, behind = [], {}
+    seen_file = project.root / "cache" / "refused_seen.json"          # kept pictures that were looked at and are not taken over: not looked at again until the book or the picture changes
+    try:
+        seen = json.loads(seen_file.read_text())
+    except (OSError, ValueError):
+        seen = {}
+    sig = f"{len(have)}:{sum(have)}"
+    changed = False
     for e in waiting:
-        img = cv2.imread(str(path(project.root, e["file"])))
+        f = path(project.root, e["file"])
+        try:
+            st = f.stat()
+            stamp = [st.st_mtime_ns, st.st_size, sig]
+        except OSError:
+            continue
+        if seen.get(e["file"]) == stamp:
+            continue
+        img = cv2.imread(str(f))
         fp = None if img is None else fingerprint(img)
         if fp is None:
+            seen[e["file"]], changed = stamp, True
             continue
         same, share = store.find(fp, have)
         if same is not None:
@@ -106,12 +122,20 @@ def reconcile(project) -> list[int]:
                 store.put(cid, fp)
                 drop(project.root, e["file"])
                 taken.append(cid)
+            else:
+                seen[e["file"]], changed = stamp, True                     # in the book already, not better: nothing to do until something changes
             continue
+        sig = f"{len(have)}:{sum(have)}"
         cid = take(project, e["file"], behind.get(e["after"]))          # several from one gap stay in their order
         behind[e["after"]] = cid
         store.put(cid, fp)
         have.append(cid)
         taken.append(cid)
+    if changed:
+        try:
+            seen_file.write_text(json.dumps(seen))
+        except OSError:
+            pass
     return taken
 
 

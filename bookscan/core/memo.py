@@ -18,6 +18,12 @@ def key(*parts) -> str:
     return h.hexdigest()
 
 
+def file_mark(path) -> list:
+    """State of a file for a key: a file written again has another time."""
+    st = Path(path).stat()
+    return [Path(path).name, st.st_size, st.st_mtime_ns]
+
+
 class Memo:
     """One folder of answers, each a small JSON file. Without a folder nothing is remembered."""
 
@@ -25,7 +31,7 @@ class Memo:
         self.folder = Path(folder) if folder else None
         self.hits = self.misses = 0
 
-    def get(self, name: str, make):
+    def get(self, name: str, make, keep_empty: bool = False):
         f = self.folder / f"{name}.json" if self.folder else None
         if f is not None and f.is_file():
             try:
@@ -36,7 +42,7 @@ class Memo:
                 swallowed("memo.get")
         value = make()
         self.misses += 1
-        if f is not None and value not in (None, "", []):          # a failure is tried again next time
+        if f is not None and (keep_empty or value not in (None, "", [])):          # a failure is tried again next time (keep_empty: nothing found is an answer too)
             f.parent.mkdir(parents=True, exist_ok=True)
             tmp = f.with_suffix(".tmp")
             tmp.write_text(json.dumps(value), encoding="utf-8")

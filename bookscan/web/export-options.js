@@ -15,18 +15,42 @@ const ownPresets = () => { try { return JSON.parse(localStorage.getItem("xpreset
 const saveOwnPresets = (list) => localStorage.setItem("xpresets", JSON.stringify(list.slice(0, 12)));
 const sameList = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 
-function refineExportOptions(v, i) {
-  const st = i.settings || {}, pdfRow = $("#xPdf", v), opts = v.querySelector(".xopts"), more = $("#xMore", v);
+/** The rows of options that the panel arranges (the PDFs, the switches, what else to write). `st`: the settings shown. `neutral`: the batch, where an option
+ * that was not touched stands for "as set in each book" (checkboxes show a dash). The export view puts its buttons between the rows; the batch does not. */
+const VARIANT_LABELS = () => [["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]];
+const MORE_LABELS = () => [["alto", "METS/ALTO"], ["protocol", t("Processing record")], ["marks", t("Marked passages")], ["timelapse", t("Time-lapse")], ["master", t("Master copy")]];
+const xcheck = (attrs, label) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" ${attrs}> ${esc(label)}</label>`;
+function xPdfRow(st, neutral = false, X = "x") {
+  const on = st.variants || (neutral ? [] : ["color", "gray", "bw"]);
+  return `<div class="row" id="${X}Pdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${VARIANT_LABELS().map(([id, label]) => xcheck(`value="${id}" ${on.includes(id) ? "checked" : ""} ${neutral && !st.variants ? "data-neutral" : ""}`, label)).join("")}</div>`;
+}
+function xOptsRow(st, neutral = false, book = true, X = "x") {
+  const dash = (k) => (neutral && st[k] === undefined ? "data-neutral" : "");
+  return `<div class="row xopts">${xcheck(`id="${X}Ocr" ${st.ocr === false ? "" : "checked"} ${dash("ocr")}`, `OCR (${st.ocr_langs || "…"})`)}`
+    + `${xcheck(`id="${X}Own" ${st.own_page_sizes === false ? "" : "checked"} ${dash("own_page_sizes")}`, t("Fold-outs and maps keep their own size"))}`
+    + `${book ? xcheck('id="xForce"', t("recompute everything")) + xcheck('id="xVit"', t("also a folder to hand on (opens in any browser)")) + `<label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label>` : ""}</div>`;
+}
+function xMoreRow(st, neutral = false, X = "x") {
+  const on = st.variants || [];
+  return `<div class="row" id="${X}More"><span class="hint">${esc(t("Also write:"))}</span>${MORE_LABELS().map(([id, label]) => xcheck(`value="${id}" ${on.includes(id) ? "checked" : ""} ${neutral && !st.variants ? "data-neutral" : ""}`, label)).join("")}</div>`;
+}
+
+/** `hooks` (the batch): neutral (untouched options mean "as set in each book"), save(patch) (writes into the draft instead of the book), repaint(), preset (the chosen
+ * preset id), onPreset(id, settings). Without hooks the options belong to the open book and are saved into it. */
+function refineExportOptions(v, i, hooks = {}) {
+  const X = hooks.prefix || "x", st = i.settings || {}, pdfRow = $("#" + X + "Pdf", v), opts = v.querySelector(".xopts"), more = $("#" + X + "More", v), neutral = !!hooks.neutral;
   if (!pdfRow || !opts) return;
-  const save = (settings) => api(P(), "PATCH", { settings }).then(() => refreshInfo());
-  const check = (key, label, on = st[key], hint = "") => `<label class="xo" data-text="${esc((label + " " + key + " " + hint).toLowerCase())}" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="${key}" ${on ? "checked" : ""}> ${esc(label)}</label>`;
-  const sel = (key, label, options) => `<label class="xo" data-text="${esc((label + " " + key).toLowerCase())}">${esc(label)}<select data-k="${key}">${options.map(([vv, l]) => `<option value="${esc(vv)}" ${String(st[key] ?? "") === vv ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+  const save = hooks.save || ((settings) => api(P(), "PATCH", { settings }).then(() => refreshInfo()));
+  const repaint = hooks.repaint || (() => viewExport());
+  const dash = (key) => (neutral && st[key] === undefined ? "data-neutral" : "");
+  const check = (key, label, on = st[key], hint = "") => `<label class="xo" data-text="${esc((label + " " + key + " " + hint).toLowerCase())}" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-k="${key}" ${on ? "checked" : ""} ${dash(key)}> ${esc(label)}</label>`;
+  const sel = (key, label, options) => `<label class="xo" data-text="${esc((label + " " + key).toLowerCase())}">${esc(label)}<select data-k="${key}">${neutral ? `<option value="" ${st[key] === undefined ? "selected" : ""}>${esc(t("as set in each book"))}</option>` : ""}${options.map(([vv, l]) => `<option value="${esc(vv)}" ${(st[key] !== undefined || !neutral) && String(st[key] ?? "") === vv ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
   const num = (key, label, step, min, max) => `<label class="xo" data-text="${esc((label + " " + key).toLowerCase())}">${esc(label)}<input type="number" data-k="${key}" step="${step}" min="${min}" max="${max}" value="${st[key] ?? ""}" style="width:90px"></label>`;
-  const active = (PRESETS().find(([, , , s]) => (!s.variants || sameList(s.variants, st.variants || ["color", "gray", "bw"])) && (s.reflow || "off") === (st.reflow || "off") && (!s.reflow_format || s.reflow_format === st.reflow_format)) || [])[0] || "custom";
-  const chips = `<div class="xchips" role="group" aria-label="${esc(t("Presets"))}">${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${active === id ? "on" : ""}" data-preset="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}<button type="button" class="chipb ${active === "custom" ? "on" : ""}" disabled>${esc(t("Custom"))}</button>${ownPresets().map((o, n) => `<button type="button" class="chipb own" data-own="${n}" title="${esc(t("Your preset"))}">${esc(o.name)}</button><button type="button" class="chipb xdel" data-delown="${n}" aria-label="${esc(t("Delete preset"))}" title="${esc(t("Delete preset"))}">×</button>`).join("")}<button type="button" class="chipb" id="xSavePreset" title="${esc(t("Keep the options as they are now as a preset of your own"))}">+ ${esc(t("Save as preset"))}</button></div>`;
+  const active = neutral ? (hooks.preset || "") : (PRESETS().find(([, , , s]) => (!s.variants || sameList(s.variants, st.variants || ["color", "gray", "bw"])) && (s.reflow || "off") === (st.reflow || "off") && (!s.reflow_format || s.reflow_format === st.reflow_format)) || [])[0] || "custom";
+  const chips = `<div class="xchips" role="group" aria-label="${esc(t("Presets"))}">${neutral ? `<button type="button" class="chipb ${active === "" ? "on" : ""}" data-preset="">${esc(t("as set in each book"))}</button>` : ""}${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${active === id ? "on" : ""}" data-preset="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}<button type="button" class="chipb ${active === "custom" && !neutral ? "on" : ""}" ${neutral ? "hidden" : "disabled"}>${esc(t("Custom"))}</button>${ownPresets().map((o, n) => `<button type="button" class="chipb own ${active === "own:" + n ? "on" : ""}" data-own="${n}" title="${esc(t("Your preset"))}">${esc(o.name)}</button><button type="button" class="chipb xdel" data-delown="${n}" aria-label="${esc(t("Delete preset"))}" title="${esc(t("Delete preset"))}">×</button>`).join("")}<button type="button" class="chipb" id="${X}SavePreset" title="${esc(t("Keep the options as they are now as a preset of your own"))}">+ ${esc(t("Save as preset"))}</button></div>`;
   const group = (id, title, summary, body, open = false) => `<details class="xg" data-g="${id}" ${open ? "open" : ""}><summary><b>${esc(title)}</b><small data-sum="${id}">${esc(summary)}</small></summary><div class="xgb">${body}</div></details>`;
   const reflowOn = (st.reflow || "off") !== "off";
-  const panel = el(`<div class="xpanel"><div class="xhead">${chips}<input id="xSearch" type="search" autocomplete="off" placeholder="${esc(t("Search options …"))}" aria-label="${esc(t("Search options …"))}"></div>
+  const panel = el(`<div class="xpanel"><div class="xhead">${chips}<input id="${X}Search" type="search" autocomplete="off" placeholder="${esc(t("Search options …"))}" aria-label="${esc(t("Search options …"))}"></div>
     <div class="xgroups">
       ${group("files", t("Files"), (st.variants || ["color", "gray", "bw"]).join(" + "), '<div class="row xrow" data-slot="files"></div>', true)}
       ${group("quality", t("Quality and text recognition"), `OCR ${st.ocr === false ? t("off") : st.ocr_langs || ""}`, '<div class="row xrow" data-slot="quality"></div>')}
@@ -38,37 +62,44 @@ function refineExportOptions(v, i) {
   const slot = (name) => panel.querySelector(`[data-slot="${name}"]`);
   const wrap = (node, text) => { node.classList.add("xo"); node.dataset.text = (text || node.textContent).toLowerCase(); return node; };
   slot("files").append(...[...pdfRow.children].filter((c) => c.tagName === "LABEL").map((c) => wrap(c)));
-  for (const id of ["xOcr", "xOwn"]) { const l = $("#" + id, v)?.closest("label"); if (l) slot("quality").append(wrap(l)); }
-  for (const id of ["xForce", "xVit", "xPages"]) { const l = $("#" + id, v)?.closest("label"); if (l) slot("extras").append(wrap(l)); }
+  for (const id of [X + "Ocr", X + "Own"]) { const l = $("#" + id, v)?.closest("label"); if (l) slot("quality").append(wrap(l)); }
+  for (const id of [X + "Force", X + "Vit", X + "Pages"]) { const l = $("#" + id, v)?.closest("label"); if (l) slot("extras").append(wrap(l)); }
   if (more) slot("extras").append(...[...more.children].filter((c) => c.tagName === "LABEL").map((c) => wrap(c)));
-  pdfRow.id = "xPdf"; panel.querySelector('[data-slot="files"]').id = "xPdfSlot";
+  pdfRow.id = X + "Pdf"; panel.querySelector('[data-slot="files"]').id = X + "PdfSlot";
   // the old rows go; xPdf keeps existing as the container the handlers read from
   pdfRow.replaceChildren(); pdfRow.style.display = "none";
   slot("files").setAttribute("data-xpdf", "1");
   opts.replaceWith(panel); if (more) more.remove();
   // checkboxes of the PDFs are looked up through #xPdf: give the files slot that id instead
-  pdfRow.id = "xPdfOld"; slot("files").id = "xPdf";
+  pdfRow.id = X + "PdfOld"; slot("files").id = X + "Pdf";
   // settings inputs
   panel.addEventListener("change", (e) => {
     const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+    if (e.target.tagName === "SELECT" && e.target.value === "" && neutral) { save({ [k]: undefined }).then(repaint); return; }       // "as set in each book" again
     const val = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" ? Number(e.target.value) : e.target.value;
-    save({ [k]: val }).then(() => viewExport());
+    save({ [k]: val }).then(repaint);
   });
   panel.querySelector(".xhead").onclick = async (e) => {
     const own = e.target.closest("[data-own]");
-    if (own) { const o = ownPresets()[Number(own.dataset.own)]; if (o) { await save(o.settings); viewExport(); } return; }
+    if (own) { const o = ownPresets()[Number(own.dataset.own)]; if (!o) return; if (neutral) hooks.onPreset("own:" + own.dataset.own, o.settings); else { await save(o.settings); repaint(); } return; }
     const del = e.target.closest("[data-delown]");
-    if (del) { const l = ownPresets(); l.splice(Number(del.dataset.delown), 1); saveOwnPresets(l); viewExport(); return; }
-    if (e.target.closest("#xSavePreset")) {
+    if (del) { const l = ownPresets(); l.splice(Number(del.dataset.delown), 1); saveOwnPresets(l); repaint(); return; }
+    if (e.target.closest("#" + X + "SavePreset")) {
       const name = (prompt(t("Name of the preset")) || "").trim().slice(0, 30); if (!name) return;
       const settings = Object.fromEntries(OWN_KEYS.filter((k) => st[k] !== undefined).map((k) => [k, st[k]]));
-      saveOwnPresets([...ownPresets().filter((o) => o.name !== name), { name, settings }]); viewExport(); return;
+      saveOwnPresets([...ownPresets().filter((o) => o.name !== name), { name, settings }]); repaint(); return;
     }
     const b = e.target.closest("[data-preset]"); if (!b || b.disabled) return;
-    const p = PRESETS().find(([id]) => id === b.dataset.preset); await save(p[3]); viewExport();
+    const p = PRESETS().find(([id]) => id === b.dataset.preset);
+    if (neutral) hooks.onPreset(b.dataset.preset, p ? p[3] : null); else { await save(p[3]); repaint(); }
   };
+  panel.querySelectorAll("[data-neutral]").forEach((x) => (x.indeterminate = true));        // untouched in the batch: a dash
+  if (neutral) {                                                                            // a group the batch has not touched says so instead of showing a default that is not meant
+    const keys = { files: ["variants"], quality: ["ocr", "ocr_langs", "own_page_sizes"], text: ["fulltext_frontmatter", "fulltext_chunks", "fulltext_chapters", "fulltext_page_marks"], reflow: ["reflow", "reflow_format", "reflow_size", "reflow_margin", "reflow_justify", "reflow_hyphenate", "reflow_marks"], paper: ["paper_clean"] };
+    for (const [g, ks] of Object.entries(keys)) { const sm = panel.querySelector(`[data-sum="${g}"]`); if (sm && !ks.some((k) => st[k] !== undefined)) sm.textContent = t("as set in each book"); }
+  }
   // search: clicking in opens the whole list of options with their groups; typing filters it
-  const search = panel.querySelector("#xSearch"), none = panel.querySelector(".xnone"), groups = [...panel.querySelectorAll(".xg")];
+  const search = panel.querySelector("#" + X + "Search"), none = panel.querySelector(".xnone"), groups = [...panel.querySelectorAll(".xg")];
   const wasOpen = new Map(groups.map((g) => [g, g.open]));
   const filter = () => {
     const q = search.value.trim().toLowerCase(); let any = false;

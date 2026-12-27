@@ -86,5 +86,14 @@ mm[10], mm[12], mm[20] = (0.3, 3.0, 40.0), (0.3, 3.0, 40.0), (0.3, 3.0, 40.0); m
 v3 = EM.verdicts(h3, mm)
 check("a short word between two leaning ones leans too", v3.get(10) == "i" and v3.get(11) == "i" and v3.get(12) == "i", str(v3))
 check("a short word that leans alone is dropped", 20 not in v3, str(v3))
+# a line that names more words than the page has (words outside any line shift the count) does not stop the page
+h4 = O._Hocr(); h4.page = (0, 0, 100, 100)
+h4.words = h3.words[:30]; h4.angles = [0] * 30
+h4.lines = [{"bbox": (0, 0, 30, 1), "words": txt[:30] + ["extra"] * 4, "confs": [90] * 34, "par": 1, "at": 0, "angle": 0}]
+try:
+    EM.verdicts(h4, mm); fine = True
+except IndexError:
+    fine = False
+check("a line that names more words than the page has does not fail", fine)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -75,7 +75,7 @@ function endExtras(card) {
 }
 
 let gone = 0;
-setInterval(async () => {
+poll(async () => {
   if (closingShown) return;
   const st = await fetch("/api/shutdown", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
   if (st && st.closing) return void shutDown(true);

@@ -3,7 +3,6 @@
 // tasks with the time that is left for all of them together.
 
 const QSTATE = () => ({ running: cap(t("running")), queued: cap(t("waiting in the queue")), interrupted: cap(t("unfinished")), done: cap(t("done")), error: cap(t("error")), cancelled: cap(t("cancelled")) });
-const mins = (s) => (s < 90 ? t("less than a minute") : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);
 
 /** Seconds left for everything that runs or waits: the running one by its own count, the waiting ones by their estimates. */
 function queueLeft(jobs = S.jobs || []) {
@@ -26,7 +25,7 @@ function queueRow(j, waiting) {
   const state = QSTATE()[j.state] || j.state, say = j.state === "running" || j.state === "queued" ? jobSay(j) : j.state === "error" ? tsrv(j.error || "") : "";
   const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0;
   const move = j.state === "queued" ? `<button class="b" data-qmove="${j.id}" data-to="first" title="${esc(t("Run next"))}" aria-label="${esc(t("Run next"))}">⇈</button><button class="b" data-qmove="${j.id}" data-to="up" aria-label="${esc(t("Move up"))}">↑</button><button class="b" data-qmove="${j.id}" data-to="down" aria-label="${esc(t("Move down"))}">↓</button>` : "";
-  const act = j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
+  const act = j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
   const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s ? t("{m} left", { m: mins(j.left_s) }) : "";
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
@@ -93,7 +92,7 @@ function historyRow(j) {
   const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const kind = j.state === "error" || (m && m.problems) ? "bad" : j.state === "cancelled" ? "warn" : "ok";
   return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, took, res].filter(Boolean).join(" · "))}</small></span>
-    <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
+    <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-again="${esc(j.id)}" data-first="1" title="${esc(t("Put it first in the line"))}">${esc(t("Run next"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
 }
 /** Queue > Finished: everything that ran since jbs started, newest first, with a way to run it again. */
 async function viewHistory() {
@@ -106,7 +105,11 @@ async function viewHistory() {
     if (again) {
       const j = rows.find((x) => x.id === again.dataset.again); if (!j) return;
       const body = { kind: j.kind }; for (const k of ["force", "variants", "ocr", "redo_ocr", "vitrine", "only"]) if (j.params && j.params[k] != null) body[k] = j.params[k];
-      try { await api(`projects/${encodeURIComponent(j.project)}/jobs`, "POST", body); toast(t("Started"), "ok"); go("queue"); } catch (err) { toast(tsrv(err.message), "bad"); }
+      try {
+        const r = await api(`projects/${encodeURIComponent(j.project)}/jobs`, "POST", body);
+        if (again.dataset.first && r && r.id && r.state === "queued") await api(`jobs/${r.id}/move`, "POST", { to: "first" }).catch(() => {});      // a job that was stopped before it was done comes back at the front
+        toast(t("Started"), "ok"); go("queue");
+      } catch (err) { toast(tsrv(err.message), "bad"); }
       return;
     }
     const open = e.target.closest("[data-open]"); if (open) { setProject(open.dataset.open); await refreshInfo(); go(open.dataset.to); }
@@ -117,7 +120,7 @@ async function viewBatch() {
   const v = $("#v-batch");
   if (!v.dataset.built) {
     v.dataset.built = 1;
-    v.innerHTML = `<h2>${esc(t("Batch"))}</h2><div class="grid cols2 qgrid"><div class="card" id="qBooks"><span class="spin"></span></div><div class="card" id="qOpts"></div></div>`;
+    v.innerHTML = `<h2>${esc(t("Batch"))}</h2><div class="grid cols2 qgrid"><div class="card" id="qBooks"><span class="spin"></span></div><div class="card" id="qOpts"></div></div><div class="card qpanel hidden" id="qPanel"></div>`;
   }
   try { QCAND = await api("jobs/candidates"); } catch (e) { $("#qBooks").innerHTML = `<p class="bad">${esc(tsrv(e.message))}</p>`; return; }
   paintQueueForm();
@@ -139,20 +142,33 @@ function paintQueueForm() {
     : `<div class="empty">${esc(t("There are no books with pages yet."))}</div>`;
   $("#qOpts").innerHTML = `<b>${esc(t("What to do"))}</b>
     <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")], ["repair", t("Repair what is sure")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
-<div class="xchips qpre ${o.kind === "export" ? "" : "hidden"}" id="qPre" role="group" aria-label="${esc(t("Presets"))}"><button type="button" class="chipb ${o.preset ? "" : "on"}" data-pre="">${esc(t("as set in each book"))}</button>${PRESETS().map(([id, label, tip]) => `<button type="button" class="chipb ${o.preset === id ? "on" : ""}" data-pre="${id}" title="${esc(tip)}">${esc(label)}</button>`).join("")}${ownPresets().map((x, n) => `<button type="button" class="chipb own ${o.preset === "own:" + n ? "on" : ""}" data-pre="own:${n}" title="${esc(t("Your preset"))}">${esc(x.name)}</button><button type="button" class="chipb xdel" data-delown="${n}" aria-label="${esc(t("Delete preset"))}" title="${esc(t("Delete preset"))}">×</button>`).join("")}<button type="button" class="chipb" id="qSavePre" title="${esc(t("Keep the options as they are now as a preset of your own"))}">+ ${esc(t("Save as preset"))}</button></div>
-        <div class="qopts">
+    <div class="qopts" id="qRenew">
       <div class="seg" id="qScope" title="${esc(t("a book that is behind renews only its PDFs or only its text files where that is enough"))}"><button data-p="part" class="${o.part ? "on" : ""}">${esc(t("only what is out of date"))}</button><button data-p="all" class="${o.part ? "" : "on"}">${esc(t("Renew all files"))}</button></div>
       <label class="chk"><input type="checkbox" id="qForce" ${o.force ? "checked" : ""}> ${esc(t("recompute everything"))}<small class="hint">${esc(t("straighten and render every page again (long)"))}</small></label>
       <label class="chk"><input type="checkbox" id="qRedo" ${o.redo ? "checked" : ""}> ${esc(t("read the text again"))}<small class="hint">${esc(t("after changing the languages: every page is read again"))}</small></label>
-      <label class="chk"><input type="checkbox" id="qOcr" ${o.ocr ? "checked" : ""}> ${esc(t("with text recognition (OCR)"))}</label>
-      <div class="row" id="qVars"><span class="hint">${esc(t("Which PDFs:"))}</span><label class="chk"><input type="checkbox" id="qVarAuto" ${o.varsAuto ? "checked" : ""}> ${esc(t("as set in each book"))}</label>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")]].map(([id, l]) => `<label class="chk"><input type="checkbox" data-var="${id}" ${o.vars.includes(id) ? "checked" : ""} ${o.varsAuto ? "disabled" : ""}> ${esc(l)}</label>`).join("")}</div>
     </div>
     <div class="row qgo"><button class="b pri" id="qGo">${esc(t("Put into the queue"))}</button><span class="hint" id="qSum"></span></div>`;
+  // the options of the export view, the same panel: what is not touched stays "as set in each book" (a dash); what is touched is written into every ticked book
+  const panelBox = $("#qPanel");
+  panelBox.innerHTML = `<div id="qRows">${xPdfRow(o.draft, true, "q")}${xOptsRow(o.draft, true, false, "q")}${xMoreRow(o.draft, true, "q")}</div>`;
+  refineExportOptions(panelBox, { settings: o.draft }, {
+    neutral: true, prefix: "q", preset: o.preset,
+    save: (patch) => { for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete o.draft[k]; else o.draft[k] = v; } o.preset = "custom"; return Promise.resolve(); },
+    repaint: () => paintQueueForm(),
+    onPreset: (id, settings) => { o.preset = id; o.draft = settings ? { ...settings } : {}; paintQueueForm(); },
+  });
+  panelBox.onchange = (e) => {                                   // what the panel does not know by name: the PDFs, the extra files, the two switches
+    const x = e.target; if (x.dataset.k) return;
+    if (x.id === "qOcr") o.draft.ocr = x.checked; else if (x.id === "qOwn") o.draft.own_page_sizes = x.checked;
+    else if (x.type === "checkbox" && x.value) {
+      const ids = [...panelBox.querySelectorAll("#qPdf input:checked, [data-slot=extras] input[value]:checked")].map((c) => c.value);
+      if (ids.length) o.draft.variants = ids; else delete o.draft.variants;
+    } else return;
+    o.preset = "custom"; paintQueueForm();
+  };
   const reflect = () => {
-    o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked; o.ocr = $("#qOcr").checked; o.varsAuto = $("#qVarAuto").checked;
-    o.vars = [...document.querySelectorAll("[data-var]:checked")].map((x) => x.dataset.var);
-    document.querySelectorAll("[data-var]").forEach((x) => (x.disabled = o.varsAuto));
-    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qOcr").disabled = o.kind !== "export"; $("#qVars").classList.toggle("hidden", o.kind !== "export"); $("#qPre").classList.toggle("hidden", o.kind !== "export");
+    o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked;
+    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qPanel").classList.toggle("hidden", o.kind !== "export");
     let total = 0, n = 0;
     document.querySelectorAll("#qBooks input[data-book]").forEach((x) => {
       const b = QCAND.find((c) => c.name === x.dataset.book), est = o.force || o.redo ? b.est_full_s : b.est_s;
@@ -166,23 +182,6 @@ function paintQueueForm() {
   $("#qBooks").onchange = reflect; $("#qOpts").onchange = reflect;
   $("#qScope").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.disabled) return; document.querySelectorAll("#qScope button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
   $("#qKind").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#qKind button").forEach((x) => x.classList.toggle("on", x === b)); reflect(); };
-  const pre = $("#qPre");
-  if (pre) pre.onclick = async (e) => {                          // a preset is written into every ticked book when the batch is put into the line
-    const del = e.target.closest("[data-delown]");
-    if (del) { const l = ownPresets(); l.splice(Number(del.dataset.delown), 1); saveOwnPresets(l); o.preset = ""; paintQueueForm(); return; }
-    if (e.target.closest("#qSavePre")) {                         // the options of the first ticked book, as in the export view
-      const first = document.querySelector("#qBooks input[data-book]:checked");
-      if (!first) return toast(t("Tick at least one book on the left"), "warn");
-      const name = (prompt(t("Name of the preset")) || "").trim().slice(0, 30); if (!name) return;
-      try {
-        const st = (await api(`projects/${encodeURIComponent(first.dataset.book)}`)).settings || {};
-        saveOwnPresets([...ownPresets().filter((x) => x.name !== name), { name, settings: Object.fromEntries(OWN_KEYS.filter((k) => st[k] !== undefined).map((k) => [k, st[k]])) }]);
-      } catch (err) { return toast(tsrv(err.message), "bad"); }
-      paintQueueForm(); return;
-    }
-    const b = e.target.closest("[data-pre]"); if (!b) return;
-    o.preset = b.dataset.pre; paintQueueForm();
-  };
   $("#qGo").onclick = async () => {
     reflect();
     const chosen = [...document.querySelectorAll("#qBooks input[data-book]:checked")].map((x) => QCAND.find((l) => l.name === x.dataset.book)); if (!chosen.length) return toast(t("Choose at least one book"), "warn");
@@ -191,10 +190,9 @@ function paintQueueForm() {
     try {
       for (const b of chosen) {                                                       // one by one: the line keeps the order of the list
         const body = { kind: o.kind, projects: [b.name] };
-        if (o.kind === "export" && presetSettings()) await api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { settings: presetSettings() });
+        if (o.kind === "export" && Object.keys(o.draft).length) await api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { settings: o.draft });      // what was chosen goes into the book, as in its own export view
         if (o.kind === "export") {
-          if (o.force) body.force = true; if (o.redo) body.redo_ocr = true; body.ocr = o.ocr;
-          if (!o.varsAuto && o.vars.length) body.variants = o.vars;
+          if (o.force) body.force = true; if (o.redo) body.redo_ocr = true;
           if (o.part && !o.force && b.state === "behind" && b.behind.length < 2) body.only = b.behind;
         } else if (o.force) body.force = true;
         const r = await api("jobs/batch", "POST", body);
@@ -208,13 +206,7 @@ function paintQueueForm() {
   };
   reflect();
 }
-/** The settings of the chosen preset (a built-in one or one of one's own), or null for "as set in each book". */
-function presetSettings() {
-  if (!QOPT.preset) return null;
-  if (QOPT.preset.startsWith("own:")) return (ownPresets()[Number(QOPT.preset.slice(4))] || {}).settings || null;
-  return (PRESETS().find(([id]) => id === QOPT.preset) || [])[3] || null;
-}
-const QOPT = { preset: "", kind: "export", part: true, force: false, redo: false, ocr: true, varsAuto: true, vars: ["color", "gray", "bw"] };
+const QOPT = { preset: "", draft: {}, kind: "export", part: true, force: false, redo: false };
 
 document.addEventListener("click", async (e) => {                // move a waiting task
   const b = e.target.closest("[data-qmove]"); if (!b) return;

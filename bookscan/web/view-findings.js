@@ -189,7 +189,7 @@ async function viewExport() {
     ${i.size_mb ? `<li class="yes">${esc(t("This book takes {s} on the disk", { s: fmtMB(i.size_mb) }))} · <a href="#" data-gostore>${esc(t("Storage"))}</a></li>` : ""}</ul></div>`;
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
   v.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="b" id="xQueue" title="${esc(t("Several books one after another, with options"))}">${esc(t("Queue"))}</button> <button class="b" id="xRepair" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button> <button class="b" id="xSurvey" title="${esc(t("Pages photographed more than once: what was kept, calculated into one or put aside"))}">${esc(t("Shots"))}</button>${isBulk() ? ` <button class="b" id="xDocs">${esc(t("Documents"))}</button>` : ""}</div>` + staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
-   <div class="card"><div class="row" id="xPdf"><span class="hint">${esc(t("Which PDFs:"))}</span>${[["color", t("color")], ["gray", t("gray")], ["bw", t("black and white")], ["clean", t("paper structure removed (much smaller)")], ["compact", t("compact (text as mask, smallest)")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}" ${vars_.includes(id) ? "checked" : ""}> ${esc(label)}</label>`).join("")}</div>
+   <div class="card">${xPdfRow(i.settings)}
    <div class="row xbtns" style="margin-top:8px">
      <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
@@ -197,14 +197,9 @@ async function viewExport() {
      <button class="b" data-job="export" data-trial="1" title="${esc(t("Ten pages from the body of the book as PDFs, to judge the look in a minute. The files of the whole book stay as they are."))}">${esc(t("Trial: 10 pages"))}</button>
      <button class="b" data-renew="pdf,text"">${esc(t("Renew all files"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button></div>
-   <div class="row xopts">
-     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xOcr" ${i.settings.ocr === false ? "" : "checked"}> OCR (${esc(i.settings.ocr_langs)})</label>
-     <label style="flex-direction:row;align-items:center;gap:6px" title="${esc(t("Off: they are shrunk onto the page size of the book"))}"><input type="checkbox" id="xOwn" ${i.settings.own_page_sizes === false ? "" : "checked"}> ${esc(t("Fold-outs and maps keep their own size"))}</label>
-     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xForce"> ${esc(t("recompute everything"))}</label>
-     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="xVit"> ${esc(t("also a folder to hand on (opens in any browser)"))}</label>
-     <label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label></div>
+   ${xOptsRow(i.settings)}
      <div id="jobs" style="margin-top:12px"></div></div>
-   <div class="row" style="margin-top:8px" id="xMore"><span class="hint">${esc(t("Also write:"))}</span>${[["alto", "METS/ALTO"], ["protocol", t("Processing record")], ["marks", t("Marked passages")], ["timelapse", t("Time-lapse")], ["master", t("Master copy")]].map(([id, label]) => `<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" value="${id}"> ${esc(label)}</label>`).join("")}</div>
+   <div style="margin-top:8px">${xMoreRow(i.settings)}</div>
    <div id="marksBox"></div>
    <h3>${esc(t("Files"))}</h3><div class="card" id="files"></div>
    <h3>${esc(t("Chapters"))}</h3><div class="card" id="chBox">…</div>
@@ -354,7 +349,7 @@ function paintJobs() {
       : x.result && x.kind === "export" && x.result.copied_to ? " - " + t("copied to {p}", { p: x.result.copied_to })
       : x.result && x.kind === "move" ? " - " + x.result.folder : x.result && x.kind === "process" ? " - " + t("{n} pages ready", { n: x.result.pages }) : "";
     const state = x.state === "cancelled" ? t("cancelled - start it again to continue") : x.state === "error" ? t("Error: {e}", { e: tsrv(x.error) }) : x.state === "done" ? t("done") + said : jobSay(x);
-    return `<div class="job"><b>${esc(jobKind(x.kind))}</b> · ${esc(state)}${stepBar(x, pct)}${overallBar(x)}${x.state === "running" || x.state === "queued" ? `<div class="row jobact"><button class="b" data-pause="${x.id}" data-to="${x.paused ? "resume" : "pause"}">${esc(x.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${x.id}" ${x.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>${x.started ? `<span class="hint">${esc(t("running for {m} min", { m: Math.max(1, Math.round((Date.now() / 1000 - x.started) / 60)) }))}</span>` : ""}</div>` : ""}</div>`;
+    return `<div class="job"><b>${esc(jobKind(x.kind))}</b> · ${esc(state)}${stepBar(x, pct)}${overallBar(x)}${x.state === "running" || x.state === "queued" ? `<div class="row jobact"><button class="b" data-pause="${x.id}" data-to="${x.paused ? "resume" : "pause"}">${esc(x.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${x.id}" ${x.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${x.id}" ${x.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>${x.started ? `<span class="hint">${esc(t("running for {m} min", { m: Math.max(1, Math.round((Date.now() / 1000 - x.started) / 60)) }))}</span>` : ""}</div>` : ""}</div>`;
   }).join("") || `<span style="color:var(--dim)">${esc(t("No running task."))}</span>`;
 }
 

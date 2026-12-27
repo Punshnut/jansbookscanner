@@ -71,6 +71,8 @@ def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
         units.update({"OCR": ocr_n, "Tables and formulas": n if (force or not exported) else 0, "Text and page numbers": 2 * n,
                       "Full text and extras": max(6, n) if "text" in only else 0,
                       **{f"PDF {v}": (n if full_pdf else max(1, n // 20)) if "pdf" in only else 0 for v in variants}})
+    elif kind == "check" and p.setting("ocr") is not False:           # a check reads the text and the page numbers too (the export then finds them in the cache)
+        units.update({"OCR": ocr_n, "Text and page numbers": 2 * n})
     return units
 
 

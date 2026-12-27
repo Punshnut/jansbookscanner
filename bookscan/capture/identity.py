@@ -42,10 +42,24 @@ def _could_match(q: np.ndarray, q2: np.ndarray, desc: np.ndarray) -> bool:
     return passing >= max(10, SAME * min(len(q), len(d)))
 
 
+_PAIRS: dict = {}          # (id of a, id of b) -> (a, b, answer): one pair is asked several times in a row (the share, then each half); a and b are kept so that their ids stay theirs
+
+
 def _inliers(a: dict | None, b: dict | None):
     """(the features of `a` that `b` shows again at consistent places, as indices) or None."""
     if not a or not b:
         return None
+    hit = _PAIRS.get((id(a), id(b)))
+    if hit is not None and hit[0] is a and hit[1] is b:
+        return hit[2]
+    out = _inliers_of(a, b)
+    if len(_PAIRS) > 3000:
+        _PAIRS.clear()
+    _PAIRS[(id(a), id(b))] = (a, b, out)
+    return out
+
+
+def _inliers_of(a: dict, b: dict):
     pairs = one_to_one(a["desc"].astype(np.float32), b["desc"].astype(np.float32))
     if len(pairs) < 10:
         return None
@@ -108,6 +122,8 @@ class FingerprintStore:
         self.dir, self.old = self.root / "cache" / "fp2", self.root / "cache" / "fp"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.mem: dict[int, dict | None] = {}
+        self._pairs: dict | None = None
+        self._dirty = False
         self._making = threading.Lock()
         if any(self.old.glob("s*.npz")):
             threading.Thread(target=self._convert, daemon=True).start()
@@ -150,6 +166,40 @@ class FingerprintStore:
                 fp = None
         self.mem[cid] = fp
         return fp
+
+    @staticmethod
+    def _mark(fp: dict | None) -> str:
+        return hashlib.md5(fp["desc"].tobytes()).hexdigest()[:10] if fp else ""
+
+    def pair(self, a_id: int, b_id: int, a: dict | None, b: dict | None) -> float:
+        """match(a, b), remembered in cache/fp2/pairs.json between runs: two captures that did not change are not compared again at every check (a book of 800 pages is
+        about 5000 comparisons, a few milliseconds each). A pair is made again if the fingerprint of one of the two changed."""
+        if not a or not b:
+            return 0.0
+        if self._pairs is None:
+            try:
+                d = json.loads((self.dir / "pairs.json").read_text())
+                self._pairs = d if isinstance(d, dict) else {}
+            except (OSError, ValueError):
+                self._pairs = {}
+        ka, kb = self._mark(a), self._mark(b)
+        rec = self._pairs.get(f"{a_id}:{b_id}")
+        if rec and rec[0] == ka and rec[1] == kb:
+            return float(rec[2])
+        score = match(a, b)
+        self._pairs[f"{a_id}:{b_id}"] = [ka, kb, score]
+        self._dirty = True
+        return score
+
+    def flush(self):
+        if self._pairs is not None and self._dirty:
+            try:
+                tmp = self.dir / "pairs.tmp"
+                tmp.write_text(json.dumps(self._pairs))
+                os.replace(tmp, self.dir / "pairs.json")
+                self._dirty = False
+            except OSError:
+                pass
 
     def known(self) -> list[int]:
         return sorted({int(f.stem[1:]) for d in (self.dir, self.old) for f in d.glob("s*.npz")})

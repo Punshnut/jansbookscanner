@@ -17,7 +17,7 @@ jbs is software, not conservation advice. It cannot see the condition of a parti
 
 ## Light, heat and the room
 
-- Use **cool LED light** (no heat, no ultraviolet). Lamps that warm the paper, flash lights at very short distance and daylight in direct sun are not good for books.
+- Use **cool LED light** (no heat, no ultraviolet), preferably soft: matte soft boxes, a diffuser, or a lamp bounced off a white wall or board ([Practical tips](tips.md#light)). Lamps that warm the paper, flash lights at very short distance and daylight in direct sun are not good for books.
 - Switch the lamp off between captures if you pause for long; do not leave a book lit for hours.
 - Work at a clean, stable table, away from drinks, food and open windows. Do not scan books that are damp or mouldy.
 

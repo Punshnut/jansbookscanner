@@ -428,11 +428,13 @@ function paintFlat() {
     let tries = 0;
     const load = () => { img.src = `/api/${P("images/page/" + key)}?w=600&try=${tries}`; };
     img.onload = () => img.classList.remove("waiting");
-    img.onerror = () => { if (++tries < 40 && img.isConnected) setTimeout(load, 1500); };
+    img.onerror = () => { if (img.isConnected) setTimeout(load, retryAfter(++tries)); };       // the picture is made in the background: ask again, less and less often, for as long as it is shown
     load();
     return img;
   }));
 }
+/** Seconds between two asks for a picture that is not there yet: 1.5 s at first, up to 20 s (a book that is processed late must not be asked 1000 times). */
+const retryAfter = (n) => Math.min(20000, Math.round(1500 * 1.35 ** Math.min(n, 12)));
 /**
  * Full-screen readout (page count, state, lamp) that can be read from the scanning position.
  */
@@ -514,7 +516,7 @@ async function stripFill() {
         let tries = 0;
         const load = () => { img.src = `/api/${P("images/page/" + pg.key)}?w=260&try=${tries}`; };
         img.onload = () => { img.classList.remove("waiting"); chip.className = "chip found"; cap.classList.add("ready"); };
-        img.onerror = () => { if (++tries < 60 && img.isConnected) setTimeout(load, 1500); else chip.className = "chip none"; };
+        img.onerror = () => { if (tries > 8) chip.className = "chip none"; if (img.isConnected) setTimeout(load, retryAfter(++tries)); };       // not given up: a busy computer makes it late, not wrong
         load();
         return w;
       }));

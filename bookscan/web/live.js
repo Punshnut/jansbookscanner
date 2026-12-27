@@ -6,6 +6,7 @@
  */
 function connect() {
   const es = new EventSource("/api/events");
+  const first = !S.timersOn; S.timersOn = true;         // the stream is made anew whenever it falls silent; the timers and listeners of the page are set up once (a night without a server left thousands of them, 1400 questions a second)
   window.liveEvents = es; S.eventAt = Date.now();
   es.addEventListener("state", (e) => {
     S.eventAt = Date.now();
@@ -52,29 +53,57 @@ function connect() {
   es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); }      // the numbers of the new captures were read: what is still missing is asked again
     if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
   es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
+  es.addEventListener("web", (e) => {                     // jbs was updated while this page was open (or the page came from older files): the old scripts may not fit the new server
+    const mine = (document.querySelector('meta[name="jbs-web"]') || {}).content;
+    if (mine && mine !== e.data && !S.staleShown) { S.staleShown = true; banner(`<b>${esc(t("jbs was updated. Reload the page to use the new version."))}</b> <span class="sp"></span><button class="b pri" onclick="location.reload()">${esc(t("Reload"))}</button><button class="b" onclick="banner('')">OK</button>`); }
+  });
   function exportDone(j) {                // a finished export tells what it made and whether the files were checked, so the bell holds the details as an unread message
     const m = j.result.summary, sec = m.seconds || 0;
     const head = t("Export finished: {book} - {pages} pages, {files} files ({mb} MB), {time}", { book: bookTitle(j.project), pages: m.pages, files: m.files, mb: m.mb, time: sec >= 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec} s` });
     return head + " - " + (m.problems ? t("{n} problems found when the files were opened again", { n: m.problems }) : t("all {n} files checked, no problems", { n: m.checked }));
   }
   function takeJobs(list) {
-    S.jobs = list; paintJobs(); paintWork(); if (typeof paintQueueBadge === "function") paintQueueBadge();
-    const first = !S.jobsSeen;                         // the jobs this page has told about (kept over a reload): one finished job is announced once, however late the list reaches the page
-    if (first) { try { S.jobsSeen = new Set(JSON.parse(sessionStorage.getItem("jobsSeen") || "[]")); } catch { S.jobsSeen = new Set(); } }
-    S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
+    S.jobs = list;
+    announceJobs(S.jobs);                               // first: a view that fails to paint must not swallow the message that a job finished
+    for (const f of [paintJobs, paintWork, () => typeof paintQueueBadge === "function" && paintQueueBadge()]) { try { f(); } catch (err) { console.error(err); } }
+  }
+  /** What finished is told once per page and per browser, however it reaches the page: by the stream, by the list, or by the history that a page
+   * asks for after it slept, was reloaded or opened later. `toldUntil` is the time up to which this page knows what ended (kept over a reload; a
+   * browser that had no page open starts from the time its last page was alive), so every browser gets every message and none gets one twice. */
+  function announceJobs(list) {
+    if (!S.jobsSeen) { try { S.jobsSeen = new Set(JSON.parse(sessionStorage.getItem("jobsSeen") || "[]")); } catch { S.jobsSeen = new Set(); } }
+    list.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").sort((a, b) => (a.ended || 0) - (b.ended || 0)).forEach((j) => {
       const key = j.id + j.state + Math.round(j.ended || 0);
-      if (first && j.ended && Date.now() / 1000 - j.ended > 20) S.jobsSeen.add(key);              // old news at the first look: not told again
+      if (j.ended && j.ended <= S.toldUntil) S.jobsSeen.add(key);                                 // old news: this page already knows it
       if (!S.jobsSeen.has(key)) {
         S.jobsSeen.add(key); try { sessionStorage.setItem("jobsSeen", JSON.stringify([...S.jobsSeen].slice(-60))); } catch { /* no storage: told once per page */ } toast(j.state === "cancelled" ? t("{k} cancelled", { k: jobKind(j.kind) }) : j.state === "done" ? (j.kind === "export" && j.result && j.result.summary ? exportDone(j) : t("{k} finished", { k: jobKind(j.kind) })) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? (j.result && j.result.summary && j.result.summary.problems ? "bad" : "ok") : "bad"); for (const w of (j.state === "done" && j.result && j.result.summary && j.result.summary.watch) || []) toast(w.kind === "slower" ? t("Development export tracker (it compares each export with the last one of this book): slower, {now} s per page against {was} s", w) : t("Development export tracker (it compares each export with the last one of this book): more findings, {now} warnings against {was}", w), "warn");
         if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
       refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "history") viewHistory(); if (S.view === "todo" || S.view === "overview") viewTodo(); }
+      if (j.ended && j.ended > S.toldUntil) { S.toldUntil = j.ended; try { sessionStorage.setItem("toldUntil", String(j.ended)); } catch { /* the page keeps it in memory */ } }
     });
   }
+  /** Asks what ended since jbs started (the stream only carries the last minutes): after a sleep, a reload, a lost connection. */
+  async function catchUpJobs() {
+    try {
+      const r = await fetch("/api/jobs/history", { headers: { "X-JBS": "1" } });      // quietly: a background question must not put a red message up when the server is busy or restarting
+      if (!r.ok) return;
+      const rows = await r.json();
+      announceJobs(rows.map((r) => ({ ...r, result: { summary: r.summary, left_out: r.left_out } })));
+    } catch { /* the next round */ }
+  }
+  es.addEventListener("open", catchUpJobs);
+  if (first) { document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUpJobs(); }); poll(catchUpJobs, 30000); }
+  if (S.toldUntil === undefined) {                       // fixed before this page writes its own sign of life
+    const now = Date.now() / 1000, mine = Number(sessionStorage.getItem("toldUntil")), was = Number(localStorage.getItem("jbsAliveAt"));
+    S.toldUntil = mine || (was && now - was < 12 * 3600 ? was : now);
+  }
+  const alive = () => { try { localStorage.setItem("jbsAliveAt", String(Date.now() / 1000)); } catch { /* no storage */ } };
+  alive(); if (first) { setInterval(alive, 15000); addEventListener("pagehide", alive); }
   // the stream is the fast way; if one report never arrives (a sleeping tab, a stalled connection) the list is asked for as well, so a finished job never stays "running"
-  setInterval(async () => { if (document.hidden || !S.jobs.some((j) => j.state === "running" || j.state === "queued")) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
+  if (first) poll(async () => { if (document.hidden || !S.jobs.some((j) => j.state === "running" || j.state === "queued")) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
   // what is open on the screen follows the work behind it: findings that the check no longer finds go away, the badges and the list of tasks follow, without a click
   let lastIssues = null;
-  setInterval(async () => {
+  if (first) poll(async () => {
     if (document.hidden || !S.project) return;
     const book = S.project;
     if (S.view === "todo" || S.view === "overview") { if (!document.querySelector("#v-" + S.view + " input:focus")) viewTodo(); return; }
@@ -174,7 +203,7 @@ function speakAdvice() {              // only serious findings about the last fe
     if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}: please retake", { n: a.pos })); u.lang = speechLang(); speechSynthesis.speak(u); }
   });
 }
-setInterval(refreshAdvice, 4000);
+poll(refreshAdvice, 4000);
 // Audible feedback in the browser: a short beep and/or speech output (settings "sound" and "speech")
 function feedback() {
   const st = (S.info && S.info.settings) || {};

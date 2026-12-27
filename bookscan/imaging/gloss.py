@@ -343,7 +343,38 @@ def cone_share(img: np.ndarray) -> float:
     haze = ((book.min(axis=2) > 150) & (hsv[..., 1] < 80) & pictures & (gray > paper + HAZE_ABOVE_PAPER)).astype(np.uint8)
     haze = cv2.morphologyEx(haze, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
     haze = cv2.morphologyEx(haze, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))       # a cone, not bright paint strokes
-    return float(haze.sum() / max(1, pictures.sum()))
+    return max(float(haze.sum() / max(1, pictures.sum())), 0.4 * stripe_share(img))
+
+
+STRIPE_BUMP = 30           # grey levels a lamp stripe must stand out from the picture around it (real ones: 40 to 60; drawings and screenshots stay below)
+
+
+def stripe_share(img: np.ndarray) -> float:
+    """Share of the columns of the printed pictures that a vertical lamp stripe washes out: lighter and paler than the picture on both sides of it.
+    The haze test above wants the reflection to be brighter than the paper; on a dark photograph (a view from the air) it is only a pale band."""
+    found = _book_pictures(img)
+    if not found or found[1].mean() < 0.04:
+        return 0.0
+    from scipy.ndimage import median_filter, uniform_filter1d
+    book, pic = found
+    g = cv2.cvtColor(book, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    sat = cv2.cvtColor(book, cv2.COLOR_BGR2HSV)[..., 1].astype(np.float32)
+    w = book.shape[1]
+    cnt = pic.sum(axis=0)
+    ok = cnt > 0.35 * pic.shape[0]
+    if ok.sum() < 0.1 * w:
+        return 0.0
+    idx = np.nonzero(ok)[0]
+    columns = []
+    for plane in (g, sat):
+        m = (plane * pic).sum(axis=0) / np.maximum(cnt, 1)
+        m = np.interp(np.arange(w), idx, m[idx])
+        smooth = uniform_filter1d(m, int(0.01 * w) + 1)
+        columns.append((smooth, median_filter(smooth, size=int(0.25 * w) | 1, mode="nearest")))
+    bump, drop = columns[0][0] - columns[0][1], columns[1][1] - columns[1][0]
+    if float(bump[ok].max()) < STRIPE_BUMP:
+        return 0.0
+    return float((ok & (bump > 14) & (drop > 6)).sum() / max(1, ok.sum()))
 
 
 def clear_cones(a: np.ndarray, b: np.ndarray, moved: list | None = None) -> np.ndarray:

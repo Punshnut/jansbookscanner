@@ -3,10 +3,14 @@ ornaments and dirt. Works on the hOCR structure, so the PDF text layer and every
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
 
+from ..core import codeversion as CV
+from ..core.memo import Memo, file_mark, key
 from ..imaging.figures import figure_mask
 
 SURE_IN_PICTURE = 80      # inside a printed picture (map, portrait with names) only words read this surely stay
@@ -25,8 +29,22 @@ def looks_like_word(text: str) -> bool:
     return bool(WORDLIKE.match(core)) and (len(core) <= 2 or bool(VOWEL.search(core)))
 
 
-def picture_mask(flat_path: str, size: tuple[int, int]) -> np.ndarray | None:
-    """Where pictures are printed on the page, in the coordinates of the recognised text (width, height)."""
+@lru_cache(maxsize=1)
+def _mask_code() -> str:
+    return CV.version(Path(__file__).resolve().parent.parent / "imaging" / "figures.py", ["figure_mask"])
+
+
+def picture_mask(flat_path: str, size: tuple[int, int], memo: Memo | None = None) -> np.ndarray | None:
+    """Where pictures are printed on the page, in the coordinates of the recognised text (width, height). With a memo a page that is known to have none is not
+    looked at again until its picture or the code changes."""
+    if memo is not None and Path(flat_path).is_file():
+        made = []
+
+        def look() -> bool:
+            made.append(picture_mask(flat_path, size))
+            return made[0] is not None
+        some = memo.get(key("picture_mask", _mask_code(), file_mark(flat_path)), look, keep_empty=True)
+        return made[0] if made else picture_mask(flat_path, size) if some else None
     img = cv2.imread(flat_path)
     if img is None:
         return None

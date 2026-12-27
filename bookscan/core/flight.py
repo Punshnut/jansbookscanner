@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import logging.handlers
 import os
 import sys
 import threading
@@ -27,6 +28,20 @@ _dir: Path | None = None
 _used = 0
 
 
+KEEP_DAYS = 14           # days of the daily logs and pictures that are kept
+
+
+def _prune(folder: Path) -> None:
+    """Remove what is older than KEEP_DAYS (the folder grew without end over weeks of scanning)."""
+    old = time.time() - KEEP_DAYS * 86400
+    for f in list(folder.glob("*.jsonl")) + list((folder / "frames").glob("*.jpg")):
+        try:
+            if f.stat().st_mtime < old:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def start() -> None:
     """Open the folder, catch crashes of threads and copy the debug log into it. Does nothing if switched off."""
     global _dir, _used
@@ -34,8 +49,9 @@ def start() -> None:
         return
     _dir = config.SCANS_ROOT.expanduser() / "_flight"
     (_dir / "frames").mkdir(parents=True, exist_ok=True)
+    _prune(_dir)
     _used = sum(f.stat().st_size for f in _dir.rglob("*") if f.is_file())
-    handler = logging.FileHandler(_dir / "debug.log", encoding="utf-8")
+    handler = logging.handlers.RotatingFileHandler(_dir / "debug.log", maxBytes=5_000_000, backupCount=2, encoding="utf-8")      # a long run must not fill the disk
     handler.setFormatter(logging.Formatter("%(asctime)s %(threadName)s %(message)s"))
     log.addHandler(handler)
     log.setLevel(logging.DEBUG)

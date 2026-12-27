@@ -60,8 +60,22 @@ def caught_up_block():
     print("caught-up block ok")
 
 
+def stray_number_in_a_line():
+    """The last line of a full page of code reads "TLSv1. 2 enabled" in the foot band: the number in the middle of a line is no folio, the 111 at the end of the foot line is."""
+    h = O._Hocr()
+    h.page = (0, 0, 3000, 4400)
+    h.words = [("TLSv1.1", 84, 503, 3919, 800, 3960), ("disabled", 96, 855, 3918, 1100, 3966), ("TESVI.", 29, 503, 4000, 700, 4044),
+               ("2", 94, 716, 4003, 738, 4044), ("enabled", 95, 856, 4001, 1086, 4048), ("111", 87, 2594, 4272, 2653, 4314)]
+    h.angles = [0] * 6
+    h.lines = [{"bbox": (503, 3918, 1120, 3966), "words": ["TLSv1.1", "disabled"], "at": 0}, {"bbox": (503, 4000, 1086, 4048), "words": ["TESVI.", "2", "enabled"], "at": 2},
+               {"bbox": (2594, 4272, 2653, 4314), "words": ["111"], "at": 5}]
+    assert O.page_label_candidate(h)[0] == "111", O.page_label_candidate(h)
+    print("a number in the middle of a line is no folio ok")
+
+
 if __name__ == "__main__":
     main()
+    stray_number_in_a_line()
     running_heads()
     plates_with_a_spread()
     caught_up_block()

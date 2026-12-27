@@ -6,6 +6,7 @@ all of them only on request in "ask" mode) and undo (every applied run is writte
 What the changes leave out of date follows from output/stale.py, so the next export can be limited to that."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -184,15 +185,30 @@ REPEAT_NEAR = 8         # a second shot lies within this many captures of the fi
 TEXT_SHARE, TEXT_WORDS, TEXT_OTHER = 0.7, 60, 0.12     # the text of two shots: this share of the words in common, at least this many words each
 
 
+_WORDS: dict = {}          # (file, size, time) -> the words of a page: every page is compared with a few others, and reading the hOCR is the slow part
+
+
 def _page_words(p, q) -> set[str]:
     """The longer words of a page as the text recognition read it (empty if it has not been read yet)."""
     from ..text import ocr as O
     f = p.root / "cache" / "ocr" / f"{q.key}.hocr"
     try:
-        h = O.parse_hocr(f) if f.is_file() else None
+        st = f.stat()
     except OSError:
         return set()
-    return {w[0].lower() for w in h.words if len(w[0]) > 3} if h else set()
+    key = (str(f), st.st_size, st.st_mtime_ns)
+    hit = _WORDS.get(key)
+    if hit is not None:
+        return hit
+    try:
+        h = O.parse_hocr(f)
+    except OSError:
+        return set()
+    words = {w[0].lower() for w in h.words if len(w[0]) > 3} if h else set()
+    if len(_WORDS) > 1500:
+        _WORDS.clear()
+    _WORDS[key] = words
+    return words
 
 
 def same_text(p, pages, a: int, b: int) -> bool:
@@ -237,7 +253,8 @@ def find_repeats(p) -> list[Finding]:
                     if img is not None:
                         store.put(c, fingerprint(img))
             a, b = store.get(cid), store.get(other)
-            by_text = not (a and b and match(a, b) >= REPEAT)
+            score = store.pair(cid, other, a, b)
+            by_text = not (a and b and score >= REPEAT)
             if not by_text and (half_repeat(a, b) or half_repeat(b, a)):
                 continue                                                    # one page of the shot is the same, the other is not: a page would be lost
             if by_text and not same_text(p, pages, cid, other):
@@ -251,6 +268,7 @@ def find_repeats(p) -> list[Finding]:
                                where[other] + where[cid], True, ["pages", "labels", "order"], {"capture": cid, "other": other, "text": by_text, **_verdict(p, cid, other)},
                                {"a": cid, "b": other, "pa": where[other][0], "pb": where[cid][0]}))
             break
+    store.flush()
     if len(out) > max(5, REPEAT_MAX_SHARE * len(order)):
         for f_ in out:                                                  # this many at once is more likely a mistake of the matching than 'a shot too many'
             f_.certain = False

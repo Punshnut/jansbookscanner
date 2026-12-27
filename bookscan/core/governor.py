@@ -18,12 +18,27 @@ def watch_scan(fn) -> None:
         _watch[0] = fn
 
 
+_last_scan = [0.0]                 # when a scan was last seen running
+
+
 def scanning() -> bool:
     fn = _watch[0]
     try:
-        return bool(fn()) if fn else False
+        on = bool(fn()) if fn else False
     except Exception:  # noqa: BLE001
-        return False
+        on = False
+    if on:
+        import time
+        _last_scan[0] = time.time()
+    return on
+
+
+def quiet_for() -> float:
+    """Seconds since a scan was last seen running (a large number if none was)."""
+    import time
+    if scanning():
+        return 0.0
+    return time.time() - _last_scan[0] if _last_scan[0] else 1e9
 
 
 def reserve() -> int:

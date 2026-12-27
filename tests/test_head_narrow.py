@@ -31,4 +31,16 @@ for ruler in (False, True):
     print("OK  " if ok else "FAIL", "head found" + (" below marks of the mat" if ruler else " on a narrow page"), m["header"], m["text_box"])
     if not ok:
         sys.exit(1)
+# a short head (page number and the short title of the chapter, "296 | EPILOG") stands apart from the body: it is the head, and the page is held by it
+img = np.full((1600, 1400, 3), 240, np.uint8)
+rng = np.random.default_rng(2)
+for a, b, y in [(300, 420, 150)] + [(300, 1200, 380 + k * 40) for k in range(18)]:
+    for x in range(a, b, 14):
+        if rng.random() > 0.15:
+            img[y:y + 14, x:x + 9] = 20
+m = measure_page(img)
+ok = bool(m["header"]) and abs(m["header"][1] - 150) < 12
+print("OK  " if ok else "FAIL", "a short head standing apart is the head", m["header"], m["text_box"])
+if not ok:
+    sys.exit(1)
 print("Result: all ok")

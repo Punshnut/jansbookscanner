@@ -110,7 +110,8 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
     for a, b, title in blocks(len(pages), chapters):
         rows = per[a - 1: b]
         c = [r["conf"] for r in rows if r["conf"] is not None]
-        t = [r["dev"] if r["dev"] is not None else abs(r["top"] - top0) for r in rows if r["top"] is not None] if top0 is not None else []
+        body = rows[1:] if title and len(rows) > 3 else rows            # the first page of a chapter starts lower or higher by design (a chapter title above the text)
+        t = [r["dev"] if r["dev"] is not None else abs(r["top"] - top0) for r in body if r["top"] is not None] if top0 is not None else []
         r_ = [r["rms"] for r in rows if r["rms"] is not None]
         n_issues = sum(by_page.get(q, 0) for q in range(a, b + 1))
         blk = {"first": a, "last": b, "title": title, "pages": b - a + 1, "conf": statistics.mean(c) if c else None,

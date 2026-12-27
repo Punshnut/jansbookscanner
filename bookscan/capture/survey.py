@@ -96,10 +96,11 @@ def groups(project, near: int = NEAR) -> list[list[dict]]:
                     img = cv2.imread(str(project.root / x["file"]))
                     if img is not None:
                         store.put(x["id"], fingerprint(img))
-            m = match(*((cover_fp[s["id"]], cover_fp[o["id"]]) if covers else (store.get(s["id"]), store.get(o["id"]))))
+            m = match(cover_fp[s["id"]], cover_fp[o["id"]]) if covers else store.pair(s["id"], o["id"], store.get(s["id"]), store.get(o["id"]))
             if m >= (COVER_SAME if (kind.get(s["id"]) or kind.get(o["id"])) else SAME):   # other pages stay under 0.03: a half soft shot still reaches this
                 parent[root_of(s["id"])] = root_of(o["id"])
                 s["link"] = max(s.get("link", 0.0), m)        # how surely this shot is the page of an earlier one
+    store.flush()
     by: dict[int, list[dict]] = {}
     for s in shots:
         by.setdefault(root_of(s["id"]), []).append(s)

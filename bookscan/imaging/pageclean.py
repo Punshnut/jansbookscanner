@@ -84,7 +84,7 @@ def wipe_mat_strips(img: np.ndarray, pictures: np.ndarray | None = None) -> tupl
     return out, wiped
 
 
-def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.004) -> tuple[np.ndarray, int]:
+def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.004, strict: bool = False) -> tuple[np.ndarray, int]:
     """Wipe what the cutting mat's ruler left above or below the page: a tall, wide run of ink at the border, then a gap.
 
     A running head or folio is a line or two of text (under 2.5 % of the page height) and a folio is narrow, so a run that is
@@ -114,12 +114,14 @@ def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.00
             continue
         a, b = runs[0] if top else runs[-1]
         near = a if top else band - 1 - b                                   # distance of the run from the page border
-        gap = (runs[1][0] - b if top else a - runs[-2][1]) if len(runs) > 1 else band
+        gap = (runs[1][0] - b if top else a - runs[-2][1]) if len(runs) > 1 else ((band - 1 - b) if top else a)        # (a run that reaches the end of the band is not followed by paper: a picture)
         xs = np.nonzero(ink[a:b + 1].any(axis=0))[0]
         narrow_ok = len(xs) > 0 and (xs[-1] - xs[0]) >= 0.15 * w and near <= 0.012 * h and (b - a + 1) <= 0.012 * h and gap >= gap_min * h      # a few dashes right at the border: rests of the mat's grid
         if len(xs) == 0 or gap < gap_min * h or ((xs[-1] - xs[0]) < 0.5 * w and not narrow_ok):
             continue
         if float(ink[a:b + 1, xs[0]:xs[-1] + 1].mean()) > 0.6:                 # a solid dark bar is no ruler (numerals and ticks leave most of it light)
+            continue
+        if strict and ((b - a + 1) > 0.07 * h or float(ink[a:b + 1, xs[0]:xs[-1] + 1].mean()) > 0.4):      # on a page of pictures only what is clearly a strip of marks: low, and sparse
             continue
         tall, at_border = (b - a + 1) >= 0.028 * h and near <= 0.07 * h, near <= 0.015 * h
         if not (tall or at_border or narrow_ok):                                         # or a thin row of ticks right at the border
@@ -136,6 +138,40 @@ def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.00
             out[edge:] = tone
         wiped += 1
     return out, wiped
+
+
+def outside_to_paper(corr: np.ndarray, pm: np.ndarray | None, flat: np.ndarray | None = None, zone: float = 0.25, black: float = 55.0) -> np.ndarray:
+    """What lies outside the page (the mat with its ruler and numbers, the table) at the border of the straightened picture becomes paper. The page mask says where the
+    page ends; the filling of objects works only a little way in from it and leaves the white marks of the ruler (numerals, ticks on black). Only parts of the outside that
+    reach the border of the picture count, and only in a zone of `zone` of the picture along each side: a gap inside the page mask is never touched. Only what is black
+    (the mat: grey under `black` in `flat`, with the marks standing in it) goes; a printed grey band at the head of the page looks like the mat to the mask and stays."""
+    if pm is None or pm.shape[:2] != corr.shape[:2] or not pm.any():
+        return corr
+    H, W = pm.shape[:2]
+    out = (pm == 0).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(out, connectivity=4)
+    keep = np.zeros_like(out)
+    grey = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if flat is not None and flat.shape[:2] == pm.shape[:2] else None
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if (x == 0 or y == 0 or x + w >= W or y + h >= H) and a >= 0.0005 * H * W:
+            keep[lab == i] = 1
+    near = np.zeros_like(keep)
+    bx, by = int(W * zone), int(H * zone)
+    near[:by] = near[H - by:] = 1
+    near[:, :bx] = near[:, W - bx:] = 1
+    keep &= near
+    if grey is not None:                                          # only the black of the mat and what stands in it (the white numerals and ticks of the ruler): a printed grey band, also where the mask
+        blk = ((grey < black) & (keep > 0)).astype(np.uint8)      # counts it as outside, is lighter than that and stays
+        keep &= cv2.morphologyEx(blk, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    keep = cv2.dilate(keep, np.ones((3, 3), np.uint8))
+    if not keep.any():
+        return corr
+    paper = corr[(pm > 0) & (corr.mean(axis=2) > 190)]
+    tone = np.median(paper, axis=0) if len(paper) > 500 else np.array([245, 245, 245])
+    out_img = corr.copy()
+    out_img[keep > 0] = tone.astype(np.uint8)
+    return out_img
 
 
 def edge_ink(flat: np.ndarray, strip: float = 0.015) -> dict:

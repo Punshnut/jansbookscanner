@@ -61,7 +61,7 @@ def read_pages(pages: list, hocrs: dict, feats: dict, memo: Memo | None = None) 
             gray = cv2.imread(str(f["flat"]), cv2.IMREAD_GRAYSCALE)
             if gray is None:
                 continue
-            codes = memo.get(key("qr", gray.shape, hashlib.sha1(gray.tobytes()).hexdigest()), lambda g=gray: decode(g))
+            codes = memo.get(key("qr", gray.shape, hashlib.sha1(gray.tobytes()).hexdigest()), lambda g=gray: decode(g), keep_empty=True)
             _, _, pw, ph = h.page
             sx, sy = pw / gray.shape[1], ph / gray.shape[0]
             for c in codes:

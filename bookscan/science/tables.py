@@ -157,8 +157,10 @@ def _tesseract_block(crop: np.ndarray, langs: str) -> list:
             return []
 
 
-def _tilt_read(crop: np.ndarray, langs: str) -> tuple[str, float]:
-    """One word set on its side: read turned both ways, the reading with the better confidence wins."""
+def _tilt_read(crop: np.ndarray, langs: str, memo: Memo | None = None) -> tuple[str, float]:
+    """One word set on its side: read turned both ways, the reading with the better confidence wins. The same pixels are read once (an export does not read them again)."""
+    if memo is not None:
+        return tuple(memo.get(key("tilt", crop.shape, crop.tobytes(), langs), lambda: _tilt_read(crop, langs), keep_empty=True))
     best = ("", 0.0)
     for turn in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
         line = cv2.copyMakeBorder(cv2.rotate(crop, turn), 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
@@ -178,7 +180,7 @@ def _tilt_read(crop: np.ndarray, langs: str) -> tuple[str, float]:
     return best
 
 
-def sideways(gray: np.ndarray, box: tuple, words: list[tuple], langs: str, horizontal: list, vertical: list) -> list[tuple]:
+def sideways(gray: np.ndarray, box: tuple, words: list[tuple], langs: str, horizontal: list, vertical: list, memo: Memo | None = None) -> list[tuple]:
     """Headers set on their side (circuit tables, narrow columns): the tall blobs of ink are turned and read; the
     noise the first reading made there is replaced by the word, set on the lowest line of the header."""
     x0, y0, x1, y1 = box
@@ -193,7 +195,7 @@ def sideways(gray: np.ndarray, box: tuple, words: list[tuple], langs: str, horiz
     for i in range(1, n):
         x, y, w, h = (int(v) for v in st[i, :4])
         if h >= TALL * w and h >= 2.5 * line and w >= 0.5 * line and y < 0.5 * (y1 - y0):
-            text, conf = _tilt_read(gray[y0 + y: y0 + y + h, x0 + x: x0 + x + w], langs)
+            text, conf = _tilt_read(gray[y0 + y: y0 + y + h, x0 + x: x0 + x + w], langs, memo)
             if text and conf >= READABLE:
                 found.append((text, conf, x0 + x, y0 + y, x0 + x + w, y0 + y + h))
     if not found:
@@ -313,7 +315,7 @@ def find(page: str, gray: np.ndarray, hocr, langs: str, memo: Memo | None = None
             continue
         again = _read_again(gray, mask, box, langs, memo or Memo(None)) if langs else []
         words = _better(hocr, box, again)
-        words = sideways(gray, box, words, langs, horizontal, vertical) if langs else words
+        words = sideways(gray, box, words, langs, horizontal, vertical, memo) if langs else words
         cells = grid(words, box, vertical)
         if cells:                              # only a table changes the page's text: what was not one keeps its first reading
             _take_over(hocr, box, words)

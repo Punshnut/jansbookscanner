@@ -192,6 +192,16 @@ def normalize_number(text: str) -> str | None:
     return t if _is_number(t) else None
 
 
+def _strip_once(image, box: tuple[int, int, int, int], memo=None) -> list[tuple[str, float]]:
+    """`_read_strip`, remembered by the pixels of the strip (it is read by Tesseract up to seven times)."""
+    if memo is None:
+        return _read_strip(image, box)
+    from ..core.memo import key
+    x0, y0, x1, y1 = box
+    crop = image[max(0, y0):y1, max(0, x0):x1]
+    return [(n, c) for n, c in memo.get(key("number_strip", 1, repr(_read_strip.__defaults__), crop.shape, crop.tobytes()), lambda: _read_strip(image, box))]
+
+
 def _read_strip(image, strip_box: tuple[int, int, int, int], variants=((1, 7, True), (1, 8, True), (1, 10, True), (1, 7, False), (1, 8, False), (1, 10, False), (2, 7, True))) -> list[tuple[str, float]]:
     """OCR one tight strip (x0, y0, x1, y1) with several scales/modes; returns [(number, confidence 0..100)] candidates.
     A lone glyph is only read reliably from a tight, binarised crop, hence the variants."""
@@ -255,7 +265,7 @@ def choose_monotonic(candidates: list[list[tuple[str, float]]], skip_cost: float
     return min(best.values(), key=lambda t: t[0])[1] if best else []
 
 
-def rescan_number_column(h, image, min_conf: int = 40) -> int:
+def rescan_number_column(h, image, min_conf: int = 40, memo=None) -> int:
     """Re-read the right-hand page-number column of a TOC page row by row.
 
     Tesseract often skips or mangles the small numbers there (old-style figures, single digits, a column recognised
@@ -293,7 +303,7 @@ def rescan_number_column(h, image, min_conf: int = 40) -> int:
         todo.append((r, existing, (lo, y0 - pad, hi, y1 + pad)))
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 1, len(todo) or 1))) as ex:         # every strip is read by Tesseract in a process of its own: side by side
-        strips = list(ex.map(lambda t: _read_strip(img, t[2]), todo))
+        strips = list(ex.map(lambda t: _strip_once(img, t[2], memo), todo))
     ready = []
     for (r, existing, _box), read in zip(todo, strips):
         cands = [(n, c) for n, c in (((normalize_number(t) or ""), cf) for t, cf, _w in existing) if n]

@@ -18,7 +18,7 @@ The progress bars, the colours of the work and the gauges of the scan view are e
 - **Pages:** grid with page number, side and warnings. Detail view: raw image, page, analysis, before/after
   comparison; edit number, type and mode; move, delete, rescan. Drag and drop reorders. *Select* stitches several
   captures into one image.
-- **Check:** findings with explanation, suggestion and links.
+- **Check:** findings with explanation, suggestion and links. The check also reads the text and the printed page numbers (when text recognition is on), the same reading as the export, so number gaps, repeated pages and covered numbers show up before the export; an export afterwards finds the text in the cache and reads nothing twice.
 - **Export:** background job with progress, downloads, metadata, detected table of contents. The options are one panel: presets on top (*Archive*, *Reading on screen*, *Phone*, *Text only*), groups below (files, quality and text recognition, text files, reflowed PDF, more files) each with a one-line summary; clicking into the search opens the list of all options with their groups, typing narrows it. *Reading on screen* and *Phone* only set the reflowed PDF; which PDFs are written stays as you chose them (*Archive* sets all three, *Text only* the black-and-white one).
 - **Library:** search across all exported books.
 - **Find in this book** (page overview): finds words in the page text and also in the cells of recognised tables and in the LaTeX of formulas; the hit list says which kind it is.

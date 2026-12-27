@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -15,7 +16,8 @@ import numpy as np
 
 from ..core import progress as PG
 from ..core.log import swallowed
-from ..core.memo import Memo, key
+from ..core import codeversion as CV
+from ..core.memo import Memo, file_mark, key
 from ..output.figures_out import boxes_of, caption_lines, drawings_of, litter, own_number, sliver
 from .clean_read import looks_like_word
 from .ocr import _tess, parse_hocr
@@ -128,6 +130,22 @@ def _read_into(picture: np.ndarray, box: tuple, zoom: float, scale: tuple, hocr,
     return added
 
 
+@lru_cache(maxsize=1)
+def _boxes_code() -> str:
+    return CV.version(Path(__file__).resolve().parent.parent / "output" / "figures_out.py", ["boxes_of", "drawings_of", "litter", "sliver"]) + "1"      # 1: _look below
+
+
+def _look(img, h) -> dict:
+    """The pictures printed on a page of text, as {"size": [W, H], "boxes": [...]}."""
+    H, W = img.shape[:2]
+    _, _, PW, PH = h.page
+    boxes = boxes_of(img)
+    sure = [(w[2] * W / PW, w[3] * H / PH, w[4] * W / PW, w[5] * H / PH) for w in h.words if w[1] >= 60]
+    boxes = sorted(boxes + drawings_of(img, sure, boxes), key=lambda b: (b[1], b[0]))
+    boxes = [b for b in boxes if not litter(img[b[1]:b[3], b[0]:b[2]]) and not sliver(b, (W, H))]        # a rest of the underlay, a hand or the rim of the neighbouring picture is no picture
+    return {"size": [W, H], "boxes": [[int(v) for v in b] for b in boxes]}
+
+
 def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | None = None, memo: Memo | None = None) -> dict[str, list[Figure]]:
     """pages: the pages of the book in order. Every printed picture gets the next number; the cover parts named in
     outer ({page key: "Cover" | "Spine" | "Back"}) are listed by name and not counted."""
@@ -138,21 +156,22 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
         h, f = hocrs.get(p.key), feats.get(p.key)
         if h is None or not f or not f.get("flat"):
             continue
+        if not Path(f["flat"]).is_file():
+            continue
+        _, _, PW, PH = h.page
+        part = (outer or {}).get(p.key, "")
+        whole = bool(part) or (f["measure"].get("mode") in ("fullbleed", "spread") and not f["measure"].get("sheet"))          # a cover, map or plate: the page is the picture
+        look = None
+        if not whole:                                  # the page picture is opened only where it has not been looked at yet, or has pictures to read
+            name = key("figures", _boxes_code(), file_mark(f["flat"]), [PW, PH], [[int(v) for v in w[2:6]] for w in h.words if w[1] >= 60])
+            look = (memo or Memo(None)).get(name, lambda: (lambda im: None if im is None else _look(im, h))(cv2.imread(f["flat"])))
+            if look is None or not look["boxes"]:
+                continue
         img = cv2.imread(f["flat"])
         if img is None:
             continue
         H, W = img.shape[:2]
-        _, _, PW, PH = h.page
-        part = (outer or {}).get(p.key, "")
-        whole = bool(part) or (f["measure"].get("mode") in ("fullbleed", "spread") and not f["measure"].get("sheet"))          # a cover, map or plate: the page is the picture
-        if whole:
-            boxes = [(0, 0, W, H)]
-        else:
-            boxes = boxes_of(img)
-            sure = [(w[2] * W / PW, w[3] * H / PH, w[4] * W / PW, w[5] * H / PH) for w in h.words if w[1] >= 60]
-            boxes = sorted(boxes + drawings_of(img, sure, boxes), key=lambda b: (b[1], b[0]))
-        if not whole:
-            boxes = [b for b in boxes if not litter(img[b[1]:b[3], b[0]:b[2]]) and not sliver(b, (W, H))]        # a rest of the underlay, a hand or the rim of the neighbouring picture is no picture
+        boxes = [(0, 0, W, H)] if whole else [tuple(b) for b in look["boxes"]]
         for box in boxes:
             share = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
             on_text = (share[0] * PW, share[1] * PH, share[2] * PW, share[3] * PH)

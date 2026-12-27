@@ -12,6 +12,8 @@ const S = { project: localStorage.getItem("project") || null, view: "home", scan
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
 
 // ---------------------------------------------------------------- core helpers
+/** Asks again every `ms`, but never before the last answer has come: questions to a server that hangs or is busy must not pile up and then arrive all at once. */
+function poll(fn, ms) { let asking = false; return setInterval(async () => { if (asking) return; asking = true; try { await fn(); } finally { asking = false; } }, ms); }
 let pressed = null;                                      // the button whose click is being handled right now
 document.addEventListener("click", (e) => { pressed = e.target.closest ? e.target.closest("button") : null; setTimeout(() => (pressed = null), 0); }, true);
 async function api(path, method = "GET", body) {
@@ -43,6 +45,7 @@ function setHtml(box, html) {
   box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i, #work .wmini>i, .progress>i, #work .wring-svg").forEach((i) => i.style.setProperty("--now", now));      // the markup is made anew with every repaint: the animations take up where the clock is (each one by its own period, see style.css), so nothing jumps
   return true;
 }
+const mins = (s) => (s < 90 ? t("less than a minute") : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);        // (also used by the work bar: it must not depend on the queue script)
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };

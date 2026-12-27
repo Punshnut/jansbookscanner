@@ -6,6 +6,7 @@ Everything the UI does goes through the API (see api.md); it can also be used wi
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -79,7 +80,7 @@ from ..output import notes as NT
 from ..output import stale as STALE
 from ..output import todos as TODO
 from ..output import verify as V
-from ..output.export import RUNNING, export
+from ..output.export import RUNNING, export, read_for_check as read_text_for_check
 from ..output.library import cite_hits, hit_picture, one_per_book, search
 from ..text import corrections as CO
 from ..text import ocr as O
@@ -101,6 +102,19 @@ from ..core.log import swallowed
 from ..capture.shrink import shrink
 
 WEB = Path(__file__).resolve().parent.parent / "web"
+_STAMP = [0.0, ""]
+
+
+def web_stamp() -> str:
+    """A short mark of the files of the web interface (names, sizes, times): a page that was loaded from older files than the server has now can tell."""
+    if time.time() - _STAMP[0] > 3:
+        h = hashlib.md5()
+        for f in sorted(WEB.glob("*")):
+            if f.suffix in (".js", ".css", ".html"):
+                st = f.stat()
+                h.update(f"{f.name}{st.st_size}{st.st_mtime_ns}".encode())
+        _STAMP[:] = [time.time(), h.hexdigest()[:10]]
+    return _STAMP[1]
 FONTS = Path(__file__).resolve().parent.parent / "fonts"
 PORT = 8765
 HUB = CameraHub()
@@ -277,6 +291,24 @@ class Jobs:
         self._persist()                                # the new order survives a restart
         return moved
 
+    def defer(self, jid: str) -> dict:
+        """A running or waiting job steps back: it is stopped (what it finished stays in the caches) and comes again as a new job right behind the next one in the line,
+        so that something else can have the machine first and this one goes on from where it stopped."""
+        job = self.items.get(jid)
+        if not job or job["state"] not in ("queued", "running"):
+            raise ValueError("Only a job that is waiting or running can step back")
+        with self.lock:
+            others = sorted((x.get("order", 0) for x in self.items.values() if x["state"] == "queued" and x["id"] != jid))
+            job["cancel"] = True
+            if job["state"] == "queued":
+                job.update(state="cancelled", ended=time.time())
+        new = self.create(job["project"], job["kind"], dict(job["params"] or {}))
+        if others and not new.get("already"):
+            with self.lock:
+                new["order"] = others[0] + 0.5                          # behind the next one, before the rest
+        self._persist()
+        return new
+
     def dismiss(self, ids=None):
         with self.lock:
             for j in [j for j in self.items.values() if j["state"] == "interrupted" and (not ids or j["id"] in ids)]:
@@ -289,6 +321,8 @@ class Jobs:
         with self.lock:
             for other in self.items.values():       # a second click must not start the same work twice
                 if other["project"] == project and other["kind"] == kind and other["state"] in ("queued", "running") and not other.get("cancel"):
+                    if (other.get("params") or {}).get("auto") and not (params or {}).get("auto"):
+                        other["params"] = {**other["params"], "auto": False}             # asked for by hand now: no waiting for a quiet moment
                     return {**other, "already": True}
             self.counter += 1
             jid = f"j{self.counter:04d}"
@@ -299,6 +333,12 @@ class Jobs:
         threading.Thread(target=self._estimate, args=(job,), daemon=True).start()
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
+
+    AUTO_QUIET_S = 25                              # seconds without a scan before an automatic job starts
+
+    @classmethod
+    def _ready(cls, job: dict) -> bool:
+        return not (job.get("params") or {}).get("auto") or GV.quiet_for() >= cls.AUTO_QUIET_S
 
     @staticmethod
     def _estimate(job: dict):
@@ -316,7 +356,10 @@ class Jobs:
         """
         while not job.get("cancel"):                  # first come, first served: the oldest waiting job takes the turn
             with self.lock:
-                first = min((j for j in self.items.values() if j["state"] == "queued"), key=lambda j: (j.get("order", 0), j["id"]), default=job)["id"]
+                first = min((j for j in self.items.values() if j["state"] == "queued" and self._ready(j)), key=lambda j: (j.get("order", 0), j["id"]), default=job)["id"]
+            if not self._ready(job):                  # an automatic check waits until the camera has been still for a while (a pause and a go on must not start a check each time)
+                time.sleep(2)
+                continue
             if first == job["id"]:
                 break
             time.sleep(0.3)
@@ -404,7 +447,8 @@ class Jobs:
                         if doubles or moved["changed"] or moved["superseded"]:
                             res = pipeline.run(p, only_new=True, progress=False)
                         fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
-                        issues = V.collect(p, res)
+                        hocrs, labels = read_text_for_check(p, res)    # the text and the page numbers as the export reads them (kept for it): number gaps and repeats are found now
+                        issues = V.collect(p, res, hocrs, labels) if hocrs else V.collect(p, res)
                         job["result"] = {"issues": len(issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
                     elif kind == "repair":                    # what is sure is repaired (the same as `jbs repair BOOK --apply sure`); the rest waits for a question
                         from ..core import repair as RP
@@ -495,6 +539,11 @@ class Jobs:
 
 
 JOBS = Jobs()
+
+
+def job_busy(name: str) -> bool:
+    """Does a job of this book run or is it about to? (An automatic check that waits for a quiet moment has not begun and does not count.)"""
+    return any(j["project"] == name and (j["state"] == "running" or (j["state"] == "queued" and JOBS._ready(j))) for j in list(JOBS.items.values()))
 JOBS.load()
 BURNS: dict[str, tuple] = {}                     # final blacking out that was shown and waits for the second yes: token -> (project, plan, when)
 JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only", "trial")
@@ -566,7 +615,7 @@ def project_info(p: Project) -> dict:
     s["size_mb"] = STORAGE.total_mb(p.root)
     s["todo"] = TODO.of_project(p)
     s["locked"] = (p.root / ".lock").exists()
-    busy = any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+    busy = job_busy(p.name)
     s["export_interrupted"] = not busy and (p.root / "cache" / RUNNING).is_file()
     last = p.last_capture()
     s["last_scan"] = last["id"] if last else None
@@ -653,7 +702,7 @@ def sweep_bin():
     if not days:
         return []
     gone = BIN.sweep(days, busy=lambda name: bool(ENGINE is not None and ENGINE.running and ENGINE.p.name == name)
-                     or any(j["project"] == name and j["state"] in ("running", "queued") for j in list(JOBS.items.values())))
+                     or job_busy(name))
     if gone:
         STORAGE.forget()
     return gone
@@ -802,7 +851,7 @@ def after_scan(name: str):
     if folder:
         JOBS.create(name, "backup", {"folder": folder})
     if check and not any(j.get("project") == name and j.get("kind") == "check" and j.get("state") == "queued" for j in list(JOBS.items.values())):
-        JOBS.create(name, "check", {})                      # (one waiting check is enough, it looks at everything when it starts: a series of single captures made a check for each)
+        JOBS.create(name, "check", {"auto": True})          # (one waiting check is enough, it looks at everything when it starts: a series of single captures made a check for each)
 
 
 def resized_jpeg(path: Path, width: int | None) -> bytes:
@@ -1014,6 +1063,13 @@ class Handler(BaseHTTPRequestHandler):
         ctype = "application/manifest+json" if f.suffix == ".webmanifest" else mimetypes.guess_type(str(f))[0] or "application/octet-stream"
         st = f.stat()
         tag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'            # the browser asks, and fetches a file again only when it changed
+        if rel == "index.html":                                  # the page carries the mark of the files it was made from
+            tag = f'"{web_stamp()}"'
+            cache0 = {"ETag": tag, "Cache-Control": "no-cache"}
+            if self.headers.get("If-None-Match") == tag:
+                return self._send(304, b"", ctype, cache0)
+            html = f.read_bytes().decode("utf-8").replace("</head>", f'<meta name="jbs-web" content="{web_stamp()}"></head>', 1)
+            return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", cache0)
         cache = {"ETag": tag, "Cache-Control": "no-cache"}
         if self.headers.get("If-None-Match") == tag:
             return self._send(304, b"", ctype, cache)
@@ -1066,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _busy_name(name: str) -> bool:
         return bool(ENGINE is not None and ENGINE.running and ENGINE.p.name == name) \
-            or any(j["project"] == name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+            or job_busy(name)
 
     def _g_bin(self, method: str, seg: list[str], q: dict):
         """The bin for books: GET the list; POST bin/<name>/restore; POST bin/<name>/purge {confirm: true} deletes the folder for good."""
@@ -1399,6 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
                 r = {k: j.get(k) for k in keep}
                 summary = (j.get("result") or {}).get("summary") if isinstance(j.get("result"), dict) else None
                 r["summary"] = summary if isinstance(summary, dict) else None
+                r["left_out"] = j["result"].get("left_out") if isinstance(j.get("result"), dict) else None
                 out.append(r)
             return self._json(out)
         if method == "POST" and len(seg) == 2 and seg[1] == "batch":                  # several books one after another
@@ -1417,6 +1474,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(out, 202)
         if method == "POST" and len(seg) == 3 and seg[2] == "move":
             return self._json(JOBS.move(seg[1], str(self._body().get("to"))))
+        if method == "POST" and len(seg) == 3 and seg[2] == "defer":                     # stop this one and put it behind the next in the line: what is finished is kept, it goes on from there
+            return self._json(JOBS.defer(seg[1]))
         if method == "POST" and len(seg) == 2 and seg[1] in ("resume", "dismiss"):      # the work that was left unfinished at the last end
             ids = self._body().get("ids")
             if seg[1] == "resume":
@@ -1529,7 +1588,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _burn(self, p: Project, pos: int, b: dict):
         busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
-            or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+            or job_busy(p.name)
         if busy:
             raise ValueError("The project is busy (scanning or a job is running) - black out when it is finished")
         if b.get("step") == "look":
@@ -1927,7 +1986,7 @@ class Handler(BaseHTTPRequestHandler):
             BG.watch(p.name)                               # the text of the new captures is still to be read
         if method == "POST" and not (len(seg) > 1 and seg[1] == "wanted") and p.setting("auto_check_after_scan"):
             if not any(j.get("project") == p.name and j.get("kind") == "check" and j.get("state") in ("queued", "running") for j in list(JOBS.items.values())):
-                JOBS.create(p.name, "check", {})           # a gap was filled: the findings about it must go away by themselves
+                JOBS.create(p.name, "check", {"auto": True})   # a gap was filled: the findings about it must go away by themselves
         return self._json(data)
 
     def _p_pack(self, p: Project, method: str, seg: list[str], q: dict):
@@ -2247,7 +2306,7 @@ class Handler(BaseHTTPRequestHandler):
     def _p_cleanup(self, p: Project, method: str, seg: list[str], q: dict):
         if method == "POST":
             busy = (ENGINE is not None and ENGINE.running and ENGINE.p.name == p.name) \
-                or any(j["project"] == p.name and j["state"] in ("running", "queued") for j in list(JOBS.items.values()))
+                or job_busy(p.name)
             if busy:
                 raise ValueError("The project is busy (scanning or a job is running) - clean up when it is finished")
             b = self._body()
@@ -2699,6 +2758,8 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                             last_ev = ev["id"]
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
+                if tick % 20 == 1:                                       # every 10 s: the mark of the interface files (a page made from older files offers a reload)
+                    self.wfile.write(b"event: web\ndata: " + web_stamp().encode() + b"\n\n")
                 jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
                 if True:                    # an empty list too: a browser that missed the last report must not keep showing a finished job as running
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")

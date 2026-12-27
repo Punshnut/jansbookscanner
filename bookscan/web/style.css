@@ -623,7 +623,6 @@ header{align-items:flex-start}
 .chk>input{margin:3px 0 0}.chk .hint{grid-column:2;margin-top:1px}
 .qgrid{align-items:stretch}.qgrid>.card{display:flex;flex-direction:column;gap:10px;min-width:0}
 .qopts{display:flex;flex-direction:column;gap:12px}
-#qVars{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:0}#qVars>.hint{flex-basis:100%}#qVars .chk{display:inline-grid}
 .qgo{margin-top:auto;padding-top:12px;gap:12px;align-items:center}
 .qlist{flex:1;min-height:0;max-height:46vh}
 .qrow{grid-template-columns:28px minmax(0,1fr) auto;align-items:center;padding:12px 4px}.qn{align-self:center}
@@ -897,7 +896,7 @@ body.split .drawer{right:calc(var(--pane) + 10px)}
 .xpanel{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
 .xhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:8px}.xchips{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto}
 .chipb{border:0;border-radius:14px;background:var(--panel2);color:var(--fg);padding:4px 12px;font:inherit;font-size:13.5px;cursor:pointer}.chipb:hover{background:var(--line)}.chipb.on{background:var(--acc);color:var(--accfg)}.chipb:disabled{cursor:default}
-#xSearch{flex:0 1 240px;height:32px}
+.xhead input[type=search]{flex:0 1 240px;height:32px}
 .xg{border-bottom:1px solid var(--line)}.xg>summary{display:flex;align-items:baseline;gap:10px;padding:8px 2px;cursor:pointer;list-style:none}.xg>summary::-webkit-details-marker{display:none}
 .xg>summary::before{content:"\203A";color:var(--dim);transition:transform .15s;width:10px;display:inline-block}.xg[open]>summary::before{transform:rotate(90deg)}
 .xg>summary small{color:var(--dim);font-size:12.5px}.xgb{padding:2px 0 10px 18px;display:flex;flex-direction:column;gap:8px}.xrow{gap:8px 18px;align-items:center}
@@ -1527,4 +1526,10 @@ body[data-flow=fwd] .view.on{animation:m-flow-fwd var(--m-base) var(--ease)}body
 @keyframes ringglow{0%,100%{filter:none}42%{filter:drop-shadow(0 0 5px var(--c))}56%{filter:drop-shadow(0 0 2px var(--c))}}
 .wring-svg{animation:ringglow 9s ease-in-out infinite;animation-delay:calc(-1s * mod(var(--now,0),9))}
 @media (prefers-reduced-motion:reduce){.wring-svg{animation:none}}
-.qpre{margin:8px 0}
+
+/* the options of the export view and of the batch are one panel: the same chips, search and groups; in the batch a dash means "as set in each book" */
+.qpanel{margin-top:14px}.qpanel .xpanel{margin-top:0;border-top:0;padding-top:0}
+.xg>summary{padding:10px 2px}.xg:last-child{border-bottom:0}
+.xhead input[type=search]{margin-inline-start:auto}
+.xpanel input[type=checkbox]:indeterminate{opacity:.75}
+#qRenew{padding-top:4px}

@@ -13,6 +13,7 @@ import statistics
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from ..capture import fill as FILL
@@ -28,11 +29,14 @@ from ..text import ocr as O
 from ..core.log import swallowed
 
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
+RENDER_CHUNK_SCAN, RENDER_CHUNK = 10, 40     # pages of one background rendering pass while the camera runs / otherwise
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
 RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "print_outside", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
 HEAVY = {"no_page", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
+POOL_IDLE_S = 90          # seconds without work after which the worker processes (and the texts kept in memory) are given back
+LOST_MAX = 3              # so often a capture may be under work while a worker dies before it counts as failed
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
 
 
@@ -56,6 +60,8 @@ class Background:
         self.stat: dict = {"project": None, "waiting": 0, "running": 0, "done": 0, "total": 0, "paused": False, "mode": "check"}
         self._pool: ProcessPoolExecutor | None = None
         self._pool_n = 0
+        self._lost: dict[tuple, int] = {}                  # (book, capture, hash) -> how often a worker died while it was under work
+        self._texts: dict[Path, tuple] = {}                # text of a page as read from its hOCR file: path -> (time and size of the file, text)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_sync = 0.0
@@ -82,6 +88,7 @@ class Background:
     def watch(self, name: str | None):
         if name != self.name:
             self.name = name
+            self._texts = {}
             self._last_sync = 0.0
 
     def pause(self, on: bool):
@@ -110,6 +117,7 @@ class Background:
         Resolves the active project, honours the background setting and the pause states, resyncs the task table at
         most every 2 s and runs the next batch under run_lock. Idle worker processes are released after 90 s.
         """
+        self._release_idle()
         proj, state, running = self.engine_info()
         if running and proj:
             self.watch(proj)
@@ -142,14 +150,11 @@ class Background:
                                 "-capture_id LIMIT ?",
                                 (background_workers(s),)).fetchall()
             if not todo:
-                if self._pool and time.time() - self._last_work > 90:      # idle: give the memory of the workers back
-                    self._pool.shutdown(wait=False)
-                    self._pool = None
                 return False
             if not self.run_lock.acquire(blocking=False):        # an export or check is running: it has the machine
                 return False
             try:
-                self._run_batch(p, s, todo)
+                self._run_batch(p, s, todo, bool(running))
             finally:
                 self._busy(None, [])
                 self._last_work = time.time()
@@ -157,6 +162,27 @@ class Background:
             return True
         finally:
             p.close()
+
+    def _release_idle(self):
+        """Give the memory of idle workers back, whatever keeps the work from going on (nothing to do, paused, no book, an export that takes an hour)."""
+        if time.time() - self._last_work > POOL_IDLE_S:
+            self._texts.clear()
+            self._drop_pool()
+
+    def _drop_pool(self):
+        if self._pool:
+            self._pool.shutdown(wait=False)
+        self._pool = None
+
+    def _text(self, f: Path):
+        """The text of one page from its hOCR file, parsed once per state of the file: after every reading the numbers of the whole book are looked at again,
+        and parsing all of it each time takes seconds in a long book, next to the running camera."""
+        st = f.stat()
+        mark = (st.st_mtime_ns, st.st_size)
+        hit = self._texts.get(f)
+        if hit is None or hit[0] != mark:
+            hit = self._texts[f] = (mark, O.parse_hocr(f))
+        return hit[1]
 
     # ---------- work list ----------
     def _sync(self, p: Project, s: dict):
@@ -263,7 +289,7 @@ class Background:
             self._pool_n = n
         return self._pool
 
-    def _run_batch(self, p: Project, s: dict, todo: list):
+    def _run_batch(self, p: Project, s: dict, todo: list, scanning: bool = False):
         """Execute one batch, in dependency order.
 
         Geometry goes first (CPU bound, process pool) and returns early so the next pass can read the freshly dewarped
@@ -281,36 +307,53 @@ class Background:
         n = background_workers(s)
         if geo:
             self._busy("geo", [r["capture_id"] for r in geo])
-            pool = self._get_pool(n)
-            futs = {}
-            for r in geo:
-                cid = r["capture_id"]
-                if cid not in caps:
-                    continue
+            jobs = [(r, *P.capture_job(p, s, caps[r["capture_id"]], None, lamp)) for r in geo if r["capture_id"] in caps]
+            before = [j for j in jobs if self._lost.get((p.name, j[0]["capture_id"], j[2]))]
+            if before:                                             # was under work when a worker died: alone, so that the one that does it is found and the others go on
+                jobs = before[:1]
+            pool, futs, broken = self._get_pool(n), {}, []
+            for r, args, h in jobs:
                 p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
-                args, h = P.capture_job(p, s, caps[cid], None, lamp)
-                futs[pool.submit(P.process_capture, *args)] = (r, cid, h)
+                try:
+                    futs[pool.submit(P.process_capture, *args)] = (r, r["capture_id"], h)
+                except BrokenProcessPool:
+                    broken.append((r, r["capture_id"], h))
             for fu, (r, cid, h) in futs.items():
                 try:
                     res = fu.result()
                     P.write_geometry(p, cid, h, res)
                     self._remember(p, cid, res)
                     self._set(p, "geo", cid, "done", h)
+                    self._lost.pop((p.name, cid, h), None)
                     self._advice_page(p, cid, caps[cid], res)
                     self._advice_light(p)
                     self._advice_dups(p, cid)
+                except BrokenProcessPool:
+                    broken.append((r, cid, h))
                 except Exception as e:  # noqa: BLE001
                     p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+            if broken:                                             # a worker was killed (usually memory): this pool takes nothing more, the next pass makes a new one
+                self._drop_pool()
+                for r, cid, h in broken:
+                    k = (p.name, cid, h)
+                    self._lost[k] = self._lost.get(k, 0) + 1
+                    if self._lost[k] >= LOST_MAX:
+                        self._lost.pop(k)
+                        p.db.execute("UPDATE tasks SET state='error', error=?, hash=? WHERE id=?", ("the worker process was lost several times", h, r["id"]))
+                    else:
+                        p.db.execute("UPDATE tasks SET state='wait' WHERE id=?", (r["id"],))
             self._last_sync = 0.0
             return                       # the next pass does the text of what was just dewarped
         if ren and not ocr:
             r = ren[0]
             self._busy("render", [])
+            self.stat.update(running=1, waiting=max(0, self.stat.get("waiting", 1) - 1))       # (the numbers are made again only after the pass: say now that it works)
             p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
             try:
                 with PG.silent():
-                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True)
-                p.db.execute("UPDATE tasks SET state='done' WHERE id=?", (r["id"],))
+                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK)
+                # pages are left (the code or the settings changed since they were made): the task stays, and the next captures go first
+                p.db.execute("UPDATE tasks SET state=? WHERE id=?", ("wait" if getattr(p, "_render_left", 0) else "done", r["id"]))
             except Exception as e:  # noqa: BLE001
                 p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
             self._last_sync = 0.0
@@ -486,7 +529,7 @@ class Background:
             if not f.exists():
                 break                                    # only the part that has been read completely counts
             try:
-                hocrs.append(O.parse_hocr(f))
+                hocrs.append(self._text(f))
             except Exception:  # noqa: BLE001
                 break
         n = len(hocrs)

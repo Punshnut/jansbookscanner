@@ -11,6 +11,7 @@ from bookscan.core.project import Project
 from bookscan.output.export import _blocks
 
 ok = True
+PG.TRUST_UNITS = 3        # the pace of a run counts alone after three units here (in use: 25), so that five short units are enough to measure it
 
 
 def check(name, cond, info=""):

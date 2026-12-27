@@ -102,7 +102,7 @@ def verdicts(hocr, m: list) -> dict[int, str]:
         if s:
             marks[k] = s
     # short words (a number, "in", "of") cannot be measured: between two words of the same kind they take that kind
-    runs = [(ln.get("at", 0), ln.get("at", 0) + len(ln["words"])) for ln in hocr.lines]
+    runs = [(ln.get("at", 0), min(ln.get("at", 0) + len(ln["words"]), len(m))) for ln in hocr.lines]      # (a line may name words that the page does not have)
     for a, b in runs:
         for k in range(a + 1, b - 1):
             if k not in marks and m[k] is None and marks.get(k - 1) and marks.get(k - 1) == marks.get(k + 1):

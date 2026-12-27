@@ -30,6 +30,43 @@ def is_separator(picture) -> bool:
         return False
 
 
+def separators_of(root, pages: list, feats: dict) -> list[bool]:
+    """is_separator for every page, remembered in cache/separators.json by the file and its time: looking for the code on every page at every export took about
+    a sixth of a second a page (35 s for a book of 240 pages) and says the same unless the picture changed."""
+    import json
+    from pathlib import Path
+    f = Path(root) / "cache" / "separators.json"
+    try:
+        known = json.loads(f.read_text())
+    except (OSError, ValueError):
+        known = {}
+    out, dirty = [], False
+    for p in pages:
+        flat = Path(feats[p.key]["flat"])
+        try:
+            st = flat.stat()
+            stamp = [st.st_mtime_ns, st.st_size]
+        except OSError:
+            out.append(False)
+            continue
+        rec = known.get(p.key)
+        if rec and rec[:2] == stamp:
+            out.append(bool(rec[2]))
+            continue
+        val = is_separator(flat)
+        known[p.key] = stamp + [val]
+        dirty = True
+        out.append(val)
+    if dirty:
+        try:
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(known))
+            tmp.replace(f)
+        except OSError:
+            pass
+    return out
+
+
 def ranges(starts: list[bool], separators: list[bool], force: bool = False) -> list[list[int]]:
     """The page numbers (from 0) of every document. An empty list of one document means: no cut anywhere (`force`: one document is one all the same)."""
     docs, current = [], []

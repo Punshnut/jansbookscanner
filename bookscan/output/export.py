@@ -357,13 +357,13 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
             console.print(f"[dim]OCR post-correction: {fixed} words adjusted[/]")
         from ..core import autofix as AF
         from . import verify as verify_mod
-        reread = 0
+        reread, memo = 0, Memo(root / "cache" / "reads")
         for p in pages:                      # a page that dives into the fold: the strip along the fold is read again, stretched sideways
             h = hocrs.get(p.key)
             if h is not None and p.part in ("L", "R") and verify_mod.fold_findings(h, p.part):
                 try:
                     png = _ocr_input(res, root, p.key, ocr_dpi)
-                    n = O.reread_fold(h, png, p.part, project.settings()["ocr_langs"], ocr_dpi)
+                    n = O.reread_fold(h, png, p.part, project.settings()["ocr_langs"], ocr_dpi, memo)
                     png.unlink(missing_ok=True)
                 except Exception:  # noqa: BLE001 - a try that fails leaves the first reading
                     swallowed("export.reread_fold")
@@ -387,21 +387,20 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         for i in toc.pages:
             if order[i] is not None and i not in toc.unnumbered:
                 png = _ocr_input(res, root, pages[i].key, ocr_dpi)
-                T.rescan_number_column(order[i], png)
+                T.rescan_number_column(order[i], png, memo=memo)
                 png.unlink(missing_ok=True)
         litter = 0                        # what was read into pictures and dirt goes, from the text layer and every text file
         for i, p in enumerate(pages):
             if p.key in hocrs and i not in toc.pages:
                 feat = res.feats[p.key]
                 whole = feat["measure"]["ptype"] == "image" or (feat["measure"].get("mode") in ("fullbleed", "spread") and not feat["measure"].get("sheet"))
-                mask = None if whole else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]))
+                mask = None if whole else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]), memo)
                 litter += clean_read.clean(hocrs[p.key], mask, whole)
         if litter:
             console.print(f"[dim]{litter} misread fragments (pictures, dirt) left out of the text")
         lang = project.metadata().get("language")
         around = {p.key: {"cover": "Cover", "spine": "Spine"}[outside_role(p)] for p in pages if outside_role(p)}
         around.update(outer)                                       # the front, spine and back as the book has them
-        memo = Memo(root / "cache" / "reads")
         project.science = science.analyse(pages, hocrs, res.feats, project.settings(), memo, root)
         project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around, memo)
         for key, found in project.science.items():                     # a table is not also a drawing
@@ -828,10 +827,56 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
         res = P.run(project)
     if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
-        gone = redact.clear_outputs(project.root, project.name)
-        if gone:
-            console.print(f"[yellow]Blacked-out pages: {len(gone)} earlier export files removed before writing new ones")
+        # earlier files may show what is blacked out now, so they go before new ones are written - once per state of the blacked-out areas: the files written since were
+        # made with them, and removing them again at every export only made all of it (the PDF blocks too) again for nothing
+        mark = project.root / "cache" / "redact_state.json"
+        sig = stable_hash(sorted([p.key, (p.overrides or {}).get("redact")] for p in res.pages if (p.overrides or {}).get("redact")))
+        try:
+            done = json.loads(mark.read_text()).get("sig") == sig
+        except (OSError, ValueError):
+            done = False
+        if not done:
+            gone = redact.clear_outputs(project.root, project.name)
+            if gone:
+                console.print(f"[yellow]Blacked-out pages: {len(gone)} earlier export files removed before writing new ones")
+            try:
+                mark.write_text(json.dumps({"sig": sig}))
+            except OSError:
+                pass
     return res
+
+
+def _reflow_signature(project: Project, pg: list, o, covers: dict, meta: dict, res, pdf_dir: Path, name: str, preview: int) -> str | None:
+    """What the reflowed PDF is made from, as one mark: the text and its structure, the options, the covers, the files of the pictures and the straightened pages that
+    tables and formulas are cut from, and the code of the typesetting. None where that cannot be said safely (then the file is made again)."""
+    if preview:
+        return None
+    try:
+        from ..core import codeversion as CV
+        from . import reflow as RFL
+        fig_dir = pdf_dir / f"{name}_figures"
+        files = []
+        for _label, paras in pg:
+            for p in paras:
+                obj = p.get("obj")
+                if p.get("kind") != "figure" or obj is None:
+                    continue
+                path = p.get("obj_path") if hasattr(obj, "part") else (res.feats.get(getattr(obj, "page", None)) or {}).get("flat")
+                if path:
+                    if hasattr(obj, "part"):                        # (the files of the pictures are written again at every export: what counts is what is in them)
+                        files.append([str(path), hashlib.sha1(Path(path).read_bytes()).hexdigest()])
+                    else:
+                        st = Path(path).stat()
+                        files.append([str(path), st.st_size, st.st_mtime_ns])
+        cover_files = {k: [Path(v).stat().st_size, Path(v).stat().st_mtime_ns] for k, v in covers.items()}
+        code = CV.version(Path(RFL.__file__), None)
+        text = json.dumps([[label, [{k: v for k, v in p.items() if k != "obj_path"} for p in paras]] for label, paras in pg], default=str, sort_keys=True)
+        if " object at 0x" in text:                                 # a value with no steady text of its own: not safe to compare
+            return None
+        return stable_hash(text, repr(o), files, cover_files, {k: meta.get(k) for k in ("title", "author", "language")}, code, PDF_PART_VERSION)
+    except Exception:  # noqa: BLE001
+        swallowed("export.reflow_signature")
+        return None
 
 
 def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, meta: dict, pdf_dir: Path, name: str) -> dict:
@@ -856,7 +901,7 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
             obj = p.get("obj")
             if p["kind"] != "figure" or obj is None:
                 continue
-            if hasattr(obj, "number"):                                  # a picture of the book: its file
+            if hasattr(obj, "part"):                                    # a picture of the book (a table or a formula has a number as well, but no part): its file
                 f = fig_dir / (f"{obj.part.lower()}.jpg" if obj.part else f"figure{obj.number:03d}.jpg")
                 if f.is_file():
                     p["obj_path"] = str(f)
@@ -890,10 +935,27 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
         f = pdf_dir / (f"{name}_reflow.pdf" if which == "pages" else f"{name}_long.pdf")
         if preview:
             f = pdf_dir / f"{name}_{'reflow' if which == 'pages' else 'long'}_preview.pdf"          # never in place of the real file
-        r = RFL.write(pg, f, o, covers, meta)
+        sig = _reflow_signature(project, pg, o, covers, meta, res, pdf_dir, name, preview)
+        sig_file = project.root / "cache" / "reflow_sig.json"
+        try:
+            kept = json.loads(sig_file.read_text())
+        except (OSError, ValueError):
+            kept = {}
+        hit = kept.get(f.name)
+        if sig and hit and hit.get("sig") == sig and f.is_file():          # the same text, pictures, options and code as when the file was written: it is the same file
+            r = {"pages": hit["pages"], "changes": hit["changes"]}
+            console.print(f"[green]Reflowed PDF:[/] {f.name}: unchanged, kept ({r['pages']} pages)")
+        else:
+            r = RFL.write(pg, f, o, covers, meta)
+            console.print(f"[green]Reflowed PDF:[/] {f.name}: {r['pages']} pages, {len(r['changes'])} references looked at")
+            if sig:
+                kept[f.name] = {"sig": sig, "pages": r["pages"], "changes": r["changes"]}
+                try:
+                    sig_file.write_text(json.dumps(kept, default=str))
+                except OSError:
+                    pass
         out["reflow" if which == "pages" else "long"] = f
         rows = r["changes"] or rows
-        console.print(f"[green]Reflowed PDF:[/] {f.name}: {r['pages']} pages, {len(r['changes'])} references looked at")
     if rows:
         count: dict[str, int] = {}
         for c in rows:
@@ -1068,6 +1130,23 @@ def _finish(run, outputs: dict) -> dict:
     return outputs
 
 
+def read_for_check(project: Project, res) -> tuple[dict | None, list | None]:
+    """The text and the printed page numbers for a check: the same reading the export does (cached in cache/ocr, so an export after it reads nothing twice),
+    so that the check can tell number gaps, repeats and covered numbers too. (None, None) where text recognition is switched off or fails."""
+    s = project.settings()
+    if not s.get("ocr", True):
+        return None, None
+    try:
+        pages, outer = book_order([p for p in res.pages if p.key in res.renders])
+        if not pages:
+            return None, None
+        _, hocrs = _recognise(project.root, s, res, pages, True, max(res.dpi, float(s.get("out_dpi") or 400)))
+        return hocrs, _number_pages(project, res, pages, outer, hocrs, True)
+    except Exception:  # noqa: BLE001
+        swallowed("export.read_for_check")
+        return None, None
+
+
 def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool = True,
            page_range: tuple[int, int] | None = None, vitrine: bool = False, iiif_base: str | None = None, only=None) -> dict:
     """page_range (first, last), 1-based: only these pages go into the PDFs (named ..._p<first>-<last>_<variant>.pdf); no
@@ -1146,7 +1225,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     if not page_range and do_pdf:
         from . import documents
         bulk = bool(project.setting("bulk_documents"))
-        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], [documents.is_separator(res.feats[p.key]["flat"]) for p in pages], force=bulk)
+        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], documents.separators_of(root, pages, res.feats), force=bulk)
         pdfs = {v: outputs[v] for v in ("color", "gray", "bw", "compact") if v in outputs}
         names = [(pages[d[0]].overrides or {}).get("doc_name") or "" for d in docs] if bulk else None      # the names given while scanning
         info = folders = None
@@ -1294,7 +1373,8 @@ def _pdfa_lines(outputs: dict) -> list[str]:
         from . import pdfa as PA
         for k_, f_ in outputs.items():
             if k_ in ("color", "gray", "bw", "compact") and Path(f_).is_file():
-                md.append(f"- PDF/A ({k_}): {PA.summary(PA.check(Path(f_)))}" + ("" if PA.check(Path(f_))["ok"] else "; `jbs pdfa <project> --convert` writes archive copies"))
+                seen = PA.check(Path(f_))                       # once: the validator takes seconds
+                md.append(f"- PDF/A ({k_}): {PA.summary(seen)}" + ("" if seen["ok"] else "; `jbs pdfa <project> --convert` writes archive copies"))
                 break                                           # the PDFs share their construction: one line is enough
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]PDF/A check skipped: {e}")

@@ -353,6 +353,8 @@ document.addEventListener("click", async (e) => {
   }
   const p = e.target.closest("[data-pause]");
   if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }
+  const later = e.target.closest("[data-defer]");
+  if (later) { later.disabled = true; try { await api(`jobs/${later.dataset.defer}/defer`, "POST", {}); toast(t("Stopped and put behind the next task - what is finished is kept"), "ok"); } catch (err) { toast(tsrv(err.message), "bad"); later.disabled = false; } return; }
   const b = e.target.closest("[data-cancel]"); if (!b) return;
   b.disabled = true;
   const job = await api(`jobs/${b.dataset.cancel}/cancel`, "POST", {}).catch(() => null);

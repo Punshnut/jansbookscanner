@@ -21,15 +21,21 @@ If a big book does not fit into the picture (the edges are cut off, a closed cov
 - The mat should be larger than the open book, with a margin on all sides, so that the whole outline is visible.
 
 ## Light
-- Two lamps, one on each side, about the same height and distance, give even light. The scanners of this kind
-  (e.g. CZUR ET13S) have their own two lamps; that is what the program was built for.
+Aim for **soft, even light that comes from the side**: a big, matte light source makes soft shadows and weak reflections, a small bright one (a bare bulb, a spot) makes hard shadows and bright spots on the page. Three ways that work:
+
+- **Built-in light.** Scanners of this kind (e.g. CZUR ET13S) have their own lamps; that is what the program was built for. Nothing to set up.
+- **Two soft sources, one on each side.** Matte soft boxes or LED panels with a diffuser, about the same height and distance, a little higher than the book and angled down at it (roughly 45 degrees), so that the light falls on the page from both sides and the shadows of the two cancel. Keep both at the same brightness. They are not in the camera's view and not straight above the book.
+- **Bounce light.** One bright lamp, aimed **not at the book** but at a **near white wall**, a ceiling or a white board of your own (white foam board, a white sheet on a stand) beside the book. The wall or board becomes one large soft source. This is the cheapest way to get soft light, and it keeps the lamp's own hot spot out of the picture. The bounce surface should be close to the book and clearly bigger than the lamp; a coloured wall tints the pages, so take a white one.
+
+For any set-up: stay away from the glare angle. On shiny pages a light that sits opposite the camera shows up as a bright patch, so put the sources to the sides, not behind the book.
+
 - Work **without daylight changes**: close the curtain or scan in the evening, so that the light stays the same from the
   first page to the last. The check reports when the light changes between captures (`light_changed`).
 - The **light indicator** on the scan view should be green. Red or yellow: raise the lamp, lower it, or switch it on.
 - With glossy paper keep the lamp low or tilt the book slightly. Reflections that remain are removed by a second shot
   (see below).
-- **Calibrate the lamp once** with a plain white sheet (`jbs calibrate <project>`): the two bright spots of the lamps
-  are then removed from all pages.
+- **Calibrate the light once** with a plain white sheet (`jbs calibrate <project>`): the bright spots of the lamps
+  are then removed from all pages. With soft or bounced light there is little to remove, and the calibration still evens out the field.
 - Do not change the lamp setting or the height of the scanner halfway through a book.
 
 ## Holding the book open

@@ -119,7 +119,7 @@ def measure_page(flat: np.ndarray) -> dict:
     bars[: h // 2] = False                       # the lower half only: a dark running head belongs to the page
     rows_on = (rows > max(2, 0.004 * w)) & ~bars
     res = {"W": W, "H": H, "ink": ink, "image_frac": img_frac, "text_box": None, "folio": None,
-           "header": None, "pitch": None, "ptype": "blank",
+           "header": None, "junk_top": None, "pitch": None, "ptype": "blank",
            "image_boxes": [[int(st[i, 0] * f), int(st[i, 1] * f), int((st[i, 0] + st[i, 2]) * f), int((st[i, 1] + st[i, 3]) * f)]
                            for i in np.nonzero(big)[0] if area[i] > 0.0004 * h * w][:40]}
     if rows_on.sum() < 3 or ink < 0.0015:
@@ -156,11 +156,13 @@ def measure_page(flat: np.ndarray) -> dict:
         if np.hypot(c, sn) > 0.45:                           # the lines keep a regular spacing
             res["phase"] = float((np.arctan2(sn, c) % (2 * np.pi)) / (2 * np.pi) * pitch * f)
     # folio: first/last line, narrow and in the header/footer area
+    top_folio = None
     for seg in (segs[-1], segs[0]):
         sub = text[seg[0]:seg[1]]
         cols = np.nonzero(sub.sum(axis=0))[0]
         if len(cols) and (cols.max() - cols.min()) < w * 0.12 and (seg[0] > h * 0.85 or seg[1] < h * 0.12):
             res["folio"] = [int(cols.min() * f), int(seg[0] * f), int(cols.max() * f), int(seg[1] * f)]
+            top_folio = seg if seg is segs[0] else None
             segs = [x for x in segs if x is not seg]
             break
     if res["header"] is None and len(segs) > 8:
@@ -179,8 +181,14 @@ def measure_page(flat: np.ndarray) -> dict:
                 pw = max(w * 0.5, rest.max() - rest.min() if len(rest) else 0)     # the page is as wide as the text below it where the flat shows more than the page
                 if len(cols) > 1 and np.diff(cols).max() > 0.22 * pw and span > 0.7 * pw and span > 0.35 * w:
                     res["header"] = [int(cols.min() * f), int(a * f), int(cols.max() * f), int(b * f)]
+                    if k:                                           # what stands well above the head is no part of the page (the graduated ruler of the cutting mat): where it ends
+                        res["junk_top"] = int(segs[k - 1][1] * f)
                     segs = segs[k + 1:]
                     break
+    if res["header"] is None and top_folio is not None and len(segs) > 8 and segs[0][0] - top_folio[1] > 1.5 * pitch:
+        # a short line at the top that stands apart from the body (page number with the short title of the chapter: "296 | EPILOG") is the head of the
+        # book as much as a wide one: where it stands, the page is held (the layout asks that the gap between head and body be the same on every page)
+        res["header"] = list(res["folio"])
     if not segs:
         return res
     # blocks (gap > 2.2 lines)
