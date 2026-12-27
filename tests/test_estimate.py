@@ -94,5 +94,13 @@ with tempfile.TemporaryDirectory() as d:
     check("reading again on request counts every page", E.expected_units(p, "export", {"redo_ocr": True}, {}) == {})
     q = Proj(Path(d) / "b", 10, 6)
     check("pages without text count, also without a force", E.expected_units(q, "export", {}, {}) == {"OCR": 4})
+# the last stage grows with the book: one unit per page, so a small and a large book get their own share of the bar; the old per-six-steps average is dropped
+tmp_hist = Path(tempfile.mkdtemp()) / "perf.json"
+PG.history_file = lambda: tmp_hist                      # (never the real file of the computer)
+tmp_hist.write_text(json.dumps({"Full text and extras": 6.556, "OCR": 0.5}), encoding="utf-8")
+check("a history value of the old kind (seconds per six steps of a whole book) is left out", "Full text and extras" not in PG.history() and PG.history()["OCR"] == 0.5)
+small = PG.plan_of({"OCR": 80, "Full text and extras": 80}, {"OCR": 0.5, "Full text and extras": 0.08})
+large = PG.plan_of({"OCR": 800, "Full text and extras": 800}, {"OCR": 0.5, "Full text and extras": 0.08})
+check("the share of the last stage is the same for a small and a large book", abs(small["Full text and extras"] / sum(small.values()) - large["Full text and extras"] / sum(large.values())) < 1e-9)
 print("Result:", "all ok" if ok else "FAILURES")
 raise SystemExit(0 if ok else 1)

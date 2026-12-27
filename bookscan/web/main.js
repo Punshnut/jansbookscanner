@@ -101,7 +101,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 async function showComponents() {
   const list = await api("components").catch(() => null); if (!list) return;
   const state = (c) => c.job && c.job.state === "running" ? t("installing …") : c.installed ? c.version : c.required ? t("missing") : t("not installed");
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Components"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Components"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <p class="hint">${esc(t("Optional Python packages are installed and updated here. Programs of the system are installed with the command shown, in a terminal."))}</p>
     <table class="clean comps"><tr><th>${esc(t("For"))}</th><th>${esc(t("Installed"))}</th><th>${esc(t("Command"))}</th><th></th></tr>
     ${list.map((c) => `<tr><td>${esc(t(c.for))}</td><td>${esc(state(c))}${c.job && c.job.state === "failed" ? ` <span class="hint" title="${esc(c.job.log)}">${esc(t("failed"))}</span>` : ""}</td><td><code>${esc(c.command)}</code></td>
@@ -131,7 +131,7 @@ async function showComponents() {
 async function freeSpace() {
   const d = await api("cleanup").catch(() => null); if (!d) return toast(t("Could not read the folders"), "bad");
   const mb = (x) => (x >= 1024 ? (x / 1024).toFixed(1) + " GB" : Math.round(x) + " MB");
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Free up space"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Free up space"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <p class="hint">${esc(t("{g} GB free. Temporary files and caches are made again when needed; your raw pictures, pages, corrections, notes and finished files are never touched. Temporary files are also cleaned up automatically after an export.", { g: d.free_gb }))}</p>
     <table class="clean"><tr><th>${esc(t("Project"))}</th><th class="n">${esc(t("Raw pictures"))}</th><th class="n">${esc(t("Temporary files"))}</th><th class="n">${esc(t("+ page renderings"))}</th><th class="n">${esc(t("Everything that can be rebuilt"))}</th><th></th></tr>
     ${d.projects.map((p) => `<tr><td>${esc(p.name)}</td><td class="n">${mb(p.raw_mb)}</td><td class="n">${mb(p.light)}</td><td class="n">${mb(p.medium)}</td><td class="n">${mb(p.all)}</td>

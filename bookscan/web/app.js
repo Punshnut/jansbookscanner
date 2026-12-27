@@ -6,7 +6,7 @@ const el = (h) => { const t = document.createElement("template"); t.innerHTML = 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 /** Small line icons for square buttons (drawn in the text colour); the button itself keeps an aria-label and a title. */
 const ICONS = { tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
-  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
+  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const S = { project: localStorage.getItem("project") || null, view: "home", scan: { running: false }, jobs: [], pages: [], issues: [],
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
@@ -40,7 +40,7 @@ function setHtml(box, html) {
       else { const w1 = i.style.getPropertyValue("--w"); i.style.width = from; if (w1) i.style.setProperty("--w", Math.max(1, parseFloat(from))); i.getBoundingClientRect(); i.style.width = to; if (w1) i.style.setProperty("--w", w1); } }
   });
   const now = (performance.now() / 1000).toFixed(2);
-  box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i, #work .wmini>i, .progress>i").forEach((i) => i.style.setProperty("--now", now));      // the markup is made anew with every repaint: the animations take up where the clock is (each one by its own period, see style.css), so nothing jumps
+  box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i, #work .wmini>i, .progress>i, #work .wring-svg").forEach((i) => i.style.setProperty("--now", now));      // the markup is made anew with every repaint: the animations take up where the clock is (each one by its own period, see style.css), so nothing jumps
   return true;
 }
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
@@ -131,24 +131,25 @@ function setHash(change = {}) {
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ---------------------------------------------------------------- navigation
-const VIEWS = () => ({ home: viewHome, todo: viewTodo, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, edit: viewEdit, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
+const VIEWS = () => ({ home: viewHome, todo: viewTodo, overview: viewTodo, batch: viewBatch, history: viewHistory, projects: viewProjects, scan: viewScan, import: viewImport, pages: viewPages, read: viewRead, edit: viewEdit, issues: viewIssues, export: viewExport, library: viewLibrary, storage: viewStorage, queue: viewQueue, bin: viewBin, settings: viewSettings });
 // two levels: a few main groups, the views of the active group as a second row
-// by what it is about: books as objects (Start), getting pages in (Scan), working on the open book (Book), what waits across books (Tasks), setup
-const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "edit", "issues", "export"]], ["Tasks", ["todo", "queue"]], ["Settings", ["settings", "storage"]]];
-const VIEWNAME = { home: "Start", todo: "To do", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", edit: "Editor", issues: "Check", export: "Export", storage: "Storage", queue: "Queue", bin: "Bin", settings: "Settings" };
+// by what it is about: books as objects (Start), getting pages in (Scan), working on the open book (Book, with what is still open in it), the work that runs and waits across books (Queue), setup
+const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "edit", "issues", "todo", "export"]], ["Queue", ["queue", "batch", "history", "overview"]], ["Settings", ["settings", "storage"]]];
+const VIEWNAME = { home: "Start", todo: "Still open", overview: "Open in all books", batch: "Batch", history: "Finished", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", edit: "Editor", issues: "Check", export: "Export", storage: "Storage", queue: "Line", bin: "Bin", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
-  const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge todoBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
+  const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge bookTodoBadge hidden"></span>` : id === "overview" ? ` <span class="badge todoBadge hidden"></span>` : id === "queue" ? ` <span class="badge queueBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
   $("#nav").setAttribute("aria-label", t("Main navigation")); $("#subnav").setAttribute("aria-label", t("Sections"));
-  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : name === "Tasks" ? bad("todo") : ""}</button>`).join("");
+  $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : name === "Queue" ? bad("queue") : ""}</button>`).join("");
   $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
-  badge(); tellOpen(); countOpen();
+  badge(); tellOpen(); countOpen(); if (typeof paintQueueBadge === "function") paintQueueBadge();
   if (typeof paintScanSwitch === "function") paintScanSwitch();
 }
 function go(v) {
   if (typeof peekGo === "function") peekGo(v);
   if (S.view === "edit" && v !== "edit" && typeof edLeave === "function") edLeave();      // what was blacked out is made final before the editor is left
+  if (typeof flowTo === "function") flowTo(S.view, v);
   S.view = v;
   document.body.classList.toggle("v-scan", v === "scan");
   document.body.classList.toggle("v-edit", v === "edit");

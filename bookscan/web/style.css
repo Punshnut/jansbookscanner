@@ -366,8 +366,8 @@ img.loaded{animation:none!important;background:#1a1a1a!important}
 .ctl .count{font-size:52px}.ctl .hints{height:20px;margin-top:2px}.ctl .bar{margin:6px 0!important}.ctl .light{margin-top:4px!important;align-items:flex-start}.ctl .lamp{flex:none;margin-top:2px}
 .ctl>.hint{display:none}
 /* on the scan view messages stay over the picture's side, never over the controls */
-body.v-scan .stack{right:auto;left:30px;align-items:flex-start}
-.stack{bottom:calc(18px + var(--work,0px))}
+body.v-scan .stack{bottom:auto;top:calc(var(--hdr,64px) + var(--hero-b,96px) + 8px)}        /* on the scan view: top right, just under the status band, clear of the controls on the left and the counters in the band */
+body:not(.v-scan) .stack{bottom:calc(18px + var(--work,0px))}
 body.v-scan #banner{left:30px;right:auto;max-width:560px;bottom:calc(84px + var(--work,0px))}
 #banner,body.v-scan #banner{bottom:auto;top:calc(var(--hdr,64px) + 8px);left:18px;right:18px;margin:0 auto;max-width:720px}
 .place{margin-top:8px;align-items:center!important}.place code{font-size:12.5px;word-break:break-all}
@@ -912,7 +912,7 @@ body.split .drawer{right:calc(var(--pane) + 10px)}
 .hcover{position:relative;padding:0;border:0;background:var(--panel);border-radius:var(--r);overflow:hidden;cursor:pointer;aspect-ratio:3/4;box-shadow:var(--shadow)}
 .hcover img,.hcover .nocover{width:100%;height:100%;object-fit:cover;display:block}.hcover .nocover{background:var(--line)}
 .hbadge{position:absolute;left:8px;bottom:8px;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel);color:var(--fg);box-shadow:0 1px 3px #0004}
-.hbadge.ok{color:var(--ok)}.hbadge.warn{color:var(--warn)}.hbadge.run{background:var(--acc);color:var(--accfg)}
+.hbadge.ok{color:var(--ok)}.hbadge.warn{color:var(--warn)}.hbadge.run{background:var(--acc);color:var(--accfg)}.hbadge.queued{background:color-mix(in srgb,var(--acc) 22%,var(--panel));color:var(--fg)}
 .hbody{display:flex;flex-direction:column;gap:3px;min-width:0}.htitle{font-family:var(--serif);line-height:1.25;overflow-wrap:anywhere}
 .hacts{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.hstat{margin-top:4px;max-width:100%}
 .hshelf.list .hgrid{display:flex;flex-direction:column;gap:8px}
@@ -1325,7 +1325,7 @@ body{min-height:100vh;display:flex;flex-direction:column}main{flex:1 0 auto;widt
   .home.calm .hstart .big{font-size:56px}
   .home.calm .hstart p{margin-bottom:6px;font-size:15px}
   .home.calm .hdown{display:none}
-  .hrecent{max-width:660px;gap:clamp(12px,2vw,28px)}
+  .hrecent{--cw:clamp(170px,calc((100vh - 670px) * .75),390px);--gap:clamp(12px,2vw,28px);max-width:calc(var(--cw) * 3 + var(--gap) * 2);gap:var(--gap)}        /* the three covers grow with the height of the window (as far as the start page still fits on one screen) */
   .hnew summary{cursor:pointer;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);list-style:none;padding:6px 0}
   .hnew summary::-webkit-details-marker{display:none}
   .hnew summary::before{content:"\25B8  "}.hnew details[open] summary::before{content:"\25BE  "}
@@ -1421,3 +1421,109 @@ html:has(#modal:not(.hidden)){overflow:hidden}
 @media(max-width:600px){table.cardable,.cardable tbody{display:block}.cardable tr.hd{display:none}.cardable tr{display:block;border:1px solid var(--line);border-radius:var(--r);margin:6px 0;padding:4px 8px}.cardable td{display:flex;gap:10px;padding:3px 0;border:0;align-items:baseline}.cardable td::before{content:attr(data-label);flex:0 0 38%;color:var(--dim);font-size:12px;font-weight:600}.cardable td[data-label=""]::before{display:none}.cardable td.n{text-align:left}}
 .skip{position:absolute;left:8px;top:-60px;z-index:100;background:var(--acc);color:var(--accfg);padding:8px 14px;border-radius:var(--r);text-decoration:none;font-weight:600}.skip:focus{top:8px}main:focus{outline:none}
 .rpair{display:flex;gap:14px;margin-top:6px}.rcell{display:flex;flex-direction:column;gap:2px;align-items:flex-start}.rcell small{color:var(--dim)}.rcell.drop img{opacity:.55}
+.scanrow{display:flex;gap:10px;align-items:flex-start;margin-top:8px}.scanrow .scanpane{flex:1 1 0;min-width:0;margin:0}.scanrow .scanpane img{width:100%;height:auto}
+
+/* ---- motion: one calm language for everything that appears, moves away or is taken away (design-prinzipien 10, 21) ----
+   Things come from where they belong: messages rise where they float and leave toward the bell, the message list slides in from the bell,
+   menus unfold from the button, dialogs fade in with a small lift, banners drop from the top. Taking something away shrinks its row. */
+:root{--m-fast:.14s;--m-base:.22s;--m-slow:.36s}
+@keyframes m-fade{from{opacity:0}}
+@keyframes m-up{from{opacity:0;transform:translateY(10px)}}
+@keyframes m-down{from{opacity:0;transform:translateY(-8px)}}
+@keyframes m-right{from{opacity:0;transform:translateX(20px)}}
+@keyframes m-lift{from{opacity:0;transform:translateY(10px) scale(.985)}}
+@keyframes m-unfold{from{opacity:0;transform:translateY(-4px) scale(.97)}}
+@keyframes m-to-bell{to{opacity:0;transform:translate(24px,-56px) scale(.5)}}
+.tcard{animation:m-up var(--m-base) var(--ease)}.tcard.leaving{animation:m-to-bell var(--m-slow) var(--ease) forwards}
+.drawer:not(.hidden){animation:m-right var(--m-base) var(--ease)}
+.modal:not(.hidden){animation:m-fade var(--m-fast) var(--ease)}.modal:not(.hidden) .modal-body{animation:m-lift var(--m-base) var(--ease)}
+#menuPop:not(.hidden),#langPop:not(.hidden){transform-origin:top right;animation:m-unfold var(--m-fast) var(--ease)}
+#banner:not(:empty){animation:m-down var(--m-base) var(--ease)}#pinned .adv{animation:m-down var(--m-base) var(--ease)}
+.closing{animation:m-fade var(--m-base) var(--ease)}.view.on{animation:m-up var(--m-base) var(--ease)}
+.drawer li{overflow:hidden;transition:max-height var(--m-base) var(--ease),opacity var(--m-base) var(--ease),padding var(--m-base) var(--ease),border-color var(--m-base) var(--ease)}
+.drawer li.gone{max-height:0!important;opacity:0;padding-top:0;padding-bottom:0;border-color:transparent}
+.drawer li.fresh time{color:var(--fg)}
+.drawer li .del{margin-left:auto;align-self:center;opacity:.55}.drawer li:hover .del,.drawer li .del:focus-visible{opacity:1}
+.x{display:inline-grid;place-items:center;flex:none;min-width:28px;height:28px;padding:0;border-radius:var(--r);background:none;border:0;color:var(--dim);font-size:20px;line-height:1;cursor:pointer;transition:background-color var(--m-fast) var(--ease),color var(--m-fast) var(--ease)}
+.x:hover{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}
+@media (prefers-reduced-motion:reduce){.drawer li{transition:none}}
+.drawer>.row{align-items:center}#drawerClear{min-height:28px;padding:0 12px}
+/* ---- the underline of the tabs and the thumb of segmented buttons slide (motion.js sets --ix and --iw); a view comes in from the side it lies on ---- */
+#nav,#subnav,.seg{position:relative}
+#nav.ink::after,#subnav.ink::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--iw);transform:translateX(var(--ix));background:var(--acc);border-radius:1px;pointer-events:none;transition:transform var(--m-base) var(--ease),width var(--m-base) var(--ease)}
+#nav.ink button.on,#subnav.ink button.on,#nav.ink button[aria-current=page],#subnav.ink button[aria-current=page]{border-bottom-color:transparent}
+.seg.ink::before{content:"";position:absolute;top:0;bottom:0;left:0;width:var(--iw);transform:translateX(var(--ix));background:var(--acc);border-radius:var(--r);pointer-events:none;transition:transform var(--m-base) var(--ease),width var(--m-base) var(--ease)}
+.seg.ink>button{position:relative}.seg.ink>button.on{background:transparent}
+.ink-still::before,.ink-still::after{transition:none!important}
+@keyframes m-flow-fwd{from{opacity:0;transform:translateX(16px)}}
+@keyframes m-flow-back{from{opacity:0;transform:translateX(-16px)}}
+body[data-flow=fwd] .view.on{animation:m-flow-fwd var(--m-base) var(--ease)}body[data-flow=back] .view.on{animation:m-flow-back var(--m-base) var(--ease)}
+.b:active,nav button:active,#subnav button:active,.seg button:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){#nav.ink::after,#subnav.ink::after,.seg.ink::before{transition:none}}
+.home.calm{height:auto;margin:0}        /* the start page is no calm meter: .calm{height:16px} (the meter in the scan view) had squeezed it and pushed the footer into the books */
+/* queue: finished tasks (Queue > Finished and below the line) */
+.qhist .qrow.done{opacity:1}.qhist .qrow.bad .qt small{color:var(--bad)}.qhist .qrow.warn .qt small{color:var(--warn)}
+.qhist .qrow .qn{display:grid;place-items:center}
+.badge.queueBadge,.badge.bookTodoBadge{margin-left:4px}
+/* start page: more air around the line above the books, mostly above it */
+.home.calm .hstart{padding-bottom:34px}.hbooks{padding-top:26px}
+
+/* ---- the floating work bar: resizable, responsive by its own width, a ring form when narrow, a pill when folded ---- */
+#work{container:work / inline-size;min-width:120px}
+#work .wz{position:absolute;z-index:3;display:none}#work.movable:not(.col) .wz{display:block}
+#work .wz[data-z=n],#work .wz[data-z=s]{left:12px;right:12px;height:7px;cursor:ns-resize}#work .wz[data-z=n]{top:0}#work .wz[data-z=s]{bottom:0}
+#work .wz[data-z=e],#work .wz[data-z=w]{top:12px;bottom:12px;width:7px;cursor:ew-resize}#work .wz[data-z=e]{right:0}#work .wz[data-z=w]{left:0}
+#work .wz[data-z=ne],#work .wz[data-z=nw],#work .wz[data-z=se],#work .wz[data-z=sw]{width:14px;height:14px}
+#work .wz[data-z=ne]{top:0;right:0;cursor:nesw-resize}#work .wz[data-z=sw]{bottom:0;left:0;cursor:nesw-resize}#work .wz[data-z=nw]{top:0;left:0;cursor:nwse-resize}#work .wz[data-z=se]{bottom:0;right:0;cursor:nwse-resize}
+#work.sized .wrows{overflow-x:hidden;overflow-y:auto;min-height:0;flex:1;margin:0 -14px;padding:0 14px;scrollbar-width:thin}
+#work.drag{user-select:none}
+#work:not(.drag){transition:left .22s var(--ease),top .22s var(--ease),right .22s var(--ease),bottom .22s var(--ease)}
+/* rings: one per task, narrowest form */
+#work .wrings{display:none;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px 4px;padding:6px 0 8px;overflow-x:hidden;overflow-y:auto;min-height:0;flex:1;scrollbar-width:thin}
+.wring{position:relative;display:grid;justify-items:center;align-content:start;gap:1px;min-width:0;text-align:center}
+.wring>b{position:absolute;top:11px;left:0;right:0;font-size:11.5px;font-variant-numeric:tabular-nums}
+.wring .rl{font-size:11px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wring .rb{font-size:10.5px;color:var(--dim);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wring-svg{display:block;transform:rotate(-90deg)}
+.wring-svg .rt{fill:none;stroke:color-mix(in srgb,var(--fg) 12%,transparent);stroke-width:3.4}
+.wring-svg .rf{fill:none;stroke:var(--c);stroke-width:3.4;stroke-linecap:butt;transition:stroke-dasharray .9s linear,stroke .6s var(--ease)}
+.wring.paused .rf,.wpr.paused .rf{stroke:var(--warn)}.wring.paused .wring-svg,.wpr.paused .wring-svg{--c:var(--warn);animation:none}.wring.queued .rf{opacity:.4}
+@container work (max-width:400px){.wrow .ww{display:none}#work .wsum{font-size:12px}}
+@container work (max-width:300px){.wrow .wh{display:none}.wrow .b{padding:2px 8px}.wrow{padding:7px 0}}
+@container work (max-width:230px){#work .wrows{display:none}#work .wrings{display:grid}#work .whead .wsum{display:none}#work .whead{justify-content:space-between}}
+/* folded: a pill that docks on an edge */
+#work.col{display:block;width:auto!important;height:auto!important;min-width:0;padding:0;border-radius:var(--r);overflow:visible;container-type:normal}
+#work.col[data-edge=bottom]{border-radius:var(--r) var(--r) 0 0}#work.col[data-edge=top]{border-radius:0 0 var(--r) var(--r)}
+#work.col[data-edge=left]{border-radius:0 var(--r) var(--r) 0}#work.col[data-edge=right]{border-radius:var(--r) 0 0 var(--r)}
+.wpill{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;cursor:pointer;user-select:none;max-width:min(300px,calc(100vw - 24px));font-size:12.5px}
+#work.movable .wpill{cursor:grab}#work.drag .wpill{cursor:grabbing}
+.wpill .wgrip{color:var(--dim);letter-spacing:-3px;font-size:13px;display:none}#work.movable .wpill .wgrip{display:inline}
+.wpr{position:relative;flex:none;display:grid;place-items:center;width:30px;height:30px}.wpr>b{position:absolute;font-size:9.5px;font-variant-numeric:tabular-nums}
+.wpl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}.wpl b{color:var(--fg);font-weight:600}
+.wpn{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){#work:not(.drag){transition:none}.wring-svg .rf{transition:none}}
+
+/* ---- the glow of the bars (Jan, 2026-12-27): it reaches past the ends of the fill and lies over the layout; beyond the ends it falls off softly (a smooth ramp over the
+   reach, no cut at the box); the lower bar keeps its small, still glow ---- */
+:root{--gp:34px;--gramp:linear-gradient(90deg,transparent 0,rgba(0,0,0,.12) calc(var(--gp) * .25),rgba(0,0,0,.4) calc(var(--gp) * .55),rgba(0,0,0,.78) calc(var(--gp) * .85),#000 var(--gp),#000 calc(100% - var(--gp)),rgba(0,0,0,.78) calc(100% - var(--gp) * .85),rgba(0,0,0,.4) calc(100% - var(--gp) * .55),rgba(0,0,0,.12) calc(100% - var(--gp) * .25),transparent 100%)}
+.qbars .bar>i::before,.wrow .bar>i::before,.job .bar>i::before,#work .wmini>i::before,.closing .bar>i::before,.progress>i::before,
+.qbars .bar:not(.all)>i::before,.wrow .bar:not(.all)>i::before,.job .bar:not(.all)>i::before,.bar.all>i::before{
+  left:calc(-1 * var(--gp));right:calc(-1 * var(--gp));z-index:3;filter:blur(5px);
+  background-image:var(--waves,linear-gradient(90deg,var(--p-geo),var(--p-geo))),linear-gradient(90deg,var(--c0,transparent),var(--c0,transparent));
+  background-size:calc((100% - 2 * var(--gp)) * 100 / var(--w,100)) 100%,var(--gp) 100%;background-position:var(--gp) 0,0 0;background-repeat:no-repeat;
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),var(--gramp);
+  mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),var(--gramp);-webkit-mask-composite:source-in;mask-composite:intersect}
+.qbars .bar:not(.all):not(.paused)>i::before,.wrow .bar:not(.all):not(.paused)>i::before,.job .bar:not(.all):not(.paused)>i::before{
+  -webkit-mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,rgba(0,0,0,.66) 30%,rgba(0,0,0,.26) 62%,transparent 100%),var(--gramp);
+  mask-image:radial-gradient(ellipse 26% 50% at var(--rx) 50%,#000 0,rgba(0,0,0,.66) 30%,rgba(0,0,0,.26) 62%,transparent 100%),var(--gramp);-webkit-mask-composite:source-in;mask-composite:intersect}
+/* the lower bar (the whole export): its faint glow stays inside, as it was: no reach to the sides */
+.qbars .bar.all>i::before,.wrow .bar.all>i::before,.job .bar.all>i::before,.bar.all>i::before{filter:none;left:-20px;right:-20px;
+  background-image:var(--waves,linear-gradient(90deg,var(--p-geo),var(--p-geo)));background-size:calc((100% - 40px) * 100 / var(--w,100)) 100%;background-position:20px 0;
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),linear-gradient(90deg,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);
+  mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.45) 30%,#000 48%,rgba(0,0,0,.45) 70%,transparent 100%),linear-gradient(90deg,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);-webkit-mask-composite:source-in;mask-composite:intersect}
+/* the wait at the very start: the short bar is all there is, its light stays close to it */
+.qbars .bar.starting>i::before,.wrow .bar.starting>i::before,.job .bar.starting>i::before,.bar.starting.starting>i::before{filter:blur(4px);left:-10px;right:-10px;background-size:calc((100% - 20px) * 100 / var(--w,100)) 100%,10px 100%;background-position:10px 0,0 0}
+/* the rings of the narrow form shine now and then, like the light that runs over a bar */
+@keyframes ringglow{0%,100%{filter:none}42%{filter:drop-shadow(0 0 5px var(--c))}56%{filter:drop-shadow(0 0 2px var(--c))}}
+.wring-svg{animation:ringglow 9s ease-in-out infinite;animation-delay:calc(-1s * mod(var(--now,0),9))}
+@media (prefers-reduced-motion:reduce){.wring-svg{animation:none}}

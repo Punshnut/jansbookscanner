@@ -7,7 +7,7 @@ jansbookscanner is meant for two ways of working. Both matter: what serves the l
 Nothing to set up beyond the camera. Start `./jbs`, create a project, turn the pages, export.
 
 - The scan view tells you what to do next, and says at once when a page was skipped.
-- Before the book goes back, **To do** lists what can only be done while you still have it.
+- Before the book goes back, **Still open** (under *Book*) lists what can only be done while you still have it.
 - A scan can stop and continue on another day.
 
 Start here: [Quickstart](quickstart.md), then [Your first book](features.md#your-first-book).
@@ -18,10 +18,10 @@ What helps today:
 
 | | |
 |---|---|
-| **Projects** | One folder per book or batch; **To do** shows what is open across all of them. |
+| **Projects** | One folder per book or batch; **Queue > Open in all books** shows what is open across all of them. |
 | **Continue any time** | Sessions over days; finished work is kept, the database is backed up. |
 | **Burst mode** | Quicker capture: many pictures, the best one counts ([scanning](scanning.md#burst-mode)). |
-| **Export in one go** | **To do** exports every book that is behind, one after the other. |
+| **Export in one go** | **Queue > Open in all books** exports every book that is behind, one after the other. |
 | **Work in the background** | Pages are straightened and read while you keep scanning. |
 | **Hands stay on the paper** | Automatic capture, keys, pedal or remote, a full-screen monitor. |
 | **Many documents in one go** | **New document** or a printed separator sheet: one PDF per document. |

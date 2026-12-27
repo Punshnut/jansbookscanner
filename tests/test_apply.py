@@ -48,6 +48,15 @@ try:
     check("auto takes the mode override away again", all("mode" not in (q.overrides or {}) for q in p.pages()))
     ch = p.apply_overrides(1, "selection", ["type"], [2, 5, 99])
     check("selection: only the named pages that exist", ch == [2, 5], ch)
+    for q in p.pages():
+        p.update_page(q.id, overrides={})
+    p.update_page(p.pages()[0].id, overrides={"turn": 90, "bright": 1, "contrast": -1})
+    ch = p.apply_overrides(1, "all", ["turn", "tone"])
+    got = [(q.overrides or {}).get("turn") for q in p.pages()]
+    check("the turn and the tone of a page go to the others", ch == [2, 3, 4, 5, 6, 7, 8] and got == [90] * 8 and (p.pages()[5].overrides or {}).get("bright") == 1, (ch, got))
+    p.update_page(p.pages()[0].id, overrides={})
+    ch = p.apply_overrides(1, "all", ["turn", "tone"])
+    check("a page without them takes them away from the others", all(not (q.overrides or {}).get("turn") and not (q.overrides or {}).get("bright") for q in p.pages()), [q.overrides for q in p.pages()][:2])
     for bad_args in (("sideways", ["type"]), ("all", ["colour"]), ("all", [])):
         try:
             p.apply_overrides(1, *bad_args); check(f"refused: {bad_args}", False)

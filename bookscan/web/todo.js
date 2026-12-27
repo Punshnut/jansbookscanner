@@ -25,13 +25,16 @@ function todoText(item) {
 const TODO_VIEW = { missing: "scan", unfinished: "scan", unplaced: "scan", quality: "issues", retake: "pages", export: "export" };
 
 async function viewTodo() {
-  const v = $("#v-todo");
+  const all = S.view === "overview";                           // "Open in all books" (Queue) or "Still open" in the open book (Book)
+  const v = $(all ? "#v-overview" : "#v-todo");
+  if (!all && !S.project) { v.innerHTML = `<div class="card empty">${esc(t("Choose a project first"))}</div>`; return; }
   if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
-  const books = await api("todos").catch(() => []);
+  let books = await api("todos").catch(() => []);
+  if (!all) books = books.filter((b) => b.project === S.project);
   const behind = books.filter((b) => b.items.some((i) => i.kind === "export"));
-  setHtml(v, `<h2>${esc(t("To do"))}</h2>` + (behind.length > 1 ? `<div class="row" style="margin-bottom:10px"><button class="b pri" data-allex="1">${esc(t("Export all {n} books that are behind", { n: behind.length }))}</button><span class="hint">${esc(t("One after the other; you can leave the computer to it."))}</span></div>` : "") + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
+  setHtml(v, `<h2>${esc(all ? t("Open in all books") : t("Still open"))}</h2>` + (all && behind.length > 1 ? `<div class="row" style="margin-bottom:10px"><button class="b pri" data-allex="1">${esc(t("Export all {n} books that are behind", { n: behind.length }))}</button><span class="hint">${esc(t("One after the other; you can leave the computer to it."))}</span></div>` : "") + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
     ${b.items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(todoText(i))}</span><button class="b" data-book="${esc(b.project)}" data-go="${TODO_VIEW[i.kind]}">${esc(t("Show"))}</button></div>${(i.findings || []).map((x) => findingRow(b.project, x)).join("")}`).join("")}</div>`).join("")
-    : `<div class="card empty">${esc(t("Nothing is open: every book is complete and its files are up to date."))}</div>`));
+    : `<div class="card empty">${esc((all ? t("Nothing is open: every book is complete and its files are up to date.") : t("Nothing is open in this book: it is complete and its files are up to date.")))}</div>`));
   v.onclick = async (e) => {
     if (e.target.closest("[data-allex]")) {                 // the queue runs one job at a time
       for (const b of behind) await api(`projects/${encodeURIComponent(b.project)}/jobs`, "POST", { kind: "export" }).catch(() => {});
@@ -71,7 +74,7 @@ async function settle(row, what) {
   const pg = S.pages[pos - 1]; if (pg) pageDetail(pg);
 }
 document.addEventListener("keydown", (e) => {
-  if (S.view !== "todo" || !$("#modal").classList.contains("hidden") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((S.view !== "todo" && S.view !== "overview") || !$("#modal").classList.contains("hidden") || e.ctrlKey || e.metaKey || e.altKey) return;
   const rows = [...document.querySelectorAll(".finding")], at = rows.findIndex((x) => x.classList.contains("kf"));
   if (!rows.length || (e.target.closest && e.target.closest("button") && e.key === "Enter")) return;
   const k = e.key.toLowerCase();
@@ -86,8 +89,11 @@ async function countOpen() {
     countOpen.at = Date.now();
     const books = await api("todos").catch(() => []);
     countOpen.n = books.filter((b) => b.items.some((i) => i.level === "bad")).length;
+    countOpen.book = books;
   }
   paint();
+  const mine = (countOpen.book || []).find((b) => b.project === S.project), nm = mine ? mine.items.filter((i) => i.level === "bad").length : 0;
+  document.querySelectorAll(".bookTodoBadge").forEach((x) => { x.textContent = nm || ""; x.classList.toggle("hidden", !nm); });
 }
 
 /** The pages that must be scanned before the book goes back: one note that follows the book (see liveNote), gone when they are in. */
@@ -134,7 +140,7 @@ const HANDOVER = () => ({
 async function showHandover(name) {
   const list = await api(`projects/${encodeURIComponent(name)}/handover`);
   const open_ = list.filter((i) => !i.ok && i.must).length;
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Before the book goes back"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Before the book goes back"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <p class="big ${open_ ? "badc" : "okc"}">${esc(open_ ? t("Not yet: {n} things need the book", { n: open_ }) : t("You can give the book back"))}</p>
     ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}</div>`).join("")}`);
 }

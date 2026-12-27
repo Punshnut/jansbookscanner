@@ -2,7 +2,7 @@
 // The queue: several books one after another. Left the books to put in, right what to do with them; below the line of
 // tasks with the time that is left for all of them together.
 
-const QSTATE = () => ({ running: t("running"), queued: t("waiting"), interrupted: t("unfinished"), done: t("done"), error: t("error"), cancelled: t("cancelled") });
+const QSTATE = () => ({ running: cap(t("running")), queued: cap(t("waiting in the queue")), interrupted: cap(t("unfinished")), done: cap(t("done")), error: cap(t("error")), cancelled: cap(t("cancelled")) });
 const mins = (s) => (s < 90 ? t("less than a minute") : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);
 
 /** Seconds left for everything that runs or waits: the running one by its own count, the waiting ones by their estimates. */
@@ -30,7 +30,7 @@ function queueRow(j, waiting) {
   const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s ? t("{m} left", { m: mins(j.left_s) }) : "";
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
-    <span class="qt"><span class="qh"><b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small></span>
+    <span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small></span>
     <span class="qa">${move}${act}</span>
     ${j.state === "running" && j.total ? `<div class="qbars">${stepBar(j, pct)}${overallBar(j)}</div>` : ""}</div>`;
 }
@@ -54,15 +54,78 @@ function paintQueue() {
 }
 
 let QCAND = [];
+/** Queue > Line: what runs and what waits, with the time left; adding books and the finished work are one click away. */
 async function viewQueue() {
   const v = $("#v-queue");
   if (!v.dataset.built) {
     v.dataset.built = 1;
-    v.innerHTML = `<h2>${esc(t("Queue"))}</h2><div class="card" id="queueLine" style="margin-bottom:14px"></div><div class="grid cols2 qgrid"><div class="card" id="qBooks"><span class="spin"></span></div><div class="card" id="qOpts"></div></div>`;
+    v.innerHTML = `<div class="row"><h2 style="margin:0">${esc(t("Queue"))}</h2><span class="sp"></span><button class="b" id="qPauseAll"></button><button class="b pri" id="qAdd">${esc(t("Add books …"))}</button></div>
+      <div class="card" id="queueLine" style="margin:12px 0"></div><div id="qRecent"></div>`;
+    $("#qAdd").onclick = () => go("batch");
+    $("#qPauseAll").onclick = async () => {
+      const live = (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued"), pause = !live.every((j) => j.paused);
+      for (const j of live) if (!!j.paused !== pause) await api(`jobs/${j.id}/${pause ? "pause" : "resume"}`, "POST").catch(() => {});
+    };
   }
   paintQueue();
+  paintQueueRecent();
+}
+/** Pause or continue all at once: the label follows what the jobs do. */
+function paintQueueHead() {
+  const b = $("#qPauseAll"); if (!b) return;
+  const live = (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
+  b.classList.toggle("hidden", !live.length);
+  b.textContent = live.length && live.every((j) => j.paused) ? t("Continue all") : t("Pause all");
+}
+/** The last few finished tasks below the line (the whole list: Queue > Finished). */
+async function paintQueueRecent() {
+  const box = $("#qRecent"); if (!box) return;
+  const rows = (await api("jobs/history").catch(() => [])).slice(0, 4);
+  setHtml(box, rows.length ? `<div class="row" style="align-items:center;margin-bottom:6px"><b>${esc(t("Finished"))}</b><span class="sp"></span><button class="b sm" data-go="history">${esc(t("All finished"))}</button></div><div class="card qhist">${rows.map(historyRow).join("")}</div>` : "");
+  box.onclick = (e) => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); };
+}
+/** One finished task: what, which book, how it ended, how long it took. */
+function historyRow(j) {
+  const secs = j.ended && j.started ? Math.max(0, Math.round(j.ended - j.started)) : 0, took = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+  const at = j.ended ? new Date(j.ended * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const m = j.summary, p = j.params || {};
+  const res = j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" ? t("cancelled") : m ? t("{pages} pages, {files} files ({mb} MB)", { pages: m.pages, files: m.files, mb: m.mb }) + (m.problems ? " · " + t("{n} problems found when the files were opened again", { n: m.problems }) : "") : "";
+  const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
+  const kind = j.state === "error" || (m && m.problems) ? "bad" : j.state === "cancelled" ? "warn" : "ok";
+  return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, took, res].filter(Boolean).join(" · "))}</small></span>
+    <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
+}
+/** Queue > Finished: everything that ran since jbs started, newest first, with a way to run it again. */
+async function viewHistory() {
+  const v = $("#v-history");
+  if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
+  const rows = await api("jobs/history").catch(() => []);
+  setHtml(v, `<h2>${esc(t("Finished"))}</h2>` + (rows.length ? `<div class="card qhist">${rows.map(historyRow).join("")}</div><p class="hint">${esc(t("The list starts again when jbs is restarted."))}</p>` : `<div class="card empty">${esc(t("Nothing finished yet"))}</div>`));
+  v.onclick = async (e) => {
+    const again = e.target.closest("[data-again]");
+    if (again) {
+      const j = rows.find((x) => x.id === again.dataset.again); if (!j) return;
+      const body = { kind: j.kind }; for (const k of ["force", "variants", "ocr", "redo_ocr", "vitrine", "only"]) if (j.params && j.params[k] != null) body[k] = j.params[k];
+      try { await api(`projects/${encodeURIComponent(j.project)}/jobs`, "POST", body); toast(t("Started"), "ok"); go("queue"); } catch (err) { toast(tsrv(err.message), "bad"); }
+      return;
+    }
+    const open = e.target.closest("[data-open]"); if (open) { setProject(open.dataset.open); await refreshInfo(); go(open.dataset.to); }
+  };
+}
+/** Queue > Batch: choose books and what to do with them, then put them into the line. */
+async function viewBatch() {
+  const v = $("#v-batch");
+  if (!v.dataset.built) {
+    v.dataset.built = 1;
+    v.innerHTML = `<h2>${esc(t("Batch"))}</h2><div class="grid cols2 qgrid"><div class="card" id="qBooks"><span class="spin"></span></div><div class="card" id="qOpts"></div></div>`;
+  }
   try { QCAND = await api("jobs/candidates"); } catch (e) { $("#qBooks").innerHTML = `<p class="bad">${esc(tsrv(e.message))}</p>`; return; }
   paintQueueForm();
+}
+/** The number on the Queue tab: tasks that run or wait. */
+function paintQueueBadge() {
+  const n = queueLeft().count;
+  document.querySelectorAll(".queueBadge").forEach((x) => { x.textContent = n || ""; x.classList.toggle("hidden", !n); });
 }
 
 /** The books to choose from and the options for the whole batch. */
@@ -120,6 +183,7 @@ function paintQueueForm() {
       }
       if (added) toast(t("{n} books are in the line", { n: added }), "ok");
       if (already) toast(t("{n} books are already in the line", { n: already }), "warn");
+      if (added) { delete $("#qGo").dataset.busy; go("queue"); return; }                  // the line itself is the next thing to look at
     } catch (e) { toast(tsrv(e.message), "bad"); }
     delete $("#qGo").dataset.busy; reflect(); paintQueue();
   };
@@ -131,4 +195,5 @@ document.addEventListener("click", async (e) => {                // move a waiti
   const b = e.target.closest("[data-qmove]"); if (!b) return;
   try { await api(`jobs/${b.dataset.qmove}/move`, "POST", { to: b.dataset.to }); } catch (err) { toast(tsrv(err.message), "bad"); }
 });
-setInterval(() => { if (S.view === "queue") paintQueue(); }, 1000);
+document.addEventListener("click", (e) => { const g = e.target.closest("#queueLine [data-go]"); if (g) go(g.dataset.go); });
+setInterval(() => { if (S.view === "queue") { paintQueue(); paintQueueHead(); } }, 1000);

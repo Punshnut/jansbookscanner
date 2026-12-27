@@ -951,7 +951,7 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
     try:                                         # the written files are opened again and looked at (page count, metadata, text layer, EPUB)
         from ..output import selfcheck
         left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
-        seen = selfcheck.check(out, None if page_range else len(p.pages()) - left, ocr)
+        seen = selfcheck.check(out, None if page_range else int(out.get("page_count") or len(p.pages()) - left), ocr)
         selfcheck.save(p.root, seen)
         selfcheck.add_to_report(out, seen)
         if not quiet:
@@ -976,6 +976,8 @@ def cmd_export(a):
     p = _open(a.project)
     if getattr(a, "reflow", None):
         p.set_setting("reflow", a.reflow)                   # the reflowed PDF from now on (setting `reflow`)
+    if getattr(a, "paper_clean", None):
+        p.set_setting("paper_clean", a.paper_clean)         # the paper refinement from now on (setting `paper_clean`)
     if a.redo_ocr:
         _redo_ocr(p)
     if getattr(a, "reflow_preview", None):                  # only this run, nothing is kept: the first pages of the reflowed PDF to judge the look
@@ -1001,7 +1003,8 @@ def cmd_export(a):
     out = _export_one(p, a.variants.split(",") if a.variants else p.setting("variants") or VARIANTS, not a.no_ocr and bool(p.setting("ocr")), a.force, pages, a.vitrine, a.iiif_base, only)
     console.rule("[bold green]Done, nice work")
     for k, v in out.items():
-        console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
+        if k != "page_count":
+            console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
     if a.seal:
         from ..output import provenance
         try:
@@ -1777,6 +1780,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
     cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
         ("--reflow", {"choices": ["off", "pages", "long", "both"], "help": "also set the text anew as a reflowed PDF (pages of the chosen format, or one long page per chapter); keeps the setting"}),
+        ("--paper-clean", {"choices": ["off", "light", "normal", "strong"], "help": "paper refinement for this and the next exports: stains, tint, shading and light halos around the print are evened out, the grain of the paper stays (setting paper_clean; default light)"}),
         ("--reflow-preview", {"type": int, "metavar": "N", "help": "set only the first N pages of the text anew as <name>_reflow_preview.pdf, to judge format and look before the whole book (sets nothing, keeps the other files; uses the settings reflow_*)"}),
         ("--variants", {"help": "e.g. color,gray"}), ("--no-ocr", {"action": "store_true"}),
         ("--then", {"help": "after the export run this command (it gets JBS_PROJECT, JBS_PDF, JBS_OUTPUTS ...); files ~/Scans/hooks/after_export* run too"}),
@@ -1871,7 +1875,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
     cmd("apply", cmd_apply, "take the mode and/or type of one page over to others (the first double page of a book, a run of pictures ...)", project, ("pos", {"type": int}),
         ("--scope", {"choices": ["following", "every_other", "same_side", "all", "selection"], "default": "following"}),
-        ("--fields", {"default": "mode,type", "help": "mode, type or mode,type"}), ("--positions", {"help": "with --scope selection: e.g. 4,5,9"}))
+        ("--fields", {"default": "mode,type", "help": "any of mode, type, areas, turn, tone, separated by commas"}), ("--positions", {"help": "with --scope selection: e.g. 4,5,9"}))
     cmd("pdfa", cmd_pdfa, "check the PDFs for PDF/A-2b (archive PDF) and, with --convert, write PDF/A copies with Ghostscript", project, ("--convert", {"action": "store_true"}))
     cmd("pages", cmd_pages, "list pages", project)
     cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])

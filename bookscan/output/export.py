@@ -340,6 +340,14 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         by_you = sum(O.apply_manual(hocrs[p.key], manual["pages"].get(p.key, {})) for p in pages if p.key in hocrs)
         if by_you:
             console.print(f"[dim]{by_you} words corrected by hand[/]")
+        try:
+            from ..text import cross
+            across = cross.read_across(project, hocrs)          # another scan of the same book was read surer in places
+        except Exception:  # noqa: BLE001 - reading across is a help; the export goes on without it
+            swallowed("export.read_across")
+            across = 0
+        if across:
+            console.print(f"[dim]Reading across scans: {across} unsure words taken from another scan of this book[/]")
         vocab = O.build_vocab(hocrs.values()) | {n.lower() for n in manual["names"]}
         fixed = 0
         for p in pages:
@@ -995,7 +1003,8 @@ def _finish(run, outputs: dict) -> dict:
         run.outline, run.meta, run.root, run.pdf_dir, run.name, run.canvas, run.res, run.vitrine, run.iiif_base,
         run.do_pdf, run.do_text, run.flipbook, run.page_range, run.t0, run.left_out, run.groups, run.marker
     )
-    steps = 6                        # the small pieces at the end: files for programs, text, pictures, shelf files, report
+    steps = max(6, len(pages))       # the small pieces at the end (files for programs, text, pictures, shelf files, report) in as many units as the book has pages, since their work grows with the book: the bar and the time then are right for a small and for a large one
+    at = lambda k: round(k * steps / 6)      # noqa: E731 - the six pieces in units of pages
     PG.report("Full text and extras", 0, steps)
     if ocr_out and do_text:
         try:
@@ -1011,10 +1020,10 @@ def _finish(run, outputs: dict) -> dict:
                 outputs["links"] = pdf_dir / f"{name}_links.md"
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]List of QR codes skipped: {e}")
-    PG.report("Full text and extras", 1, steps)
+    PG.report("Full text and extras", at(1), steps)
     if do_text:
         outputs.update(_write_text(project, s, pages, entries, hocrs, labels, ocr_out, toc, reg_plan, outline, meta, res))
-    PG.report("Full text and extras", 2, steps)
+    PG.report("Full text and extras", at(2), steps)
     try:
         found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
         listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range and do_text else None
@@ -1037,10 +1046,10 @@ def _finish(run, outputs: dict) -> dict:
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]Flipbook skipped: {e}")
 
-    PG.report("Full text and extras", 4, steps)
+    PG.report("Full text and extras", at(4), steps)
     if do_text:
         outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
-    PG.report("Full text and extras", 5, steps)
+    PG.report("Full text and extras", at(5), steps)
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     try:
         from . import summary as _SUM
@@ -1048,6 +1057,7 @@ def _finish(run, outputs: dict) -> dict:
     except Exception:  # noqa: BLE001
         swallowed("export.summary")
     outputs["report"] = rep
+    outputs["page_count"] = str(len(entries))                  # what the PDFs hold: a double page shown as one picture takes two pages of the book but one page of the file
     project.write_json_mirror()
     if left_out:
         outputs["left_out"] = ", ".join(map(str, left_out))
@@ -1322,6 +1332,10 @@ def _evenness_lines(project: Project) -> tuple[list[str], dict | None]:
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Evenness skipped: {e}")
         ev = None
+    level = str(project.setting("paper_clean") or "light")
+    if project.setting("keep_original"):
+        level = "off"
+    md.append(f"- Paper clean-up: {level}" + ("" if level == "off" else " (stains, tint, shading and light halos around the print evened out; the grain of the paper and the print are kept; the raw pictures are untouched)"))
     return md, ev
 
 

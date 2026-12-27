@@ -5,6 +5,7 @@ then uses fewer workers and gives way, and it takes the cores back as soon as th
 before every new task, so a long export follows the scan without being restarted.
 """
 import os
+import shutil
 import threading
 
 _watch = [None]                    # () -> bool, set by the server: is a scan running
@@ -30,12 +31,65 @@ def reserve() -> int:
     return 4
 
 
+BUSY = 0.5                         # other programs using more than this share of the cores count as "the computer is crowded"
+_OTHERS = [0.0, 0.0]               # [when it was measured, cores worth of CPU used by programs that are not ours]
+
+
+def others_busy() -> float:
+    """How many cores worth of CPU programs other than jbs and its workers use right now (asked at most every 15 s; 0 where it cannot be told). The load average
+    of the whole computer is no measure: an export with all its workers makes it high by itself."""
+    import subprocess
+    import time
+    if time.time() - _OTHERS[0] < 15:
+        return _OTHERS[1]
+    _OTHERS[0] = time.time()
+    if os.name != "posix":
+        return _OTHERS[1]
+    try:
+        out = subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu="], capture_output=True, text=True, timeout=4).stdout
+    except (OSError, subprocess.SubprocessError):
+        return _OTHERS[1]
+    rows, kids = {}, {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            try:
+                pid, ppid, cpu = int(parts[0]), int(parts[1]), float(parts[2].replace(",", "."))
+            except ValueError:
+                continue
+            rows[pid] = cpu
+            kids.setdefault(ppid, []).append(pid)
+    ours, todo = set(), [os.getpid()]
+    while todo:
+        p = todo.pop()
+        if p not in ours:
+            ours.add(p)
+            todo.extend(kids.get(p, ()))
+    _OTHERS[1] = sum(c for p, c in rows.items() if p not in ours) / 100.0
+    return _OTHERS[1]
+
+
+def crowded(cores: int | None = None) -> bool:
+    """True while programs other than jbs take much of the computer (more than half of the cores): then jbs works with fewer workers and leaves them room."""
+    return others_busy() > BUSY * (cores or os.cpu_count() or 4)
+
+
 def allowed(nmax: int) -> int:
-    """How many tasks may run at the same moment, at most `nmax`; at least one."""
+    """How many tasks may run at the same moment, at most `nmax`; at least one. Fewer while a scan runs and while other programs
+    use more than half of the cores (half the workers, so a video call or a compile does not stutter)."""
     n = max(1, int(nmax))
     if scanning():
         n = min(n, max(1, (os.cpu_count() or 4) - reserve()))
+    if crowded():
+        n = max(1, n // 2)
     return n
+
+
+def lowered(cmd: list) -> list:
+    """A command line for a helper program (Tesseract) that gives way to everything else: the work is long, nobody waits for one call."""
+    if os.name == "posix" and shutil.which("nice"):
+        return ["nice", "-n", "5" if not scanning() else "10"] + [str(c) for c in cmd]
+    return cmd
 
 
 def niceness() -> int:

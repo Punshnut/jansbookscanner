@@ -65,3 +65,6 @@ if __name__ == "__main__":
     running_heads()
     plates_with_a_spread()
     caught_up_block()
+    from bookscan.text.ocr import _confusable
+    assert _confusable("58", "56") and _confusable("128", "123") and not _confusable("58", "59") and not _confusable("5", "56")
+    print("mixed-up digits are a smaller contradiction ok")

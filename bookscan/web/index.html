@@ -40,12 +40,15 @@
   <section id="v-library" class="view"></section>
   <section id="v-storage" class="view"></section>
   <section id="v-queue" class="view"></section>
+  <section id="v-batch" class="view"></section>
+  <section id="v-history" class="view"></section>
+  <section id="v-overview" class="view"></section>
   <section id="v-bin" class="view"></section>
   <section id="v-settings" class="view"></section>
 </main>
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-body" id="modalBody"></div></div>
 <div id="toast" class="stack" aria-live="polite"></div>
-<aside id="drawer" class="drawer hidden" aria-label="Messages" data-i18n-label="Messages"><div class="row"><b data-i18n="Messages">Messages</b><span class="sp"></span><button class="b" id="drawerClear" data-i18n="Clear">Clear</button><button class="b" id="drawerClose" data-i18n="Close">Close</button></div><ul id="drawerList"></ul></aside>
+<aside id="drawer" class="drawer hidden" aria-label="Messages" data-i18n-label="Messages"><div class="row"><b data-i18n="Messages">Messages</b><span class="sp"></span><button class="b sm" id="drawerClear" data-i18n="Empty" data-i18n-title="Remove all messages" title="Remove all messages">Empty</button><button class="x" id="drawerClose" data-i18n-label="Close" data-i18n-title="Close" aria-label="Close" title="Close">×</button></div><ul id="drawerList"></ul></aside>
 <footer id="links">
   <span class="sig"><svg class="wm wm-sig" role="img" aria-label="jansbookscanner"><use href="#wm-full"/></svg> <span id="ver"></span> - AGPL-3.0</span>
   <a href="#" id="chkUpd" data-i18n="Check for updates">Check for updates</a>
@@ -87,6 +90,7 @@
 <script src="tabs.js"></script>
 <script src="scans.js"></script>
 <script src="terminal.js"></script>
+<script src="motion.js"></script>
 <script src="main.js"></script>
 <script src="flight.js"></script>
 <script src="remote-bridge.js"></script>

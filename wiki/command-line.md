@@ -17,7 +17,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `orient <p> [--workers N]` | find pages that stand on their head or on their side, and recommend language data for the script (Fraktur, Greek ...) |
 | `sample [name]` | create a sample book (public domain text) to try the program without a scanner |
 | `clean [p] [--level light\|medium\|all] [--dry-run]` | free disk space: caches and diagnostics (never raw pictures, database, corrections or finished files); without a project: an overview |
-| `apply <p> <pos> [--scope following\|every_other\|same_side\|all\|selection] [--fields mode,type]` | take the mode and/or type of one page over to others |
+| `apply <p> <pos> [--scope following\|every_other\|same_side\|all\|selection] [--fields mode,type,areas,turn,tone]` | take the mode, type, erase/picture/crop areas, hand turn and/or tone (lighter or darker, contrast, black point) of one page over to others |
 | `pdfa <p> [--convert]` | check the PDFs for PDF/A-2b; `--convert` writes archive copies with Ghostscript |
 | `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
 | `camera-card [project]` | camera names, picture size and measured resolution as text for an issue or the compatibility list |
@@ -36,6 +36,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `scan <p> [--mode auto\|manual] [--after N] [--replace N] [--kind page\|glossy\|cover] [--no-preview]` | scan |
 | `process <p> [--force]` | process pages without creating PDFs |
 | `check <p> [--force] [--no-ask]` | self-check, offers to rescan |
+| `export <p> --paper-clean off\|light\|normal\|strong` | the paper clean-up for this and the next exports (setting `paper_clean`, default light; see [paper-cleanup.md](paper-cleanup.md)) |
 | `export <p> --reflow-preview N` | set only the first N pages anew as `<p>_reflow_preview.pdf` to judge the look (keeps settings and other files) |
 | `export <p> --reflow off\|pages\|long\|both` | also set the text anew as a reflowed PDF and keep that setting (see [export.md](export.md)) |
 | `export <p> [--variants color,gray] [--no-ocr] [--redo-ocr] [--vitrine] [--iiif-base URL] [--force] [--no-ask]` | PDFs, text, report; `--redo-ocr` reads the text of every page again (pictures stay), e.g. after changing the OCR languages; `--vitrine` also writes the folder to hand on |

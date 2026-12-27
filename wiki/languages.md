@@ -13,7 +13,7 @@ jbs has three kinds of language support. They are independent: a book in any lan
 | Language | Status |
 |---|---|
 | English, Deutsch, Español, Irish | ready |
-| Français, Italiano, Nederlands, Português (Portugal), Polski, Čeština, Svenska, Dansk, Suomi, Magyar, Română, Türkçe | beta (complete, not yet read through by a native speaker) |
+| Français, Italiano, Nederlands, Português (Portugal), Polski, Čeština, Svenska, Dansk, Suomi, Magyar, Română, Türkçe, Русский, Українська, Ελληνικά, Български | beta (complete, not yet read through by a native speaker) |
 | Português (Brasil), Español (México) | beta, only the texts that differ from Português (Portugal) and Español; the rest comes from there |
 
 Marked **beta** in the language menu means: complete or nearly, but not read through by a native speaker yet. Missing texts fall back to English.

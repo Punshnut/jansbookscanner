@@ -2,6 +2,17 @@
 // What is being worked on, visible everywhere: the bar under the header and a turning ring on the cards concerned.
 // Also: the camera preview rests when nobody needs it.
 
+/** What a task is called on the screen: always a proper name with a capital ("Export", "Check"), never the bare word of the program ("export"). */
+const cap = (x) => (x ? x[0].toLocaleUpperCase() + x.slice(1) : x);
+const jobKind = (k) => ({ export: t("Export"), process: t("Process pages"), check: t("Check"), repair: t("Repair"), import: t("Import"), move: t("Move") }[k] || cap(t(k)));
+/** One task as a short phrase that says what it does and where it stands: "Export running", "Export next in the queue", "Check in the queue (no. 3)". */
+function jobPhrase(j, place) {
+  if (j.state === "running" || j.state === "paused" || j.paused) return j.paused ? `${jobKind(j.kind)} · ${t("Paused")}` : t("{k} running", { k: jobKind(j.kind) });
+  if (place === 1) return t("{k} next in the queue", { k: jobKind(j.kind) });
+  return place ? t("{k} in the queue (no. {n})", { k: jobKind(j.kind), n: place }) : t("{k} in the queue", { k: jobKind(j.kind) });
+}
+/** The place of a waiting task in the line (1 = next). */
+const queuePlace = (j, jobs = S.jobs || []) => jobs.filter((x) => x.state === "queued").sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.started - b.started).findIndex((x) => x.id === j.id) + 1;
 const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
 const STAGE = () => ({ geo: t("straightening"), ocr: t("reading text"), render: t("rendering") });
 
@@ -28,7 +39,7 @@ function stageTone(j) {
 }
 /** The colours of a bar are one picture laid over the whole track (stops in shares of the track, so they stay where they are while the bar grows);
  * the fill shows its left part. Blended in OKLab: the colours melt into each other without grey in between. */
-const waves = (stops) => `--waves:linear-gradient(in oklab 90deg,${stops.map(([p, c]) => `${c} ${Math.max(0, Math.min(100, p)).toFixed(1)}%`).join(",")})`;
+const waves = (stops) => `--waves:linear-gradient(in oklab 90deg,${stops.map(([p, c]) => `${c} ${Math.max(0, Math.min(100, p)).toFixed(1)}%`).join(",")});--c0:${stops[0][1]}`;
 const tone = (tn) => `var(--p-${tn})`;
 /** The whole bar is drawn on purpose with a changed scale: the first half is shorter, the middle a little shorter, the last steps are drawn out. It looks better
  * (the beautiful end gets room) and it is nearer to the time, since the steps near the end often hang a little. Pieces of straight lines through these points. */
@@ -104,7 +115,7 @@ function overallBar(j) {
 
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
 function jobSay(j, withTime = true) {
-  if (j.state === "queued") return t("waiting");
+  if (j.state === "queued") return cap(t("waiting in the queue"));
   if (j.cancel) return t("stopping …");
   if (j.paused) return t("Paused");
   const parts = [];
@@ -127,62 +138,150 @@ function workRow({ cls = "", spin = false, title, hint = "", when = "", bars = "
   return `<div class="wrow ${cls}"><span class="wi">${spin ? '<span class="spin"></span>' : ""}</span><span class="wt">${title}</span><span class="wa">${actions}</span>${hint ? `<span class="wh" ${tip ? `title="${esc(tip)}"` : ""}>${hint}</span>` : ""}${when ? `<span class="ww">${when}</span>` : ""}${bars ? `<span class="wb">${bars}</span>` : ""}</div>`;
 }
 
-// ---------------------------------------------------------------- the floating bar can be moved (desktop) and folded to a slim strip at the bottom edge
+// ---------------------------------------------------------------- the floating bar: moved, resized on every edge and corner (desktop), folded to a pill that docks on any edge
+// size and place are kept; the content follows the width of the bar (container queries in style.css): full rows, rows without the details, and in the
+// narrowest form one ring per task with a short name. Folded, only the newest task shows as a ring.
 const WP = (() => { try { return JSON.parse(localStorage.getItem("workPos")) || {}; } catch { return {}; } })();
 const saveWP = () => { try { localStorage.setItem("workPos", JSON.stringify(WP)); } catch { /* not kept: it only moves back */ } };
 const deskBar = () => matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)").matches;
 const clampN = (n, lo, hi) => Math.min(Math.max(n, lo), Math.max(lo, hi));
+const WORK_MIN_W = 120, WORK_MIN_H = 64;
+const viewBox = (() => { let p = null; return () => { if (!p || !p.isConnected) { p = document.createElement("i"); p.setAttribute("aria-hidden", "true"); p.style.cssText = "position:fixed;inset:0;visibility:hidden;pointer-events:none"; document.body.append(p); } return p.getBoundingClientRect(); }; })();
+const VW = () => viewBox().width, VH = () => viewBox().height;       // the area a fixed element can use: the window without its scrollbars (measured by a fixed probe)
 
 /** The clock time that is `seconds` from now. */
 const endAt = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/** What the slim strip says: the running task, how far it is, how long the whole line still takes. */
-function miniSay() {
-  const jobs = liveJobs(), lead = jobs.find((j) => j.state === "running") || jobs[0], bg = S.bg || {};
-  if (!lead) return bg.total ? `<span class="spin"></span><b>${esc(t("Background"))}</b> ${Math.round((100 * bg.done) / bg.total)} %` : "";
-  const pct = Math.round(jobOverall(lead) || (lead.total ? (100 * lead.done) / lead.total : 0)), q = typeof queueLeft === "function" ? queueLeft() : { seconds: 0, count: jobs.length };
-  return `<span class="spin"></span><b>${esc(t(lead.kind))}</b> ${esc(bookTitle(lead.project))} <span class="wp">${pct} %</span>${q.seconds ? ` · ${esc(t("{m} left", { m: mins(q.seconds) }))} · ${esc(t("done around {c}", { c: endAt(q.seconds) }))}` : ""}${q.count > 1 ? ` · +${q.count - 1}` : ""}`;
+/** The stops of the whole bar of an export as [place on the track, colour name]: the same colours the bar is drawn with (see overallWaves). */
+function overallStops(j) {
+  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0), stops = []; let c = 0;
+  if (!sum) return [[0, stageTone(j)]];
+  w.forEach((x, k) => { if (x > 0) { const seq = seqOf(k, PHASE_TONE[k] || "geo"); seq.forEach((tn, i) => stops.push([barScale(100 * (c + x * (i + 0.5) / seq.length) / sum), tn])); } c += x; });
+  return stops.length ? stops : [[0, stageTone(j)]];
 }
+/** The colour the bar of this task has just been drawn in at its end: the colour of a ring that shows the same progress. */
+function leadTone(j) {
+  const real = Math.min(100, jobOverall(j) || (j.total ? (100 * j.done) / j.total : 0)), at = barScale(real), stops = overallStops(j);
+  let tn = stops[0][1];
+  for (const [p, c] of stops) if (p <= at + 0.01) tn = c;
+  return tn;
+}
+/** The colour the thin bar of the running step is drawn in at its end (the colours of the step one after the other over its length). */
+function stepTone(j) {
+  const f = j.total ? Math.min(1, Math.max(0, j.done / j.total)) : 0, seq = seqOf((j.phase || 1) - 1, stageTone(j));
+  return seq[Math.min(seq.length - 1, Math.floor(f * seq.length))];
+}
+/** One task for the ring forms. The number in the middle is how far the whole task is (like the lower, thick bar); the arc is how far the step is that runs now
+ * (like the upper, thin bar), in the colour that bar has at its end. The same for the running ones, the waiting ones and the work in the background. */
+function workItems() {
+  const items = liveJobs().map((j) => {
+    const all = Math.round(j.state === "queued" ? 0 : jobOverall(j) || (j.total ? (100 * j.done) / j.total : 0)), step = j.state === "queued" || !j.total ? 0 : Math.round((100 * j.done) / j.total);
+    return { id: j.id, pct: all, step, tone: j.state === "queued" ? "base" : stepTone(j), state: j.paused ? "paused" : j.state, kind: jobKind(j.kind), book: bookTitle(j.project), left: overallLeft(j),
+      what: j.phase && j.phases > 1 ? t("step {d} of {n}", { d: j.phase, n: j.phases }) + (j.total ? ` · ${j.done}/${j.total}` : "") : "" };
+  });
+  const bg = bgActive();
+  if (bg) { const p = Math.round((100 * bg.done) / Math.max(1, bg.total)); items.push({ id: "bg", pct: p, step: p, tone: { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo", state: "running", kind: t("Background"), book: bookTitle(bg.project), left: "", what: "" }); }
+  return items;
+}
+const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+/** A ring: a flat track and a coloured arc from the top, the share in the middle. */
+function ringSvg(it, size) {
+  const c = `var(--p-${it.tone === "base" ? "base" : it.tone})`;
+  return `<svg class="wring-svg" viewBox="0 0 36 36" width="${size}" height="${size}" style="--c:${c}" aria-hidden="true"><circle class="rt" cx="18" cy="18" r="15.5" pathLength="100"/><circle class="rf" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray="${Math.max(it.state === "queued" ? 0 : 1.5, it.step)} 100"/></svg>`;
+}
+/** What a ring says, in words: the number is the whole task, the arc the step. */
+const ringTip = (it) => `${it.kind} ${it.book}\n${t("Whole task")}: ${it.pct} %${it.what ? `\n${t("Current step")}: ${it.step} % (${it.what})` : ""}${it.left ? "\n" + it.left : ""}`;
+/** The narrowest form of the bar: one ring per task, a short name below. */
+function workRings(items) {
+  return `<div class="wrings">${items.map((it) => `<div class="wring ${it.state}" title="${esc(ringTip(it))}">${ringSvg(it, 40)}<b>${it.state === "queued" ? "…" : it.pct}</b><span class="rl">${esc(short(it.kind, 8))}</span><span class="rb">${esc(short(it.book, 12))}</span></div>`).join("")}</div>`;
+}
+/** The folded form: the newest task as a ring with its name, and how many more wait. */
+function workPill(items) {
+  const lead = items.find((i) => i.state === "running" || i.state === "paused") || items[0]; if (!lead) return "";
+  return `<div class="wpill" role="button" tabindex="0" aria-label="${esc(t("Unfold"))}" title="${esc(ringTip(lead))}"><span class="wgrip" aria-hidden="true">⋮⋮</span><span class="wpr ${lead.state}">${ringSvg(lead, 30)}<b>${lead.pct}</b></span><span class="wpl"><b>${esc(lead.kind)}</b> ${esc(short(lead.book, 22))}</span>${items.length > 1 ? `<span class="wpn">+${items.length - 1}</span>` : ""}</div>`;
+}
+const WZ = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
 function workHead() {
-  const open = !WP.collapsed;
-  return `<div class="whead"><span class="wgrip" aria-hidden="true">⋮⋮</span><span class="wsum">${open ? esc(t("In progress")) : miniSay()}</span>
-    <button type="button" class="wcol" aria-expanded="${open}" title="${esc(open ? t("Fold up") : t("Unfold"))}" aria-label="${esc(open ? t("Fold up") : t("Unfold"))}">${open ? "▾" : "▴"}</button></div>`;
+  return `<div class="whead"><span class="wgrip" aria-hidden="true">⋮⋮</span><span class="wsum">${esc(t("In progress"))}</span>
+    <button type="button" class="wcol" aria-expanded="true" title="${esc(t("Fold up"))}" aria-label="${esc(t("Fold up"))}">▾</button></div>`;
 }
-function workMini() {
-  const lead = liveJobs().find((j) => j.state === "running") || liveJobs()[0], bg = S.bg || {};
-  const pct = lead ? Math.round(10 * (jobOverall(lead) || (lead.total ? (100 * lead.done) / lead.total : 0))) / 10 : bg.total ? Math.round((1000 * bg.done) / bg.total) / 10 : 0;
-  const w = lead && lead.weights ? Math.round(barScale(pct) * 10) / 10 : pct;               // (as in the whole bar: the same drawn scale)
-  return `<div class="wmini"><i style="width:${w}%;--w:${Math.max(1, w)};${lead && lead.weights ? overallWaves(lead) : historyWaves("mini", pct, lead ? stageTone(lead) : "geo")}"></i></div>`;
-}
-/** Puts the bar where it belongs: unfolded wherever it was dragged, folded at the bottom edge (only along it). */
+/** Puts the bar where it belongs: unfolded wherever it was dragged and as large as it was made; folded docked at an edge, free along it. */
 function placeWork() {
   const bar = $("#work"); if (!bar || bar.classList.contains("hidden")) return;
-  bar.classList.toggle("col", !!WP.collapsed); bar.classList.toggle("movable", deskBar());
-  if (!deskBar()) { bar.style.left = bar.style.top = bar.style.bottom = ""; return; }
-  const w = bar.offsetWidth, h = bar.offsetHeight;
-  if (WP.collapsed) { bar.style.left = clampN(WP.cx ?? 18, 0, innerWidth - w) + "px"; bar.style.top = "auto"; bar.style.bottom = "0"; }
-  else if (WP.x != null) { bar.style.left = clampN(WP.x, 0, innerWidth - w) + "px"; bar.style.top = clampN(WP.y, 0, innerHeight - h) + "px"; bar.style.bottom = "auto"; }
-  else { bar.style.left = bar.style.top = bar.style.bottom = ""; }
+  bar.classList.toggle("col", !!WP.collapsed); bar.classList.toggle("movable", deskBar()); bar.classList.toggle("sized", !WP.collapsed && !!WP.h);
+  bar.dataset.edge = WP.collapsed ? WP.edge || "bottom" : "";
+  const reset = () => { for (const k of ["left", "top", "right", "bottom", "width", "height"]) bar.style[k] = ""; };
+  if (!deskBar()) { reset(); return; }
+  const vw = VW(), vh = VH();
+  if (WP.collapsed) {
+    reset();
+    const w = bar.offsetWidth, h = bar.offsetHeight, edge = WP.edge || "bottom", along = WP.along ?? WP.cx ?? 18;
+    bar.style.left = bar.style.top = bar.style.right = bar.style.bottom = "auto";             // (the stylesheet has a left and a bottom of its own: every side is said)
+    if (edge === "bottom" || edge === "top") { bar.style.left = clampN(along, 0, vw - w) + "px"; bar.style[edge] = "0"; }
+    else { bar.style.top = clampN(along, 0, vh - h) + "px"; bar.style[edge] = "0"; }
+    return;
+  }
+  const w = clampN(WP.w ?? Math.min(440, vw - 36), WORK_MIN_W, vw - 16);
+  bar.style.width = w + "px"; bar.style.height = WP.h ? clampN(WP.h, WORK_MIN_H, vh - 16) + "px" : "";
+  const h = bar.offsetHeight;
+  if (WP.from) {                                              // just unfolded from a docked pill: it opens beside it, on the same edge
+    const { edge, along } = WP.from; delete WP.from;
+    WP.x = edge === "left" ? 8 : edge === "right" ? vw - w - 8 : along; WP.y = edge === "top" ? 8 : edge === "bottom" ? vh - h - 8 : along;
+  }
+  if (WP.x != null) { bar.style.left = clampN(WP.x, 0, vw - w) + "px"; bar.style.top = clampN(WP.y ?? 0, 0, vh - h) + "px"; bar.style.bottom = bar.style.right = "auto"; }
+  else { bar.style.left = bar.style.top = bar.style.bottom = bar.style.right = ""; }
 }
 addEventListener("resize", () => placeWork());
+
+/** Moving by the head (unfolded) or by the pill (folded; a short touch unfolds it, a long drag lets it dock at the nearest edge). Resizing by the edges and corners. */
 document.addEventListener("pointerdown", (e) => {
-  const bar = $("#work"), head = e.target.closest("#work .whead"); if (!bar || !head || e.target.closest(".wcol") || !deskBar() || e.button) return;
-  const r = bar.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const bar = $("#work"); if (!bar || !deskBar() || e.button) return;
+  const zone = e.target.closest("#work .wz"), head = e.target.closest("#work .whead"), pill = e.target.closest("#work .wpill");
+  if (!zone && !(head && !e.target.closest(".wcol")) && !pill) return;
+  e.preventDefault();
+  const r = bar.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, dx = sx - r.left, dy = sy - r.top;
   bar.setPointerCapture(e.pointerId); bar.classList.add("drag");
+  let moved = false;
   const move = (ev) => {
-    const w = bar.offsetWidth, h = bar.offsetHeight, x = clampN(ev.clientX - dx, 0, innerWidth - w);
-    if (WP.collapsed) WP.cx = x; else { WP.x = x; WP.y = clampN(ev.clientY - dy, 0, innerHeight - h); }
+    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+    moved = true;
+    const vw = VW(), vh = VH();
+    if (zone) {                                               // resize: the edge under the pointer follows it, the opposite one stays
+      const d = zone.dataset.z; let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
+      if (d.includes("w")) x0 = clampN(ev.clientX, 0, x1 - WORK_MIN_W); if (d.includes("e")) x1 = clampN(ev.clientX, x0 + WORK_MIN_W, vw);
+      if (d.includes("n")) y0 = clampN(ev.clientY, 0, y1 - WORK_MIN_H); if (d.includes("s")) y1 = clampN(ev.clientY, y0 + WORK_MIN_H, vh);
+      WP.x = x0; WP.y = y0; WP.w = x1 - x0; if (d.includes("n") || d.includes("s")) WP.h = y1 - y0;      // only a pull on the top or bottom fixes the height: a pull on the sides keeps it free, so nothing has to scroll as the content changes
+    } else if (WP.collapsed) {                                 // free while dragged, docked when let go
+      bar.style.left = clampN(ev.clientX - dx, 0, vw - bar.offsetWidth) + "px"; bar.style.top = clampN(ev.clientY - dy, 0, vh - bar.offsetHeight) + "px"; bar.style.bottom = bar.style.right = "auto";
+      return;
+    } else { WP.x = clampN(ev.clientX - dx, 0, vw - bar.offsetWidth); WP.y = clampN(ev.clientY - dy, 0, vh - bar.offsetHeight); }
     placeWork();
   };
-  const up = () => { bar.classList.remove("drag"); bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up); saveWP(); };
+  const up = () => {
+    bar.classList.remove("drag"); bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up);
+    if (!zone && WP.collapsed) {
+      if (!moved) { unfoldWork(); return; }
+      const b = bar.getBoundingClientRect(), vw = VW(), vh = VH();
+      const near = { left: b.left, right: vw - b.right, top: b.top, bottom: vh - b.bottom };
+      WP.edge = Object.keys(near).sort((p, q) => near[p] - near[q])[0];
+      WP.along = WP.edge === "left" || WP.edge === "right" ? b.top : b.left;
+      placeWork();
+    }
+    saveWP();
+  };
   bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
 });
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("#work .wcol")) return;
-  const bar = $("#work"), r = bar.getBoundingClientRect();
-  if (!WP.collapsed) WP.cx = clampN(r.left, 0, innerWidth - 200);          // folded: it stays where it is along the bottom edge
-  WP.collapsed = !WP.collapsed; saveWP(); paintWork();
-});
+function unfoldWork() {
+  WP.from = { edge: WP.edge || "bottom", along: WP.along ?? 18 }; WP.collapsed = false; saveWP(); paintWork();
+}
+function foldWork() {
+  const r = $("#work").getBoundingClientRect(), vw = VW(), vh = VH(), near = { left: r.left, right: vw - r.right, top: r.top, bottom: vh - r.bottom };
+  WP.edge = Object.keys(near).sort((p, q) => near[p] - near[q])[0];
+  WP.along = WP.edge === "left" || WP.edge === "right" ? r.top : r.left;
+  WP.collapsed = true; saveWP(); paintWork();
+}
+document.addEventListener("click", (e) => { if (e.target.closest("#work .wcol")) foldWork(); });
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("#work .wpill")) { e.preventDefault(); unfoldWork(); } });
 
 /** The reading and rendering in the background, when it is at work (shown in the bar and in the queue tab). */
 function bgActive() {
@@ -195,24 +294,27 @@ function paintWork() {
   const bar = $("#work"); if (!bar) return;
   const rows = liveJobs().map((j) => {
     const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
-    return workRow({ spin: true, title: `<b>${esc(t(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
+    return workRow({ spin: true, title: `<b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
       bars: `${stepBar(j, pct)}${overallBar(j)}`,
-      actions: `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` });
+      actions: `<button class="b ic sm" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}" title="${esc(j.paused ? t("Continue") : t("Pause"))}" aria-label="${esc(j.paused ? t("Continue") : t("Pause"))}">${ico(j.paused ? "play" : "pause")}</button><button class="b ic sm" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Cancel"))}" aria-label="${esc(t("Cancel"))}">${ico("close")}</button>` });
   });
   if (typeof queueLeft === "function" && queueLeft().count > 1) rows.push(workRow({ cls: "qsum", title: `<b>${esc(t("Queue"))}</b>`, hint: esc(queueSummary()) }));      // the times of all of them added up
   const left = (S.jobs || []).filter((j) => j.state === "interrupted");
   if (left.length) {                                  // what was not finished when jbs ended: nothing runs until the user says so
-    rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${t(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
+    rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${jobKind(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
       actions: `<button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` }));
   }
   const bgr = bgActive();
   if (bgr) rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
     tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: bgBar(bgr) }));
   const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
-  setHtml(bar, here || !rows.length ? "" : workHead() + `<div class="wrows">${rows.join("")}</div>` + workMini());
+  const items = workItems();
+  const body = WP.collapsed ? workPill(items) : workHead() + `<div class="wrows">${rows.join("")}</div>` + workRings(items) + WZ.map((z) => `<i class="wz" data-z="${z}" aria-hidden="true"></i>`).join("");
+  setHtml(bar, here || !rows.length ? "" : body);
   placeWork();
   bar.classList.toggle("hidden", here || !rows.length);
-  document.documentElement.style.setProperty("--work", rows.length ? bar.offsetHeight + 8 + "px" : "0px");
+  const r = bar.getBoundingClientRect(), low = !bar.classList.contains("hidden") && r.bottom > VH() - 40;       // only a bar at the bottom edge takes room from the views (and lifts the messages)
+  document.documentElement.style.setProperty("--work", low ? bar.offsetHeight + 8 + "px" : "0px");
   paintRings();
 }
 /** A ring on every card that is being computed: a page (by its capture), a book (by its name). */
@@ -238,7 +340,7 @@ function paintRings() {
     if (pct === null) { if (ring) ring.remove(); return; }
     if (!ring) c.append((ring = el('<span class="donut" role="progressbar"></span>')));
     ring.style.setProperty("--p", Math.round(pct));
-    ring.title = `${j ? t(j.kind) : t("Background")} ${Math.round(pct)} %`;
+    ring.title = `${j ? jobPhrase(j, j.state === "queued" ? queuePlace(j) : 0) : t("Background")} · ${Math.round(pct)} %`;
     ring.dataset.pct = Math.round(pct) + " %";
   });
 }
@@ -265,8 +367,8 @@ function paintActivity() {
   if (s.running && s.paused) [mode, text] = ["wait", t("Paused")];
   else if (s.running && s.shift_pending) [mode, text] = ["wait", t("Needs you")];
   else if (s.running) [mode, text] = ({ moving: ["turn", t("Page turning")], settling: ["hold", t("Hold still")], burst: ["shot", t("Capturing")] })[s.state] || ["watch", t("Watching")];
-  else if (job) [mode, text] = ["think", t(job.kind)];
-  else if ((bg.active || []).length || bg.stage === "render") [mode, text] = ["think", STAGE()[bg.stage] || t("Working")];
+  else if (job) [mode, text] = ["think", jobPhrase(job, job.state === "queued" ? queuePlace(job) : 0)];
+  else if ((bg.active || []).length || bg.stage === "render") [mode, text] = ["think", cap(STAGE()[bg.stage] || t("Working"))];
   c.className = "chip act " + mode;
   c.lastElementChild.textContent = text; c.title = text;
 }

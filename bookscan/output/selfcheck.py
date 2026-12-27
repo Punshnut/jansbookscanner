@@ -129,16 +129,29 @@ def _epubcheck(path: Path) -> list[dict]:
     exe = shutil.which("epubcheck")
     if not exe:
         return []
-    try:
-        r = subprocess.run([exe, str(path)], capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError) as e:
-        return [_problem(path.name, "warn", f"epubcheck did not run: {str(e)[:80]}")]
+    import json
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "result.json"
+        try:                                               # the result as JSON: the text of the program follows the language of the computer, the numbers do not
+            r = subprocess.run([exe, str(path), "--json", str(out)], capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as e:
+            return [_problem(path.name, "warn", f"epubcheck did not run: {str(e)[:80]}")]
+        try:
+            data = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
     text = (r.stdout or "") + (r.stderr or "")
-    m = re.search(r"Messages:\s*(\d+)\s*fatal\s*/\s*(\d+)\s*error\w*\s*/\s*(\d+)\s*warning", text)
-    if not m:
-        return [_problem(path.name, "warn", "epubcheck gave no result that could be read")]
-    fatal, err, warn = (int(x) for x in m.groups())
-    first = next((ln.strip() for ln in text.splitlines() if ln.startswith(("ERROR", "FATAL"))), "")
+    if data and isinstance(data.get("checker"), dict):
+        fatal, err, warn = (int(data["checker"].get(k) or 0) for k in ("nFatal", "nError", "nWarning"))
+        first = next((m.get("message", "") for m in data.get("messages", []) if m.get("severity") in ("FATAL", "ERROR")), "")
+    else:
+        m = re.search(r"(?:Messages|Mensajes|Meldungen|Messages)\s*:\s*(\d+)\D+(\d+)\D+(\d+)", text)
+        if not m:
+            return [_problem(path.name, "warn", "epubcheck gave no result that could be read")]
+        fatal, err, warn = (int(x) for x in m.groups())
+        first = ""
+    first = first or next((ln.strip() for ln in text.splitlines() if ln.startswith(("ERROR", "FATAL"))), "")
     if fatal or err:
         return [_problem(path.name, "bad", f"epubcheck: {fatal + err} error(s)" + (f", first: {first[:100]}" if first else ""))]
     return [_problem(path.name, "warn", f"epubcheck: {warn} warning(s)")] if warn else []

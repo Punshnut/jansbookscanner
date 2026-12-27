@@ -50,7 +50,7 @@ def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3) -> 
     cmd = [tool("tesseract"), str(image), str(out_base), "-l", langs, "--dpi", str(int(round(dpi))), "--oem", "1",
            "--psm", str(psm), "-c", "textonly_pdf=1", "-c", "preserve_interword_spaces=0",
            "-c", "tessedit_write_images=0", "hocr", "txt", "pdf"]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    r = subprocess.run(GV.lowered(cmd), capture_output=True, text=True, env=env)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-400:])
 
@@ -526,6 +526,18 @@ def mean_conf(hocr: _Hocr, skip: list | None = None) -> float:
     return sum(c) / len(c) / 100.0 if c else 0.0
 
 
+CONFUSED = {frozenset(p) for p in ("38", "58", "56", "68", "08", "69", "17", "14", "47", "23", "27", "35", "09", "49", "79", "13")}      # digits the reading mixes up
+
+
+def _confusable(got: str, want: str) -> bool:
+    """True if the two numbers differ in one digit only and that is a pair the reading often mixes up (3/8, 5/6, 1/7 ...): a smaller
+    contradiction than a different number."""
+    if len(got) != len(want):
+        return False
+    diff = [(a, b) for a, b in zip(got, want) if a != b]
+    return len(diff) == 1 and frozenset(diff[0]) in CONFUSED
+
+
 def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None,
                    parts: list[str] | None = None, unpaged: list[bool] | None = None) -> list[tuple[str | None, float]]:
     """Page numbers follow from the whole sequence, not from a single page.
@@ -571,7 +583,7 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             got, want = str(reads[i][0]), str(idx[i] + off)
             # a clamp or finger often hides a digit: "1" read where "11" is expected is hardly a contradiction
             clipped = len(got) < len(want) and (want.startswith(got) or want.endswith(got))
-            c += reads[i][1] * (0.15 if clipped else 1.0)
+            c += reads[i][1] * (0.15 if clipped else 0.45 if _confusable(got, want) else 1.0)
         if parts[i] in ("L", "R") and (idx[i] + off) % 2 != (0 if parts[i] == "L" else 1):
             c += 0.3
         return c

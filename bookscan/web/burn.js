@@ -2,7 +2,7 @@
 // Blacking out for good: first what it means, then the camera pictures with what will be painted, a tick and a typed word.
 
 function finalBurn(pos) {
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Black out for good"))} · ${esc(t("Page {n}", { n: pos }))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Black out for good"))} · ${esc(t("Page {n}", { n: pos }))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <div class="burnwarn"><b>${esc(t("This cannot be undone."))}</b>
     <p>${esc(t("The area is painted black in the camera pictures themselves. Everything made from them, earlier export files, the database backups and saved project archives of this book are destroyed, as are discarded pictures that show this page."))}</p>
     <p class="hint">${esc(t("jbs cannot reach copies elsewhere: Time Machine and other backups, snapshots of the disk, synced folders, files you have passed on. On an SSD old blocks can stay behind."))}</p></div>

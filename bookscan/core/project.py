@@ -563,8 +563,8 @@ class Project:
             idx = [q - 1 for q in (positions or []) if 1 <= q <= n]
         else:
             raise ValueError("scope: following | every_other | same_side | all | selection")
-        if not set(fields) <= {"mode", "type", "areas"} or not fields:
-            raise ValueError("fields: mode, type and/or areas")
+        if not set(fields) <= {"mode", "type", "areas", "turn", "tone"} or not fields:
+            raise ValueError("fields: mode, type, areas, turn and/or tone")
         changed = []
         for i in idx:
             q = pages[i]
@@ -591,6 +591,14 @@ class Project:
                 if found:
                     self.update_page(q.id, overrides={**ov, **found})
                     did = True
+            for field, keys in (("turn", ("turn",)), ("tone", ("bright", "contrast", "blackpt"))):    # turned by hand; lighter or darker, contrast, black point
+                if field in fields:
+                    ov = dict(self.pages()[i].overrides)
+                    new = {k: v for k, v in ov.items() if k not in keys}
+                    new.update({k: src.overrides[k] for k in keys if (src.overrides or {}).get(k) not in (None, 0)})
+                    if new != ov:
+                        self.update_page(q.id, overrides=new)
+                        did = True
             if did:
                 changed.append(i + 1)
         return changed

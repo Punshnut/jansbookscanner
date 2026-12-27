@@ -222,7 +222,7 @@ function openFigure(i) {
     box = el(`<div id="figBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b id="figTitle"></b><span class="sp"></span>
       <button class="b" id="figPrev" aria-label="${esc(t("Previous picture"))}">‹</button><button class="b" id="figNext" aria-label="${esc(t("Next picture"))}">›</button>
       <button class="b" id="figOut" aria-label="${esc(t("Zoom out"))}">−</button><button class="b" id="figIn" aria-label="${esc(t("Zoom in"))}">+</button>
-      <button class="b" id="figFit">${esc(t("Fit"))}</button><button class="b" id="fig1">1:1</button><button class="b hidden" id="figEdit">${esc(t("Correct the table"))}</button><a class="b hidden" id="figCsv" download>CSV</a><button class="b hidden" id="figFix">${esc(t("Correct the formula"))}</button><button class="b hidden" id="figTex">${esc(t("Copy LaTeX"))}</button><button class="b" id="figPage">${esc(t("Go to the page"))}</button><button class="b pri" id="figClose">${esc(t("Close"))}</button></div>
+      <button class="b" id="figFit">${esc(t("Fit"))}</button><button class="b" id="fig1">1:1</button><button class="b hidden" id="figEdit">${esc(t("Correct the table"))}</button><a class="b hidden" id="figCsv" download>CSV</a><button class="b hidden" id="figFix">${esc(t("Correct the formula"))}</button><button class="b hidden" id="figTex">${esc(t("Copy LaTeX"))}</button><button class="b" id="figPage">${esc(t("Go to the page"))}</button><button class="x" id="figClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
       <div class="figstage" id="figStage"><img id="figImg" alt="" draggable="false"></div><div class="figcap" id="figCap"></div></div>`);
     document.body.appendChild(box);
     $("#figClose").onclick = closeFigure; $("#figPrev").onclick = () => stepFigure(-1); $("#figNext").onclick = () => stepFigure(1);
@@ -288,7 +288,7 @@ document.addEventListener("keydown", (e) => {
 function openGallery(kind) {
   kind = typeof kind === "string" ? kind : "all";
   let box = $("#galBox");
-  if (!box) { box = el(`<div id="galBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b>${esc(t("All pictures"))}</b><span class="sp"></span><div class="seg" id="galKind"></div><button class="b pri" id="galClose">${esc(t("Close"))}</button></div><div class="galgrid" id="galGrid"></div></div>`); document.body.appendChild(box); $("#galClose").onclick = () => box.classList.add("hidden"); }
+  if (!box) { box = el(`<div id="galBox" class="figbox" role="dialog" aria-modal="true"><div class="figbar"><b>${esc(t("All pictures"))}</b><span class="sp"></span><div class="seg" id="galKind"></div><button class="x" id="galClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div><div class="galgrid" id="galGrid"></div></div>`); document.body.appendChild(box); $("#galClose").onclick = () => box.classList.add("hidden"); }
   box.classList.remove("hidden");
   const kinds = [["all", t("All")], ["figure", t("Pictures")], ["table", t("Tables")], ["formula", t("Formulas")]].filter(([k]) => k === "all" || READ.figList.some((f) => f.kind === k));
   $("#galKind").innerHTML = kinds.map(([k, label]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${esc(label)}</button>`).join("");

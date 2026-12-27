@@ -199,6 +199,9 @@ def shutdown_steps() -> list[tuple]:
             ("background", BG.stop, lambda: BG.busy), ("camera", HUB.close, lambda: HUB.active)]
 
 
+FINISHED_SHOWN = 180        # seconds a finished job stays in the list the browser gets: a tab that slept or a browser that held back events still learns of it
+
+
 class Jobs:
     """Minimal in-memory job queue for long-running work (process, check, export, import).
 
@@ -379,7 +382,7 @@ class Jobs:
                     variants = prm.get("variants") or p.setting("variants") or VARIANTS
                     only = {g for g in (prm.get("only") or []) if g in ("pdf", "text")} or {"pdf", "text"}
                     units.update({"Dewarping pages": caps, "Rendering pages (3 variants)": n, "OCR": n, "Tables and formulas": n, "Text and page numbers": 2 * n,
-                                  "Full text and extras": 6 if "text" in only else 0, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw") and "pdf" in only}})
+                                  "Full text and extras": max(6, n) if "text" in only else 0, **{f"PDF {v}": n for v in variants if v in ("color", "gray", "bw") and "pdf" in only}})
                     units_left.update(units, **ESTIMATE.expected_units(p, kind, prm, units))          # what a repeated export will really do: text of unchanged pages is not read again
                     plan_box.append(PG.Plan({**units, **{k: v for k, v in ESTIMATE.expected_units(p, kind, prm, units).items()}}, past))        # the plan counts what will be done
                     cost = [plan_box[0].cost[name] for name in PG.PHASES]
@@ -431,7 +434,7 @@ class Jobs:
                             from ..core import tracker as TRACKER
                             left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
                             npages = (rng[1] - rng[0] + 1) if rng else len(p.pages())
-                            seen = selfcheck.check(out, None if rng else npages - left, bool(prm.get("ocr", bool(p.setting("ocr")))))
+                            seen = selfcheck.check(out, None if rng else int(out.get("page_count") or npages - left), bool(prm.get("ocr", bool(p.setting("ocr")))))
                             selfcheck.save(p.root, seen)
                             selfcheck.add_to_report(out, seen)
                             job["result"]["checked"], job["result"]["problems"] = seen["checked"], seen["problems"][:20]
@@ -1386,7 +1389,18 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and len(seg) == 2 and seg[1] == "candidates":              # every book with what its files lack, for the line
             return self._json(export_candidates())
         if method == "GET" and len(seg) == 2 and seg[1] == "live":                     # the same list the event stream carries, for a browser that missed an event
-            return self._json([j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < 8)])
+            return self._json([j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)])
+        if method == "GET" and len(seg) == 2 and seg[1] == "history":                  # what ran since jbs started, newest first (the finished view of the queue)
+            rows = [j for j in JOBS.items.values() if j["state"] in ("done", "error", "cancelled")]
+            rows.sort(key=lambda j: j.get("ended") or 0, reverse=True)
+            keep = ("id", "project", "kind", "params", "state", "started", "ended", "error")
+            out = []
+            for j in rows[:80]:
+                r = {k: j.get(k) for k in keep}
+                summary = (j.get("result") or {}).get("summary") if isinstance(j.get("result"), dict) else None
+                r["summary"] = summary if isinstance(summary, dict) else None
+                out.append(r)
+            return self._json(out)
         if method == "POST" and len(seg) == 2 and seg[1] == "batch":                  # several books one after another
             b = self._body()
             kind = b.get("kind") or "export"
@@ -2374,6 +2388,10 @@ class Handler(BaseHTTPRequestHandler):
         """Several separate scans of one book: GET lists them, POST {"action": "add", "label", "source": "scan"|"import"} starts another one
         (a project of its own, same details and setup), {"action": "detach"} makes this project a book of its own again."""
         if method == "GET":
+            if seg[1:2] == ["pairs"]:                                  # the same page in the other scans of the book
+                from ..text import cross
+                key = unquote(q.get("key", [""])[0])
+                return self._json(cross.pairs_of(p.root, key) if re.fullmatch(r"[\w\-.]+", key) else [])
             return self._json(BOOKSCANS.members(p))
         b = self._body()
         action = b.get("action", "add")
@@ -2465,7 +2483,7 @@ class Handler(BaseHTTPRequestHandler):
                 h = odir / f"{unquote(q.get('key', [''])[0])}.hocr"
                 if not re.fullmatch(r"[\w\-.]+", h.stem) or not h.exists():
                     return self._json({"boxes": []})
-                return self._json({"boxes": O.find_boxes(O.parse_hocr(h), query)})
+                return self._json({"boxes": O.find_boxes(O.parse_hocr(h), query) + self._science_boxes(p, h.stem, query)})
             rows = []
             extra = self._find_in_science(p, query)             # tables and formulas: their cells and LaTeX are not in the page text
             for pos, pg in enumerate(p.pages(), 1):
@@ -2476,6 +2494,26 @@ class Handler(BaseHTTPRequestHandler):
                     rows.append({"pos": pos, "key": pg.key, "label": pg.label, "count": n, "tables": tb, "formulas": fm})
             return self._json(rows)
         raise KeyError("Unknown endpoint")
+
+    @staticmethod
+    def _science_boxes(p: Project, page: str, query: str) -> list[list[float]]:
+        """Boxes (shares of the page) of the tables and formulas on one page whose cells, text or LaTeX contain the query: their words
+        are not in the page text, so the whole block is marked."""
+        f = p.root / "cache" / "science.json"
+        try:
+            blocks = json.loads(f.read_text(encoding="utf-8")).get("blocks", [])
+        except (OSError, ValueError):
+            return []
+        q, out = query.casefold(), []
+        for b in blocks:
+            size = b.get("size")
+            if b.get("page") != page or not size or not size[0] or not size[1]:
+                continue
+            hay = " ".join(" ".join(map(str, r)) for r in b.get("rows") or []) if b.get("kind") == "table" else f"{b.get('latex', '')} {b.get('text', '')}"
+            if q in hay.casefold():
+                x0, y0, x1, y1 = b["box"]
+                out.append([round(max(0.0, x0 / size[0]), 4), round(max(0.0, y0 / size[1]), 4), round(min(1.0, x1 / size[0]), 4), round(min(1.0, y1 / size[1]), 4)])
+        return out
 
     @staticmethod
     def _find_in_science(p: Project, query: str) -> dict[str, tuple[int, int]]:
@@ -2652,7 +2690,7 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                             last_ev = ev["id"]
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
-                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < 8)]
+                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
                 if True:                    # an empty list too: a browser that missed the last report must not keep showing a finished job as running
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
                 if tick % 4 == 0:           # every 2 s, and only while a job works on a project (or just ended)

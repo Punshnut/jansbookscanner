@@ -11,8 +11,9 @@ function homeState(items, cand, jobs) {
   let state = "current";
   for (const q of items) { const c = cand[q.name]; const s = c ? c.state : q.exported ? "current" : "never"; if (rank[s] < rank[state]) state = s; }
   if (!items.some((q) => q.pages > 0)) state = "empty";
-  const running = jobs.some((j) => (j.state === "running" || j.state === "queued") && items.some((q) => q.name === j.project));
-  return { state, running };
+  const mine = jobs.filter((j) => (j.state === "running" || j.state === "queued") && items.some((q) => q.name === j.project));
+  const lead = mine.find((j) => j.state === "running") || mine[0];
+  return { state, running: !!lead, phrase: lead ? jobPhrase(lead, lead.state === "queued" ? queuePlace(lead, jobs) : 0) : "", queued: !!lead && lead.state === "queued" };
 }
 
 const HOME_FILTERS = () => [["all", t("All")], ["open", t("In progress")], ["never", t("Not exported yet")], ["behind", t("Export is behind")], ["current", t("Up to date")], ["unread", t("To read")], ["reading", t("Reading")]];
@@ -43,7 +44,7 @@ function homeGroupOf(b) {
 
 function homeCard(b, save) {
   const st = b._st;
-  const badge = st.running ? ["run", t("Running now")] : st.state === "empty" ? ["new", t("Nothing scanned yet")] : st.state === "never" ? ["warn", t("Not exported yet")] : st.state === "behind" ? ["warn", t("Export is behind")] : ["ok", t("Up to date")];
+  const badge = st.running ? [st.queued ? "queued" : "run", st.phrase] : st.state === "empty" ? ["new", t("Nothing scanned yet")] : st.state === "never" ? ["warn", t("Not exported yet")] : st.state === "behind" ? ["warn", t("Export is behind")] : ["ok", t("Up to date")];
   const many = b._items.length > 1;
   const c = el(`<article class="hbook" data-proj="${esc(b.name)}">
     <button class="hcover" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 520) || '<span class="nocover"></span>'}<span class="hbadge ${badge[0]}">${esc(badge[1])}</span></button>
@@ -77,7 +78,7 @@ function homeCard(b, save) {
 /** The other books: one line each, the cover as a small thumbnail; a click opens the book, the buttons come on hover. */
 function homeRow(b) {
   const st = b._st;
-  const badge = st.running ? t("Running now") : st.state === "empty" ? t("Nothing scanned yet") : st.state === "never" ? t("Not exported yet") : st.state === "behind" ? t("Export is behind") : t("Up to date");
+  const badge = st.running ? st.phrase : st.state === "empty" ? t("Nothing scanned yet") : st.state === "never" ? t("Not exported yet") : st.state === "behind" ? t("Export is behind") : t("Up to date");
   const c = el(`<div class="hrow" data-proj="${esc(b.name)}"><button class="hthumb" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 120)}</button>
     <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.author, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
     <span class="hacts"><button class="b sm" data-a="scan">${esc(t("Scan"))}</button><button class="b sm" data-a="pages">${esc(t("Pages"))}</button><button class="b sm" data-a="read">${esc(t("Read"))}</button><button class="b sm" data-a="export">${esc(t("Export"))}</button></span></div>`);

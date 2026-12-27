@@ -173,6 +173,7 @@ async function textView(p) {
   box.innerHTML = `<div class="row" style="margin-bottom:6px"><span class="hint">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</span><span class="sp"></span><button class="b" id="tSecond">${esc(t("Second opinion"))}</button></div>
     <div class="txt"><img class="big" src="/api/${P("images/page/" + p.key)}?w=1400"><div class="tw"></div></div>`;
   const layer = box.querySelector(".tw");
+  showHits(p, box.querySelector(".txt"));            // the word searched for stands marked in the text view too
   const alt = {};                          // second opinion: word index -> the other reading
   const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : alt[w[0]] ? "alt" : w[2] < 80 ? "doubt" : ""}" title="${esc(alt[w[0]] ? w[1] + " / " + alt[w[0]] : w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
   paint();
@@ -211,7 +212,7 @@ function pageDetail(p, view) {
   S.cur = p; setHash({ page: p.pos });
   const iss = S.issues.filter((i) => i.pos === p.pos);
   const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
-  openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b pri" id="dEdit">${esc(t("Edit page"))} <kbd>M</kbd></button><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b pri" id="dEdit">${esc(t("Edit page"))} <kbd>M</kbd></button><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
   <div class="dstrip" id="dStrip"></div>
   <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="changes">${esc(t("Changes"))}</button><button data-k="regions">${esc(t("Regions"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
   <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
@@ -279,11 +280,17 @@ function pageDetail(p, view) {
   const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; if (list[k]) pageDetail(list[k], S.hl ? "render" : undefined); };
   $("#dPrev").onclick = () => nav(-1); $("#dNext").onclick = () => nav(1);
   paintStrip(p);
+  api(P("scans/pairs") + "?key=" + encodeURIComponent(p.key)).then((pairs) => {      // the same page in another scan of the book: a view beside it
+    if (!pairs || !pairs.length || !$("#dSeg")) return;
+    $("#dSeg").insertAdjacentHTML("beforeend", `<button data-k="scans">${esc(t("Scans side by side"))}</button>`);
+    $("#dSeg").dataset.pairs = JSON.stringify(pairs);
+  }).catch(() => {});
   $("#dSeg").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     document.querySelectorAll("#dSeg button").forEach((x) => x.classList.toggle("on", x === b));
     const k = b.dataset.k;
     if (k === "compare") return compareView(p);
+    if (k === "scans") return scansView(p, JSON.parse($("#dSeg").dataset.pairs || "[]"));
     if (k === "text") return textView(p);
     if (k === "regions") return regionsView(p);
     const id = k === "raw" || k === "analysis" ? p.scan : p.key;
@@ -332,10 +339,10 @@ function paintStrip(p) {
   }));
 }
 // The found word on the page picture: boxes in shares of the page, laid over the output picture
-async function showHits(p) {
+async function showHits(p, into) {
   if (!S.hl) return;
   const r = await api(P("hits") + "?key=" + encodeURIComponent(p.key) + "&q=" + encodeURIComponent(S.hl)).catch(() => ({ boxes: [] }));
-  const v = $("#dView"); if (!v || !r.boxes.length) return;
+  const v = into || $("#dView"); if (!v || !r.boxes.length) return;
   v.style.position = "relative";
   v.insertAdjacentHTML("beforeend", r.boxes.map((b) => `<i class="hit" style="left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%"></i>`).join(""));
 }
@@ -364,10 +371,17 @@ function markArea(done) {
     };
   };
 }
-// Before/after comparison: raw image below, processed page above, a slider reveals one or the other
+/** This page and the same page of the other scans of the book side by side (what is hidden or blurred in one is often clear in the other). */
+function scansView(p, pairs) {
+  const known = (S.info && S.info.scans) || [];
+  const name = (n) => { const i = known.findIndex((m) => m.name === n); return i < 0 ? n : scanLabel(known[i].label, i + 1); };
+  const pic = (project, key, label) => `<figure class="scanpane"><img class="big" src="/api/projects/${encodeURIComponent(project)}/images/page/${encodeURIComponent(key)}?w=900" alt=""><figcaption class="hint">${esc(label)}</figcaption></figure>`;
+  $("#dView").innerHTML = `<div class="hint">${esc(t("The same page in the other scans of this book."))}</div><div class="scanrow">${pic(S.project, p.key, name(S.project))}${pairs.map((x) => pic(x.name, x.key, name(x.name))).join("")}</div>`;
+}
 function compareView(p) {
-  $("#dView").innerHTML = `<div class="cmp"><img class="big" src="/api/${P("images/raw/" + p.scan)}?w=1400"><img class="big top" id="cmpTop" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
-    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Raw image"))}</span><span class="sp"></span><span>${esc(t("Page"))}</span></div>`;
+  // both pictures are the same page in the same geometry (straightened page below, finished output above), so the line moves over matching places
+  $("#dView").innerHTML = `<div class="cmp"><img class="big" id="cmpBase" src="/api/${P("images/page/" + p.key)}?w=1400"><img class="big top" id="cmpTop" src="/api/${P("images/render/" + p.key)}?w=1400"></div>
+    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Straightened page"))}</span><span class="sp"></span><span>${esc(t("Output (color)"))}</span></div>`;
   const upd = () => { $("#cmpTop").style.clipPath = `inset(0 0 0 ${$("#cmpR").value}%)`; };
   $("#cmpR").oninput = upd; upd();
 }
@@ -388,7 +402,7 @@ function reviewRisks(list, issues, at) {
   const p = list[at];
   if (!p) { closeModal(); toast(t("All risky pages are checked"), "ok"); return viewPages(); }
   const why = issues.filter((i) => i.pos === p.pos && RISKY.has(i.code)).map((i) => `<div><span class="sev ${i.severity}"></span> ${esc(issueText(i).message)}</div>`).join("");
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))} <span class="hint">${at + 1}/${list.length}</span></h2><span class="sp"></span><button class="b" id="rkClose">${esc(t("Close"))}</button></div>${why}
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))} <span class="hint">${at + 1}/${list.length}</span></h2><span class="sp"></span><button class="x" id="rkClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>${why}
     <div class="pair"><figure><img alt="" src="/api/${P("images/raw/" + p.scan)}?w=1200"><figcaption>${esc(t("Raw image"))}</figcaption></figure>
       <figure><img alt="" src="/api/${P("images/page/" + p.key)}?w=900"><figcaption>${esc(t("Result"))}</figcaption></figure></div>
     <div class="row"><button class="b pri" id="rkOk">${esc(t("Fine"))} <kbd>J</kbd></button><button class="b" id="rkRetake">${esc(t("Retake"))} <kbd>N</kbd></button><button class="b" id="rkSkip">${esc(t("Skip"))}</button></div>`);

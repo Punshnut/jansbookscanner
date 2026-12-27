@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGO = ROOT / "bookscan" / "web" / "icon-512.png"      # the one logo; every platform icon is made from it
-LANGS = ("deu", "eng", "spa", "gle", "fra", "ita", "nld", "por", "pol", "ces", "swe", "dan", "fin", "hun", "ron", "tur", "osd")      # Tesseract language data that ships inside the packages (about 26 MB for the 8 of waves 1 and 2)
+LANGS = ("deu", "eng", "spa", "gle", "fra", "ita", "nld", "por", "pol", "ces", "swe", "dan", "fin", "hun", "ron", "tur", "rus", "ukr", "ell", "bul", "osd")      # Tesseract language data that ships inside the packages (about 26 MB for the 8 of waves 1 and 2)
 ON_DEMAND: tuple[str, ...] = ()                   # packs of interface languages that are NOT bundled (a later decision: loaded on a click); tests/test_languages.py makes every pack one or the other
 
 

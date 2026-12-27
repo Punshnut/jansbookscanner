@@ -95,7 +95,7 @@ async function refreshRefused() {
 }
 function showRefused(list) {
   if (!list.length) { closeModal(); return refreshRefused(); }
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Not taken: {n}", { n: list.length }))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Not taken: {n}", { n: list.length }))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <div class="refused">${list.map((e) => `<figure><img loading="lazy" alt="" src="/api/${P("refused/" + e.file)}?w=600"><figcaption>${esc(REASONS()[e.reason] || e.reason)}
       <span class="row"><button class="b pri" data-take="${e.file}">${esc(t("Take it"))}</button><button class="b ic" data-drop="${e.file}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">${ico("trash")}</button></span></figcaption></figure>`).join("")}</div>`);
   $("#modalBody").querySelectorAll("[data-take],[data-drop]").forEach((b) => (b.onclick = async () => {

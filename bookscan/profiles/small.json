@@ -17,6 +17,7 @@
   "jpeg_out": 70,
   "denoise": 3,
   "sharpen": 0.5,
+  "paper_clean": "normal",
   "keep_paper_tone": false,
   "variants": [
    "compact"

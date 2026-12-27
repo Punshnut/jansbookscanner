@@ -16,11 +16,11 @@ def main() -> int:
     key = p.pages()[0].key
     (p.root / "cache").mkdir(exist_ok=True)
     (p.root / "cache" / "science.json").write_text(json.dumps({"version": 1, "blocks": [
-        {"kind": "table", "page": key, "rows": [["Alpha", "Rubidium"], ["x", "y"]]},
+        {"kind": "table", "page": key, "rows": [["Alpha", "Rubidium"], ["x", "y"]], "box": [100, 200, 600, 500], "size": [1000, 1000]},
         {"kind": "formula", "page": key, "latex": "\\sum_{k} Rubidium_k", "text": ""}]}), encoding="utf-8")
     got = Handler._find_in_science(p, "rubidium")
     bad = 0
-    for name, ok in (("table and formula found, case ignored", got == {key: (1, 1)}), ("no hit, no entry", Handler._find_in_science(p, "zzzz") == {})):
+    for name, ok in (("table and formula found, case ignored", got == {key: (1, 1)}), ("the table is marked on the page", Handler._science_boxes(p, key, "rubidium") == [[0.1, 0.2, 0.6, 0.5]]), ("no hit, no entry", Handler._find_in_science(p, "zzzz") == {})):
         print("OK  " if ok else "FAIL", name)
         bad += not ok
     print("Result:", "all ok" if not bad else f"{bad} failures")

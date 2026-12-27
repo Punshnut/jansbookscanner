@@ -58,11 +58,16 @@ function connect() {
     return head + " - " + (m.problems ? t("{n} problems found when the files were opened again", { n: m.problems }) : t("all {n} files checked, no problems", { n: m.checked }));
   }
   function takeJobs(list) {
-    const prev = S.jobs.map((j) => j.id + j.state).join(); S.jobs = list; paintJobs(); paintWork();
+    S.jobs = list; paintJobs(); paintWork(); if (typeof paintQueueBadge === "function") paintQueueBadge();
+    const first = !S.jobsSeen;                         // the jobs this page has told about (kept over a reload): one finished job is announced once, however late the list reaches the page
+    if (first) { try { S.jobsSeen = new Set(JSON.parse(sessionStorage.getItem("jobsSeen") || "[]")); } catch { S.jobsSeen = new Set(); } }
     S.jobs.filter((j) => j.state === "done" || j.state === "error" || j.state === "cancelled").forEach((j) => {
-      if (!prev.includes(j.id + j.state)) { toast(j.state === "cancelled" ? t("{k} cancelled", { k: t(j.kind) }) : j.state === "done" ? (j.kind === "export" && j.result && j.result.summary ? exportDone(j) : t("{k} finished", { k: t(j.kind) })) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? (j.result && j.result.summary && j.result.summary.problems ? "bad" : "ok") : "bad"); for (const w of (j.state === "done" && j.result && j.result.summary && j.result.summary.watch) || []) toast(w.kind === "slower" ? t("Development export tracker (it compares each export with the last one of this book): slower, {now} s per page against {was} s", w) : t("Development export tracker (it compares each export with the last one of this book): more findings, {now} warnings against {was}", w), "warn");
+      const key = j.id + j.state + Math.round(j.ended || 0);
+      if (first && j.ended && Date.now() / 1000 - j.ended > 20) S.jobsSeen.add(key);              // old news at the first look: not told again
+      if (!S.jobsSeen.has(key)) {
+        S.jobsSeen.add(key); try { sessionStorage.setItem("jobsSeen", JSON.stringify([...S.jobsSeen].slice(-60))); } catch { /* no storage: told once per page */ } toast(j.state === "cancelled" ? t("{k} cancelled", { k: jobKind(j.kind) }) : j.state === "done" ? (j.kind === "export" && j.result && j.result.summary ? exportDone(j) : t("{k} finished", { k: jobKind(j.kind) })) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? (j.result && j.result.summary && j.result.summary.problems ? "bad" : "ok") : "bad"); for (const w of (j.state === "done" && j.result && j.result.summary && j.result.summary.watch) || []) toast(w.kind === "slower" ? t("Development export tracker (it compares each export with the last one of this book): slower, {now} s per page against {was} s", w) : t("Development export tracker (it compares each export with the last one of this book): more findings, {now} warnings against {was}", w), "warn");
         if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
-      refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "todo") viewTodo(); }
+      refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "history") viewHistory(); if (S.view === "todo" || S.view === "overview") viewTodo(); }
     });
   }
   // the stream is the fast way; if one report never arrives (a sleeping tab, a stalled connection) the list is asked for as well, so a finished job never stays "running"
@@ -72,7 +77,7 @@ function connect() {
   setInterval(async () => {
     if (document.hidden || !S.project) return;
     const book = S.project;
-    if (S.view === "todo") { if (!document.querySelector("#v-todo input:focus")) viewTodo(); return; }
+    if (S.view === "todo" || S.view === "overview") { if (!document.querySelector("#v-" + S.view + " input:focus")) viewTodo(); return; }
     if (!["issues", "export", "pages", "read", "scan"].includes(S.view)) return;
     let list; try { list = await api(P("issues")); } catch { return; }
     if (book !== S.project) return;

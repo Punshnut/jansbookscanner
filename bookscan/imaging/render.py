@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import paperclean as PCL
 from .light import head_strip
 
 
@@ -364,9 +365,13 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
         hsv[..., 1] = np.clip(hsv[..., 1] * (1 + 0.12 * mm), 0, 255)
         f = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
     col = np.clip(f, 0, 255).astype(np.uint8)
+    level = q.get("paper_clean") if not q.get("picture") else None          # covers, maps and posters keep their own surface
+    veil = PCL.prepare(col, imgmask, level) if level else None             # the veil of the page: light, tint, stains (imaging/paperclean.py)
     W2, H2 = int(round(cw * up_c)), int(round(ch * up_c))
     col_up = cv2.resize(col, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else col
     col_up = unsharp(col_up, 1.0 * up_c, q["sharpen"] * (0.4 if q.get("picture") else 1.0))
+    if veil:                                          # after the sharpening: its light halos go, the veil is evened, the grain stays
+        col_up = PCL.apply(col_up, veil, level)
     p_color = out_base + "_color.jpg"
     cv2.imwrite(p_color, col_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     out["color"] = p_color
@@ -376,9 +381,13 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     g8 = g.astype(np.uint8)
     g_up = cv2.resize(g8, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else g8
     g_up = unsharp(g_up, 1.0 * up_c, q["sharpen"] * 1.3)
+    if veil:
+        g_up = PCL.apply(g_up, veil, level)
     p_gray = out_base + "_gray.jpg"
     cv2.imwrite(p_gray, g_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     out["gray"] = p_gray
+    if veil:
+        g8 = PCL.apply(g8, veil, level)                   # the quieter background gives a cleaner threshold
     # black/white at high resolution
     W3, H3 = int(round(cw * up_b)), int(round(ch * up_b))
     gb = cv2.resize(g8, (W3, H3), interpolation=cv2.INTER_LANCZOS4)
@@ -436,6 +445,7 @@ def quality_params(s: dict, dpi: float) -> dict:
             "dpi_bw": max(dpi, bw_dpi), "denoise": int(s.get("denoise", 3)), "sharpen": float(s.get("sharpen", 0.6)),
             "jpeg": int(s.get("jpeg_out", 90)),
             **({"keep_original": True} if s.get("keep_original") else {}),
+            **({"paper_clean": str(s["paper_clean"])} if str(s.get("paper_clean", "light")) in ("light", "normal", "strong") and not s.get("keep_original") else {}),
             **({"bw_method": s["bw_method"]} if s.get("bw_method", "adaptive") != "adaptive" else {})}
 
 

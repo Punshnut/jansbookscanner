@@ -58,7 +58,7 @@ PHASES = ("Dewarping pages", "Weak pages with neighbour model", "Rendering pages
 PHASES_TOTAL = len(PHASES)
 
 # Seconds one unit (a capture or a page) of each stage takes, before this computer has measured its own.
-SECONDS = dict(zip(PHASES, (3.0, 3.0, 1.5, 3.0, 0.4, 0.3, 0.2, 0.2, 0.2, 0.2)))
+SECONDS = dict(zip(PHASES, (3.0, 3.0, 1.5, 3.0, 0.4, 0.3, 0.2, 0.2, 0.2, 0.08)))      # (the last stage counts one unit per page of the book)
 
 
 TRUST_UNITS = 25          # units of a stage after which the pace measured in this run counts alone
@@ -200,9 +200,12 @@ def history_file():
 def history() -> dict:
     """Seconds per unit this computer needed so far, by stage."""
     try:
-        return json.loads(history_file().read_text(encoding="utf-8"))
+        h = json.loads(history_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if float(h.get("Full text and extras") or 0) > 1.0:          # older runs counted this stage as six units of any book: seconds per unit of a whole book, not per page
+        h.pop("Full text and extras", None)
+    return h
 
 
 def keep(project_root, fp: str = "") -> None:

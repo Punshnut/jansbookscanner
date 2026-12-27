@@ -20,10 +20,11 @@ function toast(msg, kind = "", action = null, ref = null) {
 /** A message that belongs to a condition ("pages are still to be scanned"): one note per key, it floats once when it first appears, follows the
  * condition by itself (new text in place, gone when the condition is gone, also while scanning) and never pops up again and again; a
  * condition that comes back within five minutes returns quietly into the column and the bell. `msg` empty: the condition is over. */
-const LIVE_GONE = new Map();
+const LIVE_GONE = new Map(), DISMISSED = new Set();        // DISMISSED: a note the user took away by hand does not come back while its condition lasts
 function liveNote(key, msg, kind = "warn", action = null) {
   const note = NOTES.find((x) => x.key === key);
   if (!msg) {
+    DISMISSED.delete(key);
     if (!note) return;
     NOTES.splice(NOTES.indexOf(note), 1); LIVE_GONE.set(key, Date.now());
     document.querySelectorAll(`[data-note="${note.id}"]`).forEach((x) => x.remove());
@@ -37,6 +38,7 @@ function liveNote(key, msg, kind = "warn", action = null) {
     if (changed) { document.querySelectorAll(`[data-note="${note.id}"] .nmsg`).forEach((x) => (x.textContent = msg)); paintNotes(); }
     return;
   }
+  if (DISMISSED.has(key)) return;
   const quiet = Date.now() - (LIVE_GONE.get(key) || 0) < 5 * 60 * 1000;
   toast(msg, kind, action);
   const made = NOTES[0]; made.key = key;
@@ -54,6 +56,8 @@ function actionButton(note, done) {
 }
 function float(note) {
   const stack = $("#toast");
+  const band = document.body.classList.contains("v-scan") && document.querySelector("#v-scan .herobar, #v-scan .hero");       // on the scan view the messages float under the status band
+  if (band) stack.style.setProperty("--hero-b", Math.max(0, Math.round(band.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hdr")) || 0))) + "px");
   stack.querySelectorAll(`[data-note="${note.id}"]`).forEach((x) => x.remove());
   const card = el(`<div class="tcard ${note.kind}" data-note="${note.id}" role="${note.kind === "bad" ? "alert" : "status"}"><i class="nicon" aria-hidden="true"></i></div>`);
   card.append(noteBody(note));
@@ -82,16 +86,36 @@ function paintNotes() {
   }
   if (!$("#drawer").classList.contains("hidden")) paintDrawer();
 }
+const TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/></svg>';
+/** Takes one message away for good. The row shrinks and fades first, so it is clear where it went. */
+function dropNote(note, row) {
+  const gone = () => {
+    const i = NOTES.indexOf(note); if (i >= 0) NOTES.splice(i, 1);
+    if (note.key) DISMISSED.add(note.key);
+    if (note.entry) S.undo = (S.undo || []).filter((x) => x !== note.entry);
+    document.querySelectorAll(`#toast [data-note="${note.id}"]`).forEach((x) => x.remove());
+    paintNotes();
+  };
+  if (row && row.isConnected && !matchMedia("(prefers-reduced-motion: reduce)").matches) { row.style.maxHeight = row.offsetHeight + "px"; void row.offsetHeight; row.classList.add("gone"); setTimeout(gone, 240); } else gone();
+}
 function paintDrawer() {
   const list = $("#drawerList");
   list.replaceChildren(...NOTES.map((note) => {
-    const row = el(`<li class="${note.kind}"><i class="nicon" aria-hidden="true"></i><time>${new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>`);
+    const row = el(`<li class="${note.kind}${note.seen ? "" : " fresh"}"><i class="nicon" aria-hidden="true"></i><time>${new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>`);
     row.append(noteBody(note));
     if (note.action) row.append(actionButton(note, () => row.remove()));
+    const del = el(`<button class="x del" aria-label="${esc(t("Remove this message"))}" title="${esc(t("Remove this message"))}">${TRASH}</button>`);
+    del.onclick = () => dropNote(note, row);
+    row.append(del);
     return row;
   }));
   if (!NOTES.length) list.innerHTML = `<li class="hint">${esc(t("No messages yet"))}</li>`;
 }
+/** What was only told in passing (done, saved) counts as read after three minutes by itself; warnings and errors wait until somebody has looked. */
+setInterval(() => {
+  const old = NOTES.filter((x) => !x.seen && !x.pinned && x.kind !== "warn" && x.kind !== "bad" && Date.now() - x.at > 180000);
+  if (old.length) { old.forEach((x) => (x.seen = true)); paintNotes(); }
+}, 20000);
 function toggleDrawer(open) {
   const d = $("#drawer"), show = open ?? d.classList.contains("hidden");
   d.classList.toggle("hidden", !show); $("#bellBtn").setAttribute("aria-expanded", show);
@@ -101,5 +125,11 @@ function toggleDrawer(open) {
 $("#bellBtn").onclick = () => toggleDrawer();
 document.addEventListener("pointerdown", (e) => { if (!$("#drawer").classList.contains("hidden") && !e.target.closest("#drawer, #bellBtn, #termNotes")) toggleDrawer(false); });
 $("#drawerClose").onclick = () => toggleDrawer(false);
-$("#drawerClear").onclick = () => { NOTES.length = 0; toggleDrawer(false); };
+$("#drawerClear").onclick = () => {          // everything goes in one wave, top to bottom, then the list says it is empty
+  const rows = [...document.querySelectorAll("#drawerList li:not(.hint)")], all = NOTES.slice();
+  const done = () => { all.forEach((n) => { if (n.key) DISMISSED.add(n.key); if (n.entry) S.undo = (S.undo || []).filter((x) => x !== n.entry); }); NOTES.length = 0; document.querySelectorAll("#toast .tcard").forEach((x) => x.remove()); paintNotes(); };
+  if (!rows.length || matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+  rows.forEach((r, i) => { r.style.maxHeight = r.offsetHeight + "px"; setTimeout(() => r.classList.add("gone"), Math.min(i, 8) * 40); });
+  setTimeout(done, 300 + Math.min(rows.length, 8) * 40);
+};
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleDrawer(false); });

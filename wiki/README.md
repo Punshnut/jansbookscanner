@@ -19,6 +19,7 @@
 | [web-ui.md](web-ui.md) | Views (also queue, storage, bin), buttons, keyboard shortcuts |
 | [progress-and-colours.md](progress-and-colours.md) | The progress bars, their colours and glow, the gauges of the scan (calm, lamp, status), the strip of the last captures |
 | [phone-remote.md](phone-remote.md) | The phone as a remote control while scanning (beta) |
+| [paper-cleanup.md](paper-cleanup.md) | Paper clean-up: stains, tint, shading and halos evened out, the grain of the paper and the print kept (and why good equipment shows more flaws) |
 | [several-scans.md](several-scans.md) | Several separate scans of one book: one tab, one library entry, separate files |
 | [scanning.md](scanning.md) | Capture modes, light, insert/replace, maps, covers, reflections |
 | [processing.md](processing.md) | Pipeline stages from raw image to page |

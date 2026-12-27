@@ -16,7 +16,7 @@ import numpy as np
 from ..core import progress as PG
 from ..core.log import swallowed
 from ..core.memo import Memo, key
-from ..output.figures_out import boxes_of, caption_lines, drawings_of, litter, own_number
+from ..output.figures_out import boxes_of, caption_lines, drawings_of, litter, own_number, sliver
 from .clean_read import looks_like_word
 from .ocr import _tess, parse_hocr
 
@@ -152,7 +152,7 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
             sure = [(w[2] * W / PW, w[3] * H / PH, w[4] * W / PW, w[5] * H / PH) for w in h.words if w[1] >= 60]
             boxes = sorted(boxes + drawings_of(img, sure, boxes), key=lambda b: (b[1], b[0]))
         if not whole:
-            boxes = [b for b in boxes if not litter(img[b[1]:b[3], b[0]:b[2]])]        # a rest of the underlay or a hand is no picture
+            boxes = [b for b in boxes if not litter(img[b[1]:b[3], b[0]:b[2]]) and not sliver(b, (W, H))]        # a rest of the underlay, a hand or the rim of the neighbouring picture is no picture
         for box in boxes:
             share = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
             on_text = (share[0] * PW, share[1] * PH, share[2] * PW, share[3] * PH)

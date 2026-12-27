@@ -12,7 +12,7 @@ const CTL = { tab: "phone" };
 /** One window to set up everything that controls jbs from outside: the phone (a page that follows what the computer shows) and a pedal or other keys. */
 function openControls(tab) {
   CTL.tab = tab || CTL.tab || "phone";
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Pedal and remote"))}</h2><div class="seg" id="ctlTabs" role="tablist">${[["phone", t("Phone")], ["pedal", t("Pedal and keys")]].map(([id, label]) => `<button role="tab" data-tab="${id}">${esc(label)}</button>`).join("")}</div><span class="sp"></span><button class="b" id="ctlClose">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Pedal and remote"))}</h2><div class="seg" id="ctlTabs" role="tablist">${[["phone", t("Phone")], ["pedal", t("Pedal and keys")]].map(([id, label]) => `<button role="tab" data-tab="${id}">${esc(label)}</button>`).join("")}</div><span class="sp"></span><button class="x" id="ctlClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <div id="ctlBody" style="margin-top:12px"></div>`);
   $("#modalBody").classList.add("wide");
   $("#ctlClose").onclick = closeModal;
@@ -58,7 +58,7 @@ function review(at) {
   const list = adviceGroups(), g = list[at];
   if (!g) { closeModal(); toast(t("All looked at"), "ok"); return paintScan(); }
   const texts = [...new Map(g.items.map((i) => [i.code, i])).values()].map((i) => issueText(i));
-  openModal(`<div class="review" id="review"><div class="row"><h2 style="margin:0">${esc(g.label ? t("Page {n}", { n: g.label }) : t("Position {n}", { n: g.pos }))}</h2><span class="hint">${at + 1} / ${list.length}</span><span class="sp"></span><button class="b" id="rvClose">${esc(t("Close"))}</button></div>
+  openModal(`<div class="review" id="review"><div class="row"><h2 style="margin:0">${esc(g.label ? t("Page {n}", { n: g.label }) : t("Position {n}", { n: g.pos }))}</h2><span class="hint">${at + 1} / ${list.length}</span><span class="sp"></span><button class="x" id="rvClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <img class="big" alt="" src="/api/${P("images/raw/" + g.scan)}?w=1400">
     ${texts.map((x) => `<div><b>${esc(x.message)}</b> <span class="hint">${esc(x.action)}</span></div>`).join("")}
     <div class="row" style="margin-top:10px"><button class="b pri" id="rvOk">${esc(t("It is fine"))} <kbd>G</kbd></button><button class="b" id="rvAgain">${esc(t("Retake"))} <kbd>X</kbd></button><button class="b" id="rvLater">${esc(t("Later"))} <kbd>→</kbd></button></div></div>`);
@@ -79,7 +79,7 @@ async function fixNumber() {
   const book = S.project, pages = await api(P("pages"));
   const pg = [...pages].reverse().find((x) => x.label);
   if (!pg || book !== S.project) return;
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Correct the page number"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Correct the page number"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <img class="big" alt="" style="max-height:60vh;width:auto;max-width:100%" src="/api/${P("images/page/" + pg.key)}?w=1400">
     <div class="row" style="margin-top:10px"><label>${esc(t("Printed page number"))}<input id="fnVal" size="8" value="${esc(pg.label)}"></label><button class="b pri" id="fnSave">${esc(t("Save"))}</button></div>`);
   const save = async () => { await api(P(`pages/${pg.pos}/label`), "POST", { label: $("#fnVal").value }); closeModal(); toast(t("Saved"), "ok"); await refreshInfo(); };

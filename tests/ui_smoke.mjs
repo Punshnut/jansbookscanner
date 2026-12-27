@@ -61,7 +61,7 @@ async function main() {
     await ev(`window.pickLanguage('${c}')`); await sleep(500);
     check(`switches to ${c}`, (await ev(pagesLabel)) === word);
   }
-  for (const [c, word] of [["fr", "Réglages"], ["it", "Impostazioni"], ["nl", "Instellingen"], ["pt-PT", "Definições"], ["pt-BR", "Configurações"], ["es-MX", "Ajustes"], ["pl", "Ustawienia"], ["cs", "Nastavení"], ["sv", "Inställningar"], ["da", "Indstillinger"], ["fi", "Asetukset"], ["hu", "Beállítások"], ["ro", "Setări"], ["tr", "Ayarlar"]]) {
+  for (const [c, word] of [["fr", "Réglages"], ["it", "Impostazioni"], ["nl", "Instellingen"], ["pt-PT", "Definições"], ["pt-BR", "Configurações"], ["es-MX", "Ajustes"], ["pl", "Ustawienia"], ["cs", "Nastavení"], ["sv", "Inställningar"], ["da", "Indstillinger"], ["fi", "Asetukset"], ["hu", "Beállítások"], ["ro", "Setări"], ["tr", "Ayarlar"], ["ru", "Настройки"], ["uk", "Налаштування"], ["el", "Ρυθμίσεις"], ["bg", "Настройки"]]) {
     await ev(`window.pickLanguage('${c}')`); await sleep(600);
     check(`switches to ${c} (fetched when chosen)`, (await ev("t('Settings')")) === word && (await ev("document.documentElement.lang")) === c, await ev("t('Settings')"));
   }

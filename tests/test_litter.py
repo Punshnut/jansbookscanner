@@ -4,7 +4,7 @@ import sys
 import cv2
 import numpy as np
 
-from bookscan.output.figures_out import litter
+from bookscan.output.figures_out import litter, sliver
 
 ok = True
 
@@ -33,4 +33,8 @@ painting[:, 100:200] = (60, 120, 70)
 painting[:, 200:] = (170, 90, 60)
 painting[::7] = (20, 30, 40)
 check("a picture with many colours is not", litter(painting) == "")
+check("a thin strip at the page edge is the neighbour's rim", sliver((0, 100, 40, 900), (1000, 1400)))
+check("a picture at the edge that is wide enough stays", not sliver((0, 100, 400, 900), (1000, 1400)))
+check("a narrow picture in the middle stays", not sliver((400, 100, 440, 900), (1000, 1400)))
+check("a strip along the bottom edge is a rim too", sliver((50, 1370, 950, 1400), (1000, 1400)))
 sys.exit(0 if ok else 1)

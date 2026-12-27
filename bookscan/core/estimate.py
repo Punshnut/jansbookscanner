@@ -69,7 +69,7 @@ def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
         full_pdf = force or not exported or bool(by.get("pdf"))
         variants = [v for v in (params.get("variants") or p.setting("variants") or VARIANTS) if v in ("color", "gray", "bw")]
         units.update({"OCR": ocr_n, "Tables and formulas": n if (force or not exported) else 0, "Text and page numbers": 2 * n,
-                      "Full text and extras": 6 if "text" in only else 0,
+                      "Full text and extras": max(6, n) if "text" in only else 0,
                       **{f"PDF {v}": (n if full_pdf else max(1, n // 20)) if "pdf" in only else 0 for v in variants}})
     return units
 

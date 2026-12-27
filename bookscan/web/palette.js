@@ -94,7 +94,7 @@
       [t("Page editor"), typeof ED_KEYS === "function" ? ED_KEYS() : []],
       [t("To do"), [["↑ ↓ Enter R O", t("To do: choose a finding, look, retake, it is fine")]]],
     ];
-    openModal(`<div class="row"><h2 style="margin:0">${esc(t("Keyboard shortcuts"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    openModal(`<div class="row"><h2 style="margin:0">${esc(t("Keyboard shortcuts"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
       <div class="keygrid">${groups.map(([name, rows]) => `<section><h3>${esc(name)}</h3><table class="keys">${rows.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</table></section>`).join("")}</div>
       <p class="hint">${esc(t("In the terminal: q and Enter, or Ctrl+C, closes the program."))}</p>`);
   }

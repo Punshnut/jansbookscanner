@@ -70,6 +70,7 @@ DEFAULTS: dict = {
     # output quality
     "out_dpi": 400,             # color/gray are upscaled to this resolution (Lanczos) and sharpened
     "bw_dpi": 600,              # black/white at high resolution -> smooth glyph edges
+    "paper_clean": "light",     # paper refinement: off, light, normal or strong (stains, tint, shading and light halos around the print are evened out, the grain stays)
     "paper_texture": True,      # imitate paper texture where objects were removed (off = plain white)
     "denoise": 3,               # denoising (0 = off)
     "sharpen": 0.6,             # sharpening (0 = off)
@@ -145,7 +146,7 @@ CHOICES = {"reflow": ("off", "pages", "long", "both"),
            "reflow_format": ("a4", "a5", "a6", "b5", "b6", "letter", "pocket", "screen"),
            "orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
-           "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
+           "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "paper_clean": ("off", "light", "normal", "strong"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
            "repair_mode": ("auto", "ask"), "doc_folders": ("none", "type", "year", "year/type")}
 
 

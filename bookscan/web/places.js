@@ -20,7 +20,7 @@ async function paintPlaces(box) {
 async function moveBook(name, from) {
   const list = (await api("places")).filter((f) => f.path !== from && !["not connected", "not writable"].includes(f.warn));
   if (!list.length) return toast(t("Add a second folder first (below: Where books are stored)"), "warn");
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Move “{name}”", { name }))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Move “{name}”", { name }))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <p class="hint">${esc(t("The book is copied, every file is compared, and only then the original is deleted."))}</p>
     ${list.map((f) => `<div class="row"><button class="b pri" data-to="${esc(f.path)}">${esc(t("Move here"))}</button><code>${esc(f.path)}</code></div>`).join("")}`);
   $("#modalBody").querySelectorAll("[data-to]").forEach((b) => (b.onclick = async () => {
@@ -30,7 +30,7 @@ async function moveBook(name, from) {
 
 // ---------------------------------------------------------------- the first start, step by step
 async function guidedStart(step = 0, state = {}) {
-  const head = (n, title) => `<div class="row"><span class="hint">${n}/3</span><h2 style="margin:0">${esc(title)}</h2><span class="sp"></span><button class="b" id="gdSkip">${esc(t("Close"))}</button></div>`;
+  const head = (n, title) => `<div class="row"><span class="hint">${n}/3</span><h2 style="margin:0">${esc(title)}</h2><span class="sp"></span><button class="x" id="gdSkip" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>`;
   if (step === 0) {
     const cams = await api("cameras").catch(() => []);
     openModal(`${head(1, t("Which camera looks at the book?"))}<div class="row" style="margin-top:12px"><select id="gdCam">${cams.map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>

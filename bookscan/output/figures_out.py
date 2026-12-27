@@ -29,6 +29,20 @@ def boxes_of(img: np.ndarray) -> list[tuple[int, int, int, int]]:
     return sorted(found, key=lambda b: (b[1], b[0]))
 
 
+SLIVER = 0.07             # a picture touching the page edge and narrower than this share of the page is a rest of the neighbouring picture
+
+
+def sliver(box: tuple, size: tuple) -> bool:
+    """True if the box is a thin strip at a page edge: the rim of a picture that goes on over the fold or the next page. box: (x0, y0, x1, y1);
+    size: (width, height) of the page picture. A strip along the top or bottom edge counts the same way."""
+    (x0, y0, x1, y1), (W, H) = box, size
+    edge = 0.015
+    wide, high = (x1 - x0) / W, (y1 - y0) / H
+    at_side = x0 <= edge * W or x1 >= (1 - edge) * W
+    at_top = y0 <= edge * H or y1 >= (1 - edge) * H
+    return (at_side and wide < SLIVER and high > wide) or (at_top and high < SLIVER and wide > high)
+
+
 OWN_NUMBER = re.compile(r"^(abb|abbildung|fig|figure|bild|tafel|plate|karte|map|tab|tabelle|table)\b\.?\s*(\d+(?:\.\d+)*[a-z]?|[IVXL]+)\b", re.I)
 SMALLER = 0.9             # a caption without "Abb." is set smaller than the running text
 MAX_CAPTION_LINES = 4

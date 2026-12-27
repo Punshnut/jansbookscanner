@@ -441,6 +441,14 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
     heads = [v for v in hy if v is not None]
     if len(heads) >= 6 and len(gaps) >= 6:
         med_head, med_gap = float(np.median(heads)), float(np.median(gaps))
+        # a head the page analysis missed (a page of figures, few lines): its first line then is the head itself and stands where the
+        # heads of this book stand, clearly higher than a body starts - so it is held like the heads that were found
+        for i, p in enumerate(plist):
+            m = feats[p.key]["measure"]
+            if hy[i] is None and ty[i] is not None and m.get("ptype") in ("text", "mixed") and m.get("text_box") and not m.get("header"):
+                top = m["text_box"][1] * scale[i]
+                if abs(top - med_head) < 0.012 * ch and med_gap > 0.03 * ch:     # (the body of the other pages starts clearly lower)
+                    hy[i] = top
         for i, p in enumerate(plist):
             if hy[i] is not None and offs_x[i] is not None and abs(hy[i] - med_head) < 0.03 * ch:
                 offs_y[i] = float(np.median(gy)) - med_gap - hy[i]

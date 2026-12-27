@@ -204,7 +204,7 @@ function edPaint() {
   $("#edNoteBox").classList.toggle("hidden", !ED.pending);
   { const on = !!ED.preview && !!ED.cmp, cmp = $("#edCmp"); $("#edCmpBtn").classList.toggle("hidden", !ED.preview); $("#edCmpBtn").classList.toggle("on", on);
     cmp.classList.toggle("hidden", !on); $("#edCut").classList.toggle("hidden", !on);
-    if (on) { const before = `/api/${P("images/render/" + p.key)}?w=1800&o=0`; if (cmp.dataset.src !== before) { cmp.dataset.src = before; cmp.src = before; } } }
+    if (on) { const before = `/api/${P("images/render/" + p.key)}?w=1800&o=0`; if (cmp.dataset.src !== before) { cmp.dataset.src = before; cmp.src = before; } cmp.onload = edCmpFit; edCmpFit(); } }
   $("#edBack").classList.toggle("hidden", !ED.preview); $("#edMake").classList.toggle("hidden", !!ED.preview);
   const all = edAreas(), shown = all.filter((a) => a.rect && (a.space === space || (space === "preview" && (a.kind === "mark" || a.kind === "note"))));   // highlights travel as PDF annotations
   ED.shown = shown.filter((a) => !(ED.hid && ED.hid.has(edKey(a))));
@@ -425,21 +425,22 @@ function edPan(e) {
 }
 /** Take this page's erase, picture and crop areas over to other pages; the second click does it, Ctrl/Cmd+Z takes it back. */
 function edOthers() {
-  const b = $("#edSpread"), sel = $("#edScope"), kinds = ["erase", "picture", "crop"];
+  const b = $("#edSpread"), sel = $("#edScope"), kinds = ["erase", "picture", "crop"], tones = ["turn", "bright", "contrast", "blackpt"];    // areas, then the turn and the tone set on this page
   const reset = () => { delete b.dataset.sure; b.classList.remove("pri"); b.textContent = t("Apply to these"); };
   sel.onchange = reset;
   b.onclick = async () => {
     const ov = ED.p.overrides;
-    if (!kinds.some((k) => ov[k])) return toast(t("This page has no erase, picture or crop area yet"), "bad");
+    if (![...kinds, ...tones].some((k) => ov[k])) return toast(t("This page has no erase, picture or crop area yet"), "bad");
     const scope = sel.value, at = ED.p.pos - 1;
     const hit = S.pages.filter((x, i) => x.key !== ED.p.key && (scope === "all" || (i > at && (scope === "following" || (scope === "same_side" ? x.part === ED.p.part : (i - at) % 2 === 0)))));
     if (!hit.length) return toast(t("No other page is meant by that"));
     if (!b.dataset.sure) { b.dataset.sure = "1"; b.classList.add("pri"); b.textContent = t("Really {n} pages?", { n: hit.length }); return; }
     reset();
-    const before = hit.map((x) => ({ pos: x.pos, ov: Object.fromEntries(kinds.map((k) => [k, x.overrides[k]])) }));
-    const r = await api(P(`pages/${ED.p.pos}/apply`), "POST", { scope, fields: ["areas"] });
+    const before = hit.map((x) => ({ pos: x.pos, ov: Object.fromEntries([...kinds, ...tones].map((k) => [k, x.overrides[k]])) }));
+    const r = await api(P(`pages/${ED.p.pos}/apply`), "POST", { scope, fields: ["areas", "turn", "tone"] });
     S.pages = r.pages; toast(t("{n} pages changed - takes effect on the next export", { n: r.changed.length }), "ok");
     ED.undo.push(async () => {
+      for (const x of before.filter((y) => r.changed.includes(y.pos))) for (const k of tones) await api(P(`pages/${x.pos}/${k}`), "POST", { value: x.ov[k] ?? (k === "turn" ? "auto" : 0) });
       for (const x of before.filter((y) => r.changed.includes(y.pos))) for (const k of kinds) {
         await api(P(`pages/${x.pos}/${k}`), "POST", { rect: null });
         for (const rect of k === "crop" ? [x.ov.crop].filter(Boolean) : x.ov[k] || []) await api(P(`pages/${x.pos}/${k}`), "POST", { rect });
@@ -490,6 +491,12 @@ function edKeys() {
   const rows = ED_KEYS();
   const box = el(`<div id="edKeyList" class="ed-keylist" role="dialog" aria-label="${esc(t("Keyboard shortcuts"))}"><b>${esc(t("Keyboard shortcuts"))}</b><dl>${rows.map(([k, n]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(n)}</dd>`).join("")}</dl></div>`);
   box.onclick = () => box.remove(); $("#ed").append(box);
+}
+/** The old render lies exactly over the preview only when both have the same shape; after a crop or turn it is kept at its own shape, centred, instead of being stretched onto unrelated places. */
+function edCmpFit() {
+  const a = $("#edImg"), c = $("#edCmp"); if (!a.naturalWidth || !c.naturalWidth) return;
+  const same = Math.abs(a.naturalWidth / a.naturalHeight - c.naturalWidth / c.naturalHeight) < 0.012;
+  c.style.objectFit = same ? "fill" : "contain"; c.style.background = same ? "" : "var(--bg)";
 }
 /** Before / after: the page as it was rendered before the hand work lies over the preview and is cut at a line the reader drags. */
 function edCompareDrag() {

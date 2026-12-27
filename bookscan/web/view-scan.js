@@ -140,7 +140,7 @@ async function testSetup() {
   toast(t("Taking a test picture …"));
   const d = await api("camera/test", "POST").catch(() => null); if (!d) return;
   const line = (ok, text) => `<li class="${ok ? "yes" : ""}">${esc(text)}</li>`;
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Test the set-up"))}</h2><span class="sp"></span><button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Test the set-up"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <ul class="steps">${line(d.book, d.book ? t("A book or sheet is in view") : t("No book or sheet found: put it under the camera"))}${line(d.light_ok, tsrv(d.light))}${d.hints.map((h) => line(false, tsrv(h))).join("")}
     ${line(!d.dpi || d.dpi >= 250, d.dpi ? t("Resolution on the table: about {n} dpi ({w} x {h} pixels)", { n: d.dpi, w: d.width, h: d.height }) : t("{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi", { w: d.width, h: d.height }))}</ul>
     <p class="hint">${esc(t("The middle of the picture at full size. If letters look soft here, adjust the focus or the height."))}</p><img class="big" alt="" src="${d.detail}">`);
@@ -535,7 +535,7 @@ async function openCapture(id) {
   const pages = STRIP.pages[id] || [];
   const show = (mode) => pages.map((pg) => `<figure class="bigp"><img alt="" src="/api/${P(mode === "raw" ? "images/raw/" + id : (mode === "fill" ? "images/changes/" : "images/page/") + pg.key)}?w=1400"><figcaption>${esc(pg.part === "F" ? t("Page") : t("Page {n}", { n: pg.label || pg.part }))}</figcaption></figure>`).join("");
   openModal(`<div class="row"><h2 style="margin:0">${esc(t("Capture {n}", { n: scanId(id) }))}</h2><span class="sp"></span><div class="seg" id="bigMode"><button data-m="page" class="on">${esc(t("Page"))}</button><button data-m="fill">${esc(t("Filled in"))}</button><button data-m="raw">${esc(t("Raw"))}</button></div>
-    ${pages.length ? `<button class="b" id="bigRetake">${esc(t("Retake"))}</button>` : ""}<button class="b" onclick="closeModal()">${esc(t("Close"))}</button></div>
+    ${pages.length ? `<button class="b" id="bigRetake">${esc(t("Retake"))}</button>` : ""}<button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <div class="hint" style="margin:6px 0 10px">${esc(t("Tinted: what was filled in. A clamp or a hand that is close to the print shows here."))}</div>
     <div class="bigpages" id="bigPages">${pages.length ? show("page") : `<div class="hint">${esc(t("No page was found in this capture yet."))}</div>`}</div>`);
   $("#modalBody").classList.add("wide");
