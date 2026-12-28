@@ -101,6 +101,15 @@ check("navigation names the lists", [t for t, _ in nav] == ["Register", "Literat
 tmpd = Path(tempfile.mkdtemp())
 md = tmpd / "b_fulltext.md"
 md.write_text("# T\n\n" + "\n\n".join(f"<!-- Page {i + 1} -->\n\n" + ("Wie Meier (2011) zeigt, brach der Aufstand aus." if i == 20 else "Text der Seite.") for i in range(N)))
+
+
+def book_ident(ident):
+    import re as re_
+    import zipfile as zf_
+    return re_.search(r"urn:uuid:([\w-]+)<", zf_.ZipFile(LB.export_epub(md, tmpd / "i.epub", {"title": "T"}, book_id=ident)).read("OEBPS/content.opf").decode())[1]
+
+
+check("EPUB: the same book keeps its identifier at every export, another book has another", book_ident("1") == book_ident("1") != book_ident("2"), "")
 out = LB.export_epub(md, tmpd / "b.epub", {"title": "T", "language": "de"}, blocks, cites, [("Kapitel", 5)] + nav)
 z = zipfile.ZipFile(out)
 tx = z.read("OEBPS/text.xhtml").decode()

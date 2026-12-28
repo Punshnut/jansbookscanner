@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from pathlib import Path
 
 from .log import swallowed
@@ -43,8 +45,12 @@ class Memo:
         value = make()
         self.misses += 1
         if f is not None and (keep_empty or value not in (None, "", [])):          # a failure is tried again next time (keep_empty: nothing found is an answer too)
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps(value), encoding="utf-8")
-            tmp.replace(f)
+            tmp = f.with_name(f"{name}.{os.getpid()}_{threading.get_ident()}.tmp")       # two threads may work on the same content at once
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                tmp.write_text(json.dumps(value), encoding="utf-8")
+                tmp.replace(f)
+            except OSError:                                                                # a full disk costs the memory, not the answer
+                swallowed("memo.put")
+                tmp.unlink(missing_ok=True)
         return value

@@ -170,5 +170,45 @@ words_ = ["wort" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(120)]
 (pc.root / "cache" / "ocr" / "s000902_L.txt").write_text(" ".join(words_[:-12] + ["fehlera", "fehlerb", "fehlerc"]))
 (pc.root / "cache" / "ocr" / "s000903_L.txt").write_text(" ".join("anders" + chr(97 + i // 26) + chr(97 + i % 26) for i in range(120)))
 check("the same words make the same page", survey._same_text(pc, 901, 902) and not survey._same_text(pc, 901, 903))
+# the survey is stopped (or the program ends) after the first group: what was done can still be taken back
+from bookscan.core import progress as PG  # noqa: E402
+ps = Project.create("Stopped", Path(os.environ["JBS_HOME"]), layout="single")
+
+
+def sheet(seed):
+    img = scene(False)
+    rng_ = np.random.default_rng(seed)
+    for y in range(150, 760, 30):
+        for x in range(180, 1000, 60):
+            cv2.rectangle(img, (x, y), (x + int(rng_.integers(10, 55)), y + int(rng_.integers(6, 24))), (int(rng_.integers(0, 120)),) * 3, -1)
+    return img
+
+
+for seed in (1, 2):
+    for sharp, blur in ((900.0, 0.0), (300.0, 2.0)):
+        img_ = sheet(seed)
+        ps.add_capture(cv2.imencode(".jpg", cv2.GaussianBlur(img_, (0, 0), blur) if blur else img_)[1].tobytes(), None, "auto", "single", {"report": {"sharpness": sharp, "score": 80.0}})
+real_settle, seen = survey.settle, []
+
+
+def once(*a_, **k_):
+    seen.append(1)
+    return real_settle(*a_, **k_)
+
+
+survey.settle, PG.stopped = once, lambda: len(seen) >= 1
+try:
+    survey.run(ps)
+    stopped = False
+except PG.Cancelled:
+    stopped = True
+survey.settle, PG.stopped = real_settle, lambda: False
+kept = survey._load(ps).get("groups", [])
+n_before = len(ps.pages())
+check("the survey can be stopped between two groups", stopped and len(seen) == 1, (stopped, len(seen)))
+check("the way back is kept at once", len(kept) == 1 and kept[0].get("before") and len(kept[0]["set_aside"]) == 1, kept)
+if kept:
+    survey.undo(ps, kept[0]["key"])
+    check("and works", len(ps.pages()) == n_before + 1, (n_before, len(ps.pages())))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

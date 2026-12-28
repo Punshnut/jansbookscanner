@@ -12,8 +12,9 @@ import json
 import statistics
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..capture import fill as FILL
@@ -67,6 +68,9 @@ class Background:
         self._last_sync = 0.0
         self._last_work = time.time()
         self.user_paused = False
+        self.job_waits = lambda: False                      # () -> a job is in the line and ready (set by the server)
+        self._count = threading.Lock()
+        self.waiting_for = 0                                # requests that wait for the book: the work steps aside after the page it is at
 
     # ---------- control ----------
     def start(self):
@@ -123,7 +127,7 @@ class Background:
             self.watch(proj)
         if not self.name:
             return False
-        if self.run_lock.locked():                     # an export, check or move has the machine (and maybe the folder)
+        if self.run_lock.locked() or self.wanted():                     # an export, check or move has the machine (and maybe the folder)
             return False
         try:
             p = Project.open(self.name)
@@ -289,6 +293,27 @@ class Background:
             self._pool_n = n
         return self._pool
 
+    def wanted(self) -> bool:
+        """Somebody waits for the machine: a change made by hand, or a job that could begin."""
+        return self.waiting_for > 0 or self.job_waits()
+
+    @contextmanager
+    def step_aside(self, message: str, seconds: float = 20):
+        """The book for one change made by hand: the background work gives it free after the page it is at. An export or a check does not; then `message` is the answer."""
+        with self._count:
+            self.waiting_for += 1
+        try:
+            got = self.run_lock.acquire(timeout=seconds)
+        finally:
+            with self._count:
+                self.waiting_for -= 1
+        if not got:
+            raise ValueError(message)
+        try:
+            yield
+        finally:
+            self.run_lock.release()
+
     def _run_batch(self, p: Project, s: dict, todo: list, scanning: bool = False):
         """Execute one batch, in dependency order.
 
@@ -311,7 +336,7 @@ class Background:
             before = [j for j in jobs if self._lost.get((p.name, j[0]["capture_id"], j[2]))]
             if before:                                             # was under work when a worker died: alone, so that the one that does it is found and the others go on
                 jobs = before[:1]
-            pool, futs, broken = self._get_pool(n), {}, []
+            pool, futs, broken, begun = self._get_pool(n), {}, [], time.monotonic()
             for r, args, h in jobs:
                 p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
                 try:
@@ -320,6 +345,9 @@ class Background:
                     broken.append((r, r["capture_id"], h))
             for fu, (r, cid, h) in futs.items():
                 try:
+                    if not wait([fu], timeout=max(1.0, P.HANG_S - (time.monotonic() - begun))).done:      # it hangs: without an end it would keep the machine from every export
+                        P.end_workers(pool)
+                        raise P.Hung([cid])
                     res = fu.result()
                     P.write_geometry(p, cid, h, res)
                     self._remember(p, cid, res)
@@ -351,7 +379,7 @@ class Background:
             p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
             try:
                 with PG.silent():
-                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK)
+                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK, give_way=self.wanted)
                 # pages are left (the code or the settings changed since they were made): the task stays, and the next captures go first
                 p.db.execute("UPDATE tasks SET state=? WHERE id=?", ("wait" if getattr(p, "_render_left", 0) else "done", r["id"]))
             except Exception as e:  # noqa: BLE001

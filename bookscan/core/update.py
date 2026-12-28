@@ -47,7 +47,7 @@ def _fetch() -> str:
 def refresh(force: bool = False) -> None:
     """Asks GitHub in the background (not more than once a day unless forced)."""
     with _lock:
-        if _state["busy"] or disabled() or (not force and time.time() - _state["checked"] < EVERY and _state["latest"] is not None):
+        if _state["busy"] or disabled() or (not force and time.time() - _state["checked"] < EVERY):          # (also after a failure or when nothing is published: every open page asked GitHub again and again)
             return
         _state["busy"] = True
 

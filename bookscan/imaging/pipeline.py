@@ -6,6 +6,8 @@ import math
 import os
 import hashlib
 import shutil
+import time
+from contextlib import closing
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -51,11 +53,32 @@ console = Console()
 LOW_MEMORY_GB = 1.2          # below this much free memory only one task runs at a time
 
 
+HANG_S = 600                 # one capture or page takes seconds, on a slow and busy computer a minute or two: after ten minutes its worker hangs
+GIVE_UP = 3                  # after so many tasks that cost their worker every time the fault is not in the pictures
+
+
+class Hung(BrokenProcessPool):
+    """Workers that did not come back were ended; `keys` are the tasks they had."""
+    def __init__(self, keys: list):
+        super().__init__(f"no answer after {HANG_S} s")
+        self.keys = keys
+
+
+def end_workers(ex) -> None:
+    """End the processes of a pool at once (shutdown() would wait for the one that hangs). The pool takes nothing more after that."""
+    for proc in list((getattr(ex, "_processes", None) or {}).values()):
+        try:
+            proc.kill()
+        except (OSError, ValueError):
+            pass
+
+
 def rolling(ex, items, nmax: int):
     """Runs tasks on the pool with at most `nmax` in flight and yields (key, future) as they finish. Unlike submitting everything at
     once this lets the number of parallel tasks shrink to one when the computer runs short of memory (a 2000 page book takes hours;
     other programs come and go), and grow again afterwards. items: iterable of (key, fn, args)."""
     pending: dict = {}
+    since: dict = {}                      # when each task was given to a worker (never more tasks than workers: none waits in line)
     it = iter(items)
     exhausted = False
 
@@ -70,17 +93,54 @@ def rolling(ex, items, nmax: int):
                 except StopIteration:
                     exhausted = True
                     break
-                pending[ex.submit(fn, *args)] = key
+                fu = ex.submit(fn, *args)
+                pending[fu], since[fu] = key, time.monotonic()
             if not pending:
                 break
             done, _ = wait(pending, timeout=2, return_when=FIRST_COMPLETED)
             PG.checkpoint()
             for f in done:
+                since.pop(f)
                 yield pending.pop(f), f
+            hung = [k for f, k in pending.items() if time.monotonic() - since[f] > HANG_S and not f.done()]
+            if hung:
+                end_workers(ex)
+                raise Hung(hung)
     except BaseException:                  # cancelled (or closed): what has not started yet is not computed any more
         for f in pending:
             f.cancel()
         raise
+
+
+def pooled(tasks: dict, nw: int, init):
+    """Runs the tasks {key: (fn, args)} in worker processes and yields (key, future). A worker that was killed (usually memory) or hangs costs neither
+    the other tasks nor the run: a new pool with fewer workers takes what is left. A task that costs its worker twice while it runs alone (or hangs
+    twice) is given up and yielded with None. Use it with closing(), so that the workers end with the loop."""
+    tasks, now, strikes, given_up = dict(tasks), nw, {}, 0
+    while tasks:
+        try:
+            with ProcessPoolExecutor(now, initializer=init) as ex:
+                for key, fu in rolling(ex, [(k, *t) for k, t in tasks.items()], now):
+                    if isinstance(fu.exception(), BrokenProcessPool):
+                        raise fu.exception()
+                    tasks.pop(key)
+                    yield key, fu
+        except BrokenProcessPool as e:
+            swallowed("pipeline.pool_broken")
+            blamed = e.keys if isinstance(e, Hung) else [next(iter(tasks))] if now == 1 else []       # alone at work: it was this one
+            for key in blamed:
+                strikes[key] = strikes.get(key, 0) + 1
+                if strikes[key] >= 2:
+                    given_up += 1
+                    if given_up > GIVE_UP:
+                        raise
+                    tasks.pop(key)
+                    yield key, None
+                    now = nw
+            if not blamed:
+                now = max(1, now // 2)
+            if tasks:
+                console.print(f"[yellow]A worker was lost ({len(tasks)} left): going on with {now} worker{'s' if now > 1 else ''}")
 
 
 def black_points(pages, per_page: dict[str, float], book: float, window: int = 12, step: float = 2.5) -> dict[str, float]:
@@ -882,7 +942,7 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
         PG.checkpoint()
         have = read_geometry(project, cid, h, suffix) if only_new else None       # (measures the straightened pages again where only the measuring changed)
         if have is not None:
-            for x in have:
+            for x in _publish(project, have) if suffix else have:       # (the same places as after making them: with another path the pages were rendered again at the next run)
                 feats[x["key"]] = x
             continue
         todo[cid] = (args, h)
@@ -892,42 +952,31 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
     wt = lambda cid: (weight or {}).get(cid, 1)                 # progress counts pages (a capture is one or two), like the other stages  # noqa: E731
     total_w = sum(wt(cid) for cid in todo)
     PG.report(label, 0, total_w)
-    done_w, nw, rebuilt = 0, nworkers or workers(s), 0
-    with term.progress(console, disable=not progress) as prog:
+    done_w = 0
+    with term.progress(console, disable=not progress) as prog, closing(
+            pooled({cid: (process_capture, args) for cid, (args, h) in todo.items()}, nworkers or workers(s), _low_priority if nworkers else _start_priority)) as work:
         t = prog.add_task(label, total=len(todo))
-        while todo:
+        for cid, fu in work:
+            h, res = hs[cid], []
             try:
-                with ProcessPoolExecutor(nw, initializer=_low_priority if nworkers else _start_priority) as ex:
-                    for cid, fu in rolling(ex, [(cid, process_capture, args) for cid, (args, h) in todo.items()], nw):
-                        h = hs[cid]
-                        try:
-                            res = fu.result()
-                        except BrokenProcessPool:
-                            raise
-                        except Exception as e:  # noqa: BLE001
-                            console.print(f"[red]Scan s{cid:06d}: {e}")
-                            try:                                    # a worker that died (memory) says nothing about the picture:
-                                res = process_capture(*todo[cid][0])   # once more, here
-                            except Exception as again:  # noqa: BLE001
-                                console.print(f"[red]Scan s{cid:06d} again: {again}")
-                                swallowed("pipeline.run_jobs")
-                                res = []
-                        if res:                                     # a failure is never kept: the next run tries again
-                            write_geometry(project, cid, h, res, suffix)
-                        for x in _publish(project, res) if suffix else res:
-                            feats[x["key"]] = x
-                        todo.pop(cid, None)
-                        prog.advance(t)
-                        done_w += wt(cid)
-                        PG.report(label, done_w, total_w)
-            except BrokenProcessPool:
-                # a worker was killed (usually memory): a new pool with fewer workers takes what is left; the export goes on
-                rebuilt += 1
-                if rebuilt > 3:
-                    raise
-                nw = max(1, nw // 2)
-                console.print(f"[yellow]A worker was lost ({len(todo)} scans left): going on with {nw} worker{'s' if nw > 1 else ''}")
-                swallowed("pipeline.pool_broken")
+                if fu is None:
+                    console.print(f"[red]Scan s{cid:06d}: its worker was lost or did not answer several times - left out of this run")
+                else:
+                    res = fu.result()
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[red]Scan s{cid:06d}: {e}")
+                try:
+                    res = process_capture(*todo[cid][0])          # once more, here
+                except Exception as again:  # noqa: BLE001
+                    console.print(f"[red]Scan s{cid:06d} again: {again}")
+                    swallowed("pipeline.run_jobs")
+            if res:                                     # a failure is never kept: the next run tries again
+                write_geometry(project, cid, h, res, suffix)
+            for x in _publish(project, res) if suffix else res:
+                feats[x["key"]] = x
+            prog.advance(t)
+            done_w += wt(cid)
+            PG.report(label, done_w, total_w)
 
 
 def _dewarp(project: Project, s: dict, pages: list, only_new: bool, progress: bool, nworkers: int | None) -> dict:
@@ -1070,10 +1119,11 @@ def _read_manifest(path: Path) -> dict | None:
 
 
 def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi: float, black: float, page_black: dict, page_tone: dict,
-            progress: bool, nworkers: int | None, limit: int | None = None) -> dict:
+            progress: bool, nworkers: int | None, limit: int | None = None, give_way=None) -> dict:
     """Render the pages whose inputs changed (in a process pool); returns the files by page key.
     `limit`: at most that many pages in this call, the ones never rendered first, then the newest (work while scanning: a pass must not hold the
-    machine, and the pages of the next captures wait for it); what is left is counted in `project._render_left`."""
+    machine, and the pages of the next captures wait for it); what is left is counted in `project._render_left`.
+    `give_way`: asked after every page; when it says yes the call ends early (somebody waits for the book)."""
     proc_dir = project.root / "cache" / "processed"
     rnd_dir = project.root / "cache" / "render"
     qp = quality_params(s, dpi)
@@ -1116,21 +1166,26 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         project._render_left = len(todo) - limit
         todo = todo[:limit]
     if todo:
-        with ProcessPoolExecutor(nworkers or workers(s), initializer=_low_priority if nworkers else _start_priority) as ex, term.progress(console, disable=not progress) as prog:
+        info = {p.key: (h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
+        tasks = {p.key: (render_page, (f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
+                                       str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key))) for p, f, pl, h, base, man, ctx in todo}
+        with term.progress(console, disable=not progress) as prog, closing(
+                pooled(tasks, nworkers or workers(s), _low_priority if nworkers else _start_priority)) as work:
             t = prog.add_task("Rendering pages (3 variants)", total=len(todo))
             rdone = 0
             PG.report("Rendering pages (3 variants)", 0, len(todo))
-            info = {p.key: (p, h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
-            jobs_r = [(p.key, render_page, (f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
-                                           str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key))) for p, f, pl, h, base, man, ctx in todo]
-            for key, fu in rolling(ex, jobs_r, nworkers or workers(s)):
-                p, h, man, ctx = info[key]
-                files = fu.result()
-                renders[p.key] = files
+            for key, fu in work:
+                if fu is None:                                       # a book must not come out with a page missing
+                    raise RuntimeError(f"Page {key} could not be rendered: its worker was lost or did not answer several times")
+                h, man, ctx = info[key]
+                renders[key] = files = fu.result()
                 man.write_text(json.dumps({"hash": h, "files": files, "ctx": ctx}))
                 prog.advance(t)
                 rdone += 1
                 PG.report("Rendering pages (3 variants)", rdone, len(todo))
+                if give_way and rdone < len(todo) and give_way():
+                    project._render_left += len(todo) - rdone
+                    break
     return renders
 
 
@@ -1139,8 +1194,8 @@ def retype_words(root: Path, key: str, flat: str, pl: dict, canvas) -> list:
     f = Path(root) / "cache" / "ocr" / f"{key}.hocr"
     if not f.is_file():
         return []
-    from ..text import ocr as O
-    h = O.parse_hocr(f)
+    from ..text import ocr as OCR
+    h = OCR.parse_hocr(f)
     _, _, pw, ph = h.page
     w, hh = canvas
     try:
@@ -1239,7 +1294,7 @@ def _cover_sides(project: Project, pages: list, feats: dict):
 
 
 def run(project: Project, only_new: bool = True, progress: bool = True, upto: str = "render", nworkers: int | None = None,
-        freeze: bool = False, render_limit: int | None = None) -> ProcessResult:
+        freeze: bool = False, render_limit: int | None = None, give_way=None) -> ProcessResult:
     """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
     pages fit in and the finished renders stay valid."""
     s = project.settings()
@@ -1265,7 +1320,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     lay, dpi, black, page_black, page_tone = _layout_and_tones(project, s, pages, feats, dpi, freeze)
 
     # pass 4: render (target resolution, post-processing)
-    renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers, render_limit)
+    renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers, render_limit, give_way)
     for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok"):

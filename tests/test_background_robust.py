@@ -156,6 +156,30 @@ def main():
     other = [k for k, v in (("mode", "cover"), ("turn", 90), ("ptype", "image"), ("redact", [[0, 0, 1, 1]]), ("glare_with", ["x.jpg"])) if key(**{k: v}) == plain]
     check("a page number or a wiped spot does not straighten the capture again", not same, same)
     check("what changes the page does", not other, other)
+    # somebody waits for the book: the rendering in the background ends after the page it is at, the rest is counted
+    for g in (p.root / "cache" / "render").glob("*.json"):
+        g.unlink()
+    P.run(p, progress=False, nworkers=1, give_way=lambda: True)
+    left, made = p._render_left, len(list((p.root / "cache" / "render").glob("*.json")))
+    check("rendering gives way after one page", made == 1 and left == len(p.pages()) - 1, (made, left))
+    P.run(p, progress=False, nworkers=1)
+    check("and goes on where it stopped", p._render_left == 0 and len(list((p.root / "cache" / "render").glob("*.json"))) == len(p.pages()))
+    bg.run_lock.acquire()
+
+    def batch():                                              # stands for a pass that looks at wanted() between two pages
+        while not bg.wanted():
+            time.sleep(0.01)
+        bg.run_lock.release()
+    threading.Thread(target=batch).start()
+    with bg.step_aside("busy"):
+        check("a change by hand gets the book", bg.run_lock.locked())
+    check("and gives it back", not bg.run_lock.locked() and not bg.wanted())
+    with bg.run_lock:
+        try:
+            with bg.step_aside("an export has it", 0.1):
+                check("an export keeps the book", False)
+        except ValueError as e:
+            check("an export keeps the book", str(e) == "an export has it" and not bg.wanted())
     p.close()
     bg.stop()
     print("ALL OK" if ok else "FAILED")

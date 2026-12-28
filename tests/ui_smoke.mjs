@@ -1,5 +1,5 @@
 // UI smoke test through the Chrome DevTools protocol (node >= 22 has a global WebSocket).
-// Usage (the server must already run): node tests/ui_smoke.mjs <port> <project>
+// Usage (the server must already run, and the project must be processed: its straightened pages are looked at): node tests/ui_smoke.mjs <port> <project>
 // Loads the UI, walks through all views, switches the language live and fails on JS errors or untranslated texts.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,6 +12,7 @@ const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/M
 const dbg = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), "jbs-ui-"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { chrome.kill(); process.exit(1); });      // stopped from outside: the browser must not stay behind
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (name, ok, detail = "") => { console.log(ok ? "OK  " : "FAIL", name, ok ? "" : `-> ${detail}`.slice(0, 300)); if (!ok) failures++; };
@@ -130,7 +131,7 @@ async function main() {
   await ev("S.scan={running:true,state:'settling',status:'Hold still …',pages:2,settle_s:1,last_keys:[],motion:0,mode:'auto'};paintScan()");
   check("a ring fills while the picture settles", !!(await ev("document.querySelector('#hero .ring')")));
   // the event stream overwrites S.scan with the real state twice a second, so the state is set again before each look
-  const saved = "S.scan={running:true,state:'wait_turn',status:'Saved page 1',pages:2,last_keys:['s000001_L','s000001_R'],motion:0,mode:'auto'};paintScan();";
+  const saved = "S.scan={running:true,project:S.project,state:'wait_turn',status:'Saved page 1',pages:2,last_keys:['s000001_L','s000001_R'],motion:0,mode:'auto'};paintScan();";
   check("'once more' is offered after a capture", await ev(`(()=>{${saved}return !!document.querySelector('#hero [data-do=retake]')})()`));
   const flats = await ev(`(()=>{${saved}return [...document.querySelectorAll('#flat img')].map((i)=>i.getAttribute('src'))})()`);
   const codes = [];

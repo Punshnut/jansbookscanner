@@ -7,6 +7,7 @@ import { join } from "node:path";
 const [port, project] = process.argv.slice(2);
 const dbg = 9700 + Math.floor(Math.random() * 200);
 const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", `--remote-debugging-port=${dbg}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), "jbs-f-"))}`, "--no-first-run", "--window-size=1400,1000", "about:blank"], { stdio: "ignore" });
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { chrome.kill(); process.exit(1); });      // stopped from outside: the browser must not stay behind
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0; const check = (n, ok, d = "") => { console.log(ok ? "OK  " : "FAIL", n, ok ? "" : "-> " + d); if (!ok) fails++; };
 let targets; for (let i = 0; i < 50; i++) { try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); if (targets.length) break; } catch {} await sleep(200); }

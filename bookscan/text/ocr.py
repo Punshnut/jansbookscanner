@@ -46,12 +46,15 @@ def file_hash(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
+TESS_MAX_S = 900            # one page takes seconds, a full page of tiny print a minute: a call that takes longer hangs and must not hold the export for ever
+
+
 def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3) -> None:
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
     cmd = [tool("tesseract"), str(image), str(out_base), "-l", langs, "--dpi", str(int(round(dpi))), "--oem", "1",
            "--psm", str(psm), "-c", "textonly_pdf=1", "-c", "preserve_interword_spaces=0",
            "-c", "tessedit_write_images=0", "hocr", "txt", "pdf"]
-    r = subprocess.run(GV.lowered(cmd), capture_output=True, text=True, env=env)
+    r = subprocess.run(GV.lowered(cmd), capture_output=True, text=True, env=env, timeout=TESS_MAX_S)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-400:])
 

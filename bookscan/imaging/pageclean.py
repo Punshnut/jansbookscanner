@@ -163,7 +163,17 @@ def outside_to_paper(corr: np.ndarray, pm: np.ndarray | None, flat: np.ndarray |
     keep &= near
     if grey is not None:                                          # only the black of the mat and what stands in it (the white numerals and ticks of the ruler): a printed grey band, also where the mask
         blk = ((grey < black) & (keep > 0)).astype(np.uint8)      # counts it as outside, is lighter than that and stays
-        keep &= cv2.morphologyEx(blk, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(blk, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))), connectivity=8)
+        big = np.zeros(n, np.uint8)
+        for i in range(1, n):                                     # the mat is an area at the border; dark specks along white letters in a grey band are not (they became holes in the print)
+            x, y, w, h, a = st[i]
+            big[i] = a >= 0.0005 * H * W or (a >= 0.00002 * H * W and (x == 0 or y == 0 or x + w >= W or y + h >= H))
+        keep &= big[lab]
+    if grey is not None and keep.any():                           # the soft rim between the mat and the paper, a few pixels, goes with it: left alone it stood as a hairline along the page, and the
+        k9 = np.ones((9, 9), np.uint8)                            # steps after this one no longer knew it for a strip of the mat. Only where paper follows at once: a printed band keeps its edge
+        light = corr.mean(axis=2) > 190                           # (opened: the white letters of a band are no paper)
+        rim = cv2.dilate(keep, k9) & cv2.dilate(cv2.morphologyEx(light.astype(np.uint8), cv2.MORPH_OPEN, k9), k9) & ~light
+        keep |= (rim & (cv2.erode((pm > 0).astype(np.uint8), np.ones((7, 7), np.uint8)) == 0)).astype(np.uint8)
     keep = cv2.dilate(keep, np.ones((3, 3), np.uint8))
     if not keep.any():
         return corr

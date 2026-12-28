@@ -27,5 +27,36 @@ del os.environ["JBS_NO_UPDATE_CHECK"]
 U._state["latest"] = "v2999.1.0"
 st = U.status()
 check("status says newer and gives the releases link", st["newer"] and st["url"].endswith("/releases/latest"))
+# every open page asks for the state: GitHub is asked once a day, also when nothing is published there or the request failed
+import time                                            # noqa: E402
+
+
+def ask(answer, times=4):
+    calls = []
+
+    def fetch():                                       # (never the real one)
+        calls.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    U._fetch = fetch
+    U._state.update(checked=0.0, latest=None, error=None, busy=False)
+    for _ in range(times):
+        U.refresh()
+        while U._state["busy"]:
+            time.sleep(0.01)
+    return len(calls)
+
+
+check("asked once when there is a release", ask("v2026.1.0") == 1)
+check("asked once when nothing is published", ask("") == 1)
+check("asked once when the request fails", ask(OSError("no network")) == 1)
+U._state["checked"] -= U.EVERY + 1
+n = []
+U._fetch = lambda: n.append(1) or ""
+U.refresh()
+while U._state["busy"]:
+    time.sleep(0.01)
+check("asked again a day later", len(n) == 1)
 print("Result:", "all ok" if not bad else f"{bad} failed")
 raise SystemExit(1 if bad else 0)

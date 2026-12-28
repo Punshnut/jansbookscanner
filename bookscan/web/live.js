@@ -11,6 +11,7 @@ function connect() {
   es.addEventListener("state", (e) => {
     S.eventAt = Date.now();
     const s = JSON.parse(e.data), was = S.scan.running; S.scan = s;
+    if (s.closing) shutDown(true);                        // closed in the terminal: the end screen follows it
     if (s.running) S.wasOnce = !!s.once;
     if (s.retake && s.retake.capture !== S.retakeSeen) {
       S.retakeSeen = s.retake.capture;

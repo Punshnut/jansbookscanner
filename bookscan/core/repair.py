@@ -14,6 +14,8 @@ from pathlib import Path
 
 import cv2
 
+from . import progress as PG
+
 JOURNAL = Path("cache") / "repair" / "journal.json"
 KEEP_RUNS = 20
 SPECIAL = ("cover", "spine", "back", "flap")           # pages whose "label" is a name, not a number
@@ -243,6 +245,9 @@ def find_repeats(p) -> list[Finding]:
     where = {cid: [i + 1 for i, q in enumerate(p.pages()) if q.capture_id == cid] for cid in order}
     out, gone = [], set()
     for n, cid in enumerate(order):
+        if PG.stopped():                                            # minutes in a long book the first time: what is compared is kept, then the job ends
+            store.flush()
+        PG.checkpoint()
         for other in order[max(0, n - REPEAT_NEAR): n]:
             if other in gone or parts[other] != parts[cid] or (cid, other) in numbered:
                 continue

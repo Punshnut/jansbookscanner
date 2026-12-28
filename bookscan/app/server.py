@@ -229,6 +229,7 @@ class Jobs:
         self.counter = 0
 
     # ---------- the remembered queue: what was not finished when jbs ended is offered again at the next start ----------
+    KEEP_S = 7 * 86400                             # finished jobs stay in the history for a week
     NO_RESUME = ("move",)                          # moving a book is never started again by itself
 
     @staticmethod
@@ -324,6 +325,8 @@ class Jobs:
                     if (other.get("params") or {}).get("auto") and not (params or {}).get("auto"):
                         other["params"] = {**other["params"], "auto": False}             # asked for by hand now: no waiting for a quiet moment
                     return {**other, "already": True}
+            for j in [j for j in self.items.values() if j["ended"] and time.time() - j["ended"] > self.KEEP_S]:      # a program that runs for weeks
+                self.items.pop(j["id"], None)
             self.counter += 1
             jid = f"j{self.counter:04d}"
             job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "queued",
@@ -556,6 +559,7 @@ def _engine_info():
 
 
 BG = Background(JOBS.run_lock, _engine_info)
+BG.job_waits = lambda: any(j["state"] == "queued" and not j.get("cancel") and JOBS._ready(j) for j in list(JOBS.items.values()))
 GV.watch_scan(lambda: bool(ENGINE and ENGINE.running))        # an export or the background work gives way while the camera scans
 
 
@@ -634,19 +638,9 @@ def project_info(p: Project) -> dict:
 
 def side_thumb(p: Project, scan: int, part: str, width: int = 360) -> bytes:
     """The half of a double-page capture that belongs to one page (split at the fold), so that left and right differ."""
-    d = p.root / "cache" / "thumbs"
-    f = d / f"s{scan:06d}_{part}_{width}.jpg"
+    f = p.root / "cache" / "thumbs" / f"s{scan:06d}_{part}_{width}.jpg"
     if not f.exists():
-        thumb_for(p, scan, width)          # creates the folder and checks that the capture exists
-        row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
-        img = cv2.imread(str(p.root / row["file"]))
-        a, b = capture_spine_candidates(img)[0][:2]          # analysis coordinates
-        k = img.shape[1] / ANALYSIS_W
-        x = int((a * img.shape[0] / k / 2 + b) * k)           # fold at half height
-        half = img[:, :x] if part == "L" else img[:, x:]
-        w = max(1, int(width / 2))
-        h = int(half.shape[0] * w / half.shape[1])
-        cv2.imwrite(str(f), cv2.resize(half, (w, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
+        make_thumbs(p, scan, width, halves=True)
     return f.read_bytes()
 
 
@@ -824,19 +818,45 @@ def load_issues(p: Project) -> list[dict]:
     return json.loads(f.read_text()) if f.exists() else []
 
 
-def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
+THUMB_LOCKS = [threading.Lock() for _ in range(4)]          # one capture is worked on once, and not more than four at a time
+
+
+def make_thumbs(p: Project, scan: int, width: int, halves: bool):
+    """The small pictures of one capture: the whole one and, if asked for, its left and right half. The photo (12 megapixels and more) is read once for all
+    of them, and a picture appears under its name only when it is complete."""
     d = p.root / "cache" / "thumbs"
-    d.mkdir(parents=True, exist_ok=True)
-    f = d / f"s{scan:06d}_{width}.jpg"
-    if not f.exists():
+    whole = d / f"s{scan:06d}_{width}.jpg"
+    sides = {part: d / f"s{scan:06d}_{part}_{width}.jpg" for part in ("L", "R")} if halves else {}
+    with THUMB_LOCKS[scan % len(THUMB_LOCKS)]:
+        if all(f.exists() for f in (whole, *sides.values())):         # another request made them meanwhile
+            return
         row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
         if not row:
             raise KeyError("Scan not found")
         img = cv2.imread(str(p.root / row["file"]))
         if img is None:
             raise KeyError("Raw image not readable")
-        h = int(img.shape[0] * width / img.shape[1])
-        cv2.imwrite(str(f), cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 78])
+        d.mkdir(parents=True, exist_ok=True)
+
+        def put(f: Path, part, w: int):
+            small = cv2.resize(part, (w, max(1, int(part.shape[0] * w / part.shape[1]))), interpolation=cv2.INTER_AREA)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_bytes(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 78])[1].tobytes())
+            os.replace(tmp, f)
+        if not whole.exists():
+            put(whole, img, width)
+        if sides:
+            a, b = capture_spine_candidates(img)[0][:2]          # analysis coordinates
+            k = img.shape[1] / ANALYSIS_W
+            x = int((a * img.shape[0] / k / 2 + b) * k)           # fold at half height
+            for part, f in sides.items():
+                put(f, img[:, :x] if part == "L" else img[:, x:], max(1, int(width / 2)))
+
+
+def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
+    f = p.root / "cache" / "thumbs" / f"s{scan:06d}_{width}.jpg"
+    if not f.exists():
+        make_thumbs(p, scan, width, halves=False)
     return f.read_bytes()
 
 
@@ -1445,9 +1465,9 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and len(seg) == 2 and seg[1] == "candidates":              # every book with what its files lack, for the line
             return self._json(export_candidates())
         if method == "GET" and len(seg) == 2 and seg[1] == "live":                     # the same list the event stream carries, for a browser that missed an event
-            return self._json([j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)])
+            return self._json([j for j in list(JOBS.items.values()) if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)])
         if method == "GET" and len(seg) == 2 and seg[1] == "history":                  # what ran since jbs started, newest first (the finished view of the queue)
-            rows = [j for j in JOBS.items.values() if j["state"] in ("done", "error", "cancelled")]
+            rows = [j for j in list(JOBS.items.values()) if j["state"] in ("done", "error", "cancelled")]
             rows.sort(key=lambda j: j.get("ended") or 0, reverse=True)
             keep = ("id", "project", "kind", "params", "state", "started", "ended", "error")
             out = []
@@ -1503,7 +1523,7 @@ class Handler(BaseHTTPRequestHandler):
                 job["paused"] = seg[2] == "pause"
             return self._json(job)
         if len(seg) == 1:
-            return self._json(sorted(JOBS.items.values(), key=lambda j: j["started"], reverse=True)[:30])
+            return self._json(sorted(list(JOBS.items.values()), key=lambda j: j["started"], reverse=True)[:30])
         return self._json(JOBS.items[seg[1]])
 
     def _g_terminal(self, method: str, seg: list[str], q: dict):
@@ -1600,12 +1620,8 @@ class Handler(BaseHTTPRequestHandler):
         held = BURNS.get(str(b.get("token")))
         if b.get("step") != "apply" or b.get("confirm") is not True or not held or held[0] != p.name or time.time() - held[2] > 900:
             raise ValueError("Look at what will be blacked out first, then confirm it")
-        if not JOBS.run_lock.acquire(timeout=20):           # the background worker must not make anything from the old pictures meanwhile
-            raise ValueError("The project is busy (scanning or a job is running) - black out when it is finished")
-        try:
+        with BG.step_aside("The project is busy (scanning or a job is running) - black out when it is finished"):           # the background worker must not make anything from the old pictures meanwhile
             done = BURN.apply(p, pos, held[1], b.get("extra") or {})
-        finally:
-            JOBS.run_lock.release()
         BURNS.clear()
         return self._json(done)
 
@@ -1616,9 +1632,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({**REPAIR.plan(p), "last": REPAIR.last_run(p), "stale": STALE.changes(p), "stale_by": STALE.by_group(p)})
         if act not in ("apply", "undo", "auto"):
             raise KeyError("Unknown endpoint")
-        if not JOBS.run_lock.acquire(timeout=20):               # nothing is changed while an export or the background work reads the book
-            raise ValueError("The project is busy (scanning or a job is running) - repair when it is finished")
-        try:
+        with BG.step_aside("The project is busy (scanning or a job is running) - repair when it is finished"):               # nothing is changed while an export or the background work reads the book
             if act == "undo":
                 return self._json(REPAIR.undo_last(p))
             if act == "auto":
@@ -1627,8 +1641,6 @@ class Handler(BaseHTTPRequestHandler):
             if ids != "sure" and not (isinstance(ids, list) and all(isinstance(x, str) for x in ids)):
                 raise ValueError("Say which findings: a list of ids, or \"sure\"")
             return self._json(REPAIR.apply(p, ids))
-        finally:
-            JOBS.run_lock.release()
 
     def _p_documents(self, p: Project, method: str, seg: list[str], q: dict):
         """Many documents in one project (capture/bulk.py): GET the list; POST finish (closes the document in hand, pauses the scan for the name),
@@ -1667,17 +1679,13 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body()
         index = int(b.get("index") or 0)
         if act in ("shift", "merge", "split"):
-            if not JOBS.run_lock.acquire(timeout=20):
-                raise ValueError("The project is busy (a job is running) - try again when it is finished")
-            try:
+            with BG.step_aside("The project is busy (a job is running) - try again when it is finished"):
                 if act == "shift":
                     bulk.shift(p, index, str(b.get("edge") or ""))
                 elif act == "merge":
                     bulk.merge_previous(p, index)
                 else:
                     bulk.split_at(p, int(b.get("position") or 0))
-            finally:
-                JOBS.run_lock.release()
             return self._json({"documents": bulk.documents(p, full=True)})
         if act == "suggest":
             return self._json(bulk.reading(p, index, str(b.get("region") or "") or None, str(b.get("kind") or "") or None))
@@ -1708,14 +1716,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(data)
         if method != "POST" or (len(seg) > 1 and seg[1] != "undo"):
             raise KeyError("Unknown endpoint")
-        if not JOBS.run_lock.acquire(timeout=20):
-            raise ValueError("The project is busy (scanning or a job is running) - try again when it is finished")
-        try:
+        with BG.step_aside("The project is busy (scanning or a job is running) - try again when it is finished"):
             if len(seg) > 1:
                 return self._json(SV.undo(p, str(self._body().get("key") or "")))
             return self._json(SV.run(p))
-        finally:
-            JOBS.run_lock.release()
 
     def _p_pages(self, p: Project, method: str, seg: list[str], q: dict):
         if len(seg) == 1 and method == "GET":
@@ -2751,7 +2755,7 @@ class Handler(BaseHTTPRequestHandler):
                 tick += 1
                 eng = ENGINE
                 snap = eng.snapshot() if eng else {"running": False}
-                self.wfile.write(b"event: state\ndata: " + json.dumps(snap, ensure_ascii=False).encode() + b"\n\n")
+                self.wfile.write(b"event: state\ndata: " + json.dumps({**snap, "closing": bool(CLOSE.state.get("closing"))}, ensure_ascii=False).encode() + b"\n\n")
                 if eng:
                     for ev in list(eng.events):
                         if ev["id"] > last_ev:
@@ -2760,11 +2764,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
                 if tick % 20 == 1:                                       # every 10 s: the mark of the interface files (a page made from older files offers a reload)
                     self.wfile.write(b"event: web\ndata: " + web_stamp().encode() + b"\n\n")
-                jobs = [j for j in JOBS.items.values() if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
+                jobs = [j for j in list(JOBS.items.values()) if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
                 if True:                    # an empty list too: a browser that missed the last report must not keep showing a finished job as running
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
                 if tick % 4 == 0:           # every 2 s, and only while a job works on a project (or just ended)
-                    for name in {j["project"] for j in JOBS.items.values() if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 15)}:
+                    for name in {j["project"] for j in list(JOBS.items.values()) if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 15)}:
                         changed = self._changed_pages(name, seen)
                         if changed:
                             self.wfile.write(b"event: pages\ndata: " + json.dumps({"project": name, "changed": changed}).encode() + b"\n\n")

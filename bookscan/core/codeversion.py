@@ -48,7 +48,7 @@ def _parse(path: Path):
 _imp_cache: dict[Path, tuple[tuple, dict]] = {}
 
 
-def _imports(path: Path) -> dict[str, tuple[Path, str | None]]:
+def _imports(path: Path) -> dict[str, list[tuple[Path, str | None]]]:
     st = path.stat()
     hit = _imp_cache.get(path)
     if hit and hit[0] == (st.st_mtime_ns, st.st_size):
@@ -58,11 +58,16 @@ def _imports(path: Path) -> dict[str, tuple[Path, str | None]]:
     return out
 
 
-def _imports_of(path: Path) -> dict[str, tuple[Path, str | None]]:
-    """{name as used in the module: (file of the module it comes from, symbol in it or None for the module itself)}; every import of the file, also those inside
-    functions, inside the program only."""
+def _imports_of(path: Path) -> dict[str, list[tuple[Path, str | None]]]:
+    """{name as used in the module: [(file of the module it comes from, symbol in it or None for the module itself)]}; every import of the file, also those inside
+    functions, inside the program only. A name that stands for two things in one file (`O` for objects above and for ocr inside a function) keeps both: with only the
+    last one, changes to the other were not noticed."""
     _, tree, _, _ = _parse(path)
-    found: dict[str, tuple[Path, str | None]] = {}
+    found: dict[str, list[tuple[Path, str | None]]] = {}
+
+    def add(name: str, what: tuple[Path, str | None]):
+        if what not in found.setdefault(name, []):
+            found[name].append(what)
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.level:
             base = path.parent
@@ -72,11 +77,11 @@ def _imports_of(path: Path) -> dict[str, tuple[Path, str | None]]:
             for a in n.names:
                 sub = target / f"{a.name}.py"
                 if sub.is_file():
-                    found[a.asname or a.name] = (sub.resolve(), None)                 # from . import geometry as G
+                    add(a.asname or a.name, (sub.resolve(), None))                 # from . import geometry as G
                 else:
                     mod = target.with_suffix(".py") if target.with_suffix(".py").is_file() else target / "__init__.py"
                     if mod.is_file() and _PKG in mod.resolve().parents:
-                        found[a.asname or a.name] = (mod.resolve(), a.name)           # from .closed import mark_covers
+                        add(a.asname or a.name, (mod.resolve(), a.name))           # from .closed import mark_covers
     return found
 
 
@@ -127,8 +132,8 @@ def version(entry: Path, roots: list[str] | None = None, skip: tuple[str, ...] =
         for used in names:
             if used in top:
                 todo.append((path, used))
-            elif used in imports:
-                mod, sym = imports[used]
+                continue
+            for mod, sym in imports.get(used, ()):
                 if sym is None:
                     if not any(a == used for a, _ in attrs):         # the module itself is passed around: all of it
                         todo.append((mod, None))
@@ -137,9 +142,11 @@ def version(entry: Path, roots: list[str] | None = None, skip: tuple[str, ...] =
                 else:
                     todo.append((mod, None))
         for base, attr in attrs:
-            if base in imports and imports[base][1] is None:
-                mod = imports[base][0]
-                todo.append((mod, attr if attr in _parse(mod)[2] else None))
+            whole = [mod for mod, sym in imports.get(base, ()) if sym is None]
+            here = [mod for mod in whole if attr in _parse(mod)[2]]
+            todo.extend((mod, attr) for mod in here)
+            if not here:                                             # nobody has it by that name: all of them count completely
+                todo.extend((mod, None) for mod in whole)
     return hashlib.sha1("".join(f"{k[0]}\0{k[1]}\0{v}\0" for k, v in sorted(pieces.items())).encode()).hexdigest()[:10]
 
 

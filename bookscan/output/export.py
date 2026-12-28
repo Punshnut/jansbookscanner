@@ -732,8 +732,9 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
             if first:
                 epub_chapters.append((t_, first))
         cover = next((x["renders"].get("color") or x["renders"].get("gray") for x, p_ in zip(entries, pages) if outside_role(p_) == "cover"), None)
+        born = project.db.execute("SELECT MIN(ts) FROM captures").fetchone()[0]       # the first picture ever taken of this book, wherever it is now
         outputs["epub"] = export_epub(pdf_dir / f"{name}_fulltext.md", pdf_dir / f"{name}.epub", meta, epub_blocks, epub_cites, epub_nav,
-                                      chapters=epub_chapters, cover=cover, rtl=s.get("reading_direction") == "rtl")
+                                      chapters=epub_chapters, cover=cover, rtl=s.get("reading_direction") == "rtl", book_id=str(born or ""))
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]EPUB skipped: {e}")
     body_md = re.sub(r"\A---\n.*?\n---\n", "", md, flags=re.S)                  # no front matter in the plain text

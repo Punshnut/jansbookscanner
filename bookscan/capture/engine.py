@@ -289,6 +289,8 @@ class ScanEngine:
         self.error: str | None = None
         self.setup: list[dict] = []                 # the look at the set-up when the scan started
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
+        self._spine_shots: list = []                # pictures of a running second-shot procedure (given back when it ends)
+        self._cone_picture = self._glare_picture = None
         self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
         self.refocus = False
         self.last_capture_img: np.ndarray | None = None
@@ -613,11 +615,12 @@ class ScanEngine:
                               "lower": lower, "glare": round(glare, 4), "asked": 0,
                               "stale": False}
         self._spine_shots = [img]
-        self._spine_next()
+        self._spine_next(self.shift_pending)
 
-    def _spine_next(self):
+    def _spine_next(self, s: dict | None):
         """Pick the next instruction of the spine procedure (upper end, lower end, glare, done), limited to six shots."""
-        s = self.shift_pending
+        if s is None or self.shift_pending is not s:         # skipped (a click in the browser) while the shot was being worked on
+            return
         if not s["upper"]:
             step, text = "upper", "Spine: move the book down until its upper end is visible"
         elif not s["lower"]:
@@ -652,7 +655,7 @@ class ScanEngine:
         pend["glare"] = round(left, 4)
         self.last_capture_small = Q.small_gray(img)
         self.state = "wait_turn"
-        self._spine_next()
+        self._spine_next(pend)
 
     def _attach(self, cid: int, data: bytes, n: int):
         """Store a further shot of a capture: no new page, referenced by the page it completes."""
@@ -696,6 +699,8 @@ class ScanEngine:
             self._attach(pend["scan"], data, pend["shots"])
             self._cone_picture, pend["shots"] = combined, pend["shots"] + 1
         pend["asked"] = pend.get("asked", 0) + 1
+        if self.shift_pending is not pend:                           # skipped meanwhile: do not ask again
+            return
         if pend["asked"] < 2 and (short or (left >= CONE_WORTH_IT and left < 0.8 * before)):
             self.status = ("Hardly moved - move the book a bit further" if short else
                            "Good - move the book once more, in another direction")
@@ -787,6 +792,8 @@ class ScanEngine:
         """A second-capture procedure (spine, reflections, glossy) never holds the capture back for long: after a while
         the program takes what it has and goes on."""
         sp = self.shift_pending
+        if sp is None:                                          # the pictures of a finished procedure (up to seven of full size) are given back; here, in the thread that uses them
+            self._spine_shots, self._cone_picture, self._glare_picture = [], None, None
         if sp and sp.get("deadline") and time.time() > sp["deadline"]:
             kind = sp.get("kind")
             self.shift_pending = None

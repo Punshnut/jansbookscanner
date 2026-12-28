@@ -67,8 +67,8 @@ function endExtras(card) {
   const back = el(`<div class="endback hidden"><a class="b" href="/">${esc(t("Back to jbs"))}</a><div class="hint">${esc(t("jbs is running again at this address."))}</div></div>`);
   card.append(back);
   let wasDown = false;                                            // only after it was really gone: a closing jbs still answers for a moment
-  setInterval(async () => {
-    const ok = await fetch("/api/health", { cache: "no-store" }).then((r) => r.ok).catch(() => false);
+  poll(async () => {
+    const ok = await fetch("/api/shutdown", { cache: "no-store" }).then((r) => r.ok).catch(() => false);
     if (!ok) wasDown = true;
     back.classList.toggle("hidden", !(ok && wasDown));
   }, 1500);
@@ -76,7 +76,7 @@ function endExtras(card) {
 
 let gone = 0;
 poll(async () => {
-  if (closingShown) return;
+  if (closingShown || (window.liveEvents && Date.now() - (S.eventAt || 0) < 2000)) return;          // the event stream says it too: ask only when that is silent
   const st = await fetch("/api/shutdown", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
   if (st && st.closing) return void shutDown(true);
   gone = st ? 0 : gone + 1;

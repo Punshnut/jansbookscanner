@@ -11,6 +11,7 @@ Nothing is deleted; the raw pictures stay as they were taken. The result of ever
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ import cv2
 import numpy as np
 
 from ..core import mended as MD
+from ..core import progress as PG
 from ..core.log import swallowed
 from .identity import SAME, SURE, FingerprintStore, fingerprint, match
 from .presence import _skin_from_outside, hand_blocks
@@ -476,6 +478,13 @@ def _load(project) -> dict:
         return {}
 
 
+def _save(project, data: dict) -> None:
+    f = project.root / "cache" / "survey.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
 def _locks(project) -> set[str]:
     try:
         return set(json.loads((project.root / "cache" / "survey_locks.json").read_text(encoding="utf-8")))
@@ -492,14 +501,18 @@ def run(project, act: bool = True) -> dict:
         drop = bool(project.setting("drop_duplicates"))
         if not project.setting("page_identity"):                  # look-alike sheets (forms, receipts) must never be taken for the same page
             out["acted"], out["skipped"] = False, "page identity is off for this project"
-            (project.root / "cache" / "survey.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+            _save(project, out)
             return out
         if project.setting("repair_mode") == "ask":              # the user wants to be asked before anything is changed: the map only
             act = False
         out["acted"] = act
         prev = {g["key"]: g for g in _load(project).get("groups", []) if g.get("key")}
         locked = _locks(project)
+        moved = False
         for g in groups(project):
+            if moved and PG.stopped():                            # between two groups everything stands: what was done and the way back are saved
+                project.rebuild_pages_dir()
+            PG.checkpoint()
             key = key_of(g)
             r = settle(project, g, act=act and key not in locked, drop=drop)
             if key in locked:
@@ -513,9 +526,12 @@ def run(project, act: bool = True) -> dict:
             out["restored"] += int(r["restored"])
             out["mended"] += int(bool(r["mended"]))
             out["set_aside"] += len(r["set_aside"])
+            if act and (r["restored"] or r["set_aside"]):         # shots changed their place: the way back is kept at once, whatever happens to the rest
+                moved, done = True, {x["key"] for x in out["groups"]}
+                _save(project, {**out, "groups": out["groups"] + [g_ for k, g_ in prev.items() if k not in done]})
         if act and (out["restored"] or out["set_aside"]):
             project.rebuild_pages_dir()
-        (project.root / "cache" / "survey.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        _save(project, out)
     except Exception:  # noqa: BLE001 - the survey helps, it never stops a run
         swallowed("survey.run")
     return out
@@ -545,7 +561,7 @@ def undo(project, key: str) -> dict:
     data["restored"] = sum(int(x["restored"]) for x in data["groups"])
     data["set_aside"] = sum(len(x["set_aside"]) for x in data["groups"])
     data["mended"] = sum(int(bool(x["mended"])) for x in data["groups"])
-    (project.root / "cache" / "survey.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    _save(project, data)
     (project.root / "cache" / "survey_locks.json").write_text(json.dumps(sorted(_locks(project) | {key})), encoding="utf-8")
     return g
 

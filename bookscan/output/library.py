@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -186,12 +187,13 @@ ACCESSIBILITY = (("accessMode", "textual"), ("accessModeSufficient", "textual"),
 
 
 def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None,
-                chapters: list | None = None, cover: Path | None = None, rtl: bool = False) -> Path:
+                chapters: list | None = None, cover: Path | None = None, rtl: bool = False, book_id: str = "") -> Path:
     """Write a simple reflowable EPUB 3 from the full-text markdown, with the printed page numbers as page-list.
 
     Each chapter (title, page number in the text) starts a file of its own, what precedes the first one is text.xhtml.
     `cover` is a JPEG for the cover page, `rtl` sets the reading direction to right-to-left. `nav_items` are further
-    entries of the table of contents, such as the index or the bibliography.
+    entries of the table of contents, such as the index or the bibliography. `book_id`: the same text for the same book gives
+    the same identifier at every export, so that a reader takes a new edition for the book it knows (place, bookmarks).
 
     Dependency-free EPUB 3 writer: the XHTML, navigation and package files are built by hand and zipped.
     """
@@ -237,7 +239,7 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
     for k, (name, _, _) in enumerate(files):
         items.append(f'<item id="text{k}" href="{name}" media-type="application/xhtml+xml"/>')
         spine.append(f'<itemref idref="text{k}"/>')
-    uid = f"urn:uuid:{uuid.uuid4()}"
+    uid = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_OID, 'jbs:' + book_id) if book_id else uuid.uuid4()}"
     opf = (f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
            f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">{uid}</dc:identifier>'
            f'<dc:title>{html.escape(title)}</dc:title><dc:language>{lang}</dc:language>'
@@ -248,7 +250,7 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
            + '<meta property="source-of" refines="#src">pagination</meta>'
            + "".join(f'<meta property="schema:{k}">{v}</meta>' for k, v in ACCESSIBILITY)
            + f'<meta property="schema:producer">{html.escape(STAMP.line())}</meta>'
-           + '<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>'
+           + f'<meta property="dcterms:modified">{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}</meta></metadata>'
            + f'<manifest>{"".join(items)}</manifest>'
            + ('<spine page-progression-direction="rtl">' if rtl else "<spine>") + "".join(spine) + "</spine></package>")
     container = ('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
