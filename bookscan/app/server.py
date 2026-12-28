@@ -99,7 +99,7 @@ from ..capture.engine import CameraHub, ScanEngine
 from ..core.project import Project
 from ..core import buildinfo as BUILD
 from ..core.log import swallowed
-from ..capture.shrink import shrink
+from ..capture.shrink import preview_size, shrink
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _STAMP = [0.0, ""]
@@ -185,6 +185,8 @@ def current_toc(p: Project, cached: dict) -> dict:
     return dict(found)
 
 
+PREVIEW_REST_S = 0.45                 # seconds between two pictures of the preview while nothing moves
+PREVIEW_STILL = 0.6                   # mean grey difference to the picture sent last below which nothing moved (the noise of the camera stays under it)
 VIEWERS: dict[str, float] = {}        # preview streams on screen -> last sign of life
 VIEWER_GONE_S = 8.0
 
@@ -1436,7 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
         if seg[1] == "test" and method == "POST":
             return self._json(camera_test())
         if seg[1] == "stream":
-            return self._mjpeg((q.get("v") or [""])[0])
+            return self._mjpeg((q.get("v") or [""])[0], plain=bool(q.get("plain")))
         if seg[1] == "status":
             return self._json({"active": HUB.active, "error": HUB.error})
         if seg[1] == "overlay":
@@ -1452,6 +1454,8 @@ class Handler(BaseHTTPRequestHandler):
                 for k in ("book", "objects", "spine"):
                     if k in b:
                         HUB.overlay.cfg[k] = bool(b[k])
+                if b.get("lies") in ("double", "single", "cover", "spine"):
+                    HUB.overlay.cfg["lies"] = b["lies"]
                 if b.get("style") in STYLES:
                     HUB.overlay.cfg["style"] = b["style"]
             ov = HUB.overlay.data
@@ -2699,8 +2703,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(eng.snapshot())
 
     # ---- streams
-    def _mjpeg(self, viewer: str = ""):
-        """Live preview as a multipart MJPEG stream (1600 px wide, about 12 fps at most) with the overlay drawn on the server."""
+    def _mjpeg(self, viewer: str = "", plain: bool = False):
+        """Live preview as a multipart MJPEG stream (about 1500 px wide). While nothing moves only a few pictures a second are sent: they
+        all look the same, and making them costs the laptop more than the scan itself. The first picture that moves goes out at once.
+
+        plain: without the overlay, for a page that draws it itself (the outlines come with the event stream)."""
         try:
             cam = HUB.acquire()
         except Exception as e:  # noqa: BLE001
@@ -2710,7 +2717,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        last_seq = -1
+        last_seq, sent, sent_at = -1, None, 0.0
         smooth = Smooth()
         if viewer:
             VIEWERS[viewer] = time.time()
@@ -2726,10 +2733,14 @@ class Handler(BaseHTTPRequestHandler):
                 if f is None or seq == last_seq:
                     continue
                 last_seq = seq
-                v = shrink(f, min(1600, f.shape[1]))
                 HUB.overlay.want()
-                ov, cfg = HUB.overlay.data, HUB.overlay.cfg
-                v = draw_overlay(v, ov, cfg, smooth)
+                small = HUB.small(f)
+                if plain and sent is not None and time.time() - sent_at < PREVIEW_REST_S and Q.motion(small, sent) < PREVIEW_STILL:
+                    continue
+                sent, sent_at = small, time.time()
+                v = preview_size(f)
+                if not plain:
+                    v = draw_overlay(v, HUB.overlay.data, HUB.overlay.cfg, smooth)
                 ok, buf = cv2.imencode(".jpg", v, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 data = buf.tobytes()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
@@ -2749,11 +2760,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         last_ev = ENGINE.ev_id if ENGINE else 0
         seen: dict[str, dict] = {}         # per project: file time of every processed / rendered page picture
-        tick = 0
+        tick, outline = 0, None
         try:
             while True:
                 tick += 1
                 eng = ENGINE
+                if time.time() - HUB.overlay.demand < 3.0:                # somebody looks at the preview: the outlines, when there are new ones
+                    now = (HUB.overlay.version, tuple(sorted(HUB.overlay.cfg.items())))
+                    if now != outline:
+                        outline, ov = now, HUB.overlay.data
+                        self.wfile.write(b"event: outline\ndata: " + json.dumps({**{k: ov.get(k) for k in ("book", "spine", "tilt", "dpi", "things", "pages", "lines", "closed", "cut")}, "cfg": HUB.overlay.cfg}).encode() + b"\n\n")
+                else:
+                    outline = None
                 snap = eng.snapshot() if eng else {"running": False}
                 self.wfile.write(b"event: state\ndata: " + json.dumps({**snap, "closing": bool(CLOSE.state.get("closing"))}, ensure_ascii=False).encode() + b"\n\n")
                 if eng:

@@ -286,7 +286,7 @@ document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key ==
 /** The reading and rendering in the background, when it is at work (shown in the bar and in the queue tab). */
 function bgActive() {
   const bg = S.bg;
-  return bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting) ? bg : null;
+  return bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting > (bg.later || 0)) ? bg : null;
 }
 function bgSay(bg) { return `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`; }
 
@@ -307,14 +307,15 @@ function paintWork() {
   const bgr = bgActive();
   if (bgr) rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
     tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: bgBar(bgr) }));
-  const here = S.view === "queue";                           // the queue tab shows all of this itself: the bar would only cover it
+  const alone = S.view === "scan" && !liveJobs().length;      // on the scan view only for a task somebody started: the header says that the reading goes on, the queue and every other view offer what was left unfinished
+  const here = S.view === "queue" || alone;                  // the queue tab shows all of this itself: the bar would only cover it
   const items = workItems();
   const body = WP.collapsed ? workPill(items) : workHead() + `<div class="wrows">${rows.join("")}</div>` + workRings(items) + WZ.map((z) => `<i class="wz" data-z="${z}" aria-hidden="true"></i>`).join("");
   setHtml(bar, here || !rows.length ? "" : body);
   placeWork();
   bar.classList.toggle("hidden", here || !rows.length);
   const r = bar.getBoundingClientRect(), low = !bar.classList.contains("hidden") && r.bottom > VH() - 40;       // only a bar at the bottom edge takes room from the views (and lifts the messages)
-  document.documentElement.style.setProperty("--work", low ? bar.offsetHeight + 8 + "px" : "0px");
+  document.documentElement.style.setProperty("--work", low ? Math.round(VH() - r.top) + 8 + "px" : "0px");
   paintRings();
 }
 /** A ring on every card that is being computed: a page (by its capture), a book (by its name). */
@@ -389,5 +390,5 @@ document.addEventListener("visibilitychange", () => {
 });
 setInterval(() => {                                   // nobody scans and nobody touched the page for a while: let the camera go
   if (S.view !== "scan" || S.scan.running || !restMs() || Date.now() - lastTouch < restMs() || !$("#pv") || !$("#pv").dataset.on) return;
-  stopPreview(); $("#pvph").textContent = t("Preview paused to rest the camera - \"Preview on/off\" brings it back");
+  stopPreview(); $("#pvph").classList.add("rest"); $("#pvph").textContent = t("The camera rests - click here to go on");
 }, 10000);

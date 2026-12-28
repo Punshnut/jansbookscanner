@@ -70,7 +70,9 @@ def background_workers(settings: dict) -> int:
         return 1
     from . import governor as GV
     cores = os.cpu_count() or 4
-    n = max(1, cores // 4) if GV.scanning() else max(1, cores // 3)          # the work next to the scan is easy-going: a quarter of the cores while the camera runs, a third otherwise
+    n = max(1, cores // 6) if GV.scanning() else max(1, cores // 3)          # the work next to the scan is easy-going: a sixth of the cores while the camera runs (each worker keeps two busy), a third otherwise
+    if GV.scanning() and (available_gb() or 99) < 5.0:                       # a worker takes about 2 GB on a 16-megapixel photo (measured): with less than that to spare the computer starts to swap
+        n = 1
     if GV.crowded():                                                         # and half of that while other programs take much of the computer
         n = max(1, n // 2)
     return max(1, min(workers(settings), cores - 4, n))

@@ -53,6 +53,7 @@ function connect() {
   });
   es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); }      // the numbers of the new captures were read: what is still missing is asked again
     if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
+  es.addEventListener("outline", (e) => takeOutline(JSON.parse(e.data)));
   es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
   es.addEventListener("web", (e) => {                     // jbs was updated while this page was open (or the page came from older files): the old scripts may not fit the new server
     const mine = (document.querySelector('meta[name="jbs-web"]') || {}).content;

@@ -54,6 +54,17 @@ For any set-up: stay away from the glare angle. On shiny pages a light that sits
 - Do not force the spine flat. For library and rare books let the page curve: the program flattens the curve in the picture
   (dewarping). Open the book only as far as it opens easily.
 
+## What you wear
+Your forearms are in the picture whenever you turn a page or hold the book, so sleeves matter more than one would think.
+
+- **Avoid white, cream and other bright sleeves.** The program finds the paper because it is bright and has little colour; a bright sleeve looks just the same. Where it touches the page it can be taken for part of the book: the outline bulges out, the page edge is measured in the wrong place, and the scan may wait although nothing is in the way.
+- **Good:** sleeves pushed up to the elbow, or plain, dark, matte and close-fitting ones. Bare hands and arms are recognised as such and do no harm at the edge of the page.
+- **Wide cuffs** drag over the page, turn corners and throw shadows. Roll them up.
+- **Watches, rings and bracelets** reflect the lamp and can scratch paper and covers. Take them off, above all for old bindings and glossy pages.
+- **Strong colours** (a red or orange jumper) tint the paper next to them a little, because the light bounces off them.
+
+To check: switch the live picture to *HUD* and lay your hand at the edge as you would while scanning. The outline of the book must stay where it is, and the hand must get its own label.
+
 ## Be gentle with the book
 - **Do not press, pull or break the spine.** If the pages will not stay open, let them curve; a slightly curved page costs
   nothing, a cracked spine cannot be undone.
@@ -95,9 +106,9 @@ For any set-up: stay away from the glare angle. On shiny pages a light that sits
 ## While scanning (web interface)
 - Watch the bar above the status field. It shows **"Please retake"** cards a few seconds after a capture, with a
   thumbnail. **Retake** while the book still lies open at that spot is far cheaper than finding the page later.
-- Serious findings are announced aloud; **Sound off** next to *Monitor* silences everything (for a quiet library).
+- Serious findings are announced aloud; **Sound** in the menu *Set-up* of the scan view silences everything (for a quiet library).
 - Set the **book length** (settings, `expected_pages`) to see progress and time left.
-- The **Monitor** button shows a large page counter you can read from a distance.
+- **Monitor** (scan view, menu *Display*) shows a large page counter you can read from a distance.
 - Leave the laptop on **mains power**. The program keeps the computer awake while it scans and exports, but a
   battery that runs out in the middle of a book costs time.
 - On a slow or small computer switch on **power saving mode** in the settings (fewer worker processes).

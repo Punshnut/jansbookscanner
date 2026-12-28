@@ -44,7 +44,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/search?q=&limit=` | full-text search |
 | `POST /api/scan/start` `{project, mode, after, replace, layout}` · `GET /api/scan` | start · state |
 | `POST /api/scan/pause\|resume\|trigger\|undo\|stop\|skip_shift` · `/mode` · `/kind` `{kind: page\|glossy\|cover}` | control |
-| `GET /api/camera/stream` · `/snapshot.jpg` · `GET\|POST /api/camera/overlay` | preview |
+| `GET /api/camera/stream` · `/snapshot.jpg` · `GET\|POST /api/camera/overlay` | preview (`stream?plain=1`: without the drawn overlay and with fewer pictures while nothing moves; the outlines come as `outline` in the event stream) |
 | `GET /api/events` | server-sent events: `state`, `scan`, `jobs` |
 
 While extra shots are wanted the scan state holds `shift_pending`; events: `shift_needed`, `shift_done`,

@@ -43,6 +43,8 @@ DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thre
 
 CALM_MOTION = 1.2          # mean grey difference below which the picture counts as unchanged for the live outline
 CALM_REFRESH_S = 6.0
+TURNING_MOTION = 6.0       # above this a page is being turned: an outline of that moment is wrong before it is drawn
+TURNING_REFRESH_S = 2.0    # so the outline is looked for again when the book rests, at the latest after this many seconds
 
 
 CAMERA_SILENT_S = 6.0      # no new picture for this long while scanning: the camera is gone
@@ -60,7 +62,18 @@ class CameraHub:
         self.error: str | None = None
         self.settings = {"camera_name": "ET13S", "width": 4608, "height": 3456, "warmup_s": 1.5}
         threading.Thread(target=self._reaper, daemon=True).start()
+        self.watched: tuple = (0.0, 0.0, 0.0)          # (when, movement, movement smoothed) as the running scan measured it
+        self.judged: tuple = (0.0, None)               # (when, quality report) of the latest frame the running scan looked at
+        self._small: tuple = (None, None)              # (frame, its small grey picture): scan, overlay and preview ask for the same one
         self.overlay = OverlayWorker(self)
+
+    def small(self, frame):
+        """The small grey picture of a frame, made once for everybody who wants to know how much the picture moves."""
+        known, small = self._small
+        if known is not frame:
+            small = Q.small_gray(frame)
+            self._small = (frame, small)
+        return small
 
     def acquire(self, settings: dict | None = None) -> Camera:
         """Return the shared camera, opening and warming it up for the first user (reference counted)."""
@@ -137,10 +150,11 @@ class OverlayWorker:
 
     def __init__(self, hub: "CameraHub"):
         self.hub = hub
-        self.cfg = {"book": True, "objects": True, "spine": True, "style": "calm"}
+        self.cfg = {"book": True, "objects": True, "spine": True, "style": "calm", "lies": "double"}     # lies: what the user is about to scan, "double", "single", "cover" or "spine"
         self.data: dict = {"t": 0.0}
         self.demand = 0.0
         self.busy_ms = 0
+        self.version = 0                    # counts the outlines: the page is only sent a new one
         self.motion = self.motion_avg = 0.0
         self._motion_t = time.time()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -151,12 +165,16 @@ class OverlayWorker:
     def _measure_motion(self, cam, seen) -> None:
         """How much the picture moves, the same measure as the scan uses (two frames a moment apart, averaged over SMOOTH_S): the calm meter and
         the lamp work whenever the camera is on, not only while a scan runs."""
-        time.sleep(0.06)
+        t, m, avg = self.hub.watched
+        if time.time() - t < 1.0:                       # a scan runs and measures every frame: its numbers are the better ones
+            self.motion, self.motion_avg, self._motion_t = m, avg, time.time()
+            return
+        time.sleep(0.15)                                # (the camera needs that long for the next frame)
         f2, _, _ = cam.latest()
         if f2 is None:
             return
         now = time.time()
-        m = Q.motion(Q.small_gray(f2), seen)
+        m = Q.motion(self.hub.small(f2), seen)
         self.motion = m
         self.motion_avg += (m - self.motion_avg) * min(1.0, (now - self._motion_t) / SMOOTH_S)
         self._motion_t = now
@@ -166,8 +184,7 @@ class OverlayWorker:
 
         It only works while somebody asked for the overlay in the last 3 s, and errors skip that frame.
         """
-        from ..imaging import geometry as G
-        from ..imaging import objects as O
+        from . import look as L
         while True:
             time.sleep(0.3)
             cam = self.hub.cam
@@ -177,7 +194,7 @@ class OverlayWorker:
             f, _, _ = cam.latest()
             if f is None:
                 continue
-            seen = Q.small_gray(f)
+            seen = self.hub.small(f)
             self._measure_motion(cam, seen)
             look = tuple(sorted(self.cfg.items()))
             last = getattr(self, "_looked", None)
@@ -185,38 +202,25 @@ class OverlayWorker:
             if last and last[1] == look and time.time() - last[2] < CALM_REFRESH_S and Q.motion(seen, last[0]) < CALM_MOTION:
                 self.data = {**self.data, "t": time.time()}
                 continue
+            if last and last[1] == look and self.motion > TURNING_MOTION and time.time() - last[2] < TURNING_REFRESH_S:
+                self.data = {**self.data, "t": time.time()}
+                continue
             self._looked = (seen, look, time.time())
             t0 = time.time()
             try:
                 W = 960
                 sm = shrink(f, W)
-                H = sm.shape[0]
-                r = Q.analyze(f, full_sharpness=False)          # the lamp can be set right before the scan starts
+                when, r = self.hub.judged                        # the running scan looks at the light once a second anyway
+                if r is None or time.time() - when > 1.5:
+                    r = Q.analyze(f, full_sharpness=False)       # without one: the lamp can be set right before the scan starts
                 out: dict = {"t": time.time(), "light": {"light": r.light, "level": r.light_level, "text": Q.LIGHT_TEXT[r.light],
                                                          "hints": r.hints, "brightness": round(r.brightness)}}
-                paper = G.paper_mask(sm)
-                if paper.mean() > 255 * 0.04:
-                    cs, _ = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                    big = [c for c in cs if cv2.contourArea(c) > 0.012 * H * W]
-                    if big:
-                        hull = cv2.convexHull(np.vstack(big))
-                        out["book"] = (hull.reshape(-1, 2) / [W, H]).round(4).tolist()
-                    if self.cfg["objects"]:
-                        om = O.detect_objects(sm, paper)
-                        ocs, _ = cv2.findContours(om, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                        polys = []
-                        for c in ocs:
-                            if cv2.contourArea(c) > 0.0008 * H * W:
-                                a = cv2.approxPolyDP(c, 0.004 * cv2.arcLength(c, True), True)
-                                polys.append((a.reshape(-1, 2) / [W, H]).round(4).tolist())
-                        out["objects"] = polys
-                        out["object_frac"] = round(float((om > 0).mean()), 3)
-                    if self.cfg["spine"]:
-                        g = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
-                        a, b, st = G.find_spine(g, paper)
-                        if st > 3:
-                            out["spine"] = [b / W, 0.0, (a * H + b) / W, 1.0]
+                hud = self.cfg["style"] == "hud"             # only this look names the pages, so only it needs the gutter without drawing it, and the lines
+                out.update(L.look(sm, self.cfg["objects"], hud or self.cfg["spine"], details=hud, before=self.data, lies=self.cfg["lies"]))
+                if out.get("cell"):
+                    out["dpi"] = round(out["cell"] * f.shape[1] * 2.54)
                 self.data = out
+                self.version += 1
             except Exception:  # noqa: BLE001
                 swallowed("engine._loop")
             self.busy_ms = int((time.time() - t0) * 1000)
@@ -1324,25 +1328,28 @@ class ScanEngine:
                     raise RuntimeError("The camera delivers no more pictures - check the cable, then start the scan again")
                 if frame is not None and seq != last_seq:
                     last_seq = seq
-                    sg = Q.small_gray(frame)
+                    sg = self.hub.small(frame)
                     now_m = time.time()
                     if prev_small is not None:
                         self.motion = Q.motion(sg, prev_small)
                         self.motion_avg += (self.motion - self.motion_avg) * min(1.0, (now_m - getattr(self, "_motion_t", now_m - 0.2)) / SMOOTH_S)
                     self._motion_t = now_m
+                    self.hub.watched = (now_m, self.motion, self.motion_avg)
                     prev_small = sg
                     if self._not_calm():
                         last_motion_t = now_m
                     if time.time() - rep_t > 1.0:
                         self.report = Q.analyze(frame, full_sharpness=False)
                         rep_t = time.time()
+                        self.hub.judged = (rep_t, self.report)
                         if time.time() - last_tick > 3.0:       # a heartbeat for the log: what the engine saw while it did nothing
                             last_tick = time.time()
                             r = self.report
+                            _, on_page, on_text = hand_blocks(frame)
                             self._log({"t": time.time(), "kind": "tick", "state": self.state, "mode": self.mode, "paused": self.paused,
                                        "motion": round(self.motion, 2), "calm_for_s": round(time.time() - last_motion_t, 1),
                                        "coverage": round(r.coverage, 2), "brightness": round(r.brightness), "light": r.light,
-                                       "pending": (self.shift_pending or {}).get("kind"), "hand_on_page": round(hand_blocks(frame)[1], 4), "hand_on_text": round(hand_blocks(frame)[2], 4)})
+                                       "pending": (self.shift_pending or {}).get("kind"), "hand_on_page": round(on_page, 4), "hand_on_text": round(on_text, 4)})
                         if self.report.light != light_warned and self.report.light != "ok":
                             self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
                         light_warned = self.report.light

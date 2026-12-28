@@ -17,3 +17,11 @@ def shrink(img: np.ndarray, width: int, height: int | None = None) -> np.ndarray
     if k > 1:
         img = cv2.resize(img[: h - h % k, : w - w % k], None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA)
     return cv2.resize(img, (width, height), interpolation=cv2.INTER_AREA)
+
+
+def preview_size(img: np.ndarray, about: int = 1500) -> np.ndarray:
+    """The picture averaged down by a whole factor to about `about` pixels in width, for the live preview. A whole factor costs a fifth of a width
+    that is close to it: 4608 -> 1536 pixels (a third) instead of 1600."""
+    h, w = img.shape[:2]
+    k = max(1, round(w / about))
+    return img if k == 1 else cv2.resize(img[: h - h % k, : w - w % k], None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA)

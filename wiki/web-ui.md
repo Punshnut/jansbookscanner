@@ -12,7 +12,9 @@ The progress bars, the colours of the work and the gauges of the scan view are e
 - **Top right:** only what you need there: the language, the bell with the messages and the menu. While something runs, a chip in front of them says what (and how many pages a running scan has, from any view). A warning appears only when a tool is missing or less than 5 GB are free; otherwise the free space stands quietly at the foot of the menu.
 - **Terminal:** the menu entry *Terminal* (or Ctrl+`) opens a panel at the bottom that mirrors the terminal where jbs runs: the same text with colours and progress bars, read-only, scrollable, with *Follow*, *Copy*, *Clear* and a line filter. The server keeps the latest 400 kB in memory only. Hints that only make sense in the terminal (how to quit) are not mirrored. Tasks write one friendly line each when they start, change step and end (time, kind, book).
 - **Projects:** create and choose projects.
-- **Scan:** live preview with overlay (book green, objects magenta, gutter orange), large status field, light
+- **Scan:** live preview with overlay: a line around the book, the gutter, whole hands and other things on the book. What lies on print turns yellow and says so. With the autoscan running the outline
+  shows what the scan does: it fades while a page is turned, fills while the book rests and is full when the picture is taken; yellow means a hand is in the way.
+  While nothing moves, the preview shows about two pictures a second to spare the computer. Large status field, light
   indicator, auto/manual, page /  glossy /  cover, append / insert after / replace, latest captures, monitor mode.
   In auto mode the page already lying under the camera is captured at the start. Keys while scanning:
   **space** capture, **p** pause, **m** auto/manual, **u** undo.
@@ -54,7 +56,7 @@ Under the file list of the Export view, *Print the quality report* and *Print th
 
 **Continuing a book.** Opening the scan view of a book that already has pages shows the card *Continue scanning* until the first capture of the visit: the last two captures as pictures, "Lay the book open after printed page N", when the book was scanned last and how many captures that session took, missing page numbers, open findings, and the reminder to keep the set-up of the last session (scanner height, lamp, mat). The button **Where was I?** brings the card back at any time. The strip of captures also shows the last captures of earlier sessions, paler, behind the new ones.
 
-On a desktop window the scan view is exactly one screen: the camera stays where it is, and only **More** and the messages scroll. A capture flashes on the camera, the page count steps up and, with the length of the book set, a line shows how far you are. While a scan runs the screen is kept on, and the tab title (and the icon of an installed app) carry the page count. **F** switches to full screen.
+On a desktop window the scan view is exactly one screen: the camera stays where it is, and only the messages scroll. A capture flashes on the camera, the page count steps up and, with the length of the book set, a line shows how far you are. While a scan runs the screen is kept on, and the tab title (and the icon of an installed app) carry the page count. **F** switches to full screen.
 
 jbs can be installed with its own window and icon: in Chrome or Edge with **Install** in the address bar, in Safari with **File > Add to Dock**. The program still has to be started with `jbs start`.
 
@@ -70,7 +72,24 @@ Click an area to select it: the arrow keys move it (with Shift further), **Del**
 
 The menu at the top right offers two styles. **Cozy** (the default) looks like paper. **Clean** drops all paper texture; in light it is plain white without the warm tint, dark keeps its colours. Light, dark or automatic is chosen apart.
 
-The three looks of the lines over the live picture (**Calm**, **HUD**, **Minimal**) are chosen on the picture, top right.
+**The three looks over the live picture** are chosen on the picture, top right:
+
+- **Coloured** tints the book and what lies on it, and names only what covers print.
+- **HUD** names everything it found: both pages with their size and about how many lines of print it sees, the tilt of the gutter, every hand and object with its size and whether it is at the edge, on the page or over print. The line at the foot gives the resolution, brightness, movement and number of objects. Sizes and dpi need a mat with a centimetre grid that can be seen beside the book.
+- **Minimal** draws thin lines only.
+
+**A closed book** is recognised by itself between open pages: the outline follows its four sides, whatever its colour, and there is no gutter. The HUD then names the cover with its approximate size (it lies higher than the mat, so it measures about a tenth too large), how far it is turned, and what is at it: hands, clamps and other things, and reflections of the lamp that hide print. If the cover or the spine reaches out of the picture, all looks except *Minimal* say so. Two cases need the kind *Book cover* chosen first: a cover as black as the mat, and books scanned as single sheets, where a coloured sheet and a cover look alike.
+
+**The four small menus under the picture** hold what is set now and then; each shows its state, and one that differs from the plain case is marked blue:
+
+| Menu | What is in it |
+| --- | --- |
+| **Kind** | page, glossy page, book cover, book spine; burst mode; new document |
+| **Place** | append at the end, insert after a position, replace a page; the last capture |
+| **Display** | what is drawn on the picture, camera picture on or off, monitor, read along |
+| **Set-up** | light, test picture, sound, computing in the background |
+
+They open upwards over the picture, so Autoscan and Capture are never covered; Escape or a click beside them closes them. The line to their right says the most pressing thing (disk space, light, how the book lies).
 
 ## Pedal or remote
 

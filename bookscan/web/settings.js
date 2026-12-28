@@ -1,7 +1,7 @@
 "use strict";
 /** What the choices are called on the screen; the settings file keeps the short English word. */
 const OPTION = () => ({ auto: t("Automatic"), manual: t("Manual"), off: t("Off"), none: t("Off"), type: t("Type"), year: t("Year"), "year/type": `${t("Year")} / ${t("Type")}`, double: t("double page"), single: t("single page"),
-  calm: t("Calm"), hud: "HUD", minimal: t("Minimal"), text: t("Text"), paper: t("Paper") });
+  calm: t("Coloured"), hud: "HUD", minimal: t("Minimal"), text: t("Text"), paper: t("Paper") });
 // View: settings. Two levels - this book, or all books - and every setting can be taken back at its level:
 // built in default  <  what is set for all books  <  what is set for this book. A change is saved at once.
 

@@ -80,7 +80,6 @@ kbd{background:var(--panel2);border-radius:2px;padding:1px 6px;font-size:12px}
 .tick.ok{color:var(--ok)}.tick.no{color:var(--bad)}.tick.wait{color:var(--warn)}
 .pcard{display:flex;gap:12px}.pcard img{width:74px;height:96px;object-fit:cover;border-radius:var(--r);background:#000}
 .pcard .acts{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
-.ovl{display:flex;gap:14px;flex-wrap:wrap;color:var(--dim);font-size:13px;align-items:center}.ovl label{flex-direction:row;align-items:center;gap:5px;color:var(--fg)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .empty{text-align:center;padding:34px 10px;color:var(--dim)}.empty .big{font-size:20px;color:var(--fg);margin-bottom:6px}
 .flash{animation:flash .9s}@keyframes flash{0%{box-shadow:0 0 0 0 rgba(67,196,107,.9)}100%{box-shadow:0 0 0 22px rgba(67,196,107,0)}}
@@ -107,7 +106,6 @@ mark{background:var(--mk);color:var(--mkfg);border-radius:3px;padding:0 2px}
 .adv.heavy{background:var(--hbad);border-left-color:var(--bad)}
 .adv img{width:46px;height:60px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}
 .adv .acts{display:flex;gap:6px;flex-wrap:wrap}
-#bMute.on{background:var(--bad);color:var(--onsolid)}
 .pg{content-visibility:auto;contain-intrinsic-size:auto 230px}
 
 /* look: a book, not an app - square corners, paper tones, serif headings; a line only where it means something
@@ -335,7 +333,7 @@ html{scrollbar-gutter:stable}
 .ctl #lightTxt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ctl .light>div:last-child{min-width:0}
 .ctl .hints{height:40px;overflow:hidden;font-size:13px;line-height:20px}
 .ctl #fcInfo,.ctl #bgInfo{display:block;width:100%;min-height:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ctl #bgPause{visibility:visible}
-#bStart,#bStop{min-width:160px;height:48px;font-size:17px!important}#bPause,#bTest{min-width:128px}#bMute{min-width:110px}
+#bStart,#bStop{min-width:160px;height:48px;font-size:17px!important}#bPause{min-width:128px}
 .strip{min-height:92px}
 #coach:empty,#pinned:empty,#advice:empty,#pfCard:empty,#tips:empty,#suggest:empty{display:none}
 .notices{display:flex;flex-direction:column;gap:12px;margin-top:12px;overflow-y:auto;overscroll-behavior:contain}
@@ -401,10 +399,7 @@ body.v-scan .hero.ok,body.v-scan .hero.idle{background:var(--panel)}
 .scanmain .preview{max-height:calc(100vh - var(--hdr,0px) - 200px);width:100%}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .toolbar .sp{flex:1}
-.toolbar #bStart,.toolbar #bStop{min-width:160px;height:44px}
-.more{margin-top:12px}.more summary{cursor:pointer;color:var(--dim)}
-.more[open]>*:not(summary){margin-top:12px}
-.more .row{flex-wrap:wrap;gap:8px}
+.toolbar #bStart,.toolbar #bStop{min-width:200px;height:44px}
 .scanside{display:flex;flex-direction:column;gap:12px}
 .scanside .strip{min-height:92px}
 .scanside .notices{display:flex;flex-direction:column;gap:10px}
@@ -466,7 +461,7 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
 
 /* ---- the scan view is one screen: the camera stays, only the lists beside and below it scroll ---- */
 @media(min-width:900px) and (min-height:560px){
-  body.v-scan main{height:calc(100vh - var(--hdr,0px) - var(--work,0px));height:calc(100dvh - var(--hdr,0px) - var(--work,0px));display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}
+  body.v-scan main{height:calc(100vh - var(--hdr,0px) - var(--work,0px));height:calc(100dvh - var(--hdr,0px) - var(--work,0px));flex:none;display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}
   body.v-scan #links{display:none}
   body.v-scan #v-scan.on{display:flex;flex-direction:column;flex:1;min-height:0}
   body.v-scan .herobar{position:static;flex:none}
@@ -475,9 +470,6 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
   body.v-scan .scanmain>*{flex:none}
   body.v-scan .scanmain .preview{flex:1 1 0;min-height:150px;aspect-ratio:auto;max-height:none}
   body.v-scan .scanmain .preview img{position:absolute;inset:0}
-  body.v-scan .scanmain .more{flex:0 1 auto;min-height:28px;overflow-y:auto;overscroll-behavior:contain}
-  body.v-scan .scanmain .more[open]{max-height:45%}
-  body.v-scan .more summary{position:sticky;top:0;background:var(--bg);z-index:1}
   body.v-scan .scanside>*{flex:none}
   body.v-scan .scanside .notices{flex:1 1 0;min-height:0;margin-top:0;overflow-y:auto}
   body.v-scan .scanside .flat img{max-height:30vh;object-fit:contain}
@@ -515,6 +507,57 @@ header{align-items:flex-start}
 #subnav{min-height:33px}
 #subnav.hidden{display:flex!important;visibility:hidden}
 /* ---- the looks of the overlay, on the live picture ---- */
+/* the outlines over the live picture (overlay.js): white and dark lines because they lie on a photo; colour only for what the scan does */
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transition:opacity .25s}#ov.off{opacity:0}
+#ov path{fill:none;stroke-linejoin:round;stroke-linecap:round;transition:opacity .25s,stroke .25s,fill .25s}
+#ov .ovshade{stroke:#000;stroke-width:4;opacity:.28}#ov .ovline{stroke:#fff;stroke-width:1.75;opacity:.92}
+#ov .ovready{stroke:var(--m-ok);stroke-width:3.5;stroke-dasharray:1 1;stroke-dashoffset:1;opacity:0}
+#ov .ovdark{stroke:#000;stroke-width:3.5;opacity:.3}
+#ov .ovspine.ovlight{stroke:#fff;stroke-width:1.25;opacity:.85}#ov .ovspine.ovdark{stroke-width:3;opacity:.22}
+#ov .ovthings.ovlight{stroke:var(--m-mid);stroke-width:2;fill:color-mix(in srgb,var(--m-mid) 24%,transparent)}
+#ov .ovhides.ovlight{stroke:var(--warn);stroke-width:2.5;fill:color-mix(in srgb,var(--warn) 26%,transparent)}
+#ov .ovtext{stroke:var(--acc);stroke-width:1.25;opacity:.55}
+#ov .ovmarks.ovlight{stroke:#fff;stroke-width:2.25}#ov .ovmarks.ovdark{stroke-width:4.5}
+#ov[data-look=calm] .ovline{fill:color-mix(in srgb,#fff 5%,transparent)}
+#ov[data-look=hud] .ovline{stroke-width:1;opacity:.6}#ov[data-look=hud] .ovthings.ovlight{fill:color-mix(in srgb,var(--m-mid) 14%,transparent)}
+#ov[data-look=minimal] .ovline{stroke-width:1.25}#ov[data-look=minimal] .ovshade{opacity:.15}#ov[data-look=minimal] .ovthings.ovlight{stroke-width:1.5;fill:none}#ov[data-look=minimal] .ovhides.ovlight{fill:none}#ov[data-look=minimal] .ovspine{stroke-dasharray:1 6}
+#ov.nobook .ovbook,#ov.nobook .ovmarks,#ov.nospine .ovspine{opacity:0}
+#ov[data-state=moving] .ovline,#ov[data-state=moving] .ovmarks{opacity:.3}#ov[data-state=moving] .ovshade,#ov[data-state=moving] .ovspine,#ov[data-state=moving] .ovthings,#ov[data-state=moving] .ovtext{opacity:.1}
+#ov[data-state=settling]:not(.nobook) .ovready{opacity:1;stroke-dashoffset:0;transition:stroke-dashoffset var(--settle,1s) linear,opacity .15s}
+#ov[data-state=burst]:not(.nobook) .ovready{opacity:1;stroke-dashoffset:0;transition:none}
+#ov[data-state=hand] .ovline{stroke:var(--warn);stroke-width:2.5}
+@media (prefers-reduced-motion:reduce){#ov,#ov path,#ov[data-state=settling]:not(.nobook) .ovready{transition:none}}
+/* the tags of the overlay: small dark plates, because they lie on a photo in the light and in the dark theme alike */
+#ovTags{position:absolute;inset:0;pointer-events:none;transition:opacity .25s}#ovTags.off{opacity:0}#ovTags[data-state=moving]{opacity:.15}
+.ovtag{position:absolute;left:0;top:0;padding:3px 8px 4px;border-radius:3px;background:rgb(0 0 0/.66);color:#fff;font-size:12px;line-height:1.3;white-space:nowrap;border-inline-start:2px solid rgb(255 255 255/.75);transition:transform .26s var(--ease);animation:m-fade .25s}
+.ovtag b{display:block;font-weight:600}.ovtag span{display:block;opacity:.85;font-size:11.5px;font-variant-numeric:tabular-nums}
+.ovtag.one{display:flex;gap:7px;align-items:baseline;padding:1px 8px 2px}
+.ovtag.bad{border-inline-start-color:var(--warn)}.ovtag.bad b::before{content:"";display:inline-block;width:7px;height:7px;margin-inline-end:6px;background:var(--warn);transform:rotate(45deg) translateY(-1px)}
+#ovFoot{position:absolute;left:8px;bottom:8px;display:flex;gap:14px;padding:3px 9px;border-radius:3px;background:rgb(0 0 0/.6);color:#fff;font-size:11.5px;font-variant-numeric:tabular-nums;pointer-events:none}#ovFoot:empty{display:none}
+#ovFoot span{opacity:.8}#ovFoot b{font-weight:600;margin-inline-start:3px}
+.preview{container:preview/inline-size}@container preview (max-width:560px){.ovtag span{display:none}#ovFoot span:nth-child(n+3){display:none}}
+@media (prefers-reduced-motion:reduce){#ovTags,.ovtag{transition:none;animation:none}}
+/* the four small menus under the camera, above the buttons: the state on the face, the choice opens upwards over the picture, so nothing moves and no button is covered */
+.scanopts{display:flex;gap:6px;align-items:stretch;margin-top:8px;min-height:44px}
+.opt{position:relative;flex:0 1 136px;min-width:92px}
+.optb{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;height:44px;justify-content:center;padding:4px 22px 4px 10px;border:0;border-radius:var(--r);background:var(--panel2);color:var(--fg);font:inherit;text-align:start;cursor:pointer;position:relative}
+.optb small{color:var(--dim);font-size:11.5px;line-height:1.2}.optb b{font-weight:600;font-size:13.5px;line-height:1.25;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.optb::after{content:"";position:absolute;inset-inline-end:10px;top:50%;width:6px;height:6px;margin-top:-1px;border:solid var(--dim);border-width:1.5px 0 0 1.5px;transform:rotate(45deg)}
+.optb:hover,.optb[aria-expanded=true]{background:color-mix(in srgb,var(--fg) 7%,var(--panel2))}.optb.set b{color:var(--acc)}.optb.set{box-shadow:inset 0 -2px var(--acc)}
+.optp{position:absolute;bottom:calc(100% + 6px);inset-inline-start:0;z-index:20;width:320px;padding:12px;display:flex;flex-direction:column;gap:9px;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);animation:m-up var(--m-base) var(--ease);max-height:min(430px,60vh);overflow-y:auto}
+.optp.hidden{display:none}.optp .seg{display:flex}.optp .seg button{flex:1;padding:8px 6px;font-size:13px}.optp .row{gap:8px}.optp .row .b{flex:1}
+[data-pop=place]{width:380px}.optp .hint{font-size:13px}
+.optlist{display:flex;flex-direction:column;gap:2px;margin:-4px}
+.optlist button{display:block;text-align:start;padding:7px 10px;border:0;border-radius:3px;background:none;color:var(--fg);font:inherit;cursor:pointer}.optlist button:hover{background:var(--panel2)}
+.optlist button b{display:block;font-weight:600;font-size:14px}.optlist button span{color:var(--dim);font-size:12.5px}.optlist button.on{background:var(--panel2);box-shadow:inset 2px 0 var(--acc)}
+.optc{display:flex;flex-direction:row;align-items:flex-start;gap:9px;color:var(--fg);cursor:pointer}.optc input{margin:3px 0 0;flex:0 0 16px;width:16px;min-width:0}.optc span{flex:1;min-width:0}.optc b{display:block;font-weight:600;font-size:14px}.optc i{display:block;font-style:normal;color:var(--dim);font-size:12.5px}
+.optc.apart{border-top:1px solid var(--line);padding-top:9px}
+.preview .ph.rest{cursor:pointer;color:#fff}
+.optnote{flex:1 1 90px;min-width:0;align-self:center;text-align:end;color:var(--dim);font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.optnote.warn{color:var(--yellow-ink)}.optnote.bad{color:var(--bad)}
+.toolbar #bShot{min-width:150px;height:44px}.toolbar .b{min-height:44px;padding-inline:12px}
+#pv:not([src]){visibility:hidden}
+@media (min-width:901px) and (max-width:1180px){.optnote:not(.warn):not(.bad){visibility:hidden}}
+@media (max-width:900px){.scanopts{flex-wrap:wrap}.optnote{flex-basis:100%;text-align:start}.optp{width:min(320px,86vw)}}
 .preview #ovStyle{position:absolute;top:8px;right:8px;z-index:2;background:#000a;opacity:.75;transition:opacity .15s}
 .preview #ovStyle:hover,.preview #ovStyle:focus-within{opacity:1}
 .preview #ovStyle button{color:#fff;font-size:12px;padding:3px 9px}.preview #ovStyle button.on{background:var(--acc);color:var(--accfg)}

@@ -48,9 +48,9 @@ HAND_ON_TEXT = 0.004      # share of the frame: a hand inside the printed area
 MIN_PRINT = 0.05          # share of the frame: with less printed area than this, the print says nothing about hands
 
 
-def _hull_and_skin(img: np.ndarray):
-    """Shared basis of the hand checks: (hull of the open book or None, skin mask, small picture or None)."""
-    skin = _skin_from_outside(img)
+def _hull_and_skin(img: np.ndarray, skin: np.ndarray | None = None):
+    """Shared basis of the hand checks: (hull of the open book or None, skin mask, small picture or None). skin: the mask, if it is known already."""
+    skin = _skin_from_outside(img) if skin is None else skin
     if not skin.any():
         return None, skin, None
     small = shrink(img, 320, skin.shape[0])
@@ -66,9 +66,9 @@ def _hull_and_skin(img: np.ndarray):
     return hull, skin, small
 
 
-def hand_on_page(img: np.ndarray) -> float:
+def hand_on_page(img: np.ndarray, skin: np.ndarray | None = None) -> float:
     """Share of the frame where a hand lies on the page, away from its outer edge (6 % of the width stay free)."""
-    hull, skin, _ = _hull_and_skin(img)
+    hull, skin, _ = _hull_and_skin(img, skin)
     if hull is None:
         return 0.0
     inner = cv2.erode(hull, np.ones((19, 19), np.uint8))
@@ -81,7 +81,7 @@ TEXT_WIDTH = 960          # print is told from paper at this width
 
 
 def _text_area(img: np.ndarray, skin: np.ndarray):
-    """(small picture, mask of the printed area): the convex hulls of the text blocks, found without the hands."""
+    """(small picture, mask of the printed area, mask of the lines): the convex hulls of the text blocks, found without the hands."""
     small = shrink(img, TEXT_WIDTH)
     g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     H, W = g.shape
@@ -100,7 +100,7 @@ def _text_area(img: np.ndarray, skin: np.ndarray):
             pts = cv2.findNonZero(((lab == i) & (print_ > 0)).astype(np.uint8))
             if pts is not None:
                 cv2.fillConvexPoly(area, cv2.convexHull(pts), 1)
-    return small, cv2.erode(area, np.ones((7, 7), np.uint8))
+    return small, cv2.erode(area, np.ones((7, 7), np.uint8)), print_
 
 
 def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
@@ -138,18 +138,24 @@ def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
     return worst
 
 
-def hand_blocks(img: np.ndarray) -> tuple[bool, float, float]:
-    """(a hand is in the way, share far on the page, share on the printed area). Hands holding the book at its sides are
-    fine, however far they reach into the picture: only a hand over the print blocks. Where no print is found (picture
-    pages, blank pages) a hand lying far on the page blocks."""
+def hand_look(img: np.ndarray) -> dict:
+    """The hands and the print in one look: masks `skin` (320 wide), `area` and `lines` of the print (960 wide), the shares `on_page` and `on_text`,
+    and `blocks`: a hand is in the way. Hands holding the book at its sides are fine, however far they reach into the picture: only a hand over the
+    print blocks. Where no print is found (picture pages, blank pages) a hand lying far on the page blocks."""
     skin = _skin_from_outside(img)
-    small, area = _text_area(img, skin)
-    on_page = hand_on_page(img)
+    small, area, lines = _text_area(img, skin)
+    on_page = hand_on_page(img, skin)
     island = _hand_island(small, area)
     reaching = float(((cv2.resize(skin, (area.shape[1], area.shape[0]), interpolation=cv2.INTER_NEAREST) > 0) & (area > 0)).mean())
     on_text = max(island, reaching)
-    printed = float(area.mean())
-    return (on_text >= HAND_ON_TEXT or (printed < MIN_PRINT and on_page >= HAND_ON_PAGE)), on_page, on_text
+    blocks = on_text >= HAND_ON_TEXT or (float(area.mean()) < MIN_PRINT and on_page >= HAND_ON_PAGE)
+    return {"skin": skin, "area": area, "lines": lines, "on_page": on_page, "on_text": on_text, "blocks": blocks}
+
+
+def hand_blocks(img: np.ndarray) -> tuple[bool, float, float]:
+    """(a hand is in the way, share far on the page, share on the printed area), see `hand_look`."""
+    d = hand_look(img)
+    return d["blocks"], d["on_page"], d["on_text"]
 
 
 def _features(img: np.ndarray, colour: bool = False):

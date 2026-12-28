@@ -38,8 +38,10 @@ page, so the export at the end finds nearly everything ready. Findings that call
 field with a thumbnail (click it to see the pages large, with the straightened page, what was filled in and the raw shot): **Retake** (the next capture replaces that page), **Show in the book** (jumps to the page in the Pages view; a button at the bottom left brings you back to the scan) or **It is fine**. A message about a page never says only "capture 150": it carries a small picture and the jump. When nothing is being scanned, the findings of earlier captures show as one quiet line instead of cards. Only serious findings (page not
 found, gutter wrong, a skipped page) are announced aloud; everything else stays in the bar. Page numbers are estimated
 from the text read so far, gaps and repeated pages show up while the book is still open at that spot.
-The strip of the last captures at the side slides the newest one in, stays where you are if you look through the older ones, and shows the printed page number read on each page (blue: read from the print, yellow with a tilde: counted from the neighbours, ring with a question mark: a guess). If a page with a hand over the print was taken and the page is shown again, the clean new shot replaces it by itself. The work pauses while the camera takes a burst. Settings: `background` (`check` or `off`), `power_save` (one worker, for
-slow computers and batteries), `workers`, and the **Sound on/off** button next to Monitor (`mute`) silences all sound and speech.
+The strip of the last captures at the side slides the newest one in, stays where you are if you look through the older ones, and shows the printed page number read on each page (blue: read from the print, yellow with a tilde: counted from the neighbours, ring with a question mark: a guess). If a page with a hand over the print was taken and the page is shown again, the clean new shot replaces it by itself. The work pauses while the camera takes a burst, and it keeps small while you scan: at most two workers (one when memory is short), the
+capture just taken first. What does not help the page in front of you waits until nothing was captured for two minutes or the scan has ended: older captures that have to be read again
+(after an update of jbs, for example) and the finished page pictures. Settings: `background` (`check` or `off`), `power_save` (one worker, for
+slow computers and batteries), `workers`, and **Sound** in the menu **Set-up** of the scan view (`mute`) silences all sound and speech.
 
 See also the [practical tips](tips.md).
 
@@ -80,7 +82,8 @@ shots it already has give together and stops asking as soon as that is enough. I
 pages, spine, back cover.
 
 ## Book covers and reflections
-- **Cover:** closed book, straightened to its outline, colours kept. The mode switches back after one capture.
+- **Cover:** closed book, straightened to its outline, colours kept. The mode switches back after one capture. The live
+  picture shows the outline beforehand, with reflections that hide print and a note when the book reaches out of the picture.
 - **Glossy:** no light or object correction.
 - **Reflections:** only when a noticeable part is blown out, the scanner asks for another shot with the book moved or
   turned. After each one it computes the combined picture and stops when that is good enough, when moving no longer
@@ -119,7 +122,7 @@ If you set the expected number of pages, the Scan screen shows whether the disk 
 
 ## Burst mode
 
-For quicker page turning, switch on **Burst mode** (scan view under **More**, or Settings). The calm time before a capture drops to 0.4 s, several pictures are taken as fast as the camera delivers them (7 by default, fewer on a computer with little memory), pictures in motion are left out, and the best one counts. A picture with a soft part, such as one page still moving, loses even if the rest is sharp. The second and third best are kept in `alternates/` in the project folder and can be taken instead in the page window; the others are never written to disk. It is off by default. How much faster it is with a real camera has not been measured.
+For quicker page turning, switch on **Burst mode** (scan view, menu **Kind**, or Settings). The calm time before a capture drops to 0.4 s, several pictures are taken as fast as the camera delivers them (7 by default, fewer on a computer with little memory), pictures in motion are left out, and the best one counts. A picture with a soft part, such as one page still moving, loses even if the rest is sharp. The second and third best are kept in `alternates/` in the project folder and can be taken instead in the page window; the others are never written to disk. It is off by default. How much faster it is with a real camera has not been measured.
 
 ## Sharp everywhere?
 

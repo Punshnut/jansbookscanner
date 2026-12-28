@@ -31,6 +31,9 @@ from ..core.log import swallowed
 
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_CHUNK_SCAN, RENDER_CHUNK = 10, 40     # pages of one background rendering pass while the camera runs / otherwise
+RECENT_S = 2 * 3600       # while the camera runs only captures this fresh are worked on: an older book whose pages have to be read again (jbs was updated) waits until the scan rests
+REST_S = 120              # so long without a capture and a running scan counts as resting: then the older ones and the page pictures go on
+BOOK_ADVICE_S = 12        # while scanning the numbers of the whole book are compared at most this often (a second of work in a long book)
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
 RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "print_outside", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
@@ -66,6 +69,8 @@ class Background:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_sync = 0.0
+        self._last_advice = 0.0                            # when the numbers of the whole book were compared last ...
+        self._advice_due: str | None = None                # ... and the book for which that is still to be done
         self._last_work = time.time()
         self.user_paused = False
         self.job_waits = lambda: False                      # () -> a job is in the line and ready (set by the server)
@@ -150,9 +155,9 @@ class Background:
                 self._last_sync = time.time()
                 if not running and not self.stat.get("waiting"):     # covers to their places, never under a running scan
                     covers.arrange(p)
-            todo = p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, "
-                                "-capture_id LIMIT ?",
-                                (background_workers(s),)).fetchall()
+            todo = self._next(p, background_workers(s), bool(running))
+            if self._advice_due == p.name and (not todo or time.time() - self._last_advice > BOOK_ADVICE_S):
+                self._book(p, s)
             if not todo:
                 return False
             if not self.run_lock.acquire(blocking=False):        # an export or check is running: it has the machine
@@ -166,6 +171,26 @@ class Background:
             return True
         finally:
             p.close()
+
+    def _next(self, p: Project, n: int, scanning: bool) -> list:
+        """The next tasks. While the camera runs: the capture just taken comes first, all the way to its text (that is what finds a page to take
+        again while the book still lies open there), and what does not help this scan waits until it rests."""
+        self.stat["later"] = 0
+        if not scanning:
+            return p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, -capture_id LIMIT ?", (n,)).fetchall()
+        now, last = time.time(), p.db.execute("SELECT MAX(ts) FROM captures WHERE status='ok'").fetchone()[0] or 0.0
+        rows = p.db.execute("SELECT t.*, c.ts AS taken FROM tasks t LEFT JOIN captures c ON c.id=t.capture_id WHERE t.state='wait' "
+                            "ORDER BY t.capture_id DESC, t.prio").fetchall()
+        if now - last < REST_S:
+            fresh = [r for r in rows if r["kind"] != "render" and now - (r["taken"] or 0) < RECENT_S]
+            self.stat["later"] = sum(r["kind"] != "render" for r in rows) - len(fresh)
+            rows = fresh
+        return [r for r in rows if r["kind"] == rows[0]["kind"]][:n]
+
+    def _book(self, p: Project, s: dict):
+        """Compare the page numbers of the whole book, and note when that was."""
+        self._advice_book(p, s)
+        self._last_advice, self._advice_due = time.time(), None
 
     def _release_idle(self):
         """Give the memory of idle workers back, whatever keeps the work from going on (nothing to do, paused, no book, an export that takes an hour)."""
@@ -404,7 +429,10 @@ class Background:
                 except Exception as e:  # noqa: BLE001
                     p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
         if done_any:
-            self._advice_book(p, s)
+            if scanning and time.time() - self._last_advice < BOOK_ADVICE_S:
+                self._advice_due = p.name                          # soon, together with the next captures
+            else:
+                self._book(p, s)
         self._last_sync = 0.0
 
     def _ocr_capture(self, p: Project, s: dict, cid: int, plist: list, lamp) -> str:

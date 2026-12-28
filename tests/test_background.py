@@ -12,6 +12,7 @@ import time
 TMP = tempfile.mkdtemp()
 os.environ["JBS_HOME"] = TMP
 
+from bookscan.app import background as B                 # noqa: E402
 from bookscan.app.background import Background          # noqa: E402
 from bookscan.core.project import Project                # noqa: E402
 from bookscan.imaging import pipeline as P               # noqa: E402
@@ -34,6 +35,23 @@ def main():
     bg = Background(threading.Lock(), lambda: ("BG", "wait_turn", True))
     bg.watch("BG")
     t0 = time.time()
+    # while the camera runs: the newest capture first and to its text, old captures and page pictures only when the scan rests
+    p = Project.open("BG")
+    bg._sync(p, p.settings())
+    ids = [r[0] for r in p.db.execute("SELECT id FROM captures ORDER BY id")]
+    was = {r[0]: r[1] for r in p.db.execute("SELECT id, ts FROM captures")}
+    p.db.execute("UPDATE captures SET ts=?", (time.time(),))
+    p.db.execute("UPDATE captures SET ts=? WHERE id=?", (time.time() - 5 * 3600, ids[0]))
+    check("the newest captures come first", [r["capture_id"] for r in bg._next(p, 2, True)] == ids[-1:-3:-1])
+    check("an old capture waits while pictures are taken", ids[0] not in [r["capture_id"] for r in bg._next(p, 99, True)] and bg.stat["later"] == 1, bg.stat.get("later"))
+    p.db.execute("UPDATE tasks SET kind='ocr' WHERE capture_id=?", (ids[-1],))
+    check("the text of the newest capture comes before the geometry of the others", [(r["kind"], r["capture_id"]) for r in bg._next(p, 2, True)] == [("ocr", ids[-1])])
+    p.db.execute("DELETE FROM tasks")
+    p.db.execute("UPDATE captures SET ts=?", (time.time() - B.REST_S - 1,))
+    bg._sync(p, p.settings())
+    check("a scan that rests works on everything", len(bg._next(p, 99, True)) == 6 and bg.stat["later"] == 0)
+    p.db.executemany("UPDATE captures SET ts=? WHERE id=?", [(min(t, time.time() - B.REST_S - 1), i) for i, t in was.items()])
+    p.close()
     for _ in range(60):
         busy = bg._tick()
         p = Project.open("BG")
