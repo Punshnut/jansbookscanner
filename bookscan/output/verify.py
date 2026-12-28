@@ -12,8 +12,10 @@ params. The web UI translates by code, so the template placeholders are part of 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -24,7 +26,9 @@ from rich.table import Table
 
 from ..text import ocr as O
 from ..capture.presence import HAND_ON_TEXT
+from ..core import codeversion as CV
 from ..core.log import swallowed
+from ..core.project import is_named
 
 console = Console()
 
@@ -153,10 +157,12 @@ def band_like(box, W: float, H: float) -> bool:
     return (x1 - x0) > 0.5 * W and (y1 - y0) < 0.07 * H and (y0 < 0.14 * H or y1 > 0.86 * H)
 
 
-def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None) -> list[tuple[str, str, dict]]:
+def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None, size: tuple[float, float] = (1.0, 1.0)) -> list[tuple[str, str, dict]]:
     """Assess one page. Returns a list of (severity, code, params).
 
     Rule set for a single page. Returns codes and parameters, not text, so the messages can be translated.
+    size: what the layout multiplies width and height of this page with (the pages of a thick book lie at another distance from the camera from the first to
+    the last; that is evened out and no finding).
     """
     out: list[tuple[str, str, dict]] = []
     if f and f.get("skip"):
@@ -204,7 +210,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
         out.append(("warn", "strongly_rotated", {"deg": th}))
     pictures = me.get("pictures", 0.0) > 0.05       # warnings about lines and paper do not apply to pictures
     if me["ptype"] in ("text", "mixed", "chapter") and not pictures:
-        if m["n_lines"] < 5:
+        if m["n_lines"] < 5 and me.get("mode_reason") != "flap":
             out.append(("warn", "few_lines", {"n": m["n_lines"]}))
         elif (m.get("rms_typical") or m["rms"]) > 2.8:                       # the typical line, not the sum: a listing or a diagram on the page is no waviness
             out.append(("warn", "wavy_lines", {"rms": m.get("rms_typical") or m["rms"]}))
@@ -213,8 +219,9 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
             out.append(("warn", "lines_tilted", {"deg": lt["max"], "cells": lt["bad"]}))
     # a page set sideways (a wide table) is landscape by nature: its size is not a deviation
     if size_ref and me.get("mode") not in ("fullbleed", "spread") and me["ptype"] != "blank" and not me.get("turned"):     # an empty page has no text box to size it by
-        w, h = me["W"], me["H"]
+        w, h = int(round(me["W"] * size[0])), int(round(me["H"] * size[1]))
         tb = me.get("text_box")
+        tb = tb and [tb[0] * size[0], tb[1] * size[1], tb[2] * size[0], tb[3] * size[1]]
         # a sheet cut wider than the others is harmless (the margin is trimmed to the book page) unless its print is wider too
         wide = w > 1.18 * size_ref[0] and (not tb or tb[2] - tb[0] > 0.98 * size_ref[0])
         # the height of a sheet whose top or foot edge was not found is a guess, and the layout sets the print on the page of the book
@@ -257,7 +264,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
         if rep.get("touches") and _page_cut(m, rep["touches"]):
             out.append(("warn", "cropped", {"sides": ", ".join(rep["touches"])}))
         if (raw.get("hand_on_text") or 0) >= HAND_ON_TEXT:
-            out.append(("warn", "hand_in_picture", {}))
+            out.append(("error", "hand_in_picture", {}))
     return out
 
 
@@ -301,7 +308,7 @@ def label_issues(pages, labels) -> list[tuple[int, str, str, dict]]:
     prev = None   # (pos, value)
     n = 0         # pages that count: unnumbered plates and covers do not take part
     for i, (p, (lab, c)) in enumerate(zip(pages, labels), 1):
-        if not lab:
+        if not lab or is_named(lab):
             continue
         n += 1
         if lab and lab.isdigit() and c >= 0.6:
@@ -408,7 +415,9 @@ def repeated_pages(hocrs: list, near: int = 6, share: float = 0.7) -> list[tuple
     return out
 
 
-FOLD_LOSS = 0.15        # share of full lines whose word at the fold can hardly be read, from which a page is reported
+FOLD_LOSS = 0.45        # share of full lines whose word at the fold can hardly be read, from which a page is reported (measured 2026-12-28 on four books, 1270 pages: complete pages
+                        # reach 0.36, because hyphens, formulas and program windows at the line ends are read badly too; below 0.45 every single report was a false alarm)
+FOLD_REST = 0.25        # ... while the rest of the same lines is read well: a sideways table or a screenshot is unsure everywhere
 
 
 def fold_loss(h, part: str) -> tuple[float, float] | None:
@@ -437,7 +446,7 @@ def fold_loss(h, part: str) -> tuple[float, float] | None:
 def fold_findings(h, part: str) -> list[tuple[str, str, dict]]:
     """The finding for `fold_loss`, in the form of page_issues."""
     got = fold_loss(h, part)
-    if got is None or got[0] < FOLD_LOSS or got[0] - got[1] < 0.12:
+    if got is None or got[0] < FOLD_LOSS or got[1] > FOLD_REST:
         return []
     return [("warn", "text_lost_at_fold", {"pct": got[0] * 100})]
 
@@ -456,6 +465,36 @@ def edge_print(render_path: str) -> str | None:
         if part.mean() > 0.02 and _longest_run(col) >= EDGE_RUN * len(col):
             sides.append(name)                              # a rest of the background runs along the edge; a printed bar or tab is short
     return ", ".join(sides) or None
+
+
+class _Edges:
+    """The sides found on the finished pages (cache/edges.json): a picture that is still the same is not opened again."""
+
+    def __init__(self, root: Path):
+        self.file, self.new = Path(root) / "cache" / "edges.json", {}
+        code = CV.version(Path(__file__), ["edge_print"])
+        try:
+            old = json.loads(self.file.read_text(encoding="utf-8"))
+            self.old = old["pages"] if old["code"] == code else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            self.old = {}
+        self.code = code
+
+    def of(self, page_key: str, render: str) -> str | None:
+        try:
+            st = Path(render).stat()
+        except OSError:
+            return None
+        mark, hit = [st.st_size, st.st_mtime_ns], self.old.get(page_key)
+        side = hit[1] if hit and hit[0] == mark else edge_print(render)
+        self.new[page_key] = [mark, side]
+        return side
+
+    def save(self) -> None:
+        try:
+            self.file.write_text(json.dumps({"code": self.code, "pages": self.new}), encoding="utf-8")
+        except OSError:
+            pass                                             # only a memory: the next look opens the pictures again
 
 
 EDGE_RUN = 0.06
@@ -503,22 +542,82 @@ def settled_labels(project, labels: list | None) -> list | None:
     return out
 
 
-def _print_outside(f, layout: dict, key: str) -> dict | None:
+def _print_outside(f, layout: dict, key: str, h=None) -> dict | None:
     """The text box of a page as it stands on the canvas of the book: where it runs beyond the edge, print is cut off in the pages (a page
-    whose text is wider than the rest because the dewarping stretched it)."""
+    whose text is wider than the rest because the dewarping stretched it). Where the page has been read (`h`) its words say it, not the box: dirt or a
+    piece of the mat above the page widens the box, and nothing of it is lost when it stays outside."""
     pl = (layout.get("place") or {}).get(key)
     cw_ch = (pl or {}).get("canvas") or layout.get("canvas")
     me = ((f or {}).get("measure") or {}) if f else {}
     tb = me.get("text_box")
+    if pl and cw_ch and h is not None and len(h.words) > 20 and me.get("W") and me.get("mode") not in ("fullbleed", "spread") and not me.get("turned"):
+        cw, ch = cw_ch
+        sx, sy = pl["scale"] * me["W"] / max(1, h.page[2]), pl.get("scale_y", pl["scale"]) * me["H"] / max(1, h.page[3])
+        far = []
+        for t, conf, x0, y0, x1, y1 in h.words:
+            if conf >= 70 and len(re.findall(r"[^\W\d_]", t)) >= 3:      # a word, not a figure on a ruler
+                far.append(max(pl["dx"] + x1 * sx - cw, -(pl["dx"] + x0 * sx), pl["dy"] + y1 * sy - ch, -(pl["dy"] + y0 * sy)))
+        out = sorted(v for v in far if v > 0.003 * cw)
+        return {"mm": round(out[-1] / max(1.0, cw) * 133.0, 1), "pct": round(100.0 * out[-1] / max(1.0, cw), 1)} if len(out) >= 2 else None
     if not pl or not cw_ch or not tb or me.get("mode") in ("fullbleed", "spread") or me.get("turned") or me.get("ptype") in ("image", "blank"):      # (wide tables, plates and maps have a place of their own)
         return None
     cw, ch = cw_ch
     sc = pl["scale"]
-    over = max(pl["dx"] + tb[2] * sc - cw, -(pl["dx"] + tb[0] * sc), pl["dy"] + tb[3] * sc - ch, -(pl["dy"] + tb[1] * sc))
+    sy = pl.get("scale_y", sc)
+    over = max(pl["dx"] + tb[2] * sc - cw, -(pl["dx"] + tb[0] * sc), pl["dy"] + tb[3] * sy - ch, -(pl["dy"] + tb[1] * sy))
     return {"mm": round(over / max(1.0, cw) * 133.0, 1), "pct": round(100.0 * over / max(1.0, cw), 1)} if over > 0.012 * cw else None
 
 
 END_CAPTURES = 8          # the first and last captures of a book are where covers and spines are
+
+
+def hands_on_print(project, pages: list) -> dict[int, float]:
+    """capture -> share of the frame where a hand lies on the print, looked at in the raw picture of every capture (each once, kept in cache/hands.json):
+    the same look for a capture taken by hand, by the automatic mode or imported."""
+    from concurrent.futures import ThreadPoolExecutor
+    from ..capture.presence import hand_look
+    from ..core import governor as GV
+    store = project.root / "cache" / "hands.json"
+    try:
+        known = json.loads(store.read_text())
+    except (OSError, ValueError):
+        known = {}
+    want = {p.capture_id: p.file for p in pages if (p.overrides or {}).get("mode") not in ("cover", "spine", "flap", "foldout")}
+
+    def look(item):
+        cid, file = item
+        try:
+            st = (project.root / file).stat()
+            stamp = [HANDS_VERSION, file, st.st_size, int(st.st_mtime)]
+            old = known.get(str(cid))
+            if old and old[0] == stamp:
+                return cid, old
+            img = cv2.imread(str(project.root / file), cv2.IMREAD_REDUCED_COLOR_2)
+            return cid, [stamp, round(float(hand_look(img)["on_text"]), 4)] if img is not None else None
+        except Exception:  # noqa: BLE001
+            swallowed("verify.hands_on_print")
+            return cid, None
+    with ThreadPoolExecutor(max(1, GV.allowed(4))) as ex:
+        got = {cid: v for cid, v in ex.map(look, want.items()) if v}
+    try:
+        tmp = store.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**known, **{str(c): v for c, v in got.items()}}))
+        os.replace(tmp, store)
+    except OSError:
+        swallowed("verify.hands_on_print")
+    return {cid: v[1] for cid, v in got.items()}
+
+
+HANDS_VERSION = 1         # one more when the look at the hands changes
+
+
+def _advise_hands(project, issues: list) -> None:
+    """A hand on the print found by the check is kept like a finding of the scan, so that it stands in the list of what is open (and can be put away there)."""
+    known = {r[0] for r in project.db.execute("SELECT capture_id FROM advice WHERE code='hand_in_picture'")}
+    for i in issues:
+        if i.code == "hand_in_picture" and i.capture not in known:
+            project.db.execute("INSERT OR IGNORE INTO advice(capture_id, kind, part, code, severity, message, action, params, label, dismissed, created) VALUES (?,?,?,?,?,?,?,?,?,0,?)",
+                               (i.capture, "hand", "", i.code, i.severity, i.message, i.action, "{}", i.label, time.time()))
 
 
 def collect(project, res, hocrs: dict | None = None, labels: list | None = None) -> list[Issue]:
@@ -532,11 +631,26 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     feats = res.feats
     from . import figures_out as _FO
     fig_boxes = _FO.boxes_by_page(project.root)
-    ok_sizes = [(feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]) for p in pages
-                if feats.get(p.key, {}).get("ok")]
-    ref = (float(np.median([s[0] for s in ok_sizes])), float(np.median([s[1] for s in ok_sizes]))) if ok_sizes else None
+    sized = lambda pl: (float(pl.get("scale", 1.0)), float(pl.get("scale_y", pl.get("scale", 1.0))))      # noqa: E731
+    sizes = {k: sized(pl) for k, pl in ((getattr(res, "layout", None) or {}).get("place") or {}).items()}
+    def usual_size(of) -> tuple[float, float] | None:
+        """Middle width and height of the straightened pages, each multiplied with what `of` says for its key."""
+        got = [(feats[p.key]["measure"]["W"] * of(p.key)[0], feats[p.key]["measure"]["H"] * of(p.key)[1]) for p in pages if feats.get(p.key, {}).get("ok")]
+        return (float(np.median([g[0] for g in got])), float(np.median([g[1] for g in got]))) if got else None
+    on_sheet = lambda key: sizes.get(key, (1.0, 1.0))      # noqa: E731
+    ref, ref_sheet = usual_size(lambda key: (1.0, 1.0)), usual_size(on_sheet)
+
+    def judged(key: str, f, raw) -> list:
+        """What `page_issues` finds, without a size that the layout has evened out."""
+        got = page_issues(f, raw, ref)
+        if any(c == "size_deviates" for _, c, _ in got) and not any(c == "size_deviates" for _, c, _ in page_issues(f, raw, ref_sheet, on_sheet(key))):
+            got = [g for g in got if g[1] != "size_deviates"]
+        return got
     issues: list[Issue] = []
+    edges = _Edges(project.root)
     raw_cache: dict[int, dict] = {}
+    hands = hands_on_print(project, pages)
+    hand_seen: set[int] = set()
     cropped_seen: set[int] = set()       # both halves of a double page share one capture: report it once
     for pos, p in enumerate(pages, 1):
         raw = raw_cache.get(p.capture_id)
@@ -545,6 +659,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 raw = json.loads((project.root / p.file).with_suffix(".json").read_text())
             except Exception:  # noqa: BLE001
                 raw = {}
+            if p.capture_id in hands:
+                raw["hand_on_text"] = hands[p.capture_id]
             raw_cache[p.capture_id] = raw
         f = feats.get(p.key)
         files = {"raw": str(project.root / p.file)}
@@ -553,8 +669,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
             files["analysis"] = str(dbg[0])
         if f and f.get("flat"):
             files["page"] = f["flat"]
-        cut = _print_outside(f, (getattr(res, "layout", None) or {}), p.key)
-        for sev, code, params in page_issues(f, raw, ref) + ([("warn", "print_outside", cut)] if cut else []):
+        cut = _print_outside(f, (getattr(res, "layout", None) or {}), p.key, (hocrs or {}).get(p.key))
+        for sev, code, params in judged(p.key, f, raw) + ([("warn", "print_outside", cut)] if cut else []):
             # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
             # do not tell the number either
             lab_now = known[pos - 1] if known and len(known) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)
@@ -564,11 +680,15 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 if p.capture_id in cropped_seen:
                     continue
                 cropped_seen.add(p.capture_id)
+            if code == "hand_in_picture":
+                if p.capture_id in hand_seen:
+                    continue
+                hand_seen.add(p.capture_id)
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         done = (getattr(res, "renders", None) or {}).get(p.key)
         if done and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter") and f["measure"].get("mode", "normal") == "normal":
-            side = edge_print(done["color"])
+            side = edges.of(p.key, done["color"])
             if side:
                 params = {"side": side}
                 msg, act = describe("edge_print", params)
@@ -583,6 +703,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
+    try:
+        _advise_hands(project, issues)
+    except Exception:  # noqa: BLE001
+        swallowed("verify._advise_hands")
     try:                       # duplicates found by content while scanning (also covers and pictures without text)
         firsts = {}
         for pos, p in enumerate(pages, 1):
@@ -666,6 +790,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     AF.save(project, notes)
     issues.sort(key=lambda i: (SEV_ORDER[i.severity], i.pos))
     (project.root / "cache" / "issues.json").write_text(json.dumps([asdict(i) for i in issues], indent=1, ensure_ascii=False))
+    edges.save()
     return issues
 
 

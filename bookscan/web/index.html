@@ -21,10 +21,11 @@
   <div id="work" class="hidden" role="status" aria-live="polite"></div>
   <div class="navs"><nav id="nav"></nav>
   <nav id="subnav"></nav></div>
-  <div class="status"><span id="buildBadge" class="chip build hidden" role="note"></span><span id="act" class="chip act hidden" aria-live="off"><i aria-hidden="true"></i><span></span></span><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><div id="langBox"><button id="langBtn" class="chip" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip rec hidden" role="status"></span><button id="sys" class="chip rec hidden"></button><button id="bellBtn" class="chip bell" aria-expanded="false" data-i18n-title="Messages" title="Messages"><i aria-hidden="true"></i><b></b></button><button id="menuBtn" class="chip menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="Menu" title="Menu"><i></i><i></i><i></i></button><div id="menuPop" class="hidden" role="menu"></div></div>
+  <div class="status"><span id="buildBadge" class="chip build hidden" role="note"></span><span id="act" class="chip act hidden" aria-live="off"><i aria-hidden="true"></i><span></span></span><a id="updChip" class="chip upd hidden" target="_blank" rel="noopener noreferrer"></a><div id="langBox"><button id="langBtn" class="chip" title="Language" aria-haspopup="listbox" aria-expanded="false"><span id="langCur">English</span></button><div id="langPop" class="hidden"><input type="search" autocomplete="off" spellcheck="false" data-i18n-title="Search" title="Search" ><ul role="listbox"></ul></div></div><span id="scanChip" class="chip rec hidden" role="status"></span><button id="disk" class="chip ok hidden"></button><button id="sys" class="chip rec hidden"></button><button id="bellBtn" class="chip bell" aria-expanded="false" data-i18n-title="Messages" title="Messages"><i aria-hidden="true"></i><b></b></button><button id="menuBtn" class="chip menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="Menu" title="Menu"><i></i><i></i><i></i></button><div id="menuPop" class="hidden" role="menu"></div></div>
   <div id="tabs" class="tabs"></div>
 </header>
 <div id="banner" class="errbar hidden" role="alert"></div>
+<div id="renew" class="hidden" role="status" aria-live="polite"></div>
 <main id="main" tabindex="-1">
   <section id="v-home" class="view"></section>
   <section id="v-todo" class="view"></section>
@@ -60,6 +61,7 @@
 <script src="app.js"></script>
 <script src="external.js"></script>
 <script src="notices.js"></script>
+<script src="news.js"></script>
 <script src="peek.js"></script>
 <script src="view-import.js"></script>
 <script src="view-scan.js"></script>
@@ -76,10 +78,13 @@
 <script src="gaps.js"></script>
 <script src="places.js"></script>
 <script src="todo.js"></script>
+<script src="renew.js"></script>
+<script src="plan.js"></script>
 <script src="repair.js"></script>
 <script src="bulk.js"></script>
 <script src="queue.js"></script>
 <script src="view-bin.js"></script>
+<script src="flip.js"></script>
 <script src="reader.js"></script>
 <script src="live.js"></script>
 <script src="presence.js"></script>
@@ -91,6 +96,7 @@
 <script src="scans.js"></script>
 <script src="terminal.js"></script>
 <script src="motion.js"></script>
+<script src="disk.js"></script>
 <script src="main.js"></script>
 <script src="flight.js"></script>
 <script src="remote-bridge.js"></script>

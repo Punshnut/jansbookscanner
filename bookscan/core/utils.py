@@ -17,8 +17,8 @@ def _version(files) -> str:
 PARAMS_VERSION = _version(_FILES)
 
 
-def _code_versions() -> tuple[str, str, str]:
-    """(GEOMETRY_VERSION, RENDER_VERSION, MEASURE_VERSION), each made only from the code its results can depend on (core/codeversion.py), not from all of the image code: a change
+def _code_versions() -> tuple[str, str, str, str]:
+    """(GEOMETRY_VERSION, RENDER_VERSION, MEASURE_VERSION, COVER_VERSION), each made only from the code its results can depend on (core/codeversion.py), not from all of the image code: a change
     to the paper clean-up does not straighten the pages again, a change to the straightening does not depend on the files of the render. Worked out from the
     source once and kept in a small file (keyed by the sizes and times of the program files), since every worker process asks for it."""
     import tempfile
@@ -28,7 +28,7 @@ def _code_versions() -> tuple[str, str, str]:
     try:
         d = json.loads(cache.read_text())
         if d.get("stamp") == stamp and d.get("root") == str(root):
-            return d["geometry"], d["render"], d["measure"]
+            return d["geometry"], d["render"], d["measure"], d["cover"]
     except (OSError, ValueError, KeyError):
         pass
     from . import codeversion as CV
@@ -36,16 +36,17 @@ def _code_versions() -> tuple[str, str, str]:
     geo = CV.version(root / "imaging" / "pipeline.py", ["process_capture"], skip=("layout", "render", "composite") + infra)
     ren = CV.version(root / "imaging" / "render.py", None, skip=infra)
     mea = CV.version(root / "imaging" / "layout.py", ["measure_page"], skip=infra)                 # (the placing of the pages in the same file does not measure anything)
+    cov = CV.version(root / "imaging" / "covershot.py", ["straighten"], skip=("layout", "render", "composite") + infra)
     try:
-        cache.write_text(json.dumps({"stamp": stamp, "root": str(root), "geometry": geo, "render": ren, "measure": mea}))
+        cache.write_text(json.dumps({"stamp": stamp, "root": str(root), "geometry": geo, "render": ren, "measure": mea, "cover": cov}))
     except OSError:
         pass
-    return geo, ren, mea
+    return geo, ren, mea, cov
 
 
 # Straightening is the expensive stage, so it has a version of its own: a change to placing, rendering or joining pages must not straighten every book again
 # (and a change that only the paper clean-up or the PDFs use does not either). Changes to the measuring (layout.py) only measure the straightened pages again.
-GEOMETRY_VERSION, RENDER_VERSION, MEASURE_VERSION = _code_versions()
+GEOMETRY_VERSION, RENDER_VERSION, MEASURE_VERSION, COVER_VERSION = _code_versions()
 MEASURED = ("text_box", "print_box", "pitch", "folio", "header", "body_box", "phase", "junk_top")        # what a new measuring may replace
 
 
@@ -70,7 +71,7 @@ def background_workers(settings: dict) -> int:
         return 1
     from . import governor as GV
     cores = os.cpu_count() or 4
-    n = max(1, cores // 6) if GV.scanning() else max(1, cores // 3)          # the work next to the scan is easy-going: a sixth of the cores while the camera runs (each worker keeps two busy), a third otherwise
+    n = GV.beside_scan() if GV.scanning() else max(1, cores // 3)          # the work next to the scan is easy-going: a sixth of the cores while the camera runs (each worker keeps two busy), a third otherwise
     if GV.scanning() and (available_gb() or 99) < 5.0:                       # a worker takes about 2 GB on a 16-megapixel photo (measured): with less than that to spare the computer starts to swap
         n = 1
     if GV.crowded():                                                         # and half of that while other programs take much of the computer

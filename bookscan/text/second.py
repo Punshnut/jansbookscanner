@@ -30,7 +30,7 @@ def diff_for_page(project, page) -> list | None:
     geo = json.loads((root / "cache" / "geometry" / f"s{page.capture_id:06d}.json").read_text())
     meas = next(x for x in geo["pages"] if x.get("key") == page.key)["measure"]
     cw, ch = (place.get("canvas") or lay["canvas"])
-    fw, fh = meas["W"] * place["scale"], meas["H"] * place["scale"]
+    fw, fh = meas["W"] * place["scale"], meas["H"] * place.get("scale_y", place["scale"])
     to_flat = lambda x, y: ((x * cw - place["dx"]) / fw, (y * ch - place["dy"]) / fh)      # noqa: E731
     return O.compare_readings(O.parse_hocr(prim), O.parse_hocr(base2.with_suffix(".hocr")), to_flat)
 

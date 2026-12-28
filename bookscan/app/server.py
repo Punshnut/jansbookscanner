@@ -39,6 +39,7 @@ from ..capture import quality as Q
 from ..capture import fill as FILL
 from ..output import acceptance as ACC
 from ..output import labels as LAB
+from ..core import codeversion as CV
 from ..text import toc as T
 from ..text import toc_edit as TE
 from ..output.export import book_order
@@ -77,7 +78,7 @@ from ..output import covers as COVERS
 from ..output import health as HL
 from ..output import bibonline as BIBO
 from ..output import notes as NT
-from ..output import stale as STALE
+from ..output import cleared as CLEARED, stale as STALE
 from ..output import todos as TODO
 from ..output import verify as V
 from ..output.export import RUNNING, export, read_for_check as read_text_for_check
@@ -87,15 +88,15 @@ from ..text import ocr as O
 from ..text import second as SC
 from ..core import progress as PG
 from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates, paper_mask
-from ..imaging.objects import mat_grid_period
 from .instances import register, stop_when_orphaned, unregister
 from .background import Background
+from .news import News, Watch
 from ..core.term import paint
 from .shutdown import Shutdown
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.system import have, tool
-from ..capture.engine import CameraHub, ScanEngine
+from ..capture.engine import DISK_STOP_GB, CameraHub, ScanEngine
 from ..core.project import Project
 from ..core import buildinfo as BUILD
 from ..core.log import swallowed
@@ -161,6 +162,9 @@ def _parsed_hocr(f: Path):
     return h
 
 
+TOC_CODE = CV.version(Path(T.__file__), ["refresh"])      # another reading of contents lists: worked out again
+
+
 def current_toc(p: Project, cached: dict) -> dict:
     """The stored contents list with today's page order (cached: reading the text of a whole book takes a moment)."""
     pages = p.pages()
@@ -169,6 +173,20 @@ def current_toc(p: Project, cached: dict) -> dict:
     if seen and seen[0] == sign:
         return dict(seen[1])
     ordered, _ = book_order(pages)
+    kept, key = p.root / "cache" / "toc_now.json", None          # the same after a restart: worked out again only when a text, a number or the order changed
+    try:
+        state = []
+        for pg in ordered:
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            st = f.stat() if f.exists() else None
+            state.append((pg.key, pg.label, st and st.st_mtime_ns, st and st.st_size))
+        key = hashlib.sha1(json.dumps([TOC_CODE, sign[0], [pg.key for pg in pages], state]).encode()).hexdigest()
+        old = json.loads(kept.read_text(encoding="utf-8"))
+        if old["key"] == key:
+            TOC_SEEN[str(p.root)] = (sign, old["found"])
+            return dict(old["found"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     hocrs = []
     for pg in ordered:
         f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
@@ -182,6 +200,13 @@ def current_toc(p: Project, cached: dict) -> dict:
         if e.get("target") is not None and 0 <= e["target"] < len(ordered):
             e["target"] = place[ordered[e["target"]].id]
     TOC_SEEN[str(p.root)] = (sign, found)
+    if key:
+        try:
+            part = kept.with_suffix(".tmp")
+            part.write_text(json.dumps({"key": key, "found": found}), encoding="utf-8")
+            os.replace(part, kept)
+        except (OSError, TypeError):
+            pass
     return dict(found)
 
 
@@ -229,6 +254,15 @@ class Jobs:
         self.lock = threading.Lock()
         self.run_lock = threading.Lock()          # only one compute-heavy job at a time
         self.counter = 0
+        self.by_itself: set[tuple[str, str]] = set()      # automatic work that was left when jbs closed
+
+    def take_up(self):
+        """After the start: the automatic work of last time goes back into the line, once per book, and waits like after a scan."""
+        GV.rest_from_now()
+        for project, kind in sorted(self.by_itself):
+            if kind == "check" and PL.find(project):
+                self.create(project, kind, {"auto": True})
+        self.by_itself.clear()
 
     # ---------- the remembered queue: what was not finished when jbs ended is offered again at the next start ----------
     KEEP_S = 7 * 86400                             # finished jobs stay in the history for a week
@@ -261,6 +295,9 @@ class Jobs:
             return
         with self.lock:
             for r in rows:
+                if isinstance(r, dict) and (r.get("params") or {}).get("auto") and r.get("project"):      # nobody asked for it, so nobody is asked: it comes again in a quiet moment
+                    self.by_itself.add((str(r["project"]), str(r.get("kind"))))
+                    continue
                 if not isinstance(r, dict) or r.get("kind") not in ("process", "check", "export", "import", "repair") or not r.get("project"):
                     continue
                 self.counter += 1
@@ -287,6 +324,8 @@ class Jobs:
             j = {"first": 0, "up": max(0, i - 1), "down": min(len(ids) - 1, i + 1)}.get(to)
             if j is None:
                 raise ValueError("to: first, up or down")
+            if to != "down" and (self.items[jid].get("params") or {}).get("auto"):      # brought forward by hand: it does not wait for a quiet moment any more
+                self.items[jid]["params"] = {**self.items[jid]["params"], "auto": False}
             ids.insert(j, ids.pop(i))
             for n, x in enumerate(ids):
                 self.items[x]["order"] = float(n)
@@ -321,12 +360,18 @@ class Jobs:
     def create(self, project: str, kind: str, params: dict) -> dict:
         if CLOSE.closing:
             raise ValueError("jbs is closing")
+        params = {k: v for k, v in (params or {}).items() if v is not None}          # what was not said is not there: a null must never be taken for "no"
         with self.lock:
             for other in self.items.values():       # a second click must not start the same work twice
                 if other["project"] == project and other["kind"] == kind and other["state"] in ("queued", "running") and not other.get("cancel"):
                     if (other.get("params") or {}).get("auto") and not (params or {}).get("auto"):
                         other["params"] = {**other["params"], "auto": False}             # asked for by hand now: no waiting for a quiet moment
                     return {**other, "already": True}
+            if kind == "export" and not params.get("pages") and not params.get("trial"):      # the check that still waits for this book comes first, as part of the export: one task instead of two
+                for j in [j for j in self.items.values() if j["project"] == project and j["kind"] == "check" and j["state"] == "queued" and (j.get("params") or {}).get("auto")]:
+                    j["cancel"] = True
+                    self.items.pop(j["id"], None)
+                    params = {**params, "check": True}
             for j in [j for j in self.items.values() if j["ended"] and time.time() - j["ended"] > self.KEEP_S]:      # a program that runs for weeks
                 self.items.pop(j["id"], None)
             self.counter += 1
@@ -339,11 +384,25 @@ class Jobs:
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
 
-    AUTO_QUIET_S = 25                              # seconds without a scan before an automatic job starts
+    AUTO_QUIET_S = 300                             # seconds without a scan before an automatic job starts: a short break is not the end of the scan
 
     @classmethod
     def _ready(cls, job: dict) -> bool:
-        return not (job.get("params") or {}).get("auto") or GV.quiet_for() >= cls.AUTO_QUIET_S
+        return not (job.get("params") or {}).get("auto") or (GV.quiet_for() >= cls.AUTO_QUIET_S and not BG.user_paused)
+
+    @classmethod
+    def _say_when(cls, job: dict):
+        """What an automatic job waits for, so that the queue can say it: the end of the scan, the switch, or a quiet moment (with the time of day it is over)."""
+        why = "scan" if GV.scanning() else "switch" if BG.user_paused else "quiet"
+        job.update(waits_for=why, starts_at=round(time.time() + cls.AUTO_QUIET_S - GV.quiet_for()) if why == "quiet" else None)
+
+    @staticmethod
+    def _gives_way(job: dict) -> bool:
+        """Work nobody asked for never runs next to a scan, and never against the switch "Compute in the background": it ends at the next small step, keeps what it
+        finished and goes back into the line. Once seen it stays so, a scan that is over again after a moment changes nothing."""
+        if not job.get("yields") and (job.get("params") or {}).get("auto") and (GV.scanning() or BG.user_paused):
+            job["yields"] = True
+        return bool(job.get("yields"))
 
     @staticmethod
     def _estimate(job: dict):
@@ -354,7 +413,12 @@ class Jobs:
             job["est_s"] = None
 
     def _run(self, job: dict):
-        """Execute one job on its worker thread.
+        """The thread of one job: runs it, and again when it had given way to a scan."""
+        while self._turn(job):
+            pass
+
+    def _turn(self, job: dict) -> bool:
+        """Waits for the turn of the job and executes it. True: it gave way to a scan and has to run again.
 
         Opens a private Project handle, routes progress reports into the job dict and always ends in "done" or "error",
         so the UI never waits on a dead job.
@@ -363,6 +427,7 @@ class Jobs:
             with self.lock:
                 first = min((j for j in self.items.values() if j["state"] == "queued" and self._ready(j)), key=lambda j: (j.get("order", 0), j["id"]), default=job)["id"]
             if not self._ready(job):                  # an automatic check waits until the camera has been still for a while (a pause and a go on must not start a check each time)
+                self._say_when(job)
                 time.sleep(2)
                 continue
             if first == job["id"]:
@@ -372,8 +437,11 @@ class Jobs:
             if job.get("cancel"):
                 job.update(state="cancelled", ended=time.time())
                 self._persist()
-                return
-            job["state"], job["stage"] = "running", "starting …"
+                return False
+            if not self._ready(job):                  # a scan began while it stood at the door
+                return True
+            job["state"], job["stage"] = "running", "Sorting the shots" if job["kind"] in ("check", "export") else "starting …"
+            job.update(waits_for=None, starts_at=None)
             TL.say("job", job["kind"], job["project"], "started")
             seen_stage = [None]
 
@@ -393,7 +461,7 @@ class Jobs:
                 job["beat"] = time.time()
                 if tline:
                     tline[0].report(stage, done, total)
-                if job.get("cancel"):
+                if job.get("cancel") or self._gives_way(job):
                     raise PG.Cancelled()
                 if stage != seen_stage[0]:
                     seen_stage[0] = stage
@@ -405,6 +473,10 @@ class Jobs:
                 if not k or k < (job.get("_furthest") or 0):
                     return                    # a stage that is run again for a few pages (settling doubles ...): the percentage and the clock stay where they are
                 job["_furthest"] = k
+                if stage in ("Dewarping pages", "Rendering pages (3 variants)") and book_pages:      # these count only what is still to do: the rest of the book is there already
+                    job["ready"] = max(0, book_pages[0] - total)
+                else:
+                    job["ready"] = 0
                 pct = plan_box[0].percent(stage, done, total)                                # against the plan of the start: no jumps back
                 left = PG.left_seconds(stage, done, total, units_left or units, past)       # counts only what will really be done, at the pace of this run
                 now = time.time()
@@ -412,21 +484,22 @@ class Jobs:
                 job["_left"] = (left, now)
                 job.update(overall=pct, left_s=round(left), step=plan_box[0].step(stage, total), unit_s=round(PG.meter.rate(stage, past), 3), at=now)
 
-            units, past, weights, units_left, plan_box, tline = {}, PG.history(), [], {}, [], []
+            units, past, weights, units_left, plan_box, tline, book_pages = {}, PG.history(), [], {}, [], [], []
             PG.meter.reset()
             job["beat"] = time.time()
             threading.Thread(target=watch, daemon=True, name="job-watch").start()
-            PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")), lambda: bool(job.get("paused"))
+            PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")) or self._gives_way(job), lambda: bool(job.get("paused"))
             try:
                 if job["kind"] == "move":                # the database must be closed while its folder moves
                     job["result"] = {"folder": str(PL.move(job["project"], job["params"]["to"]))}
                     job["state"] = "done"
-                    return
+                    return False
                 p = Project.open(job["project"])
                 root = p.root
                 try:
                     kind, prm = job["kind"], job["params"]
                     n, caps = len(p.pages()), p.capture_count()         # how much each stage will have to do, at most
+                    book_pages.append(n)
                     variants = prm.get("variants") or p.setting("variants") or VARIANTS
                     only = {g for g in (prm.get("only") or []) if g in ("pdf", "text")} or {"pdf", "text"}
                     units.update({"Dewarping pages": caps, "Rendering pages (3 variants)": n, "OCR": n, "Tables and formulas": n, "Text and page numbers": 2 * n,
@@ -444,17 +517,7 @@ class Jobs:
                         res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
                         job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
                     elif kind == "check":
-                        from ..capture import survey as SURVEY
-                        SURVEY.run(p)                       # first the shots of the same page are settled
-                        res = pipeline.run(p, only_new=not prm.get("force"), progress=False)
-                        doubles = FILL.settle_doubles(p)
-                        moved = COVERS.arrange(p)
-                        if doubles or moved["changed"] or moved["superseded"]:
-                            res = pipeline.run(p, only_new=True, progress=False)
-                        fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
-                        hocrs, labels = read_text_for_check(p, res)    # the text and the page numbers as the export reads them (kept for it): number gaps and repeats are found now
-                        issues = V.collect(p, res, hocrs, labels) if hocrs else V.collect(p, res)
-                        job["result"] = {"issues": len(issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
+                        job["result"] = check_book(p, bool(prm.get("force")))
                     elif kind == "repair":                    # what is sure is repaired (the same as `jbs repair BOOK --apply sure`); the rest waits for a question
                         from ..core import repair as RP
                         r = RP.apply(p, "sure")
@@ -467,6 +530,8 @@ class Jobs:
                         if prm.get("redo_ocr"):
                             shutil.rmtree(p.root / "cache" / "ocr", ignore_errors=True)
                         rng = prm.get("pages")
+                        if prm.get("check") and rng is None and not prm.get("trial"):      # what it straightens and reads is kept, so the export goes on from there
+                            check_book(p, export_follows=True)
                         if rng is None and prm.get("trial"):
                             from ..core import trial
                             a_, b_ = trial.trial_range(p)
@@ -475,15 +540,16 @@ class Jobs:
                             a, _, b = str(rng).partition("-")
                             rng = (int(a), int(b or a))
                         EXPORT_BLOCKS.update(built=0, reused=0)
-                        out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=prm.get("ocr", bool(p.setting("ocr"))), page_range=rng, vitrine=bool(prm.get("vitrine")), only=prm.get("only") or None)
+                        out = export(p, variants=prm.get("variants") or p.setting("variants") or VARIANTS, ocr=reads_text(p, prm), page_range=rng, vitrine=bool(prm.get("vitrine")), only=prm.get("only") or None)
                         job["result"] = {k: str(v) for k, v in out.items()}
                         job["result"]["blocks_built"], job["result"]["blocks_reused"] = EXPORT_BLOCKS["built"], EXPORT_BLOCKS["reused"]
+                        job["result"]["redact_check"] = getattr(p, "redact_check", None)
                         try:                           # the facts for the message at the end: what was made, how big, how long
                             from ..output import selfcheck
                             from ..core import tracker as TRACKER
                             left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
                             npages = (rng[1] - rng[0] + 1) if rng else len(p.pages())
-                            seen = selfcheck.check(out, None if rng else int(out.get("page_count") or npages - left), bool(prm.get("ocr", bool(p.setting("ocr")))))
+                            seen = selfcheck.check(out, None if rng else int(out.get("page_count") or npages - left), reads_text(p, prm))
                             selfcheck.save(p.root, seen)
                             selfcheck.add_to_report(out, seen)
                             job["result"]["checked"], job["result"]["problems"] = seen["checked"], seen["problems"][:20]
@@ -533,17 +599,41 @@ class Jobs:
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
             finally:
+                PG.callback, PG.stopped, PG.paused = PG_IDLE                    # the stop of this job is for this job alone: left standing it ended the work in the background for good
                 if tline:
                     tline[0].stop(job["state"])
+                again = job["state"] == "cancelled" and bool(job.pop("yields", False)) and not job.get("cancel") and not CLOSE.closing
+                job.pop("yields", None)
+                if again:
+                    for k in ("phase", "phases", "weights", "overall", "left_s", "step", "unit_s", "at", "_furthest", "_left"):
+                        job.pop(k, None)
+                    job.update(state="queued", stage="queued", done=0, total=0)
+                    TL.say("info", job["kind"], job["project"], "gives way to the scan, goes on later")
+                else:
+                    job["ended"] = time.time()
+                    try:
+                        NEWS.job(job)
+                    except Exception:  # noqa: BLE001
+                        swallowed("server._run.news")
                 took = time.time() - job["started"]
                 span = f"{took:.0f} s" if took < 90 else f"{took / 60:.1f} min"
                 said = {"done": f"done in {span}", "error": f"failed: {job.get('error')}", "cancelled": "cancelled"}
-                TL.say({"done": "ok", "error": "bad"}.get(job["state"], "warn"), job["kind"], job["project"], said.get(job["state"], job["state"]))
+                if not again:
+                    TL.say({"done": "ok", "error": "bad"}.get(job["state"], "warn"), job["kind"], job["project"], said.get(job["state"], job["state"]))
                 STORAGE.forget()
                 self._persist()
+        return again
 
 
+NEWS = News(lambda: SCANS_ROOT / "news.json")          # the messages behind the bell
+PG_IDLE = (PG.callback, PG.stopped, PG.paused)          # what counts while no job runs
 JOBS = Jobs()
+
+
+def reads_text(p: Project, prm: dict) -> bool:
+    """Whether an export reads the text: what the request says, and where it says nothing (null as well) the setting of the book. A button that sent
+    no value made PDFs without a text layer and left the old text files standing (a book of 1282 pages, 2026-12-28)."""
+    return bool(p.setting("ocr") if prm.get("ocr") is None else prm["ocr"])
 
 
 def job_busy(name: str) -> bool:
@@ -551,7 +641,7 @@ def job_busy(name: str) -> bool:
     return any(j["project"] == name and (j["state"] == "running" or (j["state"] == "queued" and JOBS._ready(j))) for j in list(JOBS.items.values()))
 JOBS.load()
 BURNS: dict[str, tuple] = {}                     # final blacking out that was shown and waits for the second yes: token -> (project, plan, when)
-JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only", "trial")
+JOB_PARAMS = ("force", "variants", "ocr", "pages", "paths", "layout", "order", "skip_same", "after", "capture_kind", "first_cover", "redo_ocr", "vitrine", "to", "redo", "only", "trial", "check")
 IMPORT_FILES: dict[str, set[str]] = {}          # files of the last import plan per project (thumbnails are served for these only)
 
 
@@ -588,12 +678,10 @@ def camera_test() -> dict:
             raise RuntimeError("The camera delivered no picture")
         rep = Q.analyze(frame)
         h, w = frame.shape[:2]
-        small = cv2.resize(frame, (ANALYSIS_W, int(h * ANALYSIS_W / w)), interpolation=cv2.INTER_AREA)
-        grid = mat_grid_period(small, paper_mask(small))
         crop = frame[h // 2 - 150: h // 2 + 150, w // 2 - 450: w // 2 + 450]
         ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
         return {"book": rep.coverage >= 0.08, "light": Q.LIGHT_TEXT[rep.light], "light_ok": rep.light == "ok", "hints": rep.hints,
-                "width": w, "height": h, "dpi": round(grid * w / ANALYSIS_W * 2.54) if grid else None,
+                "width": w, "height": h, "dpi": round(w / float(PREFS.load().get("field_width_mm") or DEFAULTS["field_width_mm"]) * 25.4),        # (what the camera sees across; what lies under the book does not count)
                 "detail": "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()}
     finally:
         HUB.release()
@@ -728,7 +816,7 @@ def export_candidates() -> list[dict]:
             by = STALE.by_group(p) if exported else {}
             behind = [g for g, items in by.items() if items]
             try:
-                est, est_full = job_estimate(p.name, "export", {}), job_estimate(p.name, "export", {"force": True})
+                est, est_full = job_estimate(p.name, "export", {}), job_estimate(p.name, "export", {"redo_ocr": True})
             except Exception:  # noqa: BLE001 - an estimate never stops the list
                 est = est_full = None
             out.append({"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "pages": n,
@@ -764,12 +852,16 @@ def quick_labels(p: Project, keys: list[str]) -> dict:
 def pages_json(p: Project) -> list[dict]:
     out = []
     hands = hand_edge(p)
+    try:                                              # which pages are straightened, and when: a picture that is not made yet need not be asked for
+        made = {f.name[:-9]: f.stat().st_mtime_ns // 1_000_000 for f in os.scandir(p.root / "cache" / "processed") if f.name.endswith("_flat.jpg")}
+    except OSError:
+        made = {}
     for i, pg in enumerate(p.pages(), 1):
         ov = pg.overrides or {}
-        outer = "spine" if ov.get("mode") == "spine" else ov.get("cover_side", "front") if ov.get("mode") == "cover" else None
+        outer = "spine" if ov.get("mode") == "spine" else ov.get("cover_side", "front") if ov.get("mode") == "cover" else "flap_" + ov.get("cover_side", "front") if ov.get("mode") == "flap" else "foldout" if ov.get("mode") == "foldout" else None
         out.append({"pos": i, "outer": outer, "key": pg.key, "scan": pg.capture_id, "part": pg.part, "label": pg.label,
                     "label_conf": pg.label_conf, "type": pg.ptype, "overrides": pg.overrides,
-                    "mode": (pg.overrides or {}).get("mode", "auto"), "hand": hands.get(pg.key)})
+                    "mode": (pg.overrides or {}).get("mode", "auto"), "hand": hands.get(pg.key), "made": made.get(pg.key, 0)})
     return out
 
 
@@ -813,6 +905,40 @@ def session_timeline(p: Project, limit: int = 300) -> list[dict]:
     for r in rows:
         r.pop("key", None)
     return rows[-limit:]
+
+
+def check_book(p: Project, force: bool = False, export_follows: bool = False) -> dict:
+    """The check of the whole book: shots of the same page settled, every page straightened, doubles and covers put in order, sure faults repaired, text and page
+    numbers read, findings collected (cache/issues.json)."""
+    from ..capture import survey as SURVEY
+    if export_follows:                  # settled the way the export does it, and noted: it does not do it again
+        from ..output import export as EX
+        if EX._shots_state(p) != EX._shots_seen(p):
+            EX._sort_shots(p)
+            EX._note_shots(p)
+    else:
+        SURVEY.run(p)                   # first the shots of the same page are settled
+    res = pipeline.run(p, only_new=not force, progress=False, upto="layout")      # the finished pictures are the business of the export: a check reads and judges the straightened pages
+    doubles = FILL.settle_doubles(p)
+    moved = COVERS.arrange(p)
+    if doubles or moved["changed"] or moved["superseded"]:
+        res = pipeline.run(p, only_new=True, progress=False, upto="layout")
+    fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
+    hocrs, labels = read_text_for_check(p, res)    # the text and the page numbers as the export reads them (kept for it): number gaps and repeats are found now
+    issues = V.collect(p, res, hocrs, labels) if hocrs else V.collect(p, res)
+    return {"issues": len(issues), "findings": sum(i.severity in ("error", "warn") for i in issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
+
+
+def check_state(p: Project) -> dict:
+    """Whether the book was looked at as a whole since the last capture, and what was found: {done, findings}."""
+    last = p.db.execute("SELECT MAX(ts) FROM captures").fetchone()[0] or 0.0
+    try:
+        done = (p.root / "cache" / "issues.json").stat().st_mtime > last
+    except OSError:
+        done = False
+    from ..core import tracker as TRACKER
+    found = TRACKER.issue_counts(p.root) if done else {}
+    return {"done": done, "findings": found.get("error", 0) + found.get("warn", 0)}
 
 
 def load_issues(p: Project) -> list[dict]:
@@ -860,6 +986,11 @@ def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
     if not f.exists():
         make_thumbs(p, scan, width, halves=False)
     return f.read_bytes()
+
+
+def scan_news(began: float):
+    """The message at the end of a scan: how much was captured, or why it stopped by itself."""
+    return lambda eng: NEWS.scan(eng.p.name, len(eng.captured), (time.time() - began) / 60, eng.error)
 
 
 def after_scan(name: str):
@@ -949,6 +1080,16 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as fh:
             while chunk := fh.read(1 << 20):
                 self.wfile.write(chunk)
+
+    def _page_picture(self, f: Path, width: int):
+        """A page picture: the browser asks every time, but gets it again only when the file changed (turning back costs nothing then)."""
+        if not f.is_file():
+            raise KeyError("Image not found")
+        st = f.stat()
+        cache = {"ETag": f'"{st.st_size:x}-{st.st_mtime_ns:x}-{width}"', "Cache-Control": "private, no-cache"}
+        if self.headers.get("If-None-Match") == cache["ETag"]:
+            return self._send(304, b"", "image/jpeg", cache)
+        return self._send(200, resized_jpeg(f, width), "image/jpeg", cache)
 
     def _json(self, obj, code: int = 200):
         self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode())
@@ -1098,8 +1239,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""), cache)
 
     # ---- API
-    G_ROUTES = {"fonts": "_g_fonts", "bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
-                "places": "_g_places",
+    G_ROUTES = {"news": "_g_news", "fonts": "_g_fonts", "bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
+                "places": "_g_places", "volumes": "_g_volumes",
                 "components": "_g_components", "langdata": "_g_langdata", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
                 "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events", "terminal": "_g_terminal"}
@@ -1123,6 +1264,16 @@ class Handler(BaseHTTPRequestHandler):
             b = self._body()
             FR.note("ui", **{str(k)[:20]: str(v)[:2000] for k, v in b.items() if k not in ("t", "kind")})
         return self._json({"ok": True})
+
+    def _g_news(self, method: str, seg: list[str], q: dict):
+        """The messages behind the bell. POST {seen: id} reads everything up to that one, POST {drop: [ids]} removes some for good."""
+        if method == "POST":
+            b = self._body()
+            if b.get("seen") is not None:
+                NEWS.seen(int(b["seen"]))
+            if b.get("drop"):
+                NEWS.drop([int(n) for n in b["drop"]])
+        return self._json(NEWS.rows())
 
     def _g_languages(self, method: str, seg: list[str], q: dict):
         if method == "GET":
@@ -1254,6 +1405,21 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("action: add | remove | default")
             {"add": PL.add, "remove": PL.remove, "default": PL.set_default}[action](path)
         return self._json(PL.table())
+
+    def _g_volumes(self, method: str, seg: list[str], q: dict):
+        """The disks of all folders that were set, with their free space; ?project=<name> marks the disk that book lies on."""
+        if method != "GET":
+            raise KeyError("Unknown endpoint")
+        name = (q.get("project") or [""])[0]
+        if name:
+            p = open_project(name)
+            try:
+                book, setting = p.root, p.settings()
+            finally:
+                p.db.close()
+        else:
+            book, setting = None, PREFS.base()
+        return self._json(PL.volumes(book, {k: str(setting.get(k + "_dir") or "").strip() for k in ("export", "backup")}))
 
     def _g_sample(self, method: str, seg: list[str], q: dict):
         if method == "POST":
@@ -1542,7 +1708,7 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError("Unknown endpoint")
 
     P_ROUTES = {"bin": "_p_bin", "storage": "_p_storage", "repair": "_p_repair", "survey": "_p_survey", "documents": "_p_documents", "pages": "_p_pages",
-           "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover",
+           "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "renew": "_p_renew",
            "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
                 "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
@@ -1858,7 +2024,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("This area is blacked out for good: it cannot be removed")
             p.update_page(pg.id, overrides=ov)
             if act == "redact" and ov.get("redact"):  # at once: nothing made before may go on showing it
-                redact.purge(p.root, p.name, pg.key, ov["redact"], pg.file, str(p.setting("export_dir") or ""))
+                CLEARED.purge(p.root, p.name, pg.key, ov["redact"], pg.file, str(p.setting("export_dir") or ""))
         elif act == "burn":                          # black out for good, in two steps: {step: "look"}, then {step: "apply", token, confirm: true, extra}
             return self._burn(p, pos, b)
         elif act == "shots":                         # the other pictures of a burst: GET lists them (?name= shows one), POST {name} takes one
@@ -1964,6 +2130,9 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             rows = p.db.execute("SELECT id, status, ts FROM captures WHERE status IN ('trash','replaced') ORDER BY ts DESC").fetchall()
             return self._json([dict(r) for r in rows])
+        if method == "POST":                                 # {take: capture}: out of the bin, into its gap if it shows missing pages
+            FILL.take_out(p, int(self._body()["take"]))
+            return self._json(FILL.settle(p))
         raise KeyError("Unknown endpoint")
 
     def _p_timeline(self, p: Project, method: str, seg: list[str], q: dict):
@@ -2030,7 +2199,7 @@ class Handler(BaseHTTPRequestHandler):
             if not w or not h:
                 continue
             sc = pl.get("scale", 1.0)
-            out[k] = [round(fw * sc / w, 5), round(fh * sc / h, 5), round(pl.get("dx", 0.0) / w, 5), round(pl.get("dy", 0.0) / h, 5)]
+            out[k] = [round(fw * sc / w, 5), round(fh * pl.get("scale_y", sc) / h, 5), round(pl.get("dx", 0.0) / w, 5), round(pl.get("dy", 0.0) / h, 5)]
         return out
 
     def _p_read(self, p: Project, method: str, seg: list[str], q: dict):
@@ -2061,6 +2230,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 REF.drop(p.root, str(b.get("file", "")))
         return self._json(REF.listed(p.root))
+
+    def _p_renew(self, p: Project, method: str, seg: list[str], q: dict):
+        """What the finished files lack, about how long it takes to renew them, and the proof of the last blacking out."""
+        by = STALE.by_group(p)
+        behind = [g for g, items in by.items() if items]
+        return self._json({"stale": STALE.changes(p), "stale_by": by, "pages": len({n for items in by.values() for c in items for n in c["positions"]}),
+                           "est_s": job_estimate(p.name, "export", {"only": behind}) if behind else None,
+                           "check": check_state(p), "cleared": bool(CLEARED.waiting(p.root)), "redact_check": CLEARED.record(p.root)})
 
     def _p_handover(self, p: Project, method: str, seg: list[str], q: dict):
         return self._json(TODO.handover(p))
@@ -2139,7 +2316,8 @@ class Handler(BaseHTTPRequestHandler):
         w = int(q.get("w", ["0"])[0]) or None
         if kind == "thumb":
             scan, _, part = key.lstrip("s").partition("_")
-            data = side_thumb(p, int(scan), part) if part in ("L", "R") else thumb_for(p, int(scan))
+            big = 1200 if w and w > 360 else 360            # (two sizes only: the photo is read anew for each)
+            data = side_thumb(p, int(scan), part, big) if part in ("L", "R") else thumb_for(p, int(scan), big)
             # the picture of a capture never changes (a retake gets a new number): the pages view need not fetch it again
             return self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=3600"})
         if kind == "raw":
@@ -2158,8 +2336,7 @@ class Handler(BaseHTTPRequestHandler):
                 flat = cv2.resize(flat, (w, int(flat.shape[0] * w / flat.shape[1])), interpolation=cv2.INTER_AREA)
             return self._send(200, cv2.imencode(".jpg", flat, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes(), "image/jpeg")
         if kind == "page":
-            f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
-            return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+            return self._page_picture(p.root / "cache" / "processed" / f"{key}_flat.jpg", w or 1000)
         if kind == "crop":                           # a part of the straightened page at full size (a table, a formula, a picture)
             f = p.root / "cache" / "processed" / f"{key}_flat.jpg"
             img = cv2.imread(str(f)) if re.fullmatch(r"[\w\-]+", key) else None
@@ -2176,8 +2353,7 @@ class Handler(BaseHTTPRequestHandler):
                 part = cv2.resize(part, (w, int(part.shape[0] * w / part.shape[1])), interpolation=cv2.INTER_AREA)
             return self._send(200, cv2.imencode(".jpg", part, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(), "image/jpeg")
         if kind == "render":
-            f = p.root / "cache" / "render" / f"{key}_color.jpg"
-            return self._send(200, resized_jpeg(f, w or 1000), "image/jpeg")
+            return self._page_picture(p.root / "cache" / "render" / f"{key}_color.jpg", w or 1000)
         if kind == "preview":
             return self._send(200, resized_jpeg(p.root / "cache" / "preview" / f"{key}_color.jpg", w or 1400), "image/jpeg")
         if kind == "paper":                          # this page at one paper clean-up level, made when asked (to compare the levels)
@@ -2670,10 +2846,11 @@ class Handler(BaseHTTPRequestHandler):
                     p.db.close()
                     raise ValueError(f"Page {repl} does not exist - the project has {n_pages} pages.")
                 ENGINE = ScanEngine(HUB, p, mode=b.get("mode"), after=after, replace=repl, fill=bool(b.get("fill")), once=bool(b.get("once")))
-                if b.get("kind") in ("glossy", "cover", "spine"):
+                if b.get("kind") in ("glossy", "cover", "spine", "flap", "foldout"):
                     ENGINE.kind, ENGINE.refocus = b["kind"], True
                 BG.watch(p.name)
                 ENGINE.on_finished = None if ENGINE.once else after_scan      # one picture: no check, no backup run after it
+                ENGINE.on_end = None if ENGINE.once else scan_news(time.time())
                 ENGINE.start()
                 TL.say("job", "scan", p.name, "started" + (" (one picture)" if ENGINE.once else ""))
                 return self._json(ENGINE.snapshot(), 202)
@@ -2760,7 +2937,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         last_ev = ENGINE.ev_id if ENGINE else 0
         seen: dict[str, dict] = {}         # per project: file time of every processed / rendered page picture
-        tick, outline = 0, None
+        tick, outline, told = 0, None, None
         try:
             while True:
                 tick += 1
@@ -2780,6 +2957,9 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                             last_ev = ev["id"]
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
+                if NEWS.rev != told:                                     # the messages behind the bell: at the start and whenever they change
+                    told = NEWS.rev
+                    self.wfile.write(b"event: news\ndata: " + json.dumps(NEWS.rows(), ensure_ascii=False).encode() + b"\n\n")
                 if tick % 20 == 1:                                       # every 10 s: the mark of the interface files (a page made from older files offers a reload)
                     self.wfile.write(b"event: web\ndata: " + web_stamp().encode() + b"\n\n")
                 jobs = [j for j in list(JOBS.items.values()) if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
@@ -2848,6 +3028,8 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
             print(f"The phone remote could not start: {e}")
     FR.start()                                                                      # FLIGHT
     BG.start()
+    JOBS.take_up()
+    threading.Thread(target=Watch(NEWS, lambda: free_gb(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()), DISK_STOP_GB, BG.status).run, daemon=True, name="news").start()
     FR.watch(lambda: ENGINE, BG.status)                                              # FLIGHT
 
     def sweep():                                       # once a month: idle projects lose diagnostics and PDF blocks (never raw pictures)

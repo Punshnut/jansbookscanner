@@ -61,6 +61,8 @@ def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
     if kind == "export":
         ocr_n = expected_units(p, kind, params, {}).get("OCR", ocr_n)
     units = {"Dewarping pages": geo, "Rendering pages (3 variants)": render}
+    if kind == "check":                                  # a check looks and reads, it makes no finished pictures
+        units["Rendering pages (3 variants)"] = 0
     if kind == "export":
         from ..output import stale
         only = {g for g in (params.get("only") or []) if g in stale.GROUPS} or set(stale.GROUPS)

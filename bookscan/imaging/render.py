@@ -222,8 +222,9 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     if pl.get("tilt"):                             # said by hand: turned by a few degrees
         flat = tilt_flat(flat, float(pl["tilt"]))
     sc = pl["scale"]
-    if abs(sc - 1.0) > 1e-3:
-        flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sc))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)
+    sy = pl.get("scale_y", sc)                     # a page the straightening made too tall or too low has a height of its own
+    if abs(sc - 1.0) > 1e-3 or abs(sy - 1.0) > 1e-3:
+        flat = cv2.resize(flat, (int(round(flat.shape[1] * sc)), int(round(flat.shape[0] * sy))), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_CUBIC)
     # clean the edge strip: pull residual shadow (gutter/cut) at the outermost edge to paper white
     fh0, fw0 = flat.shape[:2]
     band = 0 if pl.get("anchor") in ("fullbleed", "spread") else max(4, int(0.03 * fw0))
@@ -268,7 +269,7 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     mcan = np.zeros((ch, cw), np.uint8)
     im = cv2.imread(imask_path, cv2.IMREAD_GRAYSCALE)
     if im is not None and im.any():
-        im = cv2.resize(im, (int(round(im.shape[1] * 4 * sc)), int(round(im.shape[0] * 4 * sc))), interpolation=cv2.INTER_NEAREST)
+        im = cv2.resize(im, (int(round(im.shape[1] * 4 * sc)), int(round(im.shape[0] * 4 * sy))), interpolation=cv2.INTER_NEAREST)
         ih, iw = im.shape
         xa, ya = max(0, dx), max(0, dy)
         xb, yb = min(cw, dx + iw), min(ch, dy + ih)

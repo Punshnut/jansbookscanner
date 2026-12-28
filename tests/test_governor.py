@@ -18,7 +18,7 @@ GV.watch_scan(lambda: on[0])
 cores = os.cpu_count() or 4
 check("idle: all asked workers", GV.allowed(cores) == cores and GV.niceness() == 0)
 on[0] = True
-check("scanning: cores are kept free", GV.allowed(cores) == max(1, cores - GV.reserve()))
+check("scanning: a sixth of the cores for everything else", GV.allowed(cores) == max(1, cores // 6))
 check("scanning: never below one", GV.allowed(1) == 1 and GV.allowed(0) == 1)
 check("scanning: lower priority for new workers", GV.niceness() > 0)
 on[0] = False

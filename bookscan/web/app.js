@@ -14,6 +14,8 @@ const S = { project: localStorage.getItem("project") || null, view: "home", scan
 // ---------------------------------------------------------------- core helpers
 /** Asks again every `ms`, but never before the last answer has come: questions to a server that hangs or is busy must not pile up and then arrive all at once. */
 function poll(fn, ms) { let asking = false; return setInterval(async () => { if (asking) return; asking = true; try { await fn(); } finally { asking = false; } }, ms); }
+let askedAt = 0;                                         // the last click or key: a question the page asks by itself fails quietly, an answer somebody waits for does not
+for (const what of ["click", "keydown"]) document.addEventListener(what, () => (askedAt = Date.now()), true);
 let pressed = null;                                      // the button whose click is being handled right now
 document.addEventListener("click", (e) => { pressed = e.target.closest ? e.target.closest("button") : null; setTimeout(() => (pressed = null), 0); }, true);
 async function api(path, method = "GET", body) {
@@ -27,7 +29,8 @@ async function api(path, method = "GET", body) {
     throw e;
   } finally { if (button) button.classList.remove("loading"); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { toast(tsrv(j.error || r.statusText), "bad"); throw new Error(j.error || r.statusText); }
+  if (r.ok && method !== "GET" && typeof renewSoon === "function" && /^projects\/[^/]+\/(pages|text|notes|headings|tables|formulas|toc|restore|repair|bin)\b/.test(path)) renewSoon();      // an edit: what the files lack is asked again
+  if (!r.ok) { if (method !== "GET" || Date.now() - askedAt < 3000) toast(plainError(j.error || r.statusText), "bad", null, null, "read"); throw new Error(j.error || r.statusText); }
   return j;
 }
 /** A question the page asks by itself every few seconds: no answer (the book was moved, the server is busy) is no news for the person in front of it. */
@@ -71,6 +74,7 @@ async function fillProjSel() {
   S.scanTag = {};
   for (const items of groupBooks(list)) if (items.length > 1) items.forEach((p) => (S.scanTag[p.name] = p._label));
   if (typeof tabPaint === "function") tabPaint();                      // the tabs show the titles
+  if (typeof retellNews === "function") retellNews();                 // so do the messages
 }
 /** Another book: everything on screen that belongs to the one before goes, so that no message, gap or undo reaches across. */
 let shownProject = null;
@@ -80,11 +84,12 @@ function forgetProject() {
   for (const id of ["#gapCard", "#refCard", "#retakeCard", "#doneCard", "#advice", "#pfCard", "#coach"]) { const box = $(id); if (box) { box.innerHTML = ""; delete box.dataset.html; delete box.dataset.list; } }
   banner(""); renderStrip(); paintNotes();
 }
-function setProject(name) { if (name !== shownProject) { shownProject = name; forgetProject(); } S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); }
+function setProject(name) { if (name !== shownProject) { shownProject = name; forgetProject(); } S.project = name; localStorage.setItem("project", name || ""); fillProjSel().catch(() => {}); setHash({ page: null }); if (typeof paintDisk === "function") paintDisk(); }
 async function refreshInfo() {
   const book = S.project; if (!book) return;
   const info = await api(P()).catch(() => null);
   if (book !== S.project) return;                        // the answer for a book that is not shown any more
+  if (!info && S.info) return;                            // a slow or lost answer must not take the settings away (without them a capture made no sound)
   S.info = info; paintScan(); tellOpen();
   if (typeof paintScanSwitch === "function") paintScanSwitch();
 }
@@ -168,6 +173,8 @@ function go(v) {
   document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
   if (v !== "scan") stopPreview();
   VIEWS()[v]();
+  if (typeof paintRenew === "function") paintRenew();
+  if (typeof paintDisk === "function") paintDisk();
 }
 { const brand = $(".brand"); brand.setAttribute("role", "link"); brand.tabIndex = 0; brand.style.cursor = "pointer";       // the logo is the way home
   brand.addEventListener("click", () => go("home")); brand.addEventListener("keydown", (e) => { if (e.key === "Enter") go("home"); }); }

@@ -73,7 +73,22 @@ def stray_number_in_a_line():
     print("a number in the middle of a line is no folio ok")
 
 
+def leaves_turned_at_once():
+    """8 9 | 12 13 14 15 | 18 19: two double pages were not scanned. The count must show the gaps, not run over them, and one misread number makes none."""
+    nums = [4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 22, 23]
+    parts = ["L", "R"] * 8
+    sure = {7, 9, 13, 15, 19, 20, 22}
+    raw = [(str(n) if n in sure else None, 0.96 if n in sure else 0.0, None) for n in nums]
+    got = [lab for lab, _ in O.correct_labels(raw, list(range(16)), parts)]
+    assert got == [str(n) for n in nums], got
+    raw = [(("16" if i == 8 else str(i + 4)) if i % 2 == 0 else None, 0.96 if i % 2 == 0 else 0.0, None) for i in range(16)]
+    got = [lab for lab, _ in O.correct_labels(raw, list(range(16)), parts)]
+    assert got == [str(i + 4) for i in range(16)], got
+    print("missing double pages leave a gap ok")
+
+
 if __name__ == "__main__":
+    leaves_turned_at_once()
     main()
     stray_number_in_a_line()
     running_heads()

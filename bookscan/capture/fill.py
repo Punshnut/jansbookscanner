@@ -10,8 +10,9 @@ import os
 import threading
 from functools import wraps
 
+from ..core.project import EXTRA, OUTSIDE, is_extra
 from ..text import ocr as O
-from .identity import SURE, FingerprintStore, fingerprint, match
+from .identity import SURE, FingerprintStore, fingerprint, half_repeat, match, other_view
 
 MAX_GAP = 60          # a longer jump is a misread number or a new numbering, not a stretch of lost pages
 _LOCK = threading.RLock()
@@ -82,7 +83,7 @@ def gaps(p) -> list[dict]:
     before_number}. Captures still waiting for their place do not count."""
     infos = _infos(p)
     waiting = _waiting(infos)
-    pages = [pg for pg in p.pages() if pg.capture_id not in waiting]
+    pages = [pg for pg in p.pages() if pg.capture_id not in waiting and not is_extra(pg)]          # a flap or a fold-out is no page of the count
     nums = _numbers(p, pages, infos)
     out, prev = [], None
     for i, n in enumerate(nums):
@@ -209,6 +210,92 @@ def _wanted_in_margin(hocr, part: str, wanted: set[int]) -> str | None:
             if part not in ("L", "R") or int(token) % 2 == (part == "R"):
                 return token
     return None
+
+
+def binned(p) -> list[dict]:
+    """The captures in the bin, newest first: [{scan, status, file}]."""
+    return [dict(r) for r in p.db.execute("SELECT id AS scan, status, file FROM captures WHERE status IN ('trash','replaced') ORDER BY id DESC") if (p.root / r["file"]).is_file()]
+
+
+def in_bin(p, found: list[dict]) -> dict[int, dict]:
+    """Missing pages that need no new scan: a capture in the bin shows them (a retake of another page had pushed it out). By the page id of the
+    gap (`after`): {scan, numbers}. Read from the text of the capture; the sharpest one wins."""
+    out: dict[int, dict] = {}
+    if not found:
+        return out
+    where = {n: g for g in found for n in g["numbers"]}
+    for row in binned(p):
+        numbers = {}
+        for part in ("L", "R", "F"):
+            f = p.root / "cache" / "ocr" / f"s{row['scan']:06d}_{part}.hocr"
+            try:
+                got = _wanted_in_margin(O.parse_hocr(f), part, set(where)) if f.exists() else None
+            except Exception:  # noqa: BLE001
+                got = None
+            if got:
+                numbers[part] = int(got)
+        if not numbers:
+            continue
+        gap = where[next(iter(numbers.values()))]
+        if "L" in numbers and "R" in numbers and numbers["R"] != numbers["L"] + 1:
+            continue
+        both = {numbers["L"], numbers["L"] + 1} if "L" in numbers else {numbers["R"] - 1, numbers["R"]} if "R" in numbers else {numbers["F"]}
+        old, score = out.get(gap["after"]), _quality(p, row["scan"])
+        if old is None or score > old["score"]:
+            out[gap["after"]] = {"scan": row["scan"], "numbers": sorted(both & set(gap["numbers"])), "score": score}
+    return out
+
+
+@_locked
+def take_out(p, capture_id: int):
+    """A capture comes out of the bin: into its gap if it shows missing pages; if a capture in the book shows the same pages the two change
+    places (that one goes into the bin); else behind the capture that was taken before it."""
+    found = gaps(p)
+    hit = next((v for v in in_bin(p, found).items() if v[1]["scan"] == capture_id), None)
+    p.restore_capture(capture_id)
+    p.rebuild_pages_dir()
+    if hit:
+        gap = next(g for g in found if g["after"] == hit[0])
+        mine = [pg for pg in p.pages() if pg.capture_id == capture_id]
+        place(p, capture_id, gap, {pg.part: n for pg, n in zip(mine, hit[1]["numbers"])} if len(mine) == len(hit[1]["numbers"]) else None)
+        return
+    outer = {pg.capture_id for pg in p.pages() if (pg.overrides or {}).get("mode") in (*OUTSIDE, *EXTRA)}
+    mine = [pg for pg in p.pages() if pg.capture_id == capture_id]
+    order = [pg for pg in p.pages() if pg.capture_id != capture_id]
+    if capture_id in outer or not mine or not order:
+        return
+    twin = _shown_by(p, capture_id, sorted({pg.capture_id for pg in order} - outer))
+    if twin is not None:
+        at = [i for i, pg in enumerate(order) if pg.capture_id == twin]
+        lo, hi = (order[at[0] - 1].sort_key if at[0] else order[0].sort_key - 1.0), (order[at[-1] + 1].sort_key if at[-1] + 1 < len(order) else order[-1].sort_key + 1.0)
+        p.db.execute("UPDATE pages SET status='trash' WHERE capture_id=?", (twin,))
+        p.db.execute("UPDATE captures SET status='replaced' WHERE id=?", (twin,))
+    else:
+        inner = [i for i, pg in enumerate(order) if pg.capture_id not in outer]
+        before = [i for i in inner if order[i].capture_id < capture_id]
+        near = max((order[i].capture_id for i in before), default=None)
+        i = max(i for i in before if order[i].capture_id == near) if before else (inner[0] - 1 if inner else len(order) - 1)
+        lo = order[i].sort_key if i >= 0 else order[0].sort_key - 1.0
+        hi = order[i + 1].sort_key if i + 1 < len(order) else lo + 1.0
+    for n, pg in enumerate(mine, 1):
+        p.db.execute("UPDATE pages SET sort_key=? WHERE id=?", (lo + (hi - lo) * n / (len(mine) + 1), pg.id))
+    p.rebuild_pages_dir()
+
+
+def _shown_by(p, capture_id: int, others: list[int]) -> int | None:
+    """The capture of the book that shows the same pages as this one."""
+    import cv2
+    store = FingerprintStore(p.root)
+    mine = store.get(capture_id)
+    if mine is None:
+        row = p.db.execute("SELECT file FROM captures WHERE id=?", (capture_id,)).fetchone()
+        img = cv2.imread(str(p.root / row[0])) if row else None
+        mine = fingerprint(img) if img is not None else None
+    other, score = store.find(mine, cids=others)
+    if other is None or score < SURE or half_repeat(mine, store.get(other)):
+        return None
+    report = lambda c: (_info(p.db.execute("SELECT info FROM captures WHERE id=?", (c,)).fetchone()[0]).get("report") or {}).get("coverage")      # noqa: E731
+    return None if other_view(report(capture_id), report(other)) else other          # a map folded out and the same flap closed are two views, both stay
 
 
 def read_numbers(p, capture_id: int, wanted: set[int] | None = None) -> dict[str, int] | None:
@@ -374,7 +461,7 @@ def settle(p) -> dict:
         if state == "placed" and numbers and max(numbers.values()) > _sane_limit(p):
             _set_info(p, cid, fill="end", fill_numbers=None)      # settled earlier on a year read as a page number: its place is where it stands
             continue
-        if state == "waiting" and all((pg.overrides or {}).get("mode") in ("cover", "spine") for pg in p.pages() if pg.capture_id == cid):
+        if state == "waiting" and all((pg.overrides or {}).get("mode") in (*OUTSIDE, *EXTRA) for pg in p.pages() if pg.capture_id == cid):
             _set_info(p, cid, fill="end")                 # a cover or the spine: it has no page number and its place is known
             continue
         if state == "waiting":
@@ -398,4 +485,8 @@ def settle(p) -> dict:
         pos, key = next(((i, pg.key) for i, pg in enumerate(p.pages(), 1) if pg.capture_id == cid), (None, None))
         if key:
             captures.append({"capture": cid, "key": key, "pos": pos, "state": state, "numbers": sorted((numbers or {}).values())})
-    return {"gaps": gaps(p), "captures": captures, "wanted": wanted_pages(p), "replaced": replaced}
+    left = gaps(p)
+    bin_ = in_bin(p, left)
+    for g in left:
+        g["bin"] = bin_.get(g["after"])
+    return {"gaps": left, "binned": len(binned(p)), "captures": captures, "wanted": wanted_pages(p), "replaced": replaced}

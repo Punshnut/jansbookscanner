@@ -240,7 +240,9 @@ def apply(project, position: int, planned: dict, extra: dict) -> dict:
     ov["burned"] = list(planned["rects"])
     ov.pop("glare_with", None)
     project.update_page(page.id, overrides=ov)
-    redact.clear_outputs(root, project.name)
+    from ..output import cleared
+    cleared.clear_files(root, project.name, {page.key})
+    cleared.wait_for(root, {page.key})
     for f in (root / "pdf").glob("*.jbs"):                      # a saved project archive holds the old pictures
         _shred(f)
     export_dir = str(project.setting("export_dir") or "")

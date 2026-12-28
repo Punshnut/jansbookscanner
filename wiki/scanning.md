@@ -16,11 +16,17 @@ lamp once with a white sheet (`calibrate`) removes its two hot spots from all pa
 
 ## Placement
 The book may lie freely (shifted, rotated up to ±15°); how to support it safely is in [Handling books with care](care-of-books.md). Fingers and other things at the edge are removed
-later. A cutting mat with a 1 cm grid gives the true page size.
+later, and what lies around the book does not matter.
 
-No cutting mat? `./jbs mat` writes a printable calibration mat (A3 by default, `--size a4` or `letter`): a 10 mm grid with darker lines every 50 mm,
+For an exact page size (optional), set `field_width_mm` to the width the camera sees on the table: lay a ruler across the picture and read it off, once per height
+of the scanner. The size of the pages follows from that alone; nothing that lies beside the book is used for it. `./jbs mat` writes a printable calibration mat (A3 by default, `--size a4` or `letter`): a 10 mm grid with darker lines every 50 mm,
 a 100 mm scale bar, a grey step wedge and two tilted squares for measuring sharpness. Print it at 100 % (actual size, not "fit to page"),
-check the bar with a ruler, and put it under the book. The program reads the page scale from the grid next to the book.
+and check the bar with a ruler: one picture of it shows the field width, and whether the camera is sharp and level.
+
+## A page that was pushed out
+A capture that was replaced or deleted stays in the bin of its book. In the scan view the card about missing pages shows at once when a missing page lies there
+(**Take out** puts it into its gap, no new scan is needed), and **In the bin** lists every such capture. One that shows the same page as a capture in the book changes places with it.
+A retake that shows another page than the one it was meant for never pushes that page out: both stay.
 
 ## Which page is this?
 Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
@@ -39,9 +45,17 @@ field with a thumbnail (click it to see the pages large, with the straightened p
 found, gutter wrong, a skipped page) are announced aloud; everything else stays in the bar. Page numbers are estimated
 from the text read so far, gaps and repeated pages show up while the book is still open at that spot.
 The strip of the last captures at the side slides the newest one in, stays where you are if you look through the older ones, and shows the printed page number read on each page (blue: read from the print, yellow with a tilde: counted from the neighbours, ring with a question mark: a guess). If a page with a hand over the print was taken and the page is shown again, the clean new shot replaces it by itself. The work pauses while the camera takes a burst, and it keeps small while you scan: at most two workers (one when memory is short), the
-capture just taken first. What does not help the page in front of you waits until nothing was captured for two minutes or the scan has ended: older captures that have to be read again
+capture just taken first. Straightening and reading run side by side, so the page number of a new capture usually follows a few pages later, also when you turn quickly. What does not help the page in front of you waits until nothing was captured for two minutes or the scan has ended: older captures that have to be read again
 (after an update of jbs, for example) and the finished page pictures. Settings: `background` (`check` or `off`), `power_save` (one worker, for
 slow computers and batteries), `workers`, and **Sound** in the menu **Set-up** of the scan view (`mute`) silences all sound and speech.
+
+**What happens after the scan.** As soon as the scan has ended, a card beside the camera picture says it in three lines: **Scan** (pages, gaps), **Check** (when it starts by itself, how far it is, or what it found) and **Files** (what is not in them yet, and about how long it takes). One button, **Check and make the files**, does all that is left as one task; **Only check** leaves the files for later. An export takes a check that is still waiting along, so the book is never checked twice in a row. In the queue, a check that starts by itself names the time and has the button **Start now**.
+
+**The scan always comes first.** The check of the whole book, which jbs starts by itself, waits until nothing was scanned for five minutes: a short break does not start it. If you go on scanning while it runs, it steps back within moments, keeps what it has finished and continues after the scan. The switch **Compute in the background** (menu **Set-up**) stops everything jbs does by itself, this check too. Should the work in the background ever stop by accident, jbs starts it again by itself and catches up. What you started yourself (an export, for example) goes on next to the scan with a sixth of the processor cores.
+
+**A page turned during the break** is captured as soon as you start again; if the last page still lies there, jbs says so and waits for you to turn it.
+
+**No sound?** The browser may keep a page silent until you have clicked on it once. jbs tells you when that is the case.
 
 See also the [practical tips](tips.md).
 
@@ -50,6 +64,8 @@ See also the [practical tips](tips.md).
 `./jbs preflight <project>` (and the card **Ready to scan?** at the top of the Scan view, shown while something needs attention) goes through what to settle first: the camera is connected, the text languages for the book's language are installed, the disk has room for the rest of the book, the length (`expected_pages`) and the metadata are set, the script of the first pages fits the OCR languages (Latin, Fraktur, Greek, Cyrillic ...; looked at on a few pages once they are straightened), a lamp profile exists (optional). Each line says ok, check or problem and what to do.
 
 ## The scan coach
+
+**Two leaves turned at once?** jbs reads the printed page numbers from each picture and says so right away, also when you go on with a book on another day. Turn back and capture the page: the notice goes away by itself. A far jump is only believed when the next page agrees. Numbers in the head and in the foot both count; where one of them is the number of the chapter, the one that continues the pages before is taken. Numbers printed in white on a dark band are read a little later, in the background.
 
 While you scan, one quiet line under the status says something only when it has something to say: your **pace** in pages an hour when it differs clearly (a quarter or more) from your usual pace in earlier runs, a **break** after 45 minutes of scanning without a pause (ten minutes without a capture count as a pause), the **lamp** when the paper has become clearly darker or brighter than in the captures before, a **skipped page** when the printed numbers of the last pages jump by more than a page pair (for example 46 to 49), and the **halfway marks** of the book (25, 50, 75 %, if you set the length). It never shows more than one line and nothing blocks you.
 
@@ -63,6 +79,10 @@ for the finished PDFs.
 ## Insert, replace, continue
 Projects can be continued any time. `--after N` inserts, `--replace N` replaces (the old capture stays in the
 archive, `restore` brings it back). Nothing is ever renamed.
+
+## Flaps and fold-outs
+**Kind > Flap with text** and **Kind > Fold-out** take a jacket flap or a sheet that folds out, from one or several overlapping
+pictures, without touching the page numbers: [Page modes](page-modes.md#flaps-and-fold-outs).
 
 ## Maps and posters
 If a strongly coloured page does not fit the picture or has reflections, the UI asks for a second capture shifted by
@@ -79,7 +99,7 @@ Stand the book under the camera; it is recognised by itself (`auto_spine`) or ch
 spine` / key `s`. The camera is given time to refocus. The program then says what is missing: move the book down until
 the upper end is visible, up until the lower end is visible, turn or tilt it if reflections remain. It checks what the
 shots it already has give together and stops asking as soon as that is enough. In the PDF the order is front cover,
-pages, spine, back cover.
+front flap, pages, back flap, spine, back cover.
 
 ## Book covers and reflections
 - **Cover:** closed book, straightened to its outline, colours kept. The mode switches back after one capture. The live

@@ -33,6 +33,12 @@ def scanning() -> bool:
     return on
 
 
+def rest_from_now() -> None:
+    """The quiet time counts from here (the program has just started: most likely somebody is about to scan)."""
+    import time
+    _last_scan[0] = max(_last_scan[0], time.time())
+
+
 def quiet_for() -> float:
     """Seconds since a scan was last seen running (a large number if none was)."""
     import time
@@ -41,9 +47,9 @@ def quiet_for() -> float:
     return time.time() - _last_scan[0] if _last_scan[0] else 1e9
 
 
-def reserve() -> int:
-    """Cores kept free for the camera and the browser while scanning."""
-    return 4
+def beside_scan() -> int:
+    """How many tasks may run next to a scan, whatever they belong to: a sixth of the cores (each task keeps about two busy)."""
+    return max(1, (os.cpu_count() or 4) // 6)
 
 
 BUSY = 0.5                         # other programs using more than this share of the cores count as "the computer is crowded"
@@ -94,7 +100,7 @@ def allowed(nmax: int) -> int:
     use more than half of the cores (half the workers, so a video call or a compile does not stutter)."""
     n = max(1, int(nmax))
     if scanning():
-        n = min(n, max(1, (os.cpu_count() or 4) - reserve()))
+        n = min(n, beside_scan())
     if crowded():
         n = max(1, n // 2)
     return n

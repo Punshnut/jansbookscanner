@@ -24,12 +24,13 @@ function queueSummary(jobs) {
 function queueRow(j, waiting) {
   const state = QSTATE()[j.state] || j.state, say = j.state === "running" || j.state === "queued" ? jobSay(j) : j.state === "error" ? tsrv(j.error || "") : "";
   const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0;
-  const move = j.state === "queued" ? `<button class="b" data-qmove="${j.id}" data-to="first" title="${esc(t("Run next"))}" aria-label="${esc(t("Run next"))}">⇈</button><button class="b" data-qmove="${j.id}" data-to="up" aria-label="${esc(t("Move up"))}">↑</button><button class="b" data-qmove="${j.id}" data-to="down" aria-label="${esc(t("Move down"))}">↓</button>` : "";
-  const act = j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
-  const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
+  const auto = j.state === "queued" && (j.params || {}).auto;
+  const move = auto ? `<button class="b" data-qmove="${j.id}" data-to="first">${esc(t("Start now"))}</button>` : j.state === "queued" ? `<button class="b" data-qmove="${j.id}" data-to="first" title="${esc(t("Run next"))}" aria-label="${esc(t("Run next"))}">⇈</button><button class="b" data-qmove="${j.id}" data-to="up" aria-label="${esc(t("Move up"))}">↑</button><button class="b" data-qmove="${j.id}" data-to="down" aria-label="${esc(t("Move down"))}">↓</button>` : "";
+  const act = auto ? `<button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
+  const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s ? t("{m} left", { m: mins(j.left_s) }) : "";
   return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
-    <span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc(state)}${say ? " · " + esc(say) : ""}${eta ? " · " + esc(eta) : ""}</small></span>
+    <span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${auto ? "" : esc(state)}${say && !auto ? " · " + esc(say) : esc(auto ? say : "")}${eta ? " · " + esc(eta) : ""}</small></span>
     <span class="qa">${move}${act}</span>
     ${j.state === "running" && j.total ? `<div class="qbars">${stepBar(j, pct)}${overallBar(j)}</div>` : ""}</div>`;
 }
@@ -89,7 +90,7 @@ function historyRow(j) {
   const at = j.ended ? new Date(j.ended * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const m = j.summary, p = j.params || {};
   const res = j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" ? t("cancelled") : m ? t("{pages} pages, {files} files ({mb} MB)", { pages: m.pages, files: m.files, mb: m.mb }) + (m.problems ? " · " + t("{n} problems found when the files were opened again", { n: m.problems }) : "") : "";
-  const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
+  const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const kind = j.state === "error" || (m && m.problems) ? "bad" : j.state === "cancelled" ? "warn" : "ok";
   return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, secs ? took : "", res].filter(Boolean).join(" · "))}</small></span>
     <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-again="${esc(j.id)}" data-first="1" title="${esc(t("Put it first in the line"))}">${esc(t("Run next"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
@@ -104,7 +105,7 @@ async function viewHistory() {
     const again = e.target.closest("[data-again]");
     if (again) {
       const j = rows.find((x) => x.id === again.dataset.again); if (!j) return;
-      const body = { kind: j.kind }; for (const k of ["force", "variants", "ocr", "redo_ocr", "vitrine", "only"]) if (j.params && j.params[k] != null) body[k] = j.params[k];
+      const body = { kind: j.kind }; for (const k of ["variants", "ocr", "redo_ocr", "vitrine", "only"]) if (j.params && j.params[k] != null) body[k] = j.params[k];
       try {
         const r = await api(`projects/${encodeURIComponent(j.project)}/jobs`, "POST", body);
         if (again.dataset.first && r && r.id && r.state === "queued") await api(`jobs/${r.id}/move`, "POST", { to: "first" }).catch(() => {});      // a job that was stopped before it was done comes back at the front
@@ -144,7 +145,6 @@ function paintQueueForm() {
     <div class="seg" id="qKind" style="margin:8px 0">${[["export", t("Create PDFs")], ["process", t("Process only")], ["check", t("Check")], ["repair", t("Repair what is sure")]].map(([id, l]) => `<button data-k="${id}" class="${o.kind === id ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
     <div class="qopts" id="qRenew">
       <div class="seg" id="qScope" title="${esc(t("a book that is behind renews only its PDFs or only its text files where that is enough"))}"><button data-p="part" class="${o.part ? "on" : ""}">${esc(t("only what is out of date"))}</button><button data-p="all" class="${o.part ? "" : "on"}">${esc(t("Renew all files"))}</button></div>
-      <label class="chk"><input type="checkbox" id="qForce" ${o.force ? "checked" : ""}> ${esc(t("recompute everything"))}<small class="hint">${esc(t("straighten and render every page again (long)"))}</small></label>
       <label class="chk"><input type="checkbox" id="qRedo" ${o.redo ? "checked" : ""}> ${esc(t("read the text again"))}<small class="hint">${esc(t("after changing the languages: every page is read again"))}</small></label>
     </div>
     <div class="row qgo"><button class="b pri" id="qGo">${esc(t("Put into the queue"))}</button><span class="hint" id="qSum"></span></div>`;
@@ -167,11 +167,11 @@ function paintQueueForm() {
     o.preset = "custom"; paintQueueForm();
   };
   const reflect = () => {
-    o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.force = $("#qForce").checked; o.redo = $("#qRedo").checked;
-    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export" || o.force)); $("#qRedo").disabled = o.kind !== "export"; $("#qPanel").classList.toggle("hidden", o.kind !== "export");
+    o.kind = $("#qKind .on").dataset.k; o.part = $("#qScope .on").dataset.p === "part"; o.redo = $("#qRedo").checked;
+    document.querySelectorAll("#qScope button").forEach((x) => (x.disabled = o.kind !== "export")); $("#qRedo").disabled = o.kind !== "export"; $("#qPanel").classList.toggle("hidden", o.kind !== "export");
     let total = 0, n = 0;
     document.querySelectorAll("#qBooks input[data-book]").forEach((x) => {
-      const b = QCAND.find((c) => c.name === x.dataset.book), est = o.force || o.redo ? b.est_full_s : b.est_s;
+      const b = QCAND.find((c) => c.name === x.dataset.book), est = o.redo ? b.est_full_s : b.est_s;
       document.querySelector(`[data-est="${CSS.escape(b.name)}"]`).textContent = est != null && o.kind !== "check" ? `≈ ${mins(est)}` : "";
       if (x.checked) { n++; total += est || 0; }
     });
@@ -192,21 +192,21 @@ function paintQueueForm() {
         const body = { kind: o.kind, projects: [b.name] };
         if (o.kind === "export" && Object.keys(o.draft).length) await api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { settings: o.draft });      // what was chosen goes into the book, as in its own export view
         if (o.kind === "export") {
-          if (o.force) body.force = true; if (o.redo) body.redo_ocr = true;
-          if (o.part && !o.force && b.state === "behind" && b.behind.length < 2) body.only = b.behind;
-        } else if (o.force) body.force = true;
+          if (o.redo) body.redo_ocr = true;
+          if (o.part && b.state === "behind" && b.behind.length < 2) body.only = b.behind;
+        }
         const r = await api("jobs/batch", "POST", body);
         if (r && r[0] && r[0].already) already++; else added++;
       }
-      if (added) toast(t("{n} books are in the line", { n: added }), "ok");
-      if (already) toast(t("{n} books are already in the line", { n: already }), "warn");
+      if (added) toast(t("Added to the line: {n}", { n: added }), "ok");
+      if (already) toast(t("Already in the line: {n}", { n: already }), "warn");
       if (added) { delete $("#qGo").dataset.busy; go("queue"); return; }                  // the line itself is the next thing to look at
     } catch (e) { toast(tsrv(e.message), "bad"); }
     delete $("#qGo").dataset.busy; reflect(); paintQueue();
   };
   reflect();
 }
-const QOPT = { preset: "", draft: {}, kind: "export", part: true, force: false, redo: false };
+const QOPT = { preset: "", draft: {}, kind: "export", part: true, redo: false };
 
 document.addEventListener("click", async (e) => {                // move a waiting task
   const b = e.target.closest("[data-qmove]"); if (!b) return;

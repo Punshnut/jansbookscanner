@@ -72,7 +72,7 @@ def measure(pages: list, feats: dict, layout: dict, dpi: float, hocrs: dict, iss
         tb, pl = me.get("text_box"), place.get(p.key)
         if text and tb and pl:
             hd = me.get("header")
-            row["top"] = ((hd[1] if hd else tb[1]) * pl["scale"] + pl["dy"]) * mm      # where the page was held: by its running head or by its first line
+            row["top"] = ((hd[1] if hd else tb[1]) * pl.get("scale_y", pl["scale"]) + pl["dy"]) * mm      # where the page was held: by its running head or by its first line
             row["kind"] = "head" if hd else "text"
         if text and mo.get("rms_typical") is not None:
             row["rms"] = float(mo["rms_typical"])

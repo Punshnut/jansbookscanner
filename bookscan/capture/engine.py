@@ -13,11 +13,12 @@ import numpy as np
 
 from . import quality as Q
 from . import setup_check
-from .folio_watch import FolioWatch, read_pair
-from .identity import FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, other_view
+from .folio_watch import FolioWatch, from_book, read_pair
+from .identity import SURE, FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, match, other_view
 from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_blocks, same_page
 import os
 
+from ..imaging import foldout as FO
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
@@ -26,7 +27,7 @@ from ..core import flight as FR
 from ..core import hooks as HK
 from ..core import refused
 from ..core import places
-from ..core.project import Project
+from ..core.project import EXTRA, OUTSIDE, Project
 from ..core.system import KeepAwake, free_gb
 from ..core import shots as SHOTS
 from ..output import verify as V
@@ -36,6 +37,8 @@ from ..core.log import swallowed
 from .shrink import shrink
 
 
+FOLDOUT_SHOTS = 8          # a fold-out is made from at most this many pictures
+SHEET_HIDDEN = 0.004       # share of a flap or a fold-out that may stay under a hand or a reflection
 PENDING_SECONDS = 45.0     # how long a second-capture procedure may wait for the next shot before the program goes on
 SPINE_MAX_COVER = 0.45      # a picture this full of paper is an open book, not another shot of the standing spine
 DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thresholds; typical size of a capture with its cache
@@ -293,15 +296,21 @@ class ScanEngine:
         self.error: str | None = None
         self.setup: list[dict] = []                 # the look at the set-up when the scan started
         self.shift_pending: dict | None = None      # map/poster detected -> a second, shifted capture is expected
+        self._sheet_shots: list = []
         self._spine_shots: list = []                # pictures of a running second-shot procedure (given back when it ends)
         self._cone_picture = self._glare_picture = None
-        self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing)
+        self.kind = "page"                          # "page" | "glossy" | "cover" (closed book) | "spine" (standing) | "flap" | "foldout"
         self.refocus = False
         self.last_capture_img: np.ndarray | None = None
         self.last_coverage = None
-        self.folios = FolioWatch()
+        try:
+            self.folios = from_book(self.p.pages())
+        except Exception:  # noqa: BLE001
+            swallowed("engine.from_book")
+            self.folios = FolioWatch()
         self._folio_lock = threading.Lock()
         self.initial = False                        # auto mode: capture the page that lies there when the scan starts
+        self.on_end = None                          # callback(engine) after every scan, also one that failed: the message behind the bell
         self.on_finished = None                     # callback(project name) after the scan ended with new captures
 
     # ---------- control (from API threads) ----------
@@ -375,8 +384,8 @@ class ScanEngine:
         self.event("replace", {"position": position})
 
     def set_kind(self, kind: str):
-        """What the next captures are. Cover switches back to normal pages after one capture, glossy stays on."""
-        if kind in ("page", "glossy", "cover", "spine"):
+        """What the next captures are. Cover, spine, flap and fold-out switch back to normal pages after one capture, glossy stays on."""
+        if kind in ("page", "glossy", *OUTSIDE, *EXTRA):
             self.refocus = kind != self.kind                  # another height: wait until the camera is sharp again
             self.kind = kind
             self.event("kind", {"kind": kind})
@@ -495,19 +504,26 @@ class ScanEngine:
             else:
                 self._spine_shot(data, img)
                 return
+        if self.shift_pending and self.shift_pending.get("kind") in EXTRA:
+            if self._sheet_shot(data, img):
+                return
+            if info.get("trigger") != "manual" and hand_blocks(img)[0]:          # the page was turned: from here on a hand on the text counts again
+                self.state = "wait_turn"
+                return
         kind = self.kind
         # a standing spine fills little of the picture; a book that is lifted or held close touches the borders and is no spine
         small_in_frame = rep is None or (rep.coverage < 0.45 and len(rep.touches) < 2)
         suggest_spine = (kind == "page" and self.s.get("auto_spine", True) and self.layout == "double" and small_in_frame
                          and standing_spine(img) is not None)
-        layout = "single" if kind in ("cover", "spine") else self.layout
+        layout = "single" if kind in (*OUTSIDE, *EXTRA) else self.layout
         rep_pos = self.replace
         self.replace = None
         before = self.p.pages() if rep_pos else []
         old_file = before[rep_pos - 1].file if rep_pos and rep_pos <= len(before) else None
+        beside = self._other_page(img, old_file, before, rep_pos) if old_file and kind == "page" else None
         try:
             cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
-                                           after_position=self.after, replace_position=rep_pos)
+                                           after_position=self.after if beside is None else beside, replace_position=rep_pos if beside is None else None)
         except (OSError, sqlite3.Error) as e:
             try:
                 kept = self._rescue(data)
@@ -525,6 +541,9 @@ class ScanEngine:
             self._separator_check(cid)
         row = self.p.db.execute("SELECT file FROM captures WHERE id=?", (cid,)).fetchone()
         self._hooks("after_capture", {"JBS_CAPTURE": cid, "JBS_PICTURE": self.p.root / row["file"], "JBS_PAGES": len(self.p.pages())})
+        if beside is not None:
+            rep_pos = old_file = None
+            self.event("info", {"message": f"This picture shows another page than the one to be replaced: both are kept, the new one stands behind position {beside}"})
         if old_file:
             old = cv2.imread(str(self.p.root / old_file))
             if old is not None:
@@ -570,11 +589,13 @@ class ScanEngine:
             self.suggest = {"kind": "spine", "scan": cid}
             self.event("suggest_kind", {"kind": "spine", "scan": cid, "reason": "the picture shows a standing spine"})
         try:
-            if kind in ("cover", "spine"):
+            if kind in (*OUTSIDE, *EXTRA):
                 self.kind, self.refocus = "page", True
             self._mark(pids, kind)
             if kind == "spine":
                 self._spine_start(img, cid)
+            elif kind in EXTRA:
+                self._sheet_start(img, cid, kind)
             elif suggest_spine:
                 pass                                         # wait for the answer: no second-shot questions for a page that may be a spine
             elif not self._glare_logic(img, cid, kind) and not self._cone_logic(img, cid, kind) and kind != "cover":
@@ -660,6 +681,47 @@ class ScanEngine:
         self.last_capture_small = Q.small_gray(img)
         self.state = "wait_turn"
         self._spine_next(pend)
+
+    # ---------- flaps and sheets that fold out: as many overlapping pictures as it takes ----------
+    def _sheet_start(self, img: np.ndarray, cid: int, kind: str):
+        self.shift_pending = {"scan": cid, "kind": kind, "pos": self._page_pos(cid), "shots": 1, "asked": 0, "left": 0.0, "cut": [], "missing": 9.0}
+        self._sheet_shots = [shrink(img, FO.MATCH_W)]
+        self._sheet_next(self.shift_pending, FO.make(self._sheet_shots, kind)[1])
+
+    def _sheet_next(self, s: dict, info: dict):
+        """After each picture: is the whole sheet there, and every place of it without a hand or a reflection? Then nothing more is asked."""
+        if self.shift_pending is not s:                      # finished by a click while the picture was being looked at
+            return
+        missing = len(info["cut"]) + info["hidden"]
+        s.update(cut=info["cut"], left=info["hidden"], asked=s["asked"] + 1 if missing >= 0.8 * s["missing"] else 0, missing=missing)
+        if not info["cut"] and info["hidden"] < SHEET_HIDDEN:
+            self.shift_pending, self.status = None, "The sheet is complete - go on with the next page"
+        elif s["shots"] >= FOLDOUT_SHOTS or s["asked"] >= 3:
+            self.shift_pending, self.status = None, "Stopping here - the sheet is joined from the pictures there are"
+        elif info["cut"]:
+            self.status = "The sheet reaches out of the picture - move the book by about a third and capture again"
+        else:
+            self.status = "A hand or a reflection hides part of the sheet - hold it elsewhere or move it a little, and capture again"
+        self.event("shift_needed" if self.shift_pending else "shift_done", {"sheet": s["kind"], "scan": s["scan"], "shots": s["shots"], "cut": info["cut"], "left": info["hidden"]})
+
+    def _sheet_shot(self, data: bytes, img: np.ndarray) -> bool:
+        """One more picture of the sheet. False: it shows something else (the page was turned), and is a capture of its own."""
+        pend = self.shift_pending
+        self.status = "Joining the pictures …"
+        shots = [*self._sheet_shots, shrink(img, FO.MATCH_W)]
+        info = FO.make(shots, pend["kind"])[1]
+        if len(shots) - 1 not in info["used"]:
+            self.event("second_shot_rejected", {"sheet": pend["kind"], "reason": "shares nothing with the sheet"})
+            self.shift_pending = None
+            return False
+        self._attach(pend["scan"], data, pend["shots"])
+        self._sheet_shots = shots
+        pend["shots"] += 1
+        pend["deadline"] = time.time() + PENDING_SECONDS
+        self.last_capture_small, self.last_capture_img = Q.small_gray(img), img
+        self.state = "wait_turn"
+        self._sheet_next(pend, info)
+        return True
 
     def _attach(self, cid: int, data: bytes, n: int):
         """Store a further shot of a capture: no new page, referenced by the page it completes."""
@@ -797,7 +859,7 @@ class ScanEngine:
         the program takes what it has and goes on."""
         sp = self.shift_pending
         if sp is None:                                          # the pictures of a finished procedure (up to seven of full size) are given back; here, in the thread that uses them
-            self._spine_shots, self._cone_picture, self._glare_picture = [], None, None
+            self._spine_shots, self._sheet_shots, self._cone_picture, self._glare_picture = [], [], None, None
         if sp and sp.get("deadline") and time.time() > sp["deadline"]:
             kind = sp.get("kind")
             self.shift_pending = None
@@ -891,7 +953,7 @@ class ScanEngine:
         the page was not turned, is nearly identical to the last capture, or the book fills the frame. Every decision is
         logged with its numbers, so a missed page can be explained afterwards.
         """
-        if self.refocus or self.kind in ("cover", "spine") or (self.shift_pending or {}).get("kind") == "spine":
+        if self.refocus or self.kind in (*OUTSIDE, *EXTRA) or (self.shift_pending or {}).get("kind") in ("spine", *EXTRA):
             self._wait_for_focus(cam)
             self.refocus = False
         self.burst_saved = False
@@ -927,7 +989,7 @@ class ScanEngine:
             frames.sort(key=lambda t: t[0], reverse=True)
         measured, clear = [], []
         for t in frames:                      # best frame first; the others are only looked at if it is blocked by a hand
-            m = (False, 0.0, 0.0) if self.kind in ("cover", "spine") else hand_blocks(t[1])   # a holding hand is fine for a cover or a spine
+            m = (False, 0.0, 0.0) if self.kind in (*OUTSIDE, *EXTRA) or (self.shift_pending or {}).get("kind") in EXTRA else hand_blocks(t[1])   # a holding hand is fine for a cover or a spine
             measured.append(m)
             if not m[0]:
                 clear.append(t)
@@ -1005,11 +1067,15 @@ class ScanEngine:
         """Reads the page numbers off the picture just saved and says at once when pages were turned past."""
         try:
             with self._folio_lock:
-                skipped = self.folios.seen(read_pair(img))
+                waiting = bool(self.folios.open)
+                skipped = self.folios.seen(read_pair(img, self.folios.expected))
+                caught_up = waiting and not self.folios.open
             if skipped:
                 name = f"{skipped[0]}-{skipped[-1]}" if len(skipped) > 1 else str(skipped[0])
                 self._why("skipped", "page numbers were passed over", pages=skipped)
                 self.event("pages_skipped", {"pages": name})
+            elif caught_up:
+                self.event("pages_caught_up", {})
         except Exception:  # noqa: BLE001
             swallowed("engine._watch_folios")
 
@@ -1035,6 +1101,24 @@ class ScanEngine:
             return (json.loads(row["info"] or "{}").get("report") or {}).get("coverage") if row else None
         except (ValueError, TypeError):
             return None
+
+    def _other_page(self, img: np.ndarray, old_file: str, book: list, position: int) -> int | None:
+        """A retake that shows another page than the one it was meant for (the book was turned on meanwhile) must not push that page out of the book.
+        Returns the position behind which the picture belongs instead, None when it may replace. Pages with too little on them to compare are replaced as asked."""
+        try:
+            old = cv2.imread(str(self.p.root / old_file))
+            a, b = (fingerprint(x) if x is not None else None for x in (old, img))
+            if not a or not b or min(len(a["desc"]), len(b["desc"])) < 100:
+                return None
+            score = match(a, b)
+        except Exception:  # noqa: BLE001
+            swallowed("engine._other_page")
+            return None
+        if score >= SURE:
+            return None
+        cap = book[position - 1].capture_id
+        self._why("identity", "a retake that shows another page: nothing is replaced", match=score, limit=SURE, position=position)
+        return max(i for i, q in enumerate(book, 1) if q.capture_id == cap)
 
     def _note_repeat(self, img: np.ndarray, rep) -> None:
         """A picture taken by hand is always kept. But when it shows pages that are already in the book, say so now (the export keeps the
@@ -1162,7 +1246,9 @@ class ScanEngine:
             # first page of the session: capture it as soon as the scene is calm and a book is there
             if time.time() - last_motion_t >= self._calm() and self.report and self.report.coverage >= 0.08 and time.time() >= self._initial_after:
                 self.initial = False
-                if self.last_capture_small is None or Q.motion(sg, self.last_capture_small) > self.s["duplicate_thresh"] * 2:
+                if self._still_there(cam, sg):
+                    self.status = "This page is already saved in good quality - please turn the page"
+                else:
                     self.state, self.status = "burst", "Capturing the first page …"
                     self._burst(cam, "first page of the session: the scene is calm and a book lies there")
                     if not self.burst_saved and self.state in ("wait_turn", "moving"):
@@ -1192,13 +1278,26 @@ class ScanEngine:
                     self.state, self.status = "burst", "Capturing …"
                     self._burst(cam, f"calm for {self._calm()} s after a page turn")
 
+    def _still_there(self, cam, sg) -> bool:
+        """Does the page of the last capture still lie there when a scan starts? The print decides: two pages of running text differ little as a whole
+        picture (4.8 to 5.5 between neighbours in a real book), so a page that was turned during a break used to wait in vain for its capture."""
+        if self.last_capture_small is None:
+            return False
+        same, frame = UNJUDGED, cam.latest()[0]
+        if self.last_capture_img is not None and frame is not None and self.kind == "page":
+            same = same_page(self.last_capture_img, frame)
+        diff = Q.motion(sg, self.last_capture_small)
+        known = diff < self.s["duplicate_thresh"] if same == UNJUDGED else same > SAME_PAGE
+        self._why("start", "the last page still lies there" if known else "another page lies there", same_page=round(float(same), 3), difference=round(float(diff), 2))
+        return known
+
     HAND_WAIT_MAX = 10.0              # seconds the automatic mode waits for a hand to leave before it tries anyway
 
     def _hand_in_way(self, cam) -> bool:
         """True while a hand lies over the print (or far on a page without print) in the frame that would be captured now. The automatic mode waits
         for it to go instead of taking a burst that is refused (Lea's scan: 11 of 30 automatic bursts were lost to a hand that stayed still)."""
         frame = cam.latest()[0]
-        if frame is None or self.kind in ("cover", "spine"):
+        if frame is None or self.kind in (*OUTSIDE, *EXTRA) or (getattr(self, "shift_pending", None) or {}).get("kind") in EXTRA:
             return False
         since = getattr(self, "_hand_since", None)
         try:
@@ -1221,7 +1320,7 @@ class ScanEngine:
 
     def _handle_trigger(self, cam):
         """A key, pedal, knock or button press: one picture (or a burst) taken now and stored. True when a single picture was asked for and is done."""
-        if self.kind in ("cover", "spine") or self.refocus or (self.shift_pending or {}).get("kind") == "spine":
+        if self.kind in (*OUTSIDE, *EXTRA) or self.refocus or (self.shift_pending or {}).get("kind") in ("spine", *EXTRA):
             self._wait_for_focus(cam)
             self.refocus = False
         if not self.paused:
@@ -1293,6 +1392,11 @@ class ScanEngine:
         self.running = False
         self.status = "Stopped"
         self.event("stopped", {"captures": len(self.captured)})
+        if self.on_end:
+            try:
+                self.on_end(self)
+            except Exception as e:  # noqa: BLE001
+                self.event("info", {"message": f"No message about the scan: {e}"})
         if self.on_finished and self.captured:
             try:
                 self.on_finished(self.p.name)

@@ -48,8 +48,8 @@ DEFAULTS: dict = {
     "repair_mode": "auto",      # check and repair: "auto" = what is sure is done by itself, "ask" = nothing without a question
     "power_save": False,        # fewer worker processes, for slow computers and batteries
     # processing
-    "dpi": None,                # fixed value; otherwise automatic (cutting mat) or from field_width_mm
-    "field_width_mm": 460.0,    # fallback: width of the camera image at table height (for the DPI estimate)
+    "dpi": None,                # fixed value; otherwise from field_width_mm
+    "field_width_mm": 460.0,    # width of the camera image at table height: the size of the pages follows from it
     "focal_factor": 0.85,       # focal length in pixels = focal_factor * image width
     "keep_paper_tone": False,
     "keep_original": False,     # stamps, notes, stickers and everything else stay: nothing is taken out or filled in
@@ -117,6 +117,7 @@ DEFAULTS: dict = {
     "overlay_book": True,
     "overlay_objects": True,
     "overlay_spine": True,
+    "watermark": "standard",    # the small jbs mark at the foot of PDF pages: standard (books: imprint and last page; documents: none), every, off; the export views set it for all books at once
     "ocr": True,                # read the text on export (off for handwriting, photo albums, comics)
     "variants": ["color", "gray", "bw"],      # which PDFs an export writes (profiles set this)
 }
@@ -147,6 +148,7 @@ CHOICES = {"reflow": ("off", "pages", "long", "both"),
            "orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
            "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "paper_clean": ("off", "light", "normal", "strong"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
+           "watermark": ("off", "standard", "every"),
            "repair_mode": ("auto", "ask"), "doc_folders": ("none", "type", "year", "year/type")}
 
 

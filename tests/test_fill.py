@@ -63,5 +63,18 @@ a2 = capture(50, {"report": {"score": 70.0}})
 b2 = capture(50, {"report": {"score": 90.0}})
 res = fill.settle_pair(p, b2, {"L": 50, "R": 51}, a2, by_text=True)
 check("without hands the sharper shot still wins", res == (b2, a2), res)
+# a missing page that lies in the bin needs no new scan
+lost = capture(60); capture(62); capture(64)
+gone = next(pg.capture_id for pg in p.pages() if pg.label == "62")
+p.db.execute("UPDATE pages SET status='trash' WHERE capture_id=?", (gone,)); p.db.execute("UPDATE captures SET status='replaced' WHERE id=?", (gone,))
+(p.root / "cache" / "ocr").mkdir(parents=True, exist_ok=True)
+for part, n in (("L", 62), ("R", 63)):
+    (p.root / "cache" / "ocr" / f"s{gone:06d}_{part}.hocr").write_text(f"<div class='ocr_page' title='bbox 0 0 1000 1400'><span class='ocr_line' title='bbox 100 40 160 70'><span class='ocrx_word' title='bbox 100 40 160 70; x_wconf 95'>{n}</span></span></div>")
+fill.binned = lambda proj: [{"scan": gone, "status": "replaced", "file": ""}]
+hole = next(g for g in fill.gaps(p) if 62 in g["numbers"])
+check("the missing page is found in the bin", fill.in_bin(p, [hole]).get(hole["after"], {}).get("scan") == gone, fill.in_bin(p, [hole]))
+fill.take_out(p, gone)
+near = [pg.capture_id for pg in p.pages()]
+check("taken out it stands in its gap", not any(62 in g["numbers"] for g in fill.gaps(p)) and near.index(gone) == near.index(lost) + 2, near)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -54,6 +54,10 @@ The lamp next to the page count says whether everything is right with the light 
 
 At the right of the scan view the last captures of the session show as the **pages that were made of them** (straightened and evened), not as the raw pictures. Each capture is there at once, with its raw picture faded behind it, and the pages come in as soon as they are computed. A small label says which page was found (L or R). The strip scrolls sideways. A click opens the capture large: *Page*, *Filled in* (tinted: what was replaced, so that a clamp or a hand that was too close to the print shows) and *Raw*; there is also a button to retake it.
 
+## What the bell holds
+
+The list behind the bell keeps what happened, also while no browser was open: a finished or failed export, a finished check, a scan that ended, a disk that runs full, work in the background that keeps failing. There is one line per book and subject, a newer one takes the place of the older, and *Show* leads to the place it is about. A line counts as unread until you have looked at the list. Small words of confirmation ("Saved") only float past and are not kept.
+
 ## Messages that follow what is going on
 
 A message like "Still to scan while the book is here: pages 240-241" belongs to a condition. It appears once, changes its text by itself, and disappears when the condition is over (also while you scan, as soon as the page numbers of the new captures have been read). It does not pop up again and again: if it returns within five minutes it comes back quietly into the notice column and the bell.

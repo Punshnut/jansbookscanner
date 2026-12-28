@@ -9,7 +9,7 @@ The progress bars, the colours of the work and the gauges of the scan view are e
 **Tabs and more books next to each other.** Under the navigation every open book has a tab (title and view). Each tab keeps its own view and place, so book 1 can stay in the page editor while book 2 is read: a tab remembers the page, the scroll position, the reader's page and search hits, and survives a reload. *+* (or **Alt+T**) opens a search list of all books. **Right click** on a book (project list, library, start page), on a page card, or on a tab: open here, in a new tab, *to the right*, in a new window; page cards also open that very page and copy its link; tabs can be duplicated, closed, and put into **groups** (a coloured chip with a name in front of the tabs; click the chip to rename, recolour, ungroup or close the group; Shift while dragging a tab onto a grouped tab adds it). **To the right** puts another book next to this one in the same window, up to three, each with its own navigation, view and place, so books (or two views of one) can be compared; a bar above each moves it into a tab or closes it, the divider resizes them. The chain button makes all readers **turn pages together**, by the printed page number (a page that does not exist in the other book goes to the nearest page before it; without numbers by count). **Alt+Left/Right** and **Alt+1** to **Alt+9** change tabs; tabs can be dragged into another order. The path *jbs > book > view* (settings *orientation* and *orientation_place*) shows where you are in every pane while **Ctrl** or **Option** is held; it can also be shown always. Tabs and the other books belong to the window: a second window starts with its own. On narrow screens "to the right" opens a window.
 
 - **Start:** a quiet landing page: the name, the motto, a search field, *Continue with …* and *New project*. Scrolling shows the three books used last as larger cards, all other books below as one line each (cover, title, author, export state, pages; the buttons for scan, pages, read and export appear on hover), with links to *Projects* and *Library* in the heading. At the end: what is new in this version. *Library* keeps the shelf (series, tags, reading status) and the full-text search.
-- **Top right:** only what you need there: the language, the bell with the messages and the menu. While something runs, a chip in front of them says what (and how many pages a running scan has, from any view). A warning appears only when a tool is missing or less than 5 GB are free; otherwise the free space stands quietly at the foot of the menu.
+- **Top right:** only what you need there: the language, the free space, the bell with the messages and the menu. The free space is that of the disk your open book lies on, elsewhere that of the disk that takes new books; it turns yellow below 8 GB and red below 5 GB. Point at it (or tap it) to see every disk of your settings: folders for books, finished files and backups, also those that are not connected. A click opens *Storage*. While something runs, a chip in front of them says what (and how many pages a running scan has, from any view). A red chip appears when a tool is missing.
 - **Terminal:** the menu entry *Terminal* (or Ctrl+`) opens a panel at the bottom that mirrors the terminal where jbs runs: the same text with colours and progress bars, read-only, scrollable, with *Follow*, *Copy*, *Clear* and a line filter. The server keeps the latest 400 kB in memory only. Hints that only make sense in the terminal (how to quit) are not mirrored. Tasks write one friendly line each when they start, change step and end (time, kind, book).
 - **Projects:** create and choose projects.
 - **Scan:** live preview with overlay: a line around the book, the gutter, whole hands and other things on the book. What lies on print turns yellow and says so. With the autoscan running the outline
@@ -78,13 +78,17 @@ The menu at the top right offers two styles. **Cozy** (the default) looks like p
 - **HUD** names everything it found: both pages with their size and about how many lines of print it sees, the tilt of the gutter, every hand and object with its size and whether it is at the edge, on the page or over print. The line at the foot gives the resolution, brightness, movement and number of objects. Sizes and dpi need a mat with a centimetre grid that can be seen beside the book.
 - **Minimal** draws thin lines only.
 
+**The moment of the capture:** the picture stands still for a third to half a second with its outlines, in the colour of "saved", and a quiet light runs along its rim; then the live picture returns.
+
+**The pages beside the camera** appear at once as the photo, turn soft while they are straightened, and become the finished page. Reading the text happens beside it: a page that takes long to read does not hold up the pictures of the next ones.
+
 **A closed book** is recognised by itself between open pages: the outline follows its four sides, whatever its colour, and there is no gutter. The HUD then names the cover with its approximate size (it lies higher than the mat, so it measures about a tenth too large), how far it is turned, and what is at it: hands, clamps and other things, and reflections of the lamp that hide print. If the cover or the spine reaches out of the picture, all looks except *Minimal* say so. Two cases need the kind *Book cover* chosen first: a cover as black as the mat, and books scanned as single sheets, where a coloured sheet and a cover look alike.
 
 **The four small menus under the picture** hold what is set now and then; each shows its state, and one that differs from the plain case is marked blue:
 
 | Menu | What is in it |
 | --- | --- |
-| **Kind** | page, glossy page, book cover, book spine; burst mode; new document |
+| **Kind** | page, glossy page, book cover, book spine, flap with text, fold-out; burst mode; new document |
 | **Place** | append at the end, insert after a position, replace a page; the last capture |
 | **Display** | what is drawn on the picture, camera picture on or off, monitor, read along |
 | **Set-up** | light, test picture, sound, computing in the background |
@@ -113,7 +117,7 @@ Open a page in the Pages view and sort like photos in a photo library: **P** kee
 
 ### More in the page editor
 
-The tools are one row of small icons (the name and key are in the tooltip, the key is also printed on the icon), in groups: write (highlight **H**, note **N**, text **T**), clean (black out **S**, erase **R**, spot **P**, crop **C**), colour (recolour **F**) and page (picture area **B**, corners **E**).
+The tools are a small toolbox of two rows (the name and key are in the tooltip, the key is also printed on the icon). First row, write and clean: highlight **H**, note **N**, text **T**, black out **S**, erase **R**, spot **P**, crop **C**. Second row, colour and page: recolour **F**, picture area **B**, corners **E**. Below it are the options of the tool, sliders for brightness, tilt, contrast and black point (double click: back to 0) and the list of areas. Turning and zoom are above the page.
 
 - **Text (T):** every recognised word is a box. Click one to correct it (Enter stores the correction, Tab jumps to the next doubtful word, Esc cancels). **Ctrl+Enter** sets the new word into the picture instead: either with letters cut from other words of the same page (the look of the book) or in the closest shipped font; it sits on the baseline of its line, with the size and ink of the line. Pages with such words are named in the report and in the PDF metadata, the raw picture is untouched. **Shift+click** opens the whole line as one field (same number of words). *Replace in the whole book* searches and replaces words over all pages; it shows how many words it finds first.
 - **Recolour (F):** drag an area. *Aa* gives text and lines the colour (the soft edges stay soft), the picture button turns pictures to the hue, the arrows swap one colour for another (pick it with Alt+click on the page or the dropper). The swap can be done on every page of the book at once, for example all red headings.
@@ -150,6 +154,15 @@ The Export view starts with a short **Before you start** card: how many pages be
 Set the mode and type of one page right (the first double page, a run of pictures), then choose under **Take mode and type over to** whether the same goes to *this and all following pages*, *every other page from here*, *the same side from here on* or *all pages*, and press **Apply to these**. Pages can still be changed one by one afterwards. In the terminal: `./jbs apply <project> <position> --scope following|every_other|same_side|all|selection --fields mode,type`. Cut and brightness are book-wide anyway (`crop_to`, the evening-out settings), so they need no copying.
 
 
+
+## Turning pages in the reader
+
+The pages next to the open one are kept ready, so both pages of a spread appear together. How a turn looks follows the style (Settings > Style):
+
+- **Cozy:** the leaf bends over the spine like paper, with light and shade. Its outer edge lifts a little under the mouse.
+- **Clean:** the pages slide straight to the side.
+
+Turn with the arrow keys, the buttons, a click on the outer edge of the page, or by **pulling the outer edge** with the mouse: let go early and the page falls back. On a touch screen swipe anywhere on the page. The text stays free to be selected. Holding an arrow key leafs through at once, and with "reduce motion" in the system settings the pages change without a movement.
 
 ## Pictures in the reader
 

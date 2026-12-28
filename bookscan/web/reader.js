@@ -14,7 +14,8 @@ async function viewRead() {
       <span class="row" style="gap:6px"><input id="rFind" type="search" size="11" placeholder="${esc(t("Find in this book"))}" value="${esc(READ.hl || "")}" aria-label="${esc(t("Find in this book"))}"><button class="b ic sm" id="rHitPrev" aria-label="${esc(t("Previous hit"))}" title="${esc(t("Previous hit"))}">↑</button><button class="b ic sm" id="rHitNext" aria-label="${esc(t("Next hit"))}" title="${esc(t("Next hit"))}">↓</button><span id="rHits" class="hint"></span></span><span class="sp"></span>
       <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rSpeak"></button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button>
       <details class="rmore"><summary class="b ic" title="${esc(t("More"))}" aria-label="${esc(t("More"))}">⋯</summary><div class="ctx"><button id="rGallery">${esc(t("All pictures"))}</button><button id="rShot">${esc(t("Copy as picture"))}</button><button id="rBib">BibTeX</button><label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label></div></details></div>
-    <div class="spread" id="rPages"></div>`;
+    <div class="spread" id="rPages"><div class="book3" id="rBook"></div><i class="pgrip hidden" id="rGripL"></i><i class="pgrip hidden" id="rGripR"></i><span class="spin hidden" id="rWait" aria-hidden="true"></span></div>`;
+  flipReset(); flipHands($("#rPages"));
   $("#rPrev").onclick = () => turn(-1); $("#rNext").onclick = () => turn(1);
   $("#rView").onclick = () => { READ.single = !READ.single; localStorage.setItem("readSingle", READ.single ? "1" : "0"); paintRead(); };
   $("#rCopy").onclick = copyCited;
@@ -46,7 +47,7 @@ function readOn() {
     const d = S.view === "read" && !document.hidden ? await askQuiet(P("read")) : null;
     if (d && d.pages.length && d.pages.map((p) => p.key).join() !== READ.pages.map((p) => p.key).join()) {
       const here = READ.pages[READ.at] && READ.pages[READ.at].key;
-      READ.pages = d.pages; await loadFigures();
+      READ.pages = d.pages; await loadFigures(); flipReset(); $("#rBook")?.replaceChildren();
       READ.at = READ.follow ? d.pages.length - 1 : Math.max(0, d.pages.findIndex((p) => p.key === here));
       if (!String(window.getSelection())) paintRead();              // never pull the page away under a selection
     }
@@ -59,31 +60,39 @@ function shown() {
   const left = READ.at === 0 ? 0 : READ.at - ((READ.at - 1) % 2);
   return left === 0 ? [0] : [left, left + 1].filter((i) => i < READ.pages.length);
 }
-function turn(step) {
-  const now = shown();
-  READ.at = Math.max(0, Math.min(READ.pages.length - 1, step > 0 ? now[now.length - 1] + 1 : now[0] - 1));
-  paintRead();
+/** The pages after or before the open ones; null at the end of the book. */
+function nextIds(step) {
+  const now = shown(), at = step > 0 ? now[now.length - 1] + 1 : now[0] - 1;
+  if (at < 0 || at >= READ.pages.length) return null;
+  const was = READ.at; READ.at = at; const ids = shown(); READ.at = was;
+  return ids;
 }
-function paintRead() {
-  const box = $("#rPages"); if (!box) return;
+function turn(step) {
+  const ids = nextIds(step); if (!ids) return;
+  READ.at = ids[0]; paintRead();
+}
+function readLabels() {
   const ids = shown();
   $("#rSpeak").textContent = SPEAK.on ? t("Stop reading") : t("Read aloud");
   $("#rView").textContent = READ.single ? t("Two pages") : t("One page");
   $("#rWhere").textContent = ids.map((i) => READ.pages[i].label || "-").join(" · ") + `  (${ids[0] + 1}/${READ.pages.length})`;
-  box.replaceChildren(...ids.map((i) => {
-    const pg = READ.pages[i];
-    const sheet = el(`<figure class="sheet" data-key="${esc(pg.key)}" data-label="${esc(pg.label || "")}"><img alt="${esc(t("Page {n}", { n: pg.label || i + 1 }))}" src="/api/${P("images/render/" + pg.key)}?w=1200"><div class="words"></div></figure>`);
-    const img = sheet.querySelector("img");
-    img.onerror = () => { img.onerror = null; sheet.dataset.flat = "1"; sheet.querySelectorAll(".figspot").forEach((x) => x.remove()); img.src = `/api/${P("images/page/" + pg.key)}?w=1200`; };
-    img.onload = () => { layWords(sheet, pg); markHits(sheet, pg); };
-    for (const f of (READ.figs && READ.figs[pg.key]) || []) {                     // the pictures of the page: a click enlarges them
-      const [x0, y0, x1, y1] = onScreen(pg.geo, ...f.share), label = f.caption || (f.own ? f.own : kindName(f));
-      const b = el(`<button type="button" class="figspot" style="left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%" aria-label="${esc(t("Enlarge: {what}", { what: label }))}" title="${esc(t("Enlarge: {what}", { what: label }))}"></button>`);
-      b.onclick = () => openFigure(READ.figList.indexOf(f));
-      sheet.appendChild(b);
-    }
-    return sheet;
-  }));
+  $("#rPrev").disabled = !nextIds(-1); $("#rNext").disabled = !nextIds(1);
+}
+/** Bring the page READ.at onto the screen (flip.js turns to it). */
+function paintRead(quick) {
+  if (!$("#rBook")) return;
+  readLabels(); flipShow(shown(), quick === true);
+}
+/** The sheet of one page: its picture, the words over it, a button over every picture of the page. */
+function makeSheet(pg, i) {
+  const sheet = el(`<figure class="sheet" data-key="${esc(pg.key)}" data-label="${esc(pg.label || "")}"><img alt="${esc(t("Page {n}", { n: pg.label || i + 1 }))}" draggable="false"><div class="words"></div></figure>`);
+  for (const f of (READ.figs && READ.figs[pg.key]) || []) {                     // the pictures of the page: a click enlarges them
+    const [x0, y0, x1, y1] = onScreen(pg.geo, ...f.share), label = f.caption || (f.own ? f.own : kindName(f));
+    const b = el(`<button type="button" class="figspot" style="left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%" aria-label="${esc(t("Enlarge: {what}", { what: label }))}" title="${esc(t("Enlarge: {what}", { what: label }))}"></button>`);
+    b.onclick = () => openFigure(READ.figList.indexOf(f));
+    sheet.appendChild(b);
+  }
+  return sheet;
 }
 /** The headings of the book (from the last export): a click turns to the page; the controls correct them (depth, "not a heading"); the next
  * export writes the text and the PDF bookmarks that way. */
@@ -141,16 +150,17 @@ async function markHits(sheet, pg) {
 async function layWords(sheet, pg) {
   const d = await api(P(`text/${pg.pos}/words`)).catch(() => null);
   if (!d || !d.words.length || !sheet.isConnected) return;
-  const layer = sheet.querySelector(".words"), W = sheet.clientWidth, H = sheet.clientHeight;
-  layer.replaceChildren(...d.words.flatMap((w) => {
+  const layer = sheet.querySelector(".words"), W = sheet.clientWidth;
+  layer.replaceChildren(...d.words.map((w) => {
     const s = document.createElement("span");
     s.textContent = w[1];
     const [a0, b0, a1, b1] = onScreen(sheet.dataset.flat ? null : pg.geo, w[3], w[4], w[5], w[6]);                 // the words are placed on the straightened page, the picture shows the rendering
-    Object.assign(s.style, { left: `${a0 * 100}%`, top: `${b0 * 100}%`, fontSize: `${(b1 - b0) * H}px` });
+    Object.assign(s.style, { left: `${a0 * 100}%`, top: `${b0 * 100}%`, fontSize: `${(b1 - b0) * 100}cqh` });                      // in shares of the sheet: a resized window needs no new measuring
     s.dataset.w = (a1 - a0) * W;
-    return [s, document.createTextNode(" ")];
+    return s;
   }));
-  layer.querySelectorAll("span").forEach((s) => { if (s.offsetWidth) s.style.transform = `scaleX(${Number(s.dataset.w) / s.offsetWidth})`; });
+  const all = [...layer.querySelectorAll("span")], wide = all.map((s) => s.offsetWidth);        // measure all, then write all
+  all.forEach((s, i) => { if (wide[i]) s.style.transform = `scaleX(${Number(s.dataset.w) / wide[i]})`; s.append(" "); });         // the space belongs to the word: between placed words it would be lost when copying
 }
 /** A place given in shares of the straightened page, as shares of the page picture on screen (the rendering has the page set into the canvas of the book). */
 const onScreen = (geo, x0, y0, x1, y1) => { const g = geo || [1, 1, 0, 0]; return [g[2] + x0 * g[0], g[3] + y0 * g[1], g[2] + x1 * g[0], g[3] + y1 * g[1]]; };

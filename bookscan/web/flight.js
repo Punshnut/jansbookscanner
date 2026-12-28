@@ -10,5 +10,5 @@
   }, true);
   document.addEventListener("keydown", (e) => { if (!["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) send("key", { key: e.key }); }, true);
   const show = window.toast;
-  window.toast = function (msg, kind, action) { send("message", { message: String(msg).slice(0, 300), level: kind || "" }); return show(msg, kind, action); };
+  window.toast = function (msg, kind, ...more) { send("message", { message: String(msg).slice(0, 300), level: kind || "" }); return show(msg, kind, ...more); };
 })();

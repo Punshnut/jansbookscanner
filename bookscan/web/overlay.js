@@ -29,6 +29,7 @@ function withinBook(spine, book) {
 }
 /** A new measurement came with the event stream. */
 function takeOutline(d) {
+  if (S.held) { S.outlineNext = d; return; }
   const old = S.outline || {};
   if (d.book && d.book.length > 2) {
     d.book = fromTopLeft(d.book);
@@ -119,9 +120,22 @@ function paintFoot() {
   const d = S.outline || {}, on = (d.cfg || {}).style === "hud" && !!S.viewer, run = S.scan.running, L = (run ? S.scan.light : S.previewLight) || {}, m = run ? S.scan.motion : S.previewMotion, num = (v, n) => Number(v).toLocaleString(document.documentElement.lang || undefined, { minimumFractionDigits: n, maximumFractionDigits: n });
   setHtml(box, on ? [d.dpi && [t("Resolution"), d.dpi + " dpi"], L.brightness != null && [t("Brightness"), L.brightness], m != null && [t("Movement"), num(m, 1)], d.things && [t("Objects"), d.things.length]].filter(Boolean).map(([k, v]) => `<span>${esc(k)} <b>${esc(String(v))}</b></span>`).join("") : "");
 }
+/** The moment of the capture: the picture stands still for a third to half a second, with the outlines on it as they were (each look in its own way, now in the colour of
+ * "saved"), a quiet light runs along the rim of the picture, then the live picture comes back softly. No bright flash: it was restless to look at. */
+const HOLD_MS = { cozy: 480, clean: 320 };
+function holdMoment() {
+  const img = $("#pv"), box = img && img.parentElement; if (!box || !S.viewer || !img.naturalWidth || document.hidden) return;
+  let still = $("#pvStill"); if (!still) { still = el('<canvas id="pvStill" aria-hidden="true"></canvas>'); img.after(still); }
+  const k = Math.min(1, (box.clientWidth * (devicePixelRatio || 1)) / img.naturalWidth);
+  try { still.width = Math.round(img.naturalWidth * k); still.height = Math.round(img.naturalHeight * k); still.getContext("2d").drawImage(img, 0, 0, still.width, still.height); } catch { return; }
+  cancelAnimationFrame(takeOutline.f); drawOutline(1);
+  S.held = true; box.classList.add("held"); restart(box, "shot");
+  clearTimeout(holdMoment.t);
+  holdMoment.t = setTimeout(() => { S.held = false; box.classList.remove("held"); const d = S.outlineNext; S.outlineNext = null; if (d) takeOutline(d); paintOutline(); }, HOLD_MS[document.documentElement.dataset.skin === "clean" ? "clean" : "cozy"]);
+}
 /** What the scan is doing shows in the outline: it steps back while a page is turned, fills while the book rests, and is full when the picture is taken. */
 function paintOutline() {
-  const svg = $("#ov"); if (!svg) return;
+  const svg = $("#ov"); if (!svg || S.held) return;
   const s = S.scan, auto = s.running && !s.paused && s.mode === "auto";
   const state = !auto ? "" : /hand/i.test(s.status || "") ? "hand" : ["moving", "settling", "burst"].includes(s.state) ? s.state : "";
   svg.style.setProperty("--settle", (Number(s.settle_s) || 1) + "s");

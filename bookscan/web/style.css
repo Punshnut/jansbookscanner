@@ -48,7 +48,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--di
 .lamp{width:22px;height:22px;border-radius:50%;background:#555}.lamp.green{background:var(--ok)}.lamp.yellow{background:var(--warn)}.lamp.red{background:var(--bad)}
 .bar{height:6px;background:var(--panel2);border-radius:2px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--acc);width:0;transition:width .25s}
 .hints{color:var(--warn);font-size:14px;min-height:20px}
-.strip{display:flex;gap:8px;overflow-x:auto;padding:4px 0;max-width:100%}.strip img{height:84px;flex:none;border-radius:var(--r)}
+.strip{display:flex;gap:8px;overflow-x:auto;padding:4px 0;max-width:100%}
 .pg{background:var(--panel);border-radius:var(--r);overflow:hidden;cursor:pointer;position:relative}
 .pg:hover{box-shadow:var(--shadow)}.pg img{width:100%;min-height:40px;display:block;background:#000}
 .pg .t{display:flex;justify-content:space-between;padding:6px 9px;font-size:13px}.pg .dot{position:absolute;top:8px;right:8px;width:12px;height:12px;border-radius:50%}
@@ -64,7 +64,6 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px
 .toast.bad{border-left:4px solid var(--bad)}.toast.ok{border-left:4px solid var(--ok)}
 .job{margin:8px 0}.job .bar{margin-top:6px}.bar.all{background:var(--line);height:4px}.bar.all>i{background:color-mix(in srgb,var(--acc) 55%,var(--dim));opacity:1}.seg{display:inline-flex;background:var(--panel2);border-radius:var(--r);overflow:hidden}
 .seg button{background:none;border:0;color:var(--dim);padding:8px 14px;font:inherit;cursor:pointer}.seg button.on{background:var(--acc);color:var(--accfg);font-weight:600}
-kbd{background:var(--panel2);border-radius:2px;padding:1px 6px;font-size:12px}
 .set{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 
 
@@ -209,8 +208,8 @@ i.mark{position:absolute;background:rgba(232,182,79,.3);border:1px solid rgba(18
 .hero .ring.full{--p:100%;animation:none}
 @property --p{syntax:"<percentage>";inherits:false;initial-value:0%}
 @keyframes fill{to{--p:100%}}
-.flat{display:flex;gap:10px;min-height:min(30vh,260px);align-items:flex-start}.flat .flatempty{margin:auto}.flat img{flex:1;min-width:0;max-width:50%;height:auto;border-radius:var(--r);box-shadow:var(--shadow)}
-.flat img.waiting{aspect-ratio:3/4;min-height:160px;background:var(--panel2);color:transparent}
+.flat{display:flex;gap:10px;height:max(170px,30vh);align-items:stretch;justify-content:center}.flat .flatempty{margin:auto}
+.flat .pgshot{flex:0 1 auto;height:100%;min-width:0;max-width:calc(50% - 5px);box-shadow:var(--shadow)}.flat .pgshot:only-child{max-width:100%}
 /* neighbours of the open page in the page window */
 .dstrip{display:flex;gap:6px;justify-content:center;margin-top:8px;flex-wrap:wrap}.dstrip button{background:none;border:2px solid transparent;border-radius:var(--r);padding:2px;cursor:pointer;color:var(--dim)}
 .dstrip button.on{border-color:var(--acc);color:var(--fg)}.dstrip img{display:block;height:54px;width:auto;min-width:36px}.dstrip small{display:block;font-size:11px}
@@ -224,7 +223,9 @@ i.hit{position:absolute;background:rgba(232,182,79,.38);box-shadow:0 0 0 1px rgb
 .palbox{background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);width:min(560px,92vw);align-self:start;margin-top:12vh;overflow:hidden}
 #palQ{width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 16px;font-size:16px;background:transparent;color:var(--fg);outline:none}
 #palList{list-style:none;margin:0;padding:6px;max-height:50vh;overflow:auto}#palList li{display:flex;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:2px;cursor:pointer}
-#palList li.on{background:var(--panel2)}#palList li.none{color:var(--dim);cursor:default}kbd{font:12px ui-monospace,monospace;color:var(--dim);background:var(--panel2);padding:1px 6px;border-radius:2px}
+#palList li.on{background:var(--panel2)}#palList li.none{color:var(--dim);cursor:default}
+/* key hints: everything is mixed from the text colour of what they sit on, so they are readable on any button in any theme; the letter clear, the cap faint */
+kbd{--k:78%;font:500 12px ui-monospace,monospace;color:color-mix(in srgb,currentColor var(--k),transparent);background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 32%,transparent);border-bottom-color:color-mix(in srgb,currentColor 55%,transparent);padding:0 5px;border-radius:3px}
 table.keys td{padding:5px 14px 5px 0}
 .card a{color:var(--acc)}
 /* short name in the header, the long one small above the start title and large as the signature in the footer */
@@ -267,9 +268,23 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid
 @media(prefers-contrast:more){:root{--line:#6b6353;--dim:#3d4352}:root[data-theme=dark]{--line:#8b93a5;--dim:#c6ccd9}.card,.pg,.hero{border:1px solid var(--line)}body::before{display:none}}
 /* reader */
 .readbar{margin-bottom:12px}.readbar label{gap:6px}
-.spread{display:flex;justify-content:center;gap:4px;align-items:flex-start}
-.sheet{position:relative;margin:0;flex:0 1 auto;box-shadow:var(--shadow);background:#fff}
-.sheet img{display:block;max-height:calc(100vh - var(--hdr,0px) - 110px);max-width:100%}
+/* the open book (flip.js): every sheet is placed from the spine, which stands in the middle; sheets out of sight stay ready */
+.spread{position:relative;overflow:clip;overflow-clip-margin:14px;touch-action:pan-y pinch-zoom}
+.book3{position:absolute;left:50%;top:0;width:0;height:100%;perspective:2600px;perspective-origin:0 42%}
+.sheet{position:absolute;left:0;top:0;margin:0;box-shadow:var(--shadow);background:#fff;container-type:size}
+.sheet.off{visibility:hidden;transform:none}
+.sheet img{display:block;width:100%;height:100%}
+.pgrip{position:absolute;top:0;z-index:4;cursor:grab;touch-action:pan-y}.spread.pulling,.spread.pulling .pgrip{cursor:grabbing}
+#rWait{position:absolute;left:50%;top:18px;z-index:5}
+.leaf{position:absolute;left:0;top:0;width:0;transform-style:preserve-3d;z-index:3;pointer-events:none}
+.strip3{position:absolute;left:0;top:0;height:100%;transform-origin:0 50%;transform-style:preserve-3d}
+.strip3 .face{position:absolute;inset:0 -1px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
+.strip3 .face.b{transform:rotateY(180deg)}.strip3 .face canvas{display:block;width:100%;height:100%}
+.strip3 .face i,.sheet .cast{position:absolute;inset:0;opacity:0;pointer-events:none}
+.strip3 .face i{background:linear-gradient(90deg,#1d1408,transparent)}.strip3 .face i.r{background:linear-gradient(270deg,#1d1408,transparent)}
+.sheet .cast{background:linear-gradient(90deg,#1d1408b0,#1d140830 45%,transparent)}.sheet .cast.L{background:linear-gradient(270deg,#1d1408b0,#1d140830 45%,transparent)}
+:root:not([data-skin=clean]) .sheet[data-side=L]::after,:root:not([data-skin=clean]) .sheet[data-side=R]::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#2a1c0a2e,#2a1c0a0d 4%,transparent 9%)}
+:root:not([data-skin=clean]) .sheet[data-side=L]::after{background:linear-gradient(270deg,#2a1c0a2e,#2a1c0a0d 4%,transparent 9%)}
 .sheet .words{position:absolute;inset:0;overflow:hidden;line-height:1}
 .sheet .words span{position:absolute;white-space:pre;color:transparent;transform-origin:left top;cursor:text}
 .sheet .words ::selection{background:color-mix(in srgb,var(--acc) 33%,transparent);color:transparent}
@@ -344,7 +359,7 @@ html{scrollbar-gutter:stable}
 /* ---- what is happening ---- */
 button.loading{position:relative;pointer-events:none;color:transparent!important}
 button.loading::after{content:"";position:absolute;left:calc(50% - 8px);top:calc(50% - 8px);width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--acc);animation:turn .8s linear infinite}
-.pg img,.strip img,.flat img,.edges img,.shot>img,.adv img,.pcard img{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/300% 100%;animation:shimmer 1.6s linear infinite}
+.pg img,.edges img,.shot>img,.adv img,.pcard img{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/300% 100%;animation:shimmer 1.6s linear infinite}
 @keyframes shimmer{to{background-position:-300% 0}}
 img.loaded{animation:none!important;background:#1a1a1a!important}
 .act{gap:7px;min-width:172px;max-width:250px;overflow:hidden;white-space:nowrap}.act i{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--line);box-sizing:border-box}
@@ -366,7 +381,6 @@ body:not(.v-scan) .stack{bottom:calc(18px + var(--work,0px))}
 body.v-scan #banner{left:30px;right:auto;max-width:560px;bottom:calc(84px + var(--work,0px))}
 #banner,body.v-scan #banner{bottom:auto;top:calc(var(--hdr,64px) + 8px);left:18px;right:18px;margin:0 auto;max-width:720px}
 .place{margin-top:8px;align-items:center!important}.place code{font-size:12.5px;word-break:break-all}
-.sheet img{min-height:240px}
 .redo{color:var(--warn);font-weight:700;font-size:16px;margin-inline-start:4px;cursor:help}
 .stale{display:flex;gap:14px;margin-bottom:14px;border-left:5px solid var(--warn)}.stale .redo{font-size:30px;line-height:1;cursor:default}.stale ul{margin:6px 0 0;padding-left:18px}
 .todo{margin-top:8px;align-items:center!important;flex-wrap:nowrap!important}.todo.bad .nicon{background:var(--bad);color:var(--onsolid)}.todo.bad .nicon::before{content:"!"}.todo.warn .nicon{background:var(--warn)}.todo.warn .nicon::before{content:"!"}
@@ -381,9 +395,8 @@ button.b.working::before{content:"";display:inline-block;width:11px;height:11px;
 .closing .card{width:min(420px,calc(100vw - 40px));text-align:center;box-shadow:var(--shadow)}.closing .bar{height:8px;margin:16px 0 10px}
 .endlinks{display:flex;gap:6px 14px;justify-content:center;flex-wrap:wrap;margin-top:14px;font-size:12px}.endlinks a{color:var(--dim)}.endlinks a:hover{color:var(--accent)}
 .endback{margin-top:14px}.endback .b{display:inline-block;text-decoration:none}.endback.hidden{display:none}
-button kbd{margin-inline-start:6px;background:none;border:1px solid currentColor;opacity:.55;font-size:11px;padding:0 5px}
-#menuPop kbd{float:right;margin-inline-start:14px;opacity:.6}
-button.bad kbd,button.pri kbd{opacity:.85}
+button kbd{margin-inline-start:6px;font-size:11px;align-self:center}
+button.pri kbd{--k:86%}button.bad kbd{--k:96%}
 .finding{display:flex;gap:12px;align-items:center;margin-top:8px;padding:8px;border-radius:var(--r);background:var(--panel2);flex-wrap:wrap}
 .finding img{width:96px;height:72px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.finding .acts{display:flex;gap:6px;flex-wrap:wrap}
 .finding.kf{outline:2px solid var(--acc);outline-offset:1px}.finding:focus-visible{outline:2px solid var(--acc)}
@@ -420,7 +433,6 @@ body.v-scan .scanside .adv,body.v-scan .scanside .adv.heavy{background:var(--hwa
 .found{display:flex;flex-wrap:wrap;gap:4px}.found .use{font-size:12px;padding:2px 8px;text-align:left}
 .z{position:absolute}
 .z.live{cursor:move}.z u{position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:50%;background:var(--acc);border:2px solid var(--panel);cursor:nwse-resize}.z.crop u{right:0;bottom:0}
-.ed-bright{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.ed-bright>span{margin-right:auto}.ed-bright b{min-width:2em;text-align:center}.ed-bright #edZoom{margin-left:auto}.ed-bright #edZoom.on{background:var(--acc);color:var(--accfg)}
 .ed-stage.zoomed{display:block;overflow:auto;max-height:calc(94vh - 110px)}.ed-stage.zoomed .ed-paper{width:220%}.ed-stage.zoomed .ed-paper img{max-width:none;max-height:none;width:100%}
 .z.mark,.z.note{mix-blend-mode:multiply}.z.note{outline:2px solid var(--acc)}
 .z.yellow{background:var(--hl-yellow)}.z.green{background:var(--hl-green)}.z.blue{background:var(--hl-blue)}.z.pink{background:var(--hl-pink)}
@@ -472,14 +484,15 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
   body.v-scan .scanmain .preview img{position:absolute;inset:0}
   body.v-scan .scanside>*{flex:none}
   body.v-scan .scanside .notices{flex:1 1 0;min-height:0;margin-top:0;overflow-y:auto}
-  body.v-scan .scanside .flat img{max-height:30vh;object-fit:contain}
 }
-/* ---- feedback that can be seen from the book: a flash on the camera, the count steps up, the new picture slides in ---- */
-.preview.shot::after{content:"";position:absolute;inset:0;background:#fff;pointer-events:none;animation:shotflash .45s ease-out forwards}
-@keyframes shotflash{from{opacity:.55}to{opacity:0}}
+/* ---- feedback that can be seen from the book: the picture stands still for a moment and a light runs along its rim (holdMoment), the count steps up, the new picture slides in ---- */
+#pvStill{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;opacity:0;transition:opacity .38s var(--ease)}
+.preview.held #pvStill{opacity:1;transition:none}:root[data-skin=clean] #pvStill{transition-duration:.18s}
+.preview.shot::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;box-shadow:inset 0 0 0 3px var(--m-ok),inset 0 0 64px color-mix(in srgb,var(--m-ok) 55%,transparent);animation:shotrim 1.05s ease-in-out}
+:root[data-skin=clean] .preview.shot::after{box-shadow:inset 0 0 0 4px var(--m-ok);animation:shotrim .6s ease-out}
+@keyframes shotrim{0%{opacity:0}18%,48%{opacity:1}100%{opacity:0}}
 .count b{display:inline-block;font:inherit}.count b.up{animation:countup .5s cubic-bezier(.2,.8,.3,1.4)}
 @keyframes countup{0%{transform:translateY(.35em);opacity:0}}
-.strip img.new{animation:slidein .4s cubic-bezier(.2,.8,.3,1)}
 @keyframes slidein{from{transform:translateX(-24px) scale(.85);opacity:0}}
 .progress{height:7px;margin-top:8px;border-radius:0;background:color-mix(in srgb,var(--fg) 8%,var(--panel2));box-shadow:inset 0 1px 2px color-mix(in srgb,var(--fg) 14%,transparent);overflow:visible}
 
@@ -526,6 +539,9 @@ header{align-items:flex-start}
 #ov[data-state=settling]:not(.nobook) .ovready{opacity:1;stroke-dashoffset:0;transition:stroke-dashoffset var(--settle,1s) linear,opacity .15s}
 #ov[data-state=burst]:not(.nobook) .ovready{opacity:1;stroke-dashoffset:0;transition:none}
 #ov[data-state=hand] .ovline{stroke:var(--warn);stroke-width:2.5}
+/* the held moment, each look in its own way: Coloured tints the book, HUD marks its corners, Minimal keeps a line */
+.held #ov path{transition:none}.held #ov:not(.nobook) .ovready{opacity:1;stroke-dashoffset:0;transition:none}.held #ov .ovline,.held #ov .ovthings,.held #ov .ovtext,.held #ov .ovmarks{opacity:.92}.held #ovTags{opacity:1}
+.held #ov[data-look=calm] .ovready{fill:color-mix(in srgb,var(--m-ok) 14%,transparent)}.held #ov[data-look=hud] .ovready{stroke-width:2}.held #ov[data-look=hud] .ovmarks.ovlight{stroke:var(--m-ok);stroke-width:3.5}.held #ov[data-look=minimal] .ovready{stroke-width:1.75}
 @media (prefers-reduced-motion:reduce){#ov,#ov path,#ov[data-state=settling]:not(.nobook) .ovready{transition:none}}
 /* the tags of the overlay: small dark plates, because they lie on a photo in the light and in the dark theme alike */
 #ovTags{position:absolute;inset:0;pointer-events:none;transition:opacity .25s}#ovTags.off{opacity:0}#ovTags[data-state=moving]{opacity:.15}
@@ -757,7 +773,7 @@ label:not(.chk):not(.sw):has(>input[type=checkbox]),label:not(.chk):not(.sw):has
 
 /* the top bar: one height for every chip, the long book title is cut with dots, never pushes its neighbours */
 .status{align-items:center;gap:8px;flex-wrap:nowrap}
-#menuPop button kbd{float:inline-end;margin-inline-start:14px;color:var(--dim)}#menuPop .msys{margin:8px 10px 4px;font-size:12.5px}#sys{border:0;cursor:pointer;font:inherit;font-size:12.5px}
+#menuPop button kbd{float:inline-end;margin-inline-start:14px}#sys,#disk{border:0;cursor:pointer;font:inherit;font-size:12.5px}
 .status .chip,.status select.chip,.status #langBtn{min-height:32px;display:inline-flex;align-items:center;border-radius:var(--r)}
 
 .status .menuBtn{min-height:32px;min-width:34px;align-items:center}
@@ -888,7 +904,7 @@ label.sw{display:block;margin:0;padding:0;border:0;border-radius:0;line-height:0
 .tabmenu .tlist{display:flex;flex-direction:column;gap:1px;max-height:50vh;overflow:auto}.tabmenu button.hot{background:var(--panel2)}
 .ctx{position:fixed;z-index:60;min-width:210px;background:var(--panel);box-shadow:var(--shadow);border-radius:var(--r);padding:5px;display:flex;flex-direction:column}
 .ctx button{display:flex;justify-content:space-between;gap:18px;text-align:start;padding:7px 10px;border:0;border-radius:3px;background:none;color:var(--fg);font:inherit;cursor:pointer}
-.ctx button:hover,.ctx button:focus-visible{background:var(--panel2)}.ctx button:disabled{opacity:.4;cursor:default}.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 2px}.ctx kbd{color:var(--dim)}
+.ctx button:hover,.ctx button:focus-visible{background:var(--panel2)}.ctx button:disabled{opacity:.4;cursor:default}.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
 :root{--pane:46vw}
 body.split header,body.split main,body.split #banner,body.split footer{margin-right:var(--pane)}
 body.split .drawer{right:calc(var(--pane) + 10px)}
@@ -940,6 +956,7 @@ body.split .drawer{right:calc(var(--pane) + 10px)}
 .xg{border-bottom:1px solid var(--line)}.xg>summary{display:flex;align-items:baseline;gap:10px;padding:8px 2px;cursor:pointer;list-style:none}.xg>summary::-webkit-details-marker{display:none}
 .xg>summary::before{content:"\203A";color:var(--dim);transition:transform .15s;width:10px;display:inline-block}.xg[open]>summary::before{transform:rotate(90deg)}
 .xg>summary small{color:var(--dim);font-size:12.5px}.xgb{padding:2px 0 10px 18px;display:flex;flex-direction:column;gap:8px}.xrow{gap:8px 18px;align-items:center}
+.xwm{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;min-height:52px;padding:12px 2px 4px}.xwm .hint{flex:1 1 260px}.xwm .seg button{padding:6px 12px}
 .xo.hidden,.xg.hidden{display:none}.xpanel.searching .xg>summary small{display:none}
 
 /* Start: shelf and projects in one view */
@@ -1095,11 +1112,16 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
   background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line);transition:box-shadow .25s ease,transform .25s ease}
 .strip .cap:hover{transform:translateY(-1px);box-shadow:inset 0 0 0 1px var(--acc),var(--shadow)}.strip .cap:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .strip .cap.ready{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--m-ok) 55%,var(--line))}
-.strip .capph{position:absolute;inset:3px;border-radius:calc(var(--r) - 1px);background-size:cover;background-position:center;filter:blur(3px) saturate(.8);opacity:.45;transition:opacity .4s ease}
-.strip .cap.ready .capph{opacity:0}
+.strip .capph{position:absolute;inset:3px;border-radius:calc(var(--r) - 1px);background-size:cover;background-position:center}.strip .cap.has .capph{display:none}
 .strip .capimgs{position:relative;display:flex;gap:4px;align-items:stretch}
-.strip .capp{position:relative;display:block}.strip .capp img{height:92px;width:auto;min-width:50px;display:block;border-radius:calc(var(--r) - 1px);background-color:var(--panel);opacity:1;transition:opacity .4s ease}
-.strip .capp img.waiting{opacity:.2}
+.strip .capp{position:relative;display:block}.strip .pgshot{height:92px;border-radius:calc(var(--r) - 1px)}
+/* a page as it comes into being (pageFrame): the photo, soft while it is worked on, the finished page out of the softness; Clean does the same shorter and with less */
+.pgshot{--soft:7px;--come:.7s;position:relative;display:block;overflow:hidden;border-radius:var(--r);background:var(--panel2);aspect-ratio:var(--ar,.72);transition:aspect-ratio var(--come) var(--ease)}
+.flat .pgshot{--soft:12px;--come:.9s}:root[data-skin=clean] .pgshot{--soft:3px;--come:.35s}
+.pgshot img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;transition:opacity var(--come) var(--ease),filter var(--come) var(--ease)}
+.pgshot .pgraw:not(.in){opacity:0}.pgshot .pgfin{opacity:0;filter:blur(var(--soft))}.pgshot[data-step=work] .pgraw{filter:blur(var(--soft))}
+.pgshot[data-step=done] .pgfin{opacity:1;filter:none}.pgshot[data-step=done] .pgraw{opacity:0;filter:blur(var(--soft));transition-delay:calc(var(--come)*.6)}
+@media (prefers-reduced-motion:reduce){.pgshot,.pgshot img,#pvStill{transition:none}}
 .strip .chip{position:absolute;left:4px;bottom:4px;font:600 11px/1 var(--font,system-ui);font-style:normal;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--fg);backdrop-filter:blur(3px)}
 .strip .chip.found{box-shadow:inset 0 0 0 1px var(--m-ok);color:var(--fg)}.strip .chip.none{box-shadow:inset 0 0 0 1px var(--m-hot)}
 .strip .capimgs>.chip.wait{position:static;align-self:center;margin:0 8px}
@@ -1389,9 +1411,10 @@ html:has(#modal:not(.hidden)){overflow:hidden}
 #edLayer input.wi{position:absolute;pointer-events:auto;z-index:3;box-sizing:border-box;font:inherit;font-size:max(13px,1.4vw);line-height:1;padding:0 4px;border:2px solid var(--acc);border-radius:3px;background:var(--panel);color:var(--fg)}
 
 /* editor toolbox: small icon buttons in one row, the name and key in the tooltip, colours only where they matter */
-.ed-tools{display:flex;flex-wrap:nowrap;gap:3px}
-.ed-tools .b.tl{display:inline-flex;align-items:center;justify-content:center;flex:1 1 0;max-width:36px;height:32px;padding:0;min-width:0;min-height:0}
-.ed-tools .b.tl svg{width:18px;height:18px}
+/* the toolbox: seven to a row, so there is room for more in the second one */
+.ed-tools{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.ed-tools .b.tl{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0;min-width:0;min-height:0}
+.ed-tools .b.tl svg{width:20px;height:20px}
 .ed-tools .b.tl.on{background:var(--acc);color:var(--accfg)}
 .ed-colours.hidden{display:none}
 .ed-colours .sw{width:20px;height:20px}
@@ -1416,9 +1439,8 @@ html:has(#modal:not(.hidden)){overflow:hidden}
 #edLayer .cq{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#edLayer .cq polygon{fill:none;stroke:var(--acc);stroke-width:.4;stroke-dasharray:1.5 1;vector-effect:non-scaling-stroke}
 
 /* editor toolbox: groups with a gap, the key as a tiny badge, touch pinch on the stage */
-.ed-tools .b.tl.gs{margin-inline-start:5px}
 .ed-tools .b.tl{position:relative}
-.ed-tools .b.tl::after{content:attr(data-key);position:absolute;right:2px;bottom:0;font-size:8px;line-height:1;opacity:.55}
+.ed-tools .b.tl::after{content:attr(data-key);position:absolute;right:2px;bottom:0;font-size:9px;font-weight:500;line-height:1;opacity:.75}
 .ed-stage{touch-action:none}
 
 .ed-rc input[type=color]{width:22px;height:22px;padding:0;border:2px solid var(--line);border-radius:50%;background:none;cursor:pointer}
@@ -1442,7 +1464,24 @@ html:has(#modal:not(.hidden)){overflow:hidden}
 #v-edit .ed{min-height:0}
 #v-edit .ed-body{grid-template-columns:76px minmax(0,1fr) 300px}
 #v-edit .ed-paper img{max-height:calc(100vh - 250px)}
-#v-edit .ed-stage.zoomed{max-height:calc(100vh - 200px)}
+.ed-acts{position:sticky;bottom:-10px;margin:auto -10px -10px;padding:10px;display:flex;gap:6px;background:var(--panel);box-shadow:0 -1px 0 var(--line);z-index:2}
+#v-edit .ed-side{background:var(--panel);border-radius:var(--r);padding:10px;scrollbar-gutter:stable}#v-edit .ed-side>*{flex-shrink:0}
+/* below the toolbox everything is small and close together, as in picture editors: the tools are what one reaches for */
+#v-edit .ed-side{gap:7px;font-size:13px}#edHint{font-size:12px;line-height:1.35;min-height:2.7em}
+.ed-colours,.ed-rc{min-height:24px;align-items:center}.ed-rc .seg .b{min-height:24px;height:24px;padding:0 7px}
+#v-edit .ed-sl{gap:0;padding-block:6px;border-block:1px solid var(--line);font-size:12px}#v-edit .ed-sl label{min-height:22px;grid-template-columns:80px 1fr 24px}
+#v-edit .ed-list{gap:0;min-height:0;font-size:12.5px;flex:none;max-height:220px}#v-edit .ed-item{min-height:26px;gap:6px}#v-edit .ed-item .b.ic{height:22px;min-height:0;width:22px;min-width:22px}
+#v-edit .ed-others{margin:0;gap:4px 6px;font-size:12px}.ed-others>span{flex:1 0 100%}#v-edit .ed-others :is(select,.b){height:28px;min-height:0;padding-block:0;font-size:12.5px}
+#v-edit .ed-acts .ed-go{height:32px;min-height:0;padding-block:0;font-size:13.5px}
+@media(pointer:coarse){#v-edit .ed-sl label{min-height:34px}#v-edit .ed-item{min-height:38px}#v-edit .ed-item .b.ic,#v-edit .ed-others :is(select,.b){height:36px;min-width:36px}.ed-tools .b.tl{height:42px}}
+#v-edit .ed-rc{gap:5px}#v-edit .ed-rc :is(.sw,input[type=color]){width:19px;height:19px;min-height:0;flex:none}#v-edit .ed-rc>.b{height:24px;min-height:0;width:26px;min-width:0;padding:0;display:inline-grid;place-items:center}#v-edit .ed-rc>.b.hidden{display:none}#v-edit .ed-rc>.b svg{width:15px;height:15px}
+#v-edit .ed-others select{padding-inline:6px;flex:1 1 120px}#v-edit .ed-others .b{padding-inline:8px}
+.ed-acts{flex-flow:row wrap}.ed-acts .ed-go{flex:1 0 100%}.ed-acts #edCmpBtn,.ed-acts #edBack{flex:1 1 0;min-width:0;padding-inline:6px}
+#edZoom.on{background:var(--acc);color:var(--accfg)}
+#edWhere{min-height:20px;line-height:20px;flex:none}
+/* the page fits the room between the strip and the tools, whatever stands above it; the line below keeps its place */
+@media(min-width:900px) and (min-height:560px){#v-edit .ed-stage{container-type:size;overflow:hidden}#v-edit .ed-paper img{max-height:calc(100cqh - 26px);max-width:100cqw}
+#v-edit .ed-stage.zoomed{max-height:none;overflow:auto}#v-edit .ed-stage.zoomed .ed-paper img{max-width:none;max-height:none}}
 .ed-strip{display:flex;flex-direction:column;gap:6px;overflow-y:auto;min-height:0;padding-right:2px}
 .ed-strip .sp{position:relative;display:block;padding:0;border:2px solid transparent;border-radius:6px;background:var(--panel2);cursor:pointer;line-height:0}
 .ed-strip .sp img{width:100%;display:block;border-radius:4px;min-height:40px}
@@ -1581,3 +1620,32 @@ body[data-flow=fwd] .view.on{animation:m-flow-fwd var(--m-base) var(--ease)}body
 /* the navigation holds still: the groups carry a dot that takes no room (the number stands in the row below), every entry of the second row has the same height */
 #nav button{position:relative}#nav .badge{position:absolute;top:5px;inset-inline-end:3px;width:8px;height:8px;min-width:0;padding:0;margin:0;border-radius:50%;font-size:0}
 #subnav button{height:34px;display:inline-flex;align-items:center;gap:4px}#subnav .badge{line-height:1.3}
+
+/* the bar from an edit to finished files (renew.js): where the running work shows, one step above it when both are there; above an open window, whose edits it is about */
+#renew{position:fixed;left:18px;bottom:calc(18px + var(--work,0px));z-index:24;width:min(560px,calc(100vw - 36px));display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--panel);
+  box-shadow:var(--shadow);border-radius:var(--r);border-left:4px solid var(--warn);font-size:13px;animation:tin .25s var(--ease)}
+#renew.hidden{display:none}#renew.ok{border-left-color:var(--ok)}#renew.bad{border-left-color:var(--red)}
+#renew .rn-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:start;background:none;border:0;padding:0;color:inherit;font:inherit}
+#renew button.rn-t{cursor:pointer}#renew .rn-t .hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#renew .rn-t.open .hint,#renew.ok .hint,#renew .rn-t:not(button) .hint{white-space:normal}
+#renew .b{white-space:nowrap}#renew .rn-s{margin-inline-start:6px;white-space:nowrap}
+/* in the editor the page fills the window: there the bar takes the free middle of the title line */
+@media(min-width:1100px){body.v-edit #renew{bottom:auto;top:calc(var(--hdr,150px) + 8px);left:50%;translate:-50% 0;width:min(480px,44vw)}}
+@media(max-width:1000px){.stack{margin-bottom:var(--renew,0px)}}
+@media(max-width:560px){#renew{flex-wrap:wrap}#renew .rn-t{flex-basis:calc(100% - 40px)}#renew .x{order:-1;margin-inline-start:auto}#renew .rn-t{order:-2}}
+@media(prefers-reduced-motion:reduce){#renew{animation:none}}
+html.embed #renew{display:none!important}
+
+/* free space at the top right, and the disks behind it */
+#disk.warn{background:var(--yellow);color:#1a1a1a}
+#diskPop{position:fixed;z-index:26;width:min(300px,calc(100vw - 24px));box-sizing:border-box;padding:6px;background:var(--panel);color:var(--fg);box-shadow:var(--shadow);border-radius:var(--r);font-size:13px}
+#diskPop:not(.hidden){transform-origin:top right;animation:rise .14s var(--ease)}
+#diskPop .vol{padding:8px 10px;border-radius:var(--r)}#diskPop .vol.here{background:var(--panel2)}
+#diskPop .vol>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}#diskPop .vol b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#diskPop .vol span{white-space:nowrap;font-variant-numeric:tabular-nums}#diskPop small{display:block;color:var(--dim)}
+#diskPop .fill{height:4px;margin:6px 0 5px;border-radius:2px;background:var(--line);overflow:hidden}#diskPop .fill i{display:block;height:100%;background:var(--green)}
+#diskPop .warn .fill i{background:var(--yellow)}#diskPop .bad .fill i{background:var(--red)}
+#diskPop>button{display:block;width:100%;margin-top:4px;padding:8px 10px;border:0;border-radius:var(--r);background:transparent;color:var(--fg);font:inherit;text-align:start;cursor:pointer}#diskPop>button:hover{background:var(--panel2)}
+/* messages behind the bell: the book above its message, the day above the time */
+.drawer .nhead{display:block;font-weight:600}.drawer li time{min-width:40px;flex:none}.drawer li .tact{flex:none;align-self:center}
+.tcard .nhead{display:block}

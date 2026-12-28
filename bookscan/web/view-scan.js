@@ -57,7 +57,8 @@ function viewScan() {
       <div class="opt"><button class="optb" data-opt="kind" aria-expanded="false"><small>${esc(t("Kind"))}</small><b id="optKind"></b></button>
         <div class="optp hidden" data-pop="kind"><div class="optlist" id="kindSeg">
           <button data-kd="page"><b>${esc(t("Page"))}</b><span>${esc(t("The open book, a sheet, a receipt"))}</span></button><button data-kd="glossy"><b>${esc(t("Glossy page"))}</b><span>${esc(t("Shiny paper and posters: several pictures against the glare"))}</span></button>
-          <button data-kd="cover"><b>${esc(t("Book cover"))}</b><span>${esc(t("The closed book, one picture"))}</span></button><button data-kd="spine"><b>${esc(t("Book spine"))}</b><span>${esc(t("The book standing on its edge"))}</span></button></div>
+          <button data-kd="cover"><b>${esc(t("Book cover"))}</b><span>${esc(t("The closed book, one picture"))}</span></button><button data-kd="spine"><b>${esc(t("Book spine"))}</b><span>${esc(t("The book standing on its edge"))}</span></button>
+          <button data-kd="flap"><b>${esc(t("Flap with text"))}</b><span>${esc(t("The flap of a jacket, folded open"))}</span></button><button data-kd="foldout"><b>${esc(t("Fold-out"))}</b><span>${esc(t("Map or picture over several pages, from as many pictures as it needs"))}</span></button></div>
           <label class="optc"><input type="checkbox" id="bBurst"><span><b>${esc(t("Burst mode"))}</b><i>${esc(t("Many pictures as fast as the camera delivers them: the best one counts, two more are kept"))}</i></span></label>
           <button class="b" id="bDoc" disabled title="${esc(t("The next capture is the first page of a new document; each document gets its own PDF"))}">${esc(t("New document"))}</button></div></div>
       <div class="opt"><button class="optb" data-opt="place" aria-expanded="false"><small>${esc(t("Place"))}</small><b id="optPlace"></b></button>
@@ -155,7 +156,7 @@ document.addEventListener("keydown", (e) => { if (e.key !== "Escape" || S.view !
 function paintOptions() {
   if (!$("#optKind")) return;
   const s = S.scan, run = !!s.running, st = (S.info || {}).settings || {}, kind = run ? s.kind || "page" : S.nextKind || "page", place = run ? (s.replace != null ? "replace" : s.insert_after != null ? "after" : S.place === "fill" ? "fill" : "append") : S.place;
-  const n = run ? (s.replace ?? s.insert_after) : $("#placeN").value.trim(), kinds = { page: t("Page"), glossy: t("Glossy page"), cover: t("Book cover"), spine: t("Book spine") };
+  const n = run ? (s.replace ?? s.insert_after) : $("#placeN").value.trim(), kinds = { page: t("Page"), glossy: t("Glossy page"), cover: t("Book cover"), spine: t("Book spine"), flap: t("Flap with text"), foldout: t("Fold-out") };
   const face = (id, text, mark) => { const e = $(id); if (e.textContent !== text) e.textContent = e.title = text; e.parentElement.classList.toggle("set", !!mark); };
   face("#optKind", (kinds[kind] || kind) + (st.burst_mode ? " · " + t("Burst mode") : ""), kind !== "page" || st.burst_mode);
   face("#optPlace", place === "after" ? t("After position {n}", { n: n || "…" }) : place === "replace" ? t("Replaces position {n}", { n: n || "…" }) : place === "fill" ? t("Missing pages") : t("At the end"), place !== "append");
@@ -163,7 +164,7 @@ function paintOptions() {
   face("#optView", !live ? t("Camera picture off") : hidden ? t("Partly hidden") : t("Everything"), !live || hidden);
   $("#pvBtn").checked = live;
   face("#optSetup", muted() ? t("Sound off") : t("Sound on"), S.bg && S.bg.user_paused);
-  const lies = ["cover", "spine"].includes(kind) ? kind : st.layout === "single" ? "single" : "double";
+  const lies = ["cover", "spine"].includes(kind) ? kind : ["flap", "foldout"].includes(run && s.shift_pending ? s.shift_pending.kind : kind) ? "single" : st.layout === "single" ? "single" : "double";
   if (S.viewer && S.liesSent !== lies) { S.liesSent = lies; api("camera/overlay", "POST", { lies }).catch(() => (S.liesSent = undefined)); }
 }
 /** Take one test picture and say in a window what to fix before the first page. */
@@ -173,7 +174,7 @@ async function testSetup() {
   const line = (ok, text) => `<li class="${ok ? "yes" : ""}">${esc(text)}</li>`;
   openModal(`<div class="row"><h2 style="margin:0">${esc(t("Test the set-up"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <ul class="steps">${line(d.book, d.book ? t("A book or sheet is in view") : t("No book or sheet found: put it under the camera"))}${line(d.light_ok, tsrv(d.light))}${d.hints.map((h) => line(false, tsrv(h))).join("")}
-    ${line(!d.dpi || d.dpi >= 250, d.dpi ? t("Resolution on the table: about {n} dpi ({w} x {h} pixels)", { n: d.dpi, w: d.width, h: d.height }) : t("{w} x {h} pixels; put a cutting mat or the printed mat under the book to measure the dpi", { w: d.width, h: d.height }))}</ul>
+    ${line(d.dpi >= 250, t("Resolution on the table: about {n} dpi ({w} x {h} pixels)", { n: d.dpi, w: d.width, h: d.height }))}</ul>
     <p class="hint">${esc(t("The middle of the picture at full size. If letters look soft here, adjust the focus or the height."))}</p><img class="big" alt="" src="${d.detail}">`);
 }
 async function pollOverlay() {
@@ -203,7 +204,7 @@ async function startScan(once) {
   try {
     await api("scan/start", "POST", body);
     if (!once) { S.shots = []; toast(t("Scan running - turn the page now"), "ok"); }
-    if (S.nextKind === "cover" || S.nextKind === "spine") S.nextKind = "page";     // one of each per book side
+    if (["cover", "spine", "flap", "foldout"].includes(S.nextKind)) S.nextKind = "page";     // one of each per book side
     startPreview();
   }
   catch (e) { banner(`<b>${esc(t("Scan could not start:"))}</b> ${esc(tsrv(e.message))} <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`); }
@@ -219,6 +220,7 @@ function heroState() {
   if (s.paused) return ["wait", "", t("Paused"), t("Press “Resume” to continue.")];
   if (s.shift_pending && s.shift_pending.kind === "cone") return ["wait", "", t("Reflections detected"), tsrv(s.status)];
   if (s.shift_pending && s.shift_pending.kind === "spine") return ["wait", "", t("Book spine"), tsrv(s.status)];
+  if (s.shift_pending && ["flap", "foldout"].includes(s.shift_pending.kind)) return ["wait", "", `${s.shift_pending.kind === "flap" ? t("Flap with text") : t("Fold-out")} · ${s.shift_pending.shots}`, tsrv(s.status)];
   if (s.shift_pending && s.shift_pending.kind === "glare") return ["wait", "", t("Reflections detected"), t("Move or turn the book a little and capture again - until every spot has been seen without glare.") + "  " + t("(shot {n}, {pct} % still glaring)", { n: s.shift_pending.shots, pct: (s.shift_pending.left * 100).toFixed(1) })];
   if (s.shift_pending) return ["wait", "", t("Map / poster detected"), t("Please shift the book a little (about a third) and capture again - both captures are stitched into one image.")];
   if (S.flash && Date.now() - S.flash < 1500) return ["ok", "", tsrv(s.status), t("Now turn the page.")];
@@ -232,7 +234,7 @@ let SAID = "";
 function sayInstruction() {                       // spoken guidance: the user looks at the book, not at the screen
   const s = S.scan, st = (S.info || {}).settings || {};
   const text = s.shift_pending && s.status && !muted() ? tsrv(s.status) : "";
-  if (text && text !== SAID && (st.speech || (st.sound && ["spine", "cone"].includes(s.shift_pending.kind))) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
+  if (text && text !== SAID && (st.speech || (st.sound && ["spine", "cone", "flap", "foldout"].includes(s.shift_pending.kind))) && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); speechSynthesis.speak(u); }
   SAID = text;
 }
 function paintCaption() {                    // plain words over the live view: what happened and what to do next
@@ -396,6 +398,7 @@ function paintScan() {
   const fix = $("#cnt .fixn"); if (fix) fix.onclick = fixNumber;
   paintReviewCard(run);
   paintPresence();
+  const at = S.bg || {}, step = `${at.stage || ""}:${(at.active || []).join()}`; if (step !== STRIP.step) { STRIP.step = step; stripFill(true); }          // another step in the background: something may have become a page
   $("#lamp").title = $("#lightTxt").textContent;
   $("#bBurst").checked = !!((S.info || {}).settings || {}).burst_mode; $("#bMute").checked = !muted();
   const bg = S.bg, bgOff = ((S.info || {}).settings || {}).background === "off";
@@ -416,16 +419,7 @@ function paintScan() {
   paintRetakeCard(run);
   paintResume(run);
   $("#lastTxt").innerHTML = i && i.pages ? `${!run && S.place === "append" && i.last_label ? `<b>${esc(t("Lay the book open after printed page {l}.", { l: i.last_label }))}</b><br>` : ""}${t("Last scanned: <b>position {n} in the book</b>", { n: i.pages })}${i.last_label ? ` ${esc(t("(printed page number {l})", { l: i.last_label }))}` : ""}.<br>${esc(where)}` : esc(t("No captures yet - put the book down and start."));
-  const d = $("#doneCard");
-  if (!run && S.doneSummary) {
-    d.classList.remove("hidden");
-    const m = S.doneSummary.minutes, open_ = (S.advice || []).length, missing = GAP.data.gaps.reduce((n, g) => n + g.numbers.length, 0);
-    const facts = [m >= 0.5 ? t("{m} min, {r} captures per minute", { m: Math.round(m), r: (S.doneSummary.captures / m).toFixed(1) }) : "",
-      missing ? t("{n} pages are missing", { n: missing }) : t("No gaps in the page numbers"), open_ ? t("{n} findings to look at", { n: open_ }) : t("No findings")];
-    d.innerHTML = `${t("<b>Scan finished</b> - {n} captures.", { n: S.doneSummary.captures })}<ul class="steps">${facts.filter(Boolean).map((f) => `<li>${esc(f)}</li>`).join("")}</ul><div class="row" style="margin-top:8px"><button class="b pri" id="dChk">${esc(t("Check now"))}</button><button class="b" id="dPg">${esc(t("View pages"))}</button><button class="b" id="dEx">${esc(t("To the export"))}</button></div>`;
-    $("#dChk").onclick = async () => { await api(P("jobs"), "POST", { kind: "check" }); toast(t("Check running …")); go("issues"); };
-    $("#dPg").onclick = () => go("pages"); $("#dEx").onclick = () => go("export");
-  } else d.classList.add("hidden");
+  paintAfterScan();
 }
 // Full-screen monitor: huge page counter + traffic light + status, readable from across the room
 /**
@@ -452,22 +446,37 @@ function paintFlat() {
   if (!keys.length && !off && box.dataset.keys !== "") { box.dataset.keys = ""; box.replaceChildren(el(`<div class="hint flatempty">${esc(t("The straightened pages of the last picture appear here."))}</div>`)); return; }
   if (off || box.dataset.keys === want) return;
   box.dataset.keys = want;
-  box.replaceChildren(...keys.map((key) => {
-    const img = el(`<img alt="${esc(t("Straightened page"))}" class="waiting">`);
-    let tries = 0;
-    const load = () => { img.src = `/api/${P("images/page/" + key)}?w=600&try=${tries}`; };
-    img.onload = () => img.classList.remove("waiting");
-    img.onerror = () => { askAgain(img, load, ++tries); };       // the picture is made in the background: ask again, less and less often, for as long as it is shown
-    load();
-    return img;
-  }));
+  box.replaceChildren(...keys.map((key) => pageFrame(key, 600)));
+  stripFill(true);
 }
-/** Seconds between two asks for a picture that is not there yet: 1.5 s at first, up to 20 s (a book that is processed late must not be asked 1000 times). */
-const retryAfter = (n) => Math.min(20000, Math.round(1500 * 1.35 ** Math.min(n, 12)));
-/** Asks for the picture again after a while. Nobody looks at the page: no question goes out. Nothing works in the background that could make it: once a minute is enough. */
-function askAgain(img, load, n) {
-  const idle = n > 8 && !((S.bg || {}).active || []).length && !liveJobs().length;
-  setTimeout(() => { if (!img.isConnected) return; if (document.hidden) askAgain(img, load, n); else load(); }, idle ? 60000 : retryAfter(n));
+/** One page as it comes into being: at once its half of the photo, sharp; soft while the program straightens it; then the finished page out of the softness.
+ * Nothing is asked for before it is there (the list of pages says when a page was made), so there is always a picture and never an empty field. */
+function pageFrame(key, width) {
+  const scan = Number(key.slice(1, 7)), part = key.slice(8), half = part === "L" || part === "R" ? "_" + part : "";
+  const f = el(`<span class="pgshot" data-key="${key}" data-scan="${scan}" data-width="${width}" data-step="raw"><img class="pgraw" alt="" decoding="async" src="/api/${P("images/thumb/" + scan + half)}${width > 360 ? "?w=1200" : ""}"><img class="pgfin" alt="${esc(t("Straightened page"))}" decoding="async"></span>`);
+  f.firstChild.onload = (e) => e.target.classList.add("in"); f.firstChild.onerror = (e) => e.target.remove();
+  stepFrame(f);
+  return f;
+}
+/** Brings a frame to where the work is: raw, soft (being straightened) or the finished page. */
+function stepFrame(f) {
+  const scan = Number(f.dataset.scan), pg = (STRIP.pages[scan] || []).find((x) => x.key === f.dataset.key), made = pg && pg.made, bg = S.bg || {};
+  if (!made) {
+    if (f.dataset.step === "done") return;
+    const at = (bg.stage === "geo" && (bg.active || []).includes(scan)) || liveJobs().some((j) => j.project === S.project && j.state === "running" && j.stage === "Dewarping pages");
+    if (at) f.dataset.step = "work"; return;                   // (only forward: never back to the raw photo)
+  }
+  if (f.dataset.made === String(made)) return;
+  f.dataset.made = made;
+  const src = `/api/${P("images/page/" + f.dataset.key)}?w=${f.dataset.width}&v=${made}`, next = new Image(), fin = f.querySelector(".pgfin"), first = f.dataset.step !== "done";
+  next.onload = () => {
+    if (f.dataset.made !== String(made)) return;
+    const show = () => { f.style.setProperty("--ar", (next.naturalWidth / next.naturalHeight).toFixed(3)); fin.src = src; f.dataset.step = "done"; const cap = f.closest(".cap"); if (cap) { cap.classList.add("ready"); const c = f.parentElement.querySelector(".chip"); if (c) c.className = "chip found"; } };
+    if (!first || f.dataset.step === "work" || S.shots.indexOf(scan) < 0) return show();         // (pages of earlier days are simply there)
+    f.dataset.step = "work"; setTimeout(show, 320);                                         // it was made faster than we looked: soft for a moment all the same
+  };
+  next.onerror = () => { if (f.dataset.made === String(made)) delete f.dataset.made; };        // asked again with the next look
+  next.src = src;
 }
 /**
  * Full-screen readout (page count, state, lamp) that can be read from the scanning position.
@@ -533,9 +542,10 @@ const stripNumber = (pg) => { const q = STRIP.quick[pg.key], lab = pg.label || (
 /** Colour class as in the page overview: blue = read from the print, yellow = counted from the neighbours, yellow ring with "?" = a guess. */
 const stripNumberClass = (num) => (num.endsWith("?") ? "guess" : num.startsWith("~") ? "counted" : "sure");
 /** Puts the pages into the captures of the strip; asks again while some are still being made (the pages of a capture come a few seconds after it). */
-async function stripFill() {
+async function stripFill(now) {
   const st = $("#strip"); if (!st) return;
-  await stripPages();
+  await stripPages(now === true);
+  document.querySelectorAll(".pgshot").forEach(stepFrame);
   const loose = []; st.querySelectorAll(".cap").forEach((cap) => (STRIP.pages[Number(cap.dataset.scan)] || []).forEach((pg) => { if (!pg.label) loose.push(pg.key); }));
   if (loose.length) { try { Object.assign(STRIP.quick, await api(P("pages/labels?keys=" + loose.slice(0, 40).join(","))) ); } catch { /* the next round */ } }
   let waiting = false, unnumbered = false;
@@ -544,14 +554,10 @@ async function stripFill() {
     if (!pages.length) { waiting = true; box.dataset.keys = ""; box.innerHTML = `<i class="chip wait">${esc(t("reading …"))}</i>`; return; }
     const want = pages.map((x) => x.key).join(",");
     if (box.dataset.keys !== want) {
-      box.dataset.keys = want;
+      box.dataset.keys = want; cap.classList.add("has");
       box.replaceChildren(...pages.map((pg) => {
-        const w = el(`<span class="capp"><img alt="" class="waiting"><b class="capnum lb" aria-label="${esc(t("Printed page number"))}"></b><i class="chip wait">${esc(pg.part === "F" ? t("page") : pg.part)}</i></span>`), img = w.querySelector("img"), chip = w.querySelector(".chip");
-        let tries = 0;
-        const load = () => { img.src = `/api/${P("images/page/" + pg.key)}?w=260&try=${tries}`; };
-        img.onload = () => { img.classList.remove("waiting"); chip.className = "chip found"; cap.classList.add("ready"); };
-        img.onerror = () => { if (tries > 8) chip.className = "chip none"; askAgain(img, load, ++tries); };       // not given up: a busy computer makes it late, not wrong
-        load();
+        const w = el(`<span class="capp"><b class="capnum lb" aria-label="${esc(t("Printed page number"))}"></b><i class="chip wait">${esc(pg.part === "F" ? t("page") : pg.part)}</i></span>`);
+        w.prepend(pageFrame(pg.key, 260));
         return w;
       }));
     }
@@ -560,10 +566,10 @@ async function stripFill() {
       if (badge && badge.textContent !== num) { badge.textContent = num; badge.className = "capnum lb " + (num ? stripNumberClass(num) : ""); }
       if (!stripNumber(pg) && Date.now() - (cap.dataset.born || (cap.dataset.born = Date.now())) < 90000) unnumbered = true;
     });
-    if (box.querySelector("img.waiting")) waiting = true;
+    if (box.querySelector('.pgshot:not([data-step="done"])')) waiting = true;
   });
   clearTimeout(STRIP.timer);
-  if ((waiting || unnumbered) && S.view === "scan") STRIP.timer = setTimeout(() => { STRIP.at = 0; stripFill(); }, waiting ? 2000 : 5000);
+  if ((waiting || unnumbered) && S.view === "scan") STRIP.timer = setTimeout(() => stripFill(!document.hidden), waiting && ((S.bg || {}).active || []).length ? 2000 : 5000);
 }
 /** A capture large: its pages straightened, the same with what was filled in tinted, or the raw picture; to judge whether the masks sit right. */
 async function openCapture(id) {

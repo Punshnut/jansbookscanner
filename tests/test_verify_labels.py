@@ -2,8 +2,11 @@
 import json
 import tempfile
 from pathlib import Path
+import sys
 
-from bookscan.output import verify as V
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from bookscan.output import verify as V  # noqa: E402
 
 
 class Fake:

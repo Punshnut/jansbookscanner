@@ -5,15 +5,28 @@ from __future__ import annotations
 import json
 
 from ..capture import fill as FILL
-from ..core.project import Project
+from ..core.project import EXTRA, OUTSIDE, Project
 from . import stale
 
 
 def _loose(p: Project, pages: list) -> int:
     """Captures taken for a gap that have no place yet; a cover or the spine needs none."""
-    outer = {x.capture_id for x in pages if (x.overrides or {}).get("mode") in ("cover", "spine")}
+    outer = {x.capture_id for x in pages if (x.overrides or {}).get("mode") in (*OUTSIDE, *EXTRA)}
     return sum(1 for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok'")
                if r[0] not in outer and json.loads(r[1] or "{}").get("fill") == "waiting")
+
+
+def _checked(p: Project) -> tuple[float, dict[int, set]]:
+    """(time of the last whole check, the codes it found per capture). The check sees the whole book and looks again at everything said during the
+    scan, so what it no longer finds is settled."""
+    f = p.root / "cache" / "issues.json"
+    try:
+        out: dict[int, set] = {}
+        for i in json.loads(f.read_text(encoding="utf-8")):
+            out.setdefault(int(i["capture"]), set()).add(i["code"])
+        return f.stat().st_mtime, out
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.0, {}
 
 
 def findings(p: Project, limit: int = 8) -> list[dict]:
@@ -23,9 +36,12 @@ def findings(p: Project, limit: int = 8) -> list[dict]:
         place.setdefault(page.capture_id, (i, page.label))
     out, seen = [], set()
     missing = {n for g in FILL.gaps(p) for n in g["numbers"]}
-    for r in p.db.execute("SELECT id, capture_id, code, message, action, params FROM advice WHERE dismissed=0 AND severity='error' ORDER BY capture_id"):
+    when, still = _checked(p)
+    for r in p.db.execute("SELECT id, capture_id, code, message, action, params, created FROM advice WHERE dismissed=0 AND severity='error' ORDER BY capture_id"):
         cid = r["capture_id"]
         if cid not in place or cid in seen:
+            continue
+        if (r["created"] or 0) < when and r["code"] != "page_missing" and r["code"] not in still.get(cid, ()):
             continue
         params = json.loads(r["params"] or "{}")
         # "pages missing between a and b" written before they were scanned: the numbering of today decides
@@ -73,8 +89,10 @@ def handover(p: Project) -> list[dict]:
 
     def add(key, ok, must=True, **extra):
         out.append({"key": key, "ok": bool(ok), "must": must, **extra})
-    missing = [n for g in FILL.gaps(p) for n in g["numbers"]]
-    add("complete", not missing, numbers=missing)
+    found = FILL.gaps(p)
+    binned = sorted(n for v in FILL.in_bin(p, found).values() for n in v["numbers"])
+    missing = [n for g in found for n in g["numbers"] if n not in binned]
+    add("complete", not missing and not binned, numbers=missing, binned=binned)
     expected = int(p.setting("expected_pages") or 0)
     last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
     add("end", not expected or last >= expected - 4, last=last, of=expected)
@@ -87,8 +105,8 @@ def handover(p: Project) -> list[dict]:
     add("placed", not loose, count=loose)
     retake = sum(1 for x in pages if (x.overrides or {}).get("mark") == "retake")
     add("retakes", not retake, count=retake)
-    heavy = len(findings(p, 1000))
-    add("findings", not heavy, count=heavy)
+    heavy = [f for f in findings(p, 1000) if f["code"] != "page_missing"]          # (missing pages have their own line)
+    add("findings", not heavy, count=len(heavy), findings=heavy)
     add("exported", list((p.root / "pdf").glob("*.pdf")) and not stale.changes(p), must=False)
     return sorted(out, key=lambda x: (x["ok"], not x["must"]))
 

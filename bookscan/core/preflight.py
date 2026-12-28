@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import places, system
@@ -78,12 +79,11 @@ def evaluate(settings: dict, meta: dict, tess_langs: list[str], cameras: list[st
         add("lamp", "ok", "Lamp profile recorded")
     if not settings.get("sound") and not settings.get("speech"):
         add("sound", "warn", "Sound and speech are off: you get no sound when a page was taken", "Settings: sound on")
-    add("mat", "ok", "A cutting mat or the sheet from `jbs mat` under the book gives the true page size (optional)")
     return out
 
 
 def script_sample(project, max_pages: int = 5):
-    """Script of a few text pages (Tesseract orientation and script detection), kept in cache/script.json and made again after twenty more pages.
+    """Script of a few text pages (Tesseract orientation and script detection), kept in cache/script.json and made again when the book has grown by half (at least by twenty pages).
     None while no page has been straightened yet.
 
     Cached script detection; a few pages are enough to choose the OCR language data.
@@ -97,25 +97,26 @@ def script_sample(project, max_pages: int = 5):
     n = len(project.pages())
     try:
         old = json.loads(f.read_text())
-        if n - old["n"] < 20 and old["scripts"]:
+        if n - old["n"] < max(20, old["n"] // 2) and old["scripts"]:
             return Counter(old["scripts"])
     except (OSError, ValueError, KeyError):
         pass
     imgs = []
+    grey = {f.name[:-9] for f in (root / "cache" / "render").glob("*_gray.jpg")}
     for d in sorted((root / "cache" / "geometry").glob("s*.json")):
         try:
             for x in json.loads(d.read_text())["pages"]:
                 if x.get("ok") and x.get("measure", {}).get("ptype") == "text":
-                    g = root / "cache" / "render" / f"{x['key']}_gray.jpg"
-                    if g.is_file():
-                        imgs.append(g)
+                    if x["key"] in grey:
+                        imgs.append(root / "cache" / "render" / f"{x['key']}_gray.jpg")
         except (OSError, ValueError, KeyError):
             continue
     if not imgs:
         return None
     step = max(1, len(imgs) // max_pages)
     dpi = float(project.setting("out_dpi") or 300)
-    res = [orient.detect(i, dpi) for i in imgs[::step][:max_pages]]
+    with ThreadPoolExecutor(max_pages) as ex:                  # (Tesseract is a program of its own: the pages are looked at side by side)
+        res = list(ex.map(lambda i: orient.detect(i, dpi), imgs[::step][:max_pages]))
     scripts = Counter(r["script"] for r in res if r and r["script_conf"] >= 2.0)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({"n": n, "scripts": dict(scripts)}))

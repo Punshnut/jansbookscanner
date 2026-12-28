@@ -26,7 +26,7 @@ from ..text import figures_text
 from ..science import analyse as science, blocks as sblocks
 from ..text import qrcodes as QR
 from ..text import toc_edit as TE
-from . import covers, stale
+from . import cleared, covers, stale
 from ..text import ocr as O
 from ..text import toc as T
 from ..core import progress as PG
@@ -41,7 +41,7 @@ from ..core import refused
 from ..core.system import free_gb, keeps_awake
 from ..core.utils import stable_hash, workers
 from ..core.config import APP_NAME, VARIANTS
-from ..core.project import Project, OUTSIDE
+from ..core.project import OUTSIDE, Project, is_extra
 from ..capture.identity import repeated_pages_of
 from ..text import outline as OL
 from ..text import emphasis as EMPH
@@ -50,6 +50,7 @@ from ..core.memo import Memo
 
 from ..core import term  # noqa: E402
 from . import stamp as STAMP
+from . import watermark as WM
 console = Console()
 PT = 72.0
 RUNNING = "export.running"      # file in cache/ while an export is under way
@@ -68,6 +69,10 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
                 r = O.roman_to_int(lab)
                 if r:
                     style, val = "r", r
+                elif lab.startswith(("Flap", "Foldout")):          # shown by its name; the numbers go on behind it
+                    nums += [i, pikepdf.Dictionary(P=pikepdf.String(lab))]
+                    prev_style = None
+                    continue
         if style is None:
             continue
         if style != prev_style or prev_val is None or val != prev_val + (i - prev_i):
@@ -143,8 +148,9 @@ def _page_rect(e: dict, canvas, dpi: float) -> tuple[float, float, float, float]
     pl = e["place"]
     fw, fh = e["flat_size"]
     ch_e = (pl.get("canvas") or [cw, ch])[1]
-    return (pl["dx"] * PT / dpi, (ch_e - pl["dy"] - fh * pl["scale"]) * PT / dpi,
-            fw * pl["scale"] * PT / dpi, fh * pl["scale"] * PT / dpi)
+    sy = pl.get("scale_y", pl["scale"])
+    return (pl["dx"] * PT / dpi, (ch_e - pl["dy"] - fh * sy) * PT / dpi,
+            fw * pl["scale"] * PT / dpi, fh * sy * PT / dpi)
 
 
 def _toc_rect(entry: dict, h, bbox, canvas, dpi: float, pad: float = 2.0) -> tuple[float, float, float, float]:
@@ -196,7 +202,15 @@ def _overlay_text(pdf: pikepdf.Pdf, e: dict, canvas, dpi: float):
     if tpdf and Path(tpdf).exists():
         tp = pikepdf.open(tpdf)
         llx, lly, w, h = _page_rect(e, canvas, dpi)
-        page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
+        if "scale_y" in e["place"]:                       # a page with a height of its own: add_overlay would keep the proportions and lay the words beside the print
+            form = pdf.copy_foreign(tp.pages[0].as_form_xobject())
+            bx0, by0, bx1, by1 = (float(v) for v in form.BBox)
+            a, d = w / (bx1 - bx0), h / (by1 - by0)
+            name = page.add_resource(form, pikepdf.Name.XObject)
+            page.contents_add(b"q", prepend=True)
+            page.contents_add(f"Q q {a:.6f} 0 0 {d:.6f} {llx - bx0 * a:.4f} {lly - by0 * d:.4f} cm {name} Do Q".encode())
+        else:
+            page.add_overlay(tp.pages[0], pikepdf.Rectangle(llx, lly, llx + w, lly + h))
 
 
 def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> str:
@@ -253,20 +267,25 @@ def outside_role(p) -> str | None:
 
 def book_order(pages: list) -> tuple[list, dict[str, str]]:
     """Reading order of the finished book and the names of its outer parts: the first cover capture is the front,
-    a further one the back; the spine sits just before the back, whatever the order of scanning."""
-    covers = [p for p in pages if outside_role(p) == "cover"]
+    a further one the back; the spine sits just before the back, whatever the order of scanning. The text of the front flap follows
+    the front cover, that of the back flap comes before the spine. A fold-out stays between the pages where it is bound in; it has a name instead of a page number."""
+    closed = [p for p in pages if outside_role(p) == "cover"]
     spines = [p for p in pages if outside_role(p) == "spine"]
     # which side a cover is was found out by its content (output/covers.py); without that, the order of scanning says it
     side = lambda p: (p.overrides or {}).get("cover_side")          # noqa: E731
-    front = [p for p in covers if side(p) == "front"]
-    back = [p for p in covers if side(p) == "back"]
-    unknown = [p for p in covers if p not in front and p not in back]
+    front = [p for p in closed if side(p) == "front"]
+    back = [p for p in closed if side(p) == "back"]
+    unknown = [p for p in closed if p not in front and p not in back]
     if not front and unknown:
         front = [unknown.pop(0)]
     back += unknown
-    outer = {p.key for p in front + spines + back}
-    names = {p.key: n for group, n in ((front, "Cover"), (spines, "Spine"), (back, "Back")) for p in group}
-    return front + [p for p in pages if p.key not in outer] + spines + back, names
+    flaps = covers.flap_sides(None, pages)
+    flap_front, flap_back = ([p for p in pages if flaps.get(p.key) == name] for name in ("front", "back"))
+    sheets = [p for p in pages if is_extra(p) and p.key not in flaps]
+    outer = {p.key for p in front + flap_front + flap_back + spines + back}
+    names = {p.key: n for group, n in ((front, "Cover"), (flap_front, "Flap front"), (flap_back, "Flap back"), (spines, "Spine"), (back, "Back")) for p in group}
+    names.update({p.key: (p.overrides or {}).get("label") or f"Foldout {i}" for i, p in enumerate(sheets, 1)})
+    return front + flap_front + [p for p in pages if p.key not in outer] + flap_back + spines + back, names
 
 
 def ocr_input_png(src: Path, dst: Path, dpi: float, ocr_dpi: float) -> Path:
@@ -307,7 +326,7 @@ def _recognise(root: Path, s: dict, res, pages: list, ocr: bool, ocr_dpi: float)
     if ocr:
         items = [(p.key, root / "cache" / "ocr" / f"{p.key}_in.png", Path(res.feats[p.key]["flat"]),
                   (lambda p=p: _ocr_input(res, root, p.key, ocr_dpi))) for p in pages]
-        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, workers(s) + 1)
+        ocr_out = O.run_ocr(items, root / "cache" / "ocr", s["ocr_langs"], ocr_dpi, workers(s) + 1, page_dpi=res.dpi)
         for p in pages:
             if p.key in ocr_out:
                 try:
@@ -363,7 +382,7 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
             if h is not None and p.part in ("L", "R") and verify_mod.fold_findings(h, p.part):
                 try:
                     png = _ocr_input(res, root, p.key, ocr_dpi)
-                    n = O.reread_fold(h, png, p.part, project.settings()["ocr_langs"], ocr_dpi, memo)
+                    n = O.reread_fold(h, png, p.part, project.settings()["ocr_langs"], ocr_dpi, memo.page(p.key))
                     png.unlink(missing_ok=True)
                 except Exception:  # noqa: BLE001 - a try that fails leaves the first reading
                     swallowed("export.reread_fold")
@@ -387,20 +406,21 @@ def _correct_text(project: Project, res, pages: list, hocrs: dict, ocr_dpi: floa
         for i in toc.pages:
             if order[i] is not None and i not in toc.unnumbered:
                 png = _ocr_input(res, root, pages[i].key, ocr_dpi)
-                T.rescan_number_column(order[i], png, memo=memo)
+                T.rescan_number_column(order[i], png, memo=memo.page(pages[i].key))
                 png.unlink(missing_ok=True)
         litter = 0                        # what was read into pictures and dirt goes, from the text layer and every text file
         for i, p in enumerate(pages):
             if p.key in hocrs and i not in toc.pages:
                 feat = res.feats[p.key]
-                whole = feat["measure"]["ptype"] == "image" or (feat["measure"].get("mode") in ("fullbleed", "spread") and not feat["measure"].get("sheet"))
-                mask = None if whole else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]), memo)
+                flap = feat["measure"].get("mode_reason") == "flap"            # print on a coloured ground, no picture
+                whole = not flap and (feat["measure"]["ptype"] == "image" or (feat["measure"].get("mode") in ("fullbleed", "spread") and not feat["measure"].get("sheet")))
+                mask = None if whole or flap else clean_read.picture_mask(feat["flat"], (hocrs[p.key].page[2], hocrs[p.key].page[3]), memo.page(p.key))
                 litter += clean_read.clean(hocrs[p.key], mask, whole)
         if litter:
             console.print(f"[dim]{litter} misread fragments (pictures, dirt) left out of the text")
         lang = project.metadata().get("language")
         around = {p.key: {"cover": "Cover", "spine": "Spine"}[outside_role(p)] for p in pages if outside_role(p)}
-        around.update(outer)                                       # the front, spine and back as the book has them
+        around.update({k: name for k, name in outer.items() if name in figures_text.OUTER["en"]})          # the front, spine and back as the book has them; a fold-out is a numbered picture like any other
         project.science = science.analyse(pages, hocrs, res.feats, project.settings(), memo, root)
         project.figures = figures_text.find(pages, hocrs, res.feats, project.setting("ocr_langs"), around, memo)
         for key, found in project.science.items():                     # a table is not also a drawing
@@ -440,7 +460,7 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
         if ocr and not man:                                               # a number in white on a dark head band is not read as a word: look at the band itself
             try:
                 bl, bc = O.band_folio(Path(res.feats[p.key]["flat"]), p.part, root / "cache" / "ocr" / f"{p.key}.band")
-                if bl and bc >= 0.75:
+                if bl and bc >= (0.3 if lab is None else 0.75):          # an unsure number is better than none: the count weighs it by its confidence
                     lab, c = bl, bc
             except Exception:  # noqa: BLE001
                 swallowed("export.band_folio")
@@ -458,7 +478,7 @@ def _number_pages(project: Project, res, pages: list, outer: dict, hocrs: dict, 
     pos_idx, c_ = [], 0
     for i, p in enumerate(pages):        # a merged double page counts as two printed pages
         pos_idx.append(c_)
-        if i not in again:
+        if i not in again and not is_extra(p):          # a flap or a fold-out between two pages does not move the count
             c_ += 2 if res.feats[p.key]["measure"].get("mode") == "spread" else 1
     inner = [i for i, p in enumerate(pages) if p.key not in outer and i not in again]      # covers and spine carry no page number
     found = O.correct_labels([raw[i] for i in inner], [pos_idx[i] for i in inner], [pages[i].part for i in inner],
@@ -548,6 +568,34 @@ def _blocks(entries: list, chunk: int, starts: set[int]) -> list[tuple[int, list
 BLOCKS = {"built": 0, "reused": 0}       # PDF blocks made / found again by the export that ran last (the job says so when it ends)
 
 
+def _watermark(s: dict, pages: list, entries: list, hocrs: dict, canvas, dpi: float) -> dict:
+    """Which of the pages of this file carry the small word mark, and where (output/watermark.py)."""
+    mode = s["watermark"]
+    if mode == "off":
+        return {}
+    try:
+        by_key = {p.key: p for p in pages}
+        inside = [i for i, e in enumerate(entries) if not outside_role(by_key[e["key"]]) and not is_extra(by_key[e["key"]])]
+
+        def text_of(i):
+            h = hocrs.get(entries[i]["key"])
+            return "\n".join(" ".join(ln["words"]) for ln in h.lines) if h is not None else ""
+
+        def picture_of(i):
+            r = entries[i]["renders"]
+            return r.get("color") or r.get("gray") or r.get("bw")
+
+        def size_of(i):                                               # points; the picture fills the page
+            w, h = Image.open(picture_of(i)).size
+            r = entries[i]["renders"]
+            d = float(r.get("dpi_color" if r.get("color") else "dpi_gray" if r.get("gray") else "dpi_bw", dpi))
+            return w * 72 / d, h * 72 / d
+        return WM.plan(mode, inside, text_of, picture_of, size_of)
+    except Exception:  # noqa: BLE001 - a mark is never worth an export
+        swallowed("export.watermark")
+        return {}
+
+
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
                 hocrs: dict, canvas, dpi: float, meta: dict, suffix: str, heads: list | None = None) -> tuple[dict, set]:
     """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
@@ -564,6 +612,8 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
     keep_parts: set[str] = set()
     chunk = int(s["pdf_chunk"])
     outputs = {}
+    marked = _watermark(s, pages, entries, hocrs, canvas, dpi) if variants else {}
+    held: dict[str, list[str]] = {}
     for v in variants:
         parts = []
         with term.progress(console) as prog:
@@ -580,6 +630,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                 else:
                     BLOCKS["reused"] += 1
                 keep_parts.add(out.name)
+                held[out.name] = [e["key"] for e in block]
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
                 PG.report(f"PDF {v}", ci + len(block), len(entries))
@@ -620,6 +671,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
             if s.get("notes_in_pdf", True):
                 NT.annotate(pdf, NT.exportable(project), [x["key"] for x in entries])
             tagging.tag(pdf, [_descriptions(project, meta, x["key"]) for x in entries])
+            WM.draw(pdf, marked)
             pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
@@ -631,6 +683,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
         per = int(s.get("volume_pages") or 0)
         if per and not suffix:
             outputs.update({f"{v}_t{n}": f for n, f in enumerate(split_volumes(final, per), 1)})
+    cleared.note_parts(parts_dir, held)
     shutil.rmtree(tmp, ignore_errors=True)
     return outputs, keep_parts
 
@@ -669,7 +722,7 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
                     marks = EMPH.load(project.root, p.key, Path(ocr_out[p.key]).with_suffix(".hocr"), Path(res.feats[p.key]["flat"]), hocrs[p.key])
                 except Exception:  # noqa: BLE001
                     swallowed("export.emphasis")
-            paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks), marks=marks), (p.overrides or {}).get("order"))
+            paras = O.reorder(O.page_paragraphs(sblocks.without(figures_text.without(hocrs[p.key], found), blocks), strip_running=(p.overrides or {}).get("mode") != "flap", marks=marks), (p.overrides or {}).get("order"))
             pg.append((lab, sblocks.insert(figures_text.insert(paras, found, meta.get("language")), blocks)))
             whole.append(False)
     pg = O.tidy_pages(pg, whole, {i: [e for e in toc.entries if e.page_index == i] for i in toc.pages},
@@ -752,7 +805,7 @@ def _write_vitrine(pdf_dir: Path, name: str, s: dict, meta: dict, pages: list, e
         if not meta.get("rights"):
             console.print("[yellow]No rights statement in the metadata (jbs meta {0} --rights \"public domain\" ...): the folder will say 'not stated'.[/]".format(name))
         idx = VT.build(pdf_dir / f"{name}_vitrine", meta, pages, entries, hocrs, labels, canvas, outline, rtl=s.get("reading_direction") == "rtl",
-                       links=(reg_plan.links if reg_plan else None))
+                       links=(reg_plan.links if reg_plan else None), made=s["watermark"] != "off")
         outputs["vitrine"] = idx
         if iiif_base:
             from . import iiif
@@ -795,13 +848,39 @@ def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, 
     return outputs
 
 
-def _prepare(project: Project, page_range) -> "P.ProcessResult":
-    """Before anything is written: room on the disk, refused pictures that show missing pages taken over, shots with a hand over the
-    print set aside, the pictures processed, covers told apart, files of blacked-out pages removed. Returns the result of processing."""
-    n_pages = len(project.pages())
-    need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
-    if free_gb(project.root) < need_gb:
-        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
+SHOTS_FILE = "shots_sorted.json"
+
+
+def _shots_state(project: Project) -> str:
+    """Everything that decides which shots of the book stay: the captures, their order and what is known about them, the kept pictures, the text read
+    so far, the settings and the code that sorts. As long as it is the same, sorting them again would change nothing."""
+    from ..core import codeversion as CV
+    from ..core.utils import MEASURE_VERSION
+    root, here = project.root, Path(__file__).resolve().parent.parent
+    look = {"label", "redact", *P.HAND_KEYS}                    # edits on a page that say nothing about its shot
+    size = lambda f: f.stat().st_size if f.is_file() else -1      # noqa: E731
+    caps = [[r["id"], r["file"], r["status"], r["info"], size(root / r["file"])] for r in project.db.execute("SELECT id, file, status, info FROM captures ORDER BY id")]
+    rows = [[r["capture_id"], r["part"], r["status"], r["sort_key"], {k: v for k, v in json.loads(r["overrides"] or "{}").items() if k not in look}]
+            for r in project.db.execute("SELECT capture_id, part, status, sort_key, overrides FROM pages ORDER BY id")]
+    kept = sorted([f.name, f.stat().st_size] for f in refused.folder(root).glob("*") if f.is_file()) if refused.folder(root).is_dir() else []
+    text = sorted([f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in (root / "cache" / "ocr").glob("*.hocr"))
+    code = [CV.version(here / f) for f in ("capture/survey.py", "core/refused.py", "core/repair.py")]
+    return stable_hash(caps, rows, kept, text, code, MEASURE_VERSION, project.settings())
+
+
+def _shots_seen(project: Project) -> str | None:
+    try:
+        return json.loads((project.root / "cache" / SHOTS_FILE).read_text(encoding="utf-8"))["state"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _note_shots(project: Project) -> None:
+    (project.root / "cache" / SHOTS_FILE).write_text(json.dumps({"state": _shots_state(project)}), encoding="utf-8")
+
+
+def _sort_shots(project: Project) -> None:
+    """Before the pages are made: refused pictures that show missing pages come in, of several shots of a page the best stays."""
     taken = refused.reconcile(project)                     # no page is lost to a refusal of the automatic mode
     if taken:
         console.print(f"[yellow]{len(taken)} kept pictures show pages the book did not have: taken over (scans {', '.join(map(str, taken))})")
@@ -824,9 +903,24 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
             console.print(f"[yellow]{len(fixed['applied'])} pages photographed twice: the sharper shot stays, the other is in the bin (`jbs repair --undo` takes it back)")
         for d in fixed["failed"]:
             console.print(f"[yellow]Duplicate not removed: {d['text']}: {d['error']}")
+
+
+def _prepare(project: Project, page_range) -> "P.ProcessResult":
+    """Before anything is written: room on the disk, refused pictures that show missing pages taken over, shots with a hand over the
+    print set aside, the pictures processed, covers told apart, files of blacked-out pages removed. Returns the result of processing."""
+    n_pages = len(project.pages())
+    need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
+    if free_gb(project.root) < need_gb:
+        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
+    if _shots_state(project) != _shots_seen(project):      # captures came, went or were changed since they were sorted last (an edit on a page does not)
+        _sort_shots(project)
+        _note_shots(project)
+    project.stood = stale.standing(project)
     res = P.run(project)
     if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
+        project.stood = stale.standing(project)
         res = P.run(project)
+    project.stood = stale.settled(project, project.stood)
     if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
         # earlier files may show what is blacked out now, so they go before new ones are written - once per state of the blacked-out areas: the files written since were
         # made with them, and removing them again at every export only made all of it (the PDF blocks too) again for nothing
@@ -837,7 +931,7 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
         except (OSError, ValueError):
             done = False
         if not done:
-            gone = redact.clear_outputs(project.root, project.name)
+            gone = cleared.clear_files(project.root, project.name, {p.key for p in cleared.redacted(res.pages)})
             if gone:
                 console.print(f"[yellow]Blacked-out pages: {len(gone)} earlier export files removed before writing new ones")
             try:
@@ -937,6 +1031,7 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
         if preview:
             f = pdf_dir / f"{name}_{'reflow' if which == 'pages' else 'long'}_preview.pdf"          # never in place of the real file
         sig = _reflow_signature(project, pg, o, covers, meta, res, pdf_dir, name, preview)
+        sig = sig and f"{sig}:{s['watermark']}:{WM.LOOK}"
         sig_file = project.root / "cache" / "reflow_sig.json"
         try:
             kept = json.loads(sig_file.read_text())
@@ -947,7 +1042,8 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
             r = {"pages": hit["pages"], "changes": hit["changes"]}
             console.print(f"[green]Reflowed PDF:[/] {f.name}: unchanged, kept ({r['pages']} pages)")
         else:
-            r = RFL.write(pg, f, o, covers, meta)
+            r = RFL.write(pg, f, o, covers, meta, memory=project.root / "cache" / f"breaks_{which}.json")
+            WM.on_typeset(f, s["watermark"], ("front" in covers, "back" in covers), o.margin)
             console.print(f"[green]Reflowed PDF:[/] {f.name}: {r['pages']} pages, {len(r['changes'])} references looked at")
             if sig:
                 kept[f.name] = {"sig": sig, "pages": r["pages"], "changes": r["changes"]}
@@ -1125,7 +1221,7 @@ def _finish(run, outputs: dict) -> dict:
     if left_out:
         outputs["left_out"] = ", ".join(map(str, left_out))
     if not page_range:
-        stale.record(project, groups)
+        stale.record(project, groups, getattr(project, "stood", None), read=bool(run.hocrs) or not run.pages)
     marker.unlink(missing_ok=True)
     PG.report("Full text and extras", steps, steps)
     return outputs
@@ -1138,7 +1234,7 @@ def read_for_check(project: Project, res) -> tuple[dict | None, list | None]:
     if not s.get("ocr", True):
         return None, None
     try:
-        pages, outer = book_order([p for p in res.pages if p.key in res.renders])
+        pages, outer = book_order([p for p in res.pages if (res.feats.get(p.key) or {}).get("ok")])      # (the text is read from the straightened page: a check makes no finished pictures)
         if not pages:
             return None, None
         _, hocrs = _recognise(project.root, s, res, pages, True, max(res.dpi, float(s.get("out_dpi") or 400)))
@@ -1159,6 +1255,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     do_pdf, do_text = "pdf" in groups, "text" in groups
     t0 = time.time()
     s = project.settings()
+    ocr = bool(s.get("ocr", True)) if ocr is None else ocr      # not said: as the book is set, never "without text"
     res = _prepare(project, page_range)
     root = project.root
     marker = root / "cache" / RUNNING            # stays behind if the export is cut off; the web UI says so
@@ -1181,7 +1278,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         marker.unlink(missing_ok=True)
         raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Delete cache/ocr and cache/processed of the project and export again.")
     toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi, outer)
+    exposed = redact.leaks(pages, hocrs)                  # corrections by hand, second readings and QR codes came in since
+    if exposed:
+        marker.unlink(missing_ok=True)
+        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Delete cache/ocr and cache/processed of the project and export again.")
     labels = _number_pages(project, res, pages, outer, hocrs, ocr)
+    figures_text.place_foldouts(pages, labels, getattr(project, "figures", {}), project.metadata().get("language"))
     _resolve_contents(project, toc, vocab, pages, hocrs, labels)
     reg_plan = _interactive_lists(project, s, res, pages, hocrs, labels, bool(page_range))
     entries = _pdf_entries(res, pages, hocrs, ocr_out, ocr_text_pdf)
@@ -1219,14 +1321,26 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     want_cbz, want_proof, want_master = "cbz" in variants, "proof" in variants, "master" in variants
     wanted = set(variants) & {"alto", "protocol", "timelapse", "marks"}
     variants = [v for v in variants if v not in ("cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")]
+    from . import documents
+    bulk = bool(project.setting("bulk_documents"))
+    docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], documents.separators_of(root, pages, res.feats), force=bulk)
+    if docs:                                        # letters and receipts are records: nothing is printed onto them
+        s = {**s, "watermark": "off"}
+    elif s["watermark"] == "standard":              # judged by the whole work, so an excerpt or a trial gets what the book gets
+        def text_of(key):
+            return "\n".join(" ".join(ln["words"]) for ln in hocrs[key].lines) if key in hocrs else ""
+        s = {**s, "watermark": "two" if WM.is_book(project.pages(), s, project.metadata(), text_of) else "off"}
     if do_pdf:
         outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix, heads)
+        if not page_range:                          # the proof: the files are opened again and every blacked-out area is looked at
+            project.redact_check = cleared.verify(project, pages, entries, canvas, dpi, {v: outputs[v] for v in variants if v in outputs})
+            if project.redact_check:
+                rc = project.redact_check
+                console.print(f"[yellow]Blacked out: please look at position {', '.join(sorted({str(d['pos']) for d in rc['doubt']}))}, it could not be confirmed there" if rc["doubt"] else
+                              f"[dim]Blacked out: {rc['areas']} areas on {rc['pages']} pages checked in {len(rc['files'])} PDFs, black everywhere and no text below[/]")
     else:                                           # the PDFs stay; the report and the list of files still name them
         outputs, keep_parts = {v: pdf_dir / f"{name}_{v}.pdf" for v in variants if (pdf_dir / f"{name}_{v}.pdf").is_file()}, None
     if not page_range and do_pdf:
-        from . import documents
-        bulk = bool(project.setting("bulk_documents"))
-        docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], documents.separators_of(root, pages, res.feats), force=bulk)
         pdfs = {v: outputs[v] for v in ("color", "gray", "bw", "compact") if v in outputs}
         names = [(pages[d[0]].overrides or {}).get("doc_name") or "" for d in docs] if bulk else None      # the names given while scanning
         info = folders = None

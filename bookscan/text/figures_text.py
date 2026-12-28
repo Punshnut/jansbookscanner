@@ -16,6 +16,7 @@ import numpy as np
 
 from ..core import progress as PG
 from ..core.log import swallowed
+from ..core.project import is_named
 from ..core import codeversion as CV
 from ..core.memo import Memo, file_mark, key
 from ..output.figures_out import boxes_of, caption_lines, drawings_of, litter, own_number, sliver
@@ -27,6 +28,25 @@ WORDS = {"de": ("Abbildung", "Text in der Abbildung"), "en": ("Figure", "Text in
 
 
 PLURAL = {"de": "Abbildungen", "en": "Figures", "es": "Figuras", "fr": "Figures", "it": "Figure", "ga": "Fíorú"}
+
+
+# a sheet that folds out has no page number: its place in the book is said by the page it follows
+FOLDOUT = {"de": ("Ausklappseite nach Seite {n}", "Ausklappseite am Anfang"), "en": ("Fold-out after page {n}", "Fold-out at the front"),
+           "es": ("Desplegable tras la página {n}", "Desplegable al principio"), "fr": ("Dépliant après la page {n}", "Dépliant en tête du livre"),
+           "it": ("Pieghevole dopo la pagina {n}", "Pieghevole all'inizio"), "ga": ("Leathanach infhillte tar éis leathanach {n}", "Leathanach infhillte ag an tús")}
+
+
+def place_foldouts(pages: list, labels: list, figures: dict, language: str | None) -> None:
+    """The caption of a fold-out names its place, before what is printed there as a caption. (After the pages have their numbers.)"""
+    after, front = FOLDOUT.get(str(language or "de")[:2].lower(), FOLDOUT["en"])
+    last = None
+    for p, (label, _) in zip(pages, labels):
+        if (p.overrides or {}).get("mode") != "foldout":
+            last = label if label and not is_named(label) else last
+            continue
+        for fig in figures.get(p.key, []):
+            place = after.format(n=last) if last else front
+            fig.caption = f"{fig.caption} ({place})" if fig.caption else place
 
 
 @dataclass
@@ -160,11 +180,13 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
             continue
         _, _, PW, PH = h.page
         part = (outer or {}).get(p.key, "")
+        if f["measure"].get("mode_reason") == "flap":          # text on a coloured ground: it stands in the full text, not in a list of pictures
+            continue
         whole = bool(part) or (f["measure"].get("mode") in ("fullbleed", "spread") and not f["measure"].get("sheet"))          # a cover, map or plate: the page is the picture
-        look = None
+        look, own = None, (memo or Memo(None)).page(p.key)
         if not whole:                                  # the page picture is opened only where it has not been looked at yet, or has pictures to read
             name = key("figures", _boxes_code(), file_mark(f["flat"]), [PW, PH], [[int(v) for v in w[2:6]] for w in h.words if w[1] >= 60])
-            look = (memo or Memo(None)).get(name, lambda: (lambda im: None if im is None else _look(im, h))(cv2.imread(f["flat"])))
+            look = own.get(name, lambda: (lambda im: None if im is None else _look(im, h))(cv2.imread(f["flat"])))
             if look is None or not look["boxes"]:
                 continue
         img = cv2.imread(f["flat"])
@@ -178,7 +200,7 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
             number += 0 if part else 1
             fig = Figure(0 if part else number, p.key, on_text, share, f["flat"], part=part)
             if langs:
-                read_inside(img, box, (PW / W, PH / H), h, langs, memo)
+                read_inside(img, box, (PW / W, PH / H), h, langs, own)
             fig.lines = () if part else tuple(caption_lines([(_line_text(ln), ln["bbox"]) for ln in h.lines], on_text, PH))
             fig.caption = " ".join(fig.lines)
             fig.own = own_number(fig.caption)

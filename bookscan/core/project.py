@@ -75,8 +75,18 @@ def slugify(name: str) -> str:
     return s or "Project"      # no leading dots: ".." must never address a parent folder
 
 
-PAGE_MODES = ("auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine")
+PAGE_MODES = ("auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine", "flap", "foldout")
 OUTSIDE = ("cover", "spine")          # parts of the book around its pages: no page number, placed front / back
+EXTRA = ("flap", "foldout")           # parts beside the pages, of a size of their own: the text on a flap, a sheet that folds out. No page number either; may be one half of a capture
+NAMED = ("cover", "spine", "back", "flap", "foldout")          # a page "number" that begins like this is a name
+
+
+def is_named(label) -> bool:
+    return str(label or "").lower().startswith(NAMED)
+
+
+def is_extra(page) -> bool:
+    return (page.overrides or {}).get("mode") in EXTRA
 
 
 @dataclass
@@ -492,6 +502,7 @@ class Project:
                      and ((p.label_conf or 0) >= 0.9 or (p.overrides or {}).get("label"))]
             return min(found) if found else None
 
+        # (a fold-out or a flap carries a name: like every page without a number it stays behind the page it follows)
         numbers = [number(g) for g in groups]
         known = [i for i, n in enumerate(numbers) if n is not None]
         if len(known) < max(2, 0.4 * len(groups)):             # a few numbers only would put the rest anywhere
@@ -520,7 +531,8 @@ class Project:
 
     def set_page_mode(self, position: int, mode: str) -> list[int]:
         """Set the page mode manually: auto | normal | fullbleed (full page/poster) | spread (picture across both pages)
-        | glossy (shiny page, poster: colours untouched) | cover (closed book, only for single-page captures).
+        | glossy (shiny page, poster: colours untouched) | cover (closed book, only for single-page captures)
+        | flap (text on the flap of a jacket) | foldout (map, plan or picture on a sheet that folds out): cut out along their own sides, without a page number.
         spread/normal apply to both halves of the capture. Returns the affected positions."""
         if mode not in PAGE_MODES:
             raise ValueError("mode: " + " | ".join(PAGE_MODES))
@@ -605,7 +617,8 @@ class Project:
 
     def set_stitch(self, positions: list[int] | None, clear_at: int | None = None) -> list[str]:
         """Fold-out/map from several captures: the pages at these positions (one per capture, photographed slightly
-        shifted) are stitched into ONE image (full-bleed). The first carries the result, the others drop out.
+        shifted) are stitched into ONE image (full-bleed). The first carries the result, the others drop out. If the first is a
+        fold-out or a flap, it stays one: the camera pictures themselves are joined (imaging/foldout.py).
         clear_at=<position> dissolves a group again."""
         pages = self.pages()
         if clear_at is not None:
@@ -613,7 +626,7 @@ class Project:
             for q in pages:
                 ov = dict(q.overrides)
                 if q.key == pg.key or ov.get("stitch_into") == pg.key or ov.get("stitch_into") == (pg.overrides or {}).get("stitch_into"):
-                    for k in ("stitch", "stitch_into", "mode"):
+                    for k in ("stitch", "stitch_into") if is_extra(q) else ("stitch", "stitch_into", "mode"):
                         ov.pop(k, None)
                     self.update_page(q.id, overrides=ov)
             return []
@@ -628,7 +641,7 @@ class Project:
         head = sel[0]
         for q in sel:
             ov = dict(q.overrides)
-            ov["mode"] = "fullbleed"
+            ov["mode"] = head.overrides["mode"] if is_extra(head) else "fullbleed"
             if q is head:
                 ov["stitch"] = [x.key for x in sel]
                 ov.pop("stitch_into", None)
@@ -642,7 +655,8 @@ class Project:
         if "overrides" in fields and isinstance(fields["overrides"], dict):
             fields["overrides"] = json.dumps(fields["overrides"])
         cols = ", ".join(f"{k}=?" for k in fields)
-        self.db.execute(f"UPDATE pages SET {cols} WHERE id=?", (*fields.values(), page_id))
+        same = " AND ".join(f"{k} IS ?" for k in fields)          # nothing new: nothing is written (an export tells every page its number again)
+        self.db.execute(f"UPDATE pages SET {cols} WHERE id=? AND NOT ({same})", (*fields.values(), page_id, *fields.values()))
 
     # ---------- consistency ----------
     def check_consistency(self) -> list[str]:

@@ -17,7 +17,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from ..core.project import Project
+from ..core.project import EXTRA, OUTSIDE, Project
 from .identity import FingerprintStore, fingerprint, judge
 
 from .readers import EXT, heic_available, read_all
@@ -155,7 +155,7 @@ def store(p: Project, ident: FingerprintStore, sid: int, img: np.ndarray, it: di
     raw = raw_file
     if raw is None or _raw_size(raw) != (img.shape[1], img.shape[0]):
         raw = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 98])[1].tobytes()          # not a plain JPEG, or turned by a tag
-    lay = "single" if kind in ("cover", "spine") else pick_layout(img.shape[1], img.shape[0], layout)
+    lay = "single" if kind in (*OUTSIDE, *EXTRA) else pick_layout(img.shape[1], img.shape[0], layout)
     info = {"imported": it["name"], "source_sha1": it.get("sha1"), "trigger": trigger, "report": rep,
             "flat_source": bool(rep and len(rep.get("touches") or []) >= 3)}
     cid, pids = p.add_capture(raw, sid, "manual", lay, info, after_position=None if replace_pos else after, replace_position=replace_pos)

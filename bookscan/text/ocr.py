@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
+import html
 import re
 import subprocess
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -46,15 +48,16 @@ def file_hash(path: Path) -> str:
     return h.hexdigest()[:16]
 
 
+EXTRA_MAX_S = 60            # a second try at a page (other contrast, turned) takes as long as the first, a second or two: one that takes longer is lost in noise, and the first reading stands
 TESS_MAX_S = 900            # one page takes seconds, a full page of tiny print a minute: a call that takes longer hangs and must not hold the export for ever
 
 
-def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3) -> None:
+def _tess(image: Path, out_base: Path, langs: str, dpi: float, psm: int = 3, limit: float = TESS_MAX_S) -> None:
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
     cmd = [tool("tesseract"), str(image), str(out_base), "-l", langs, "--dpi", str(int(round(dpi))), "--oem", "1",
            "--psm", str(psm), "-c", "textonly_pdf=1", "-c", "preserve_interword_spaces=0",
            "-c", "tessedit_write_images=0", "hocr", "txt", "pdf"]
-    r = subprocess.run(GV.lowered(cmd), capture_output=True, text=True, env=env, timeout=TESS_MAX_S)
+    r = subprocess.run(GV.lowered(cmd), capture_output=True, text=True, env=env, timeout=limit)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-400:])
 
@@ -142,12 +145,14 @@ def _ocr_page(image: Path, out_base: Path, langs: str, dpi: float) -> Path:
         b_base = out_base.with_name(out_base.name + "_b")
         try:
             _variant_b(image, b_img)
-            _tess(b_img, b_base, langs, dpi)
+            _tess(b_img, b_base, langs, dpi, limit=EXTRA_MAX_S)
             s2, n2 = _score(b_base)
             if n2 and s2 > score + 0.01 and n2 > 0.85 * n:
                 for ext in (".hocr", ".txt", ".pdf"):
                     shutil.copyfile(b_base.with_suffix(ext), out_base.with_suffix(ext))
                 score, variant = s2, "B"
+        except (RuntimeError, subprocess.TimeoutExpired):          # the first reading stands
+            swallowed("ocr second try")
         finally:
             for ext in (".hocr", ".txt", ".pdf"):
                 b_base.with_suffix(ext).unlink(missing_ok=True)
@@ -194,7 +199,7 @@ def _sideways_pass(image: Path, out_base: Path, langs: str, dpi: float) -> bool:
         tmp = out_base.with_name(out_base.name + f"_r{turn}")
         try:
             cv2.imwrite(str(tmp_img), cv2.rotate(img, code))
-            _tess(tmp_img, tmp, langs, dpi)
+            _tess(tmp_img, tmp, langs, dpi, limit=EXTRA_MAX_S)
             h = parse_hocr(tmp.with_suffix(".hocr"))
         finally:
             for ext in (".hocr", ".txt", ".pdf"):
@@ -248,9 +253,47 @@ def _write_hocr(path: Path, W: int, H: int, lines: list[dict]) -> None:
     path.write_text("\n".join(out), encoding="utf-8")
 
 
-def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: int, quiet: bool = False) -> dict[str, Path]:
+SCALE_SAME, SCALE_NEAR = 0.004, 0.45     # a reading made on a picture this much larger or smaller (as a share, logarithm): the same; the same letters, only the places move
+
+
+def fit_reading(hocr: Path, src: Path, dpi: float, page_dpi: float) -> bool:
+    """A kept reading belongs to a picture of a certain size. When the scale of the book has changed since (the size of the field of view, no cutting mat any
+    more), its places are moved to the size the page has now; False when the picture was so much larger or smaller that the letters must be read again."""
+    from PIL import Image
+    text = hocr.read_text(encoding="utf-8")
+    m = re.search(r"class=['\"]ocr_page['\"][^>]*?bbox 0 0 (\d+) (\d+)", text)
+    if not m:
+        return True
+    with Image.open(src) as im:
+        width = int(im.width * (dpi / page_dpi if dpi / page_dpi > 1.01 else 1.0))
+    k = width / max(1, int(m.group(1)))
+    if abs(math.log(k)) <= SCALE_SAME:
+        return True
+    if abs(math.log(k)) > SCALE_NEAR:
+        return False
+    text = re.sub(r"\bbbox (-?\d+) (-?\d+) (-?\d+) (-?\d+)", lambda x: "bbox " + " ".join(str(round(int(v) * k)) for v in x.groups()), text)
+    text = re.sub(r"\b(x_size|x_descenders|x_ascenders) (-?[\d.]+)", lambda x: f"{x.group(1)} {float(x.group(2)) * k:.4g}", text)
+    text = re.sub(r"\bbaseline (-?[\d.]+) (-?[\d.]+)", lambda x: f"baseline {x.group(1)} {round(float(x.group(2)) * k)}", text)
+    tmp = hocr.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, hocr)
+    return True
+
+
+def whole_text(hocr: Path) -> bool:
+    """The text file of a page is there and was written to its end."""
+    try:
+        with open(hocr, "rb") as fh:
+            fh.seek(-min(40, hocr.stat().st_size), os.SEEK_END)
+            return fh.read().rstrip().endswith(b"</html>")
+    except OSError:
+        return False
+
+
+def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: int, quiet: bool = False, page_dpi: float | None = None) -> dict[str, Path]:
     """items: (key, image) or (key, image, source, prepare). With a source the cache key comes from the source file and
     `prepare()` writes the (large) image only when the page really has to be read; the image is deleted afterwards.
+    page_dpi: the resolution of the source; a kept reading from another scale is fitted or made again (`fit_reading`).
     Returns key -> base path (.../key without extension)."""
     ocr_dir.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
@@ -262,9 +305,11 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
         base = ocr_dir / key
         hp = ocr_dir / f"{key}.hash"
         h = (file_hash(src) + f"@{dpi:g}" if src else file_hash(img)) + langs + ("v4" if src else "v3")
-        if hp.exists() and hp.read_text() == h and base.with_suffix(".pdf").exists() and base.with_suffix(".hocr").exists():
-            out[key] = base
-            continue
+        if hp.exists() and hp.read_text() == h and base.with_suffix(".pdf").exists() and whole_text(base.with_suffix(".hocr")):
+            if not (src and page_dpi) or fit_reading(base.with_suffix(".hocr"), src, dpi, page_dpi):
+                out[key] = base
+                continue
+            Path(img).unlink(missing_ok=True)
         todo.append((key, img, base, hp, h))
         if prepare:
             prep[key] = prepare
@@ -287,6 +332,7 @@ def run_ocr(items: list[tuple], ocr_dir: Path, langs: str, dpi: float, workers: 
                 PG.checkpoint()
                 while queue and len(futs) < GV.allowed(workers):
                     key, img, base, hp, h = queue.pop(0)
+                    hp.unlink(missing_ok=True)       # cut off while it is read: half a text never passes for a finished one
                     futs[ex.submit(job, key, img, base)] = (key, base, hp, h)
                 for fu in wait(futs, timeout=1, return_when=FIRST_COMPLETED)[0]:
                     key, base, hp, h = futs.pop(fu)
@@ -374,9 +420,31 @@ def find_boxes(hocr: "_Hocr", query: str) -> list[list[float]]:
     return out
 
 
+_PIECE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>([^<]*)")
+_CLASS = re.compile(r"""\bclass=(?:'([^']*)'|"([^"]*)")""")
+_TITLE = re.compile(r"""\btitle=(?:'([^']*)'|"([^"]*)")""")
+_LINES = ("ocr_line", "ocr_header", "ocr_caption", "ocr_textfloat")
+
+
 def parse_hocr(path: Path) -> _Hocr:
+    """The text of a page as Tesseract wrote it. Files of Tesseract have one plain form and are read directly (six times as fast, the same outcome:
+    tests/test_hocr_fast.py); any other file goes through the general HTML reader."""
+    text = Path(path).read_text(errors="ignore")
     p = _Hocr()
-    p.feed(Path(path).read_text(errors="ignore"))
+    if "content='tesseract " not in text[:900] or "<!--" in text or "<![" in text:
+        p.feed(text)
+        return p
+    for end, tag, attrs, data in _PIECE.findall(text):
+        if end:
+            if tag == "span":
+                p.handle_endtag(tag)
+        elif attrs and tag in ("span", "p", "div"):
+            c, t = _CLASS.search(attrs), _TITLE.search(attrs)
+            cls = (c.group(1) or c.group(2) or "") if c else ""
+            if cls == "ocr_page" or cls == "ocr_par" or cls == "ocrx_word" or cls in _LINES:
+                p.handle_starttag(tag, (("class", cls), ("title", (t.group(1) or t.group(2) or "") if t else "")))
+        if p._cur is not None and data:
+            p.handle_data(html.unescape(data) if "&" in data else data)
     return p
 
 
@@ -454,10 +522,10 @@ def folio_ocr(image: Path, box: list[int], cache: Path) -> tuple[str | None, flo
 def band_folio(image: Path, side: str, cache: Path) -> tuple[str | None, float]:
     """The page number printed in white on a dark head band ("142  9 Electronic Cash" in a grey bar): the word recognition does not read
     inverted print. The band is cut out, inverted, and the end of it where the number stands (outer end: left for a left page, right for a
-    right page; both ends when the side is not known) is read as digits. (None, 0) where the page has no such band."""
+    right page; both ends when the side is not known) is read as digits, in three ways that vote. (None, 0) where the page has no such band."""
     import cv2
     from ..imaging.layout import _head_band
-    key = f"{file_hash(image)}:{side}:band2"
+    key = f"{file_hash(image)}:{side}:band3"
     if cache.exists():
         k, _, rest = cache.read_text().partition("\n")
         if k == key:
@@ -473,45 +541,37 @@ def band_folio(image: Path, side: str, cache: Path) -> tuple[str | None, float]:
         for (x0, x1), outer in zip(ends, ("L", "R") if side not in ("L", "R") else (side,)):
             crop = 255 - img[y0:y1, x0:x1]
             crop = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-            toks = []
-            for pad in (0, 20):                          # with and without a frame: the recognition is fussy about either
-                tmp = cache.with_suffix(".band.png")
-                cv2.imwrite(str(tmp), cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255) if pad else crop)
-                r = subprocess.run([tool("tesseract"), str(tmp), "-", "--psm", "7", "-c", "tessedit_char_whitelist=0123456789", "tsv"],
-                                   capture_output=True, text=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
-                tmp.unlink(missing_ok=True)
-                for line in r.stdout.splitlines()[1:]:
-                    parts = line.split("\t")
-                    if len(parts) >= 12 and re.fullmatch(r"\d{1,4}", parts[11].strip()):
-                        toks.append((int(parts[6]), parts[11].strip(), float(parts[10]) / 100.0))
+            votes: dict[str, float] = {}
+
+            def look(pic, psm: str) -> bool:
+                """The number at the outer end of the band (the first on a left page, the last on a right page) gets the confidence of this look as votes."""
+                ok, png = cv2.imencode(".png", pic)
+                r = subprocess.run([tool("tesseract"), "-", "-", "--psm", psm, "-c", "tessedit_char_whitelist=0123456789", "tsv"],
+                                   input=png.tobytes(), capture_output=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+                toks = []
+                for line in r.stdout.decode("utf-8", "replace").splitlines()[1:]:
+                    f = line.split("\t")
+                    if len(f) >= 12 and re.fullmatch(r"\d{1,4}", f[11].strip()):
+                        toks.append((int(f[6]), f[11].strip(), float(f[10]) / 100.0))
                 if toks:
+                    _, t, c = min(toks) if outer == "L" else max(toks)
+                    votes[t] = votes.get(t, 0.0) + c
+                return bool(toks)
+
+            for pad in (0, 20):                        # with and without a frame: the recognition is fussy about either
+                if look(cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255) if pad else crop, "7"):
                     break
-            toks.sort()
-            if toks:                                   # the number stands at the outer end of the band: the first on a left page, the last on a right page
-                _, t, c = toks[0] if outer == "L" else toks[-1]
+            # a grey band (not near black): only what is lighter than its close surroundings, the paper above and below falls away
+            big = cv2.resize(img[y0:y1, x0:x1], None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
+            light = cv2.morphologyEx(cv2.GaussianBlur(big, (3, 3), 0), cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (27, 27))).astype(np.float32)
+            digits = np.clip(255 - light * 255 / max(25.0, float(np.percentile(light, 99.3))), 0, 255).astype(np.uint8)
+            digits = cv2.copyMakeBorder(digits, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+            for psm in ("7", "11"):
+                look(digits, psm)
+            if votes:
+                t, c = max(votes.items(), key=lambda v: v[1])
                 if c > bc:
-                    best, bc = t, c
-            if bc < 0.75:                              # a grey band (not near black): the digits are lighter than the band; cut them out by that and read again
-                c0 = img[y0:y1, x0:x1].astype(np.float32)
-                dim = c0[c0 < np.percentile(c0, 60)]
-                med = float(np.median(dim)) if dim.size else 100.0
-                bw = cv2.resize(np.where(c0 > med + 28, 0, 255).astype(np.uint8), None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-                tmp = cache.with_suffix(".band.png")
-                cv2.imwrite(str(tmp), bw)
-                for psm in ("7",):
-                    r = subprocess.run([tool("tesseract"), str(tmp), "-", "--psm", psm, "-c", "tessedit_char_whitelist=0123456789", "tsv"],
-                                       capture_output=True, text=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
-                    alt = []
-                    for line in r.stdout.splitlines()[1:]:
-                        parts = line.split("\t")
-                        if len(parts) >= 12 and re.fullmatch(r"\d{1,4}", parts[11].strip()):
-                            alt.append((int(parts[6]), parts[11].strip(), float(parts[10]) / 100.0))
-                    alt.sort()
-                    if alt:
-                        _, t, c = alt[0] if outer == "L" else alt[-1]
-                        if c > bc:
-                            best, bc = t, c
-                tmp.unlink(missing_ok=True)
+                    best, bc = t, min(0.97, c)
     cache.write_text(f"{key}\n{best or ''}\t{bc}")
     return best, bc
 
@@ -549,6 +609,9 @@ def _confusable(got: str, want: str) -> bool:
     return len(diff) == 1 and frozenset(diff[0]) in CONFUSED
 
 
+SPREAD_SKIPPED = 0.65    # what a jump over one or two double pages costs: less than two sure readings weigh, more than one misread number that is confirmed by none
+
+
 def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[int] | None = None,
                    parts: list[str] | None = None, unpaged: list[bool] | None = None) -> list[tuple[str | None, float]]:
     """Page numbers follow from the whole sequence, not from a single page.
@@ -577,8 +640,11 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
     # a number no neighbour confirms (a year, a figure out of a table) is not allowed to move the count
     if sum(1 for r in reads if r) >= 6:
         def confirmed(i: int) -> bool:
-            return reads[i][1] >= 50 or any(j != i and reads[j] and reads[j][0] - idx[j] == reads[i][0] - idx[i]
-                                            for j in range(max(0, i - 8), min(n, i + 9)))
+            near = [j for j in range(max(0, i - 8), min(n, i + 9)) if j != i and reads[j]]
+            if reads[i][1] >= 50 or any(reads[j][0] - idx[j] == reads[i][0] - idx[i] for j in near):
+                return True
+            # two sure numbers with one or two double pages missing between them (7 and, four pages later, 13) confirm each other as well
+            return reads[i][1] >= 0.9 and any(reads[j][1] >= 0.9 and (reads[j][0] - idx[j] - reads[i][0] + idx[i]) * (1 if j > i else -1) in (2, 4) for j in near)
         trusted = [r if r and confirmed(i) else None for i, r in enumerate(reads)]
         reads = trusted if any(trusted) else reads
     offsets = {r[0] - idx[i] for i, r in enumerate(reads) if r}
@@ -594,7 +660,8 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             got, want = str(reads[i][0]), str(idx[i] + off)
             # a clamp or finger often hides a digit: "1" read where "11" is expected is hardly a contradiction
             clipped = len(got) < len(want) and (want.startswith(got) or want.endswith(got))
-            c += reads[i][1] * (0.15 if clipped else 0.45 if _confusable(got, want) else 1.0)
+            leaves = reads[i][1] >= 0.95 and abs(int(want) - int(got)) in (2, 4)       # read surely, and off by whole double pages: rather a leaf that is missing than a misread digit
+            c += reads[i][1] * (0.15 if clipped else 0.45 if _confusable(got, want) and not leaves else 1.0)
         if parts[i] in ("L", "R") and (idx[i] + off) % 2 != (0 if parts[i] == "L" else 1):
             c += 0.3
         return c
@@ -610,6 +677,11 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
             halves = parts[i - 1] == "L" and parts[i] == "R" and idx[i] == idx[i - 1] + 1
             back_by = max(0, cheapest[0] - o - sum(w for w, u in zip(width, unpaged) if u))             # labels going backwards by more than the unnumbered pages allow
             jump = (best[cheapest] + change + (2.0 if halves else 0.0) + min(4.0, 0.25 * back_by), cheapest)
+            if not halves and parts[i] == "L" and parts[i - 1] == "R":           # one or two whole double pages were not scanned (two leaves turned at once): the likeliest gap of all, and one that must not be counted over
+                for few in (2, 4):
+                    skipped = min(((best[k], k) for k in ((o - few, False), (o - few, True)) if k in best), default=None)
+                    if skipped:
+                        jump = min(jump, (skipped[0] + SPREAD_SKIPPED, skipped[1]), key=lambda t: t[0])
             val, prev = min(stay, jump, key=lambda t: t[0])
             cur[(o, False)], ptr[(o, False)] = val + cost(i, o), prev
             if unpaged[i] and not reads[i]:
@@ -1049,7 +1121,7 @@ def mark_headings(pg: list, keys: list, toc_by_key: dict | None = None, skip_key
     synth: dict[int, list] = {}          # contents entries whose page is known but whose title the OCR did not give back: the heading still belongs there
     for pi, ((label, paras), key) in enumerate(zip(pg, keys)):
         entries = list((toc_by_key or {}).get(key, []))
-        if str(label or "").lower().startswith(("cover", "spine", "back", "flap")) or key in (skip_keys or ()):
+        if str(label or "").lower().startswith(("cover", "spine", "back", "flap", "foldout")) or key in (skip_keys or ()):
             continue                                                  # a cover, a spine, a flap, the contents: no headings of the text
         for qi, p in enumerate(paras):
             if not (p["kind"] == "body" and p["lines"] <= 3 and len(p["text"]) <= 120) or CAPTION.match(p["text"]):

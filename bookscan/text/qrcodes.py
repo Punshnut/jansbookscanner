@@ -5,7 +5,6 @@ What they become: a clickable area over the code in the PDFs, a line "QR code: <
 the EPUB, a list file with every address of the book, and a word in the searchable text layer."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -14,7 +13,7 @@ import cv2
 import numpy as np
 
 from ..core.log import swallowed
-from ..core.memo import Memo, key
+from ..core.memo import Memo, file_mark, key
 from ..science.blocks import Block, clickable
 
 MIN_SIDE = 40            # px: a code smaller than this on the page picture cannot be read anyway
@@ -58,12 +57,15 @@ def read_pages(pages: list, hocrs: dict, feats: dict, memo: Memo | None = None) 
         if h is None or not f or not f.get("flat") or not Path(str(f["flat"])).is_file():
             continue
         try:
-            gray = cv2.imread(str(f["flat"]), cv2.IMREAD_GRAYSCALE)
-            if gray is None:
+            def look(path=str(f["flat"])):
+                gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+                return None if gray is None else {"size": list(gray.shape[:2]), "codes": decode(gray)}
+            seen = memo.page(p.key).get(key("qr", 2, file_mark(f["flat"])), look)          # the page picture is opened once, not at every export
+            if not seen:
                 continue
-            codes = memo.get(key("qr", gray.shape, hashlib.sha1(gray.tobytes()).hexdigest()), lambda g=gray: decode(g), keep_empty=True)
+            codes = seen["codes"]
             _, _, pw, ph = h.page
-            sx, sy = pw / gray.shape[1], ph / gray.shape[0]
+            sx, sy = pw / seen["size"][1], ph / seen["size"][0]
             for c in codes:
                 x0, y0, x1, y1 = c["box"]
                 out.setdefault(p.key, []).append(Block("qr", p.key, (x0 * sx, y0 * sy, x1 * sx, y1 * sy), text=c["text"]))

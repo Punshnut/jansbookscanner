@@ -1,6 +1,6 @@
 "use strict";
 // Every message in one place, and none of them moves anything.
-//  - new messages float at the bottom right and go by themselves; they end in the history behind the bell
+//  - a word about what was just done floats at the bottom right and goes; what happened by itself also ends in the list behind the bell (news.js)
 //  - warnings and errors are pinned: on the scan view at the top of the notice column, elsewhere they keep the bell red
 //  - banner() (errors that need a decision) floats too and stays until it is answered
 
@@ -8,14 +8,19 @@ const NOTES = [];                       // newest first: {id, msg, kind, at, n, 
 let noteId = 0;
 const FLOAT_MS = { "": 3500, ok: 3500, warn: 6000, bad: 8000 }, KEEP = 60, FLOATING = 3;
 
-function toast(msg, kind = "", action = null, ref = null) {
-  const same = NOTES.find((x) => x.msg === msg && x.kind === kind && Date.now() - x.at < 60000);
+/** A short word about what was just done or asked: it floats and goes. The list behind the bell takes only what is worth coming back to: an offer to
+ * undo, something to look at (`ref`), a condition (liveNote), an error of the server (`keep`: "read" = without ringing). What happened by itself
+ * (a finished export, a full disk) comes from the server, see news.js. */
+function toast(msg, kind = "", action = null, ref = null, keep = "") {
+  const same = NOTES.find((x) => !x.srv && x.msg === msg && x.kind === kind && Date.now() - x.at < 60000);
   const note = same || { id: ++noteId, msg, kind, n: 0, seen: false, book: S.project };
-  Object.assign(note, { at: Date.now(), n: note.n + 1, action, ref, seen: false, pinned: kind === "warn" || kind === "bad" });
+  const ring = keep === "new" || (kind === "bad" && !!ref);
+  Object.assign(note, { at: Date.now(), n: note.n + 1, action, ref, seen: !ring, pinned: ring && (kind === "warn" || kind === "bad") });
   if (same) NOTES.splice(NOTES.indexOf(same), 1);
-  NOTES.unshift(note); NOTES.length = Math.min(NOTES.length, KEEP);
+  if (action || ref || keep) { NOTES.unshift(note); while (NOTES.length > KEEP) NOTES.pop(); }
   if (action) { note.entry = { msg, fn: action.fn }; (S.undo = S.undo || []).push(note.entry); if (S.undo.length > 20) S.undo.shift(); }
   float(note); paintNotes();
+  return note;
 }
 /** A message that belongs to a condition ("pages are still to be scanned"): one note per key, it floats once when it first appears, follows the
  * condition by itself (new text in place, gone when the condition is gone, also while scanning) and never pops up again and again; a
@@ -39,19 +44,21 @@ function liveNote(key, msg, kind = "warn", action = null) {
     return;
   }
   if (DISMISSED.has(key)) return;
-  const quiet = Date.now() - (LIVE_GONE.get(key) || 0) < 5 * 60 * 1000;
-  toast(msg, kind, action);
-  const made = NOTES[0]; made.key = key;
+  let told = {}; try { told = JSON.parse(localStorage.getItem("liveTold") || "{}"); } catch { /* no storage: told once per page */ }
+  const quiet = told[key] === msg || Date.now() - (LIVE_GONE.get(key) || 0) < 5 * 60 * 1000;          // this browser has said exactly this before (another page, a reload)
+  delete told[key]; told[key] = msg;
+  try { localStorage.setItem("liveTold", JSON.stringify(Object.fromEntries(Object.entries(told).slice(-50)))); } catch { /* no storage */ }
+  const made = toast(msg, kind, action, null, "new"); made.key = key;
   if (quiet) { document.querySelectorAll(`[data-note="${made.id}"]`).forEach((x) => x.remove()); made.seen = true; paintNotes(); }
 }
 function noteBody(note) {
-  const d = el(`<span class="nmsg">${esc(note.msg)}${note.n > 1 ? ` <small>×${note.n}</small>` : ""}</span>`);
+  const d = el(`<span class="nmsg">${note.head ? `<b class="nhead">${esc(note.head)}</b>` : ""}${esc(note.msg)}${note.n > 1 ? ` <small>×${note.n}</small>` : ""}</span>`);
   if (note.ref && typeof peekHtml === "function") d.insertAdjacentHTML("beforeend", " " + peekHtml(note.ref));
   return d;
 }
 function actionButton(note, done) {
   const b = el(`<button class="tact">${esc(note.action.label)}</button>`);
-  b.onclick = async () => { const a = note.action; note.action = null; S.undo = (S.undo || []).filter((x) => x !== note.entry); done(); await a.fn(); paintNotes(); };
+  b.onclick = async () => { const a = note.action; if (note.srv) { toggleDrawer(false); if (!note.seen) { note.seen = true; readNews(); } } else note.action = null; S.undo = (S.undo || []).filter((x) => x !== note.entry); done(); await a.fn(); paintNotes(); };
   return b;
 }
 function float(note) {
@@ -79,7 +86,7 @@ function paintNotes() {
   bell.classList.toggle("bad", worst === "bad"); bell.classList.toggle("warn", worst === "warn");
   const pin = $("#pinned");
   if (pin) {
-    NOTES.forEach((x) => { if (x.book && x.book !== S.project && x.action) x.action = null; });      // its button would act on the wrong book
+    NOTES.forEach((x) => { if (!x.srv && x.book && x.book !== S.project && x.action) x.action = null; });      // its button would act on the wrong book
     const list = NOTES.filter((x) => x.pinned && (!x.book || x.book === S.project)).slice(0, 5);
     setHtml(pin, list.map((x) => `<div class="adv ${x.kind === "bad" ? "heavy" : ""}" data-pin="${x.id}"><div class="sp">${esc(x.msg)}${x.n > 1 ? ` <small class="hint">×${x.n}</small>` : ""}</div><button class="x" aria-label="${esc(t("Close"))}">×</button></div>`).join(""));
     pin.onclick = (e) => { const c = e.target.closest("[data-pin]"); if (!c || !e.target.closest(".x")) return; const n = NOTES.find((x) => x.id === Number(c.dataset.pin)); if (n) { n.pinned = false; n.seen = true; } paintNotes(); };
@@ -91,17 +98,22 @@ const TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" strok
 function dropNote(note, row) {
   const gone = () => {
     const i = NOTES.indexOf(note); if (i >= 0) NOTES.splice(i, 1);
-    if (note.key) DISMISSED.add(note.key);
+    if (note.srv) dropNews([note]); else if (note.key) DISMISSED.add(note.key);
     if (note.entry) S.undo = (S.undo || []).filter((x) => x !== note.entry);
     document.querySelectorAll(`#toast [data-note="${note.id}"]`).forEach((x) => x.remove());
     paintNotes();
   };
   if (row && row.isConnected && !matchMedia("(prefers-reduced-motion: reduce)").matches) { row.style.maxHeight = row.offsetHeight + "px"; void row.offsetHeight; row.classList.add("gone"); setTimeout(gone, 240); } else gone();
 }
+/** Today the time, before that the day as well. */
+function noteTime(at) {
+  const d = new Date(at), time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { day: "numeric", month: "numeric" })}<br>${time}`;
+}
 function paintDrawer() {
   const list = $("#drawerList");
   list.replaceChildren(...NOTES.map((note) => {
-    const row = el(`<li class="${note.kind}${note.seen ? "" : " fresh"}"><i class="nicon" aria-hidden="true"></i><time>${new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>`);
+    const row = el(`<li class="${note.kind}${note.seen ? "" : " fresh"}"><i class="nicon" aria-hidden="true"></i><time>${noteTime(note.at)}</time></li>`);
     row.append(noteBody(note));
     if (note.action) row.append(actionButton(note, () => row.remove()));
     const del = el(`<button class="x del" aria-label="${esc(t("Remove this message"))}" title="${esc(t("Remove this message"))}">${TRASH}</button>`);
@@ -111,15 +123,10 @@ function paintDrawer() {
   }));
   if (!NOTES.length) list.innerHTML = `<li class="hint">${esc(t("No messages yet"))}</li>`;
 }
-/** What was only told in passing (done, saved) counts as read after three minutes by itself; warnings and errors wait until somebody has looked. */
-setInterval(() => {
-  const old = NOTES.filter((x) => !x.seen && !x.pinned && x.kind !== "warn" && x.kind !== "bad" && Date.now() - x.at > 180000);
-  if (old.length) { old.forEach((x) => (x.seen = true)); paintNotes(); }
-}, 20000);
 function toggleDrawer(open) {
   const d = $("#drawer"), show = open ?? d.classList.contains("hidden");
   d.classList.toggle("hidden", !show); $("#bellBtn").setAttribute("aria-expanded", show);
-  if (show) { paintDrawer(); NOTES.forEach((x) => (x.seen = true)); }
+  if (show) { paintDrawer(); NOTES.forEach((x) => (x.seen = true)); readNews(); }
   paintNotes();
 }
 $("#bellBtn").onclick = () => toggleDrawer();
@@ -127,7 +134,7 @@ document.addEventListener("pointerdown", (e) => { if (!$("#drawer").classList.co
 $("#drawerClose").onclick = () => toggleDrawer(false);
 $("#drawerClear").onclick = () => {          // everything goes in one wave, top to bottom, then the list says it is empty
   const rows = [...document.querySelectorAll("#drawerList li:not(.hint)")], all = NOTES.slice();
-  const done = () => { all.forEach((n) => { if (n.key) DISMISSED.add(n.key); if (n.entry) S.undo = (S.undo || []).filter((x) => x !== n.entry); }); NOTES.length = 0; document.querySelectorAll("#toast .tcard").forEach((x) => x.remove()); paintNotes(); };
+  const done = () => { dropNews(all.filter((n) => n.srv)); all.forEach((n) => { if (n.key && !n.srv) DISMISSED.add(n.key); if (n.entry) S.undo = (S.undo || []).filter((x) => x !== n.entry); }); NOTES.length = 0; document.querySelectorAll("#toast .tcard").forEach((x) => x.remove()); paintNotes(); };
   if (!rows.length || matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
   rows.forEach((r, i) => { r.style.maxHeight = r.offsetHeight + "px"; setTimeout(() => r.classList.add("gone"), Math.min(i, 8) * 40); });
   setTimeout(done, 300 + Math.min(rows.length, 8) * 40);

@@ -312,8 +312,7 @@ def snap_format(ok: list, feats: dict, place: dict, cw: int, ch: int, dpi: float
             m, pl = feats[p.key]["measure"], place.get(p.key)
             tb = m.get("print_box") or m.get("text_box")
             if tb and pl and m["ptype"] in ("text", "mixed", "chapter"):
-                sc = pl["scale"]
-                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+                boxes.append(_on_sheet(pl, tb))
         if boxes:
             B = np.array(boxes)
             room = (float(np.percentile(B[:, 0], 1)), float(np.percentile(B[:, 1], 1)), cw - float(np.percentile(B[:, 2], 99)), ch - float(np.percentile(B[:, 3], 99)))
@@ -358,10 +357,208 @@ PAGE_TO_TEXT = 1.33      # page width over the usual width of the text lines
 MIN_TEXT_PAGES = 12      # fewer text pages do not say how wide the type area is
 
 
+def _on_sheet(pl: dict, box) -> tuple[float, float, float, float]:
+    """A box of the straightened page where it stands on the sheet."""
+    sc, sy = pl["scale"], pl.get("scale_y", pl["scale"])
+    return pl["dx"] + box[0] * sc, pl["dy"] + box[1] * sy, pl["dx"] + box[2] * sc, pl["dy"] + box[3] * sy
+
+
 def _rolling_median(vals: list, idx: int, radius: int = 6):
     lo, hi = max(0, idx - radius), min(len(vals), idx + radius + 1)
     w = [v for v in vals[lo:hi] if v is not None]
     return float(np.median(w)) if w else None
+
+
+RULE_SHARE = 0.5          # share of the text pages of every side on which the line under the running head must be found, to hold the book by it
+RULE_NEAR = 0.03          # a line whose length lies this close to that of its neighbours is the whole line; a shorter one is broken, a longer one something else
+TALL_MOST, TALL_LEAST = 0.08, 0.002      # a page is that much too tall or too low at the most (more is a wrong reading); less than the least is left alone
+TYPE_SIZE = (0.7, 1.45)   # how much a page may be brought to the size of the others: a thick book comes nearer to the camera, or sinks away from it, by a good tenth while it is turned
+
+
+def _densest(values: list) -> float:
+    """The middle of the closest third of the values: the usual one, however far the others stray to one side."""
+    v = np.sort(np.array(values, float))
+    k = max(2, len(v) // 3)
+    i = int(np.argmin(v[k - 1:] - v[: len(v) - k + 1]))
+    return float(np.median(v[i:i + k]))
+
+
+def _rule_of(m: dict) -> list | None:
+    """The line under the running head: long, thin (a line of the mat above the page is thicker), near the top. [x0, y0, x1, y1] on the straightened page."""
+    boxes = m.get("image_boxes") or []
+    found = [b for b in boxes if b[3] - b[1] < 0.012 * m["H"] and b[2] - b[0] > 0.4 * m["W"] and b[1] < 0.2 * m["H"]
+             and not any(c[3] - c[1] > 0.03 * m["H"] and -2 <= c[1] - b[3] < 0.006 * m["H"] and min(b[2], c[2]) - max(b[0], c[0]) > 0.8 * (b[2] - b[0]) for c in boxes)]      # (the upper edge of a figure)
+    return min(found, key=lambda b: b[1]) if found else None
+
+
+def _heights(plist_all: list, feats: dict, place: dict, seen: dict, paper, paper_high: float | None) -> None:
+    """The height of a page for itself. The line under the running head sets its width; the straightening makes some pages too tall or too low for that by a few percent, and then the page number
+    slides over the foot of the sheet although the head stands right. Two things tell the true height, the distance from the line to the page number and the height of the paper. The spacing
+    of the lines of print is the witness: it stretches with the page. A witness that is missing or says otherwise leaves the page as it is; a wrongly read page number stretches nothing."""
+    down, pitch = {}, {}
+    for p in plist_all:
+        m, sc, (b, whole, _) = feats[p.key]["measure"], place[p.key]["scale"], seen[p.key]
+        fo = m.get("folio")
+        if b and whole and fo and fo[1] > 0.8 * m["H"] and 0 <= fo[0] < m["W"]:
+            down[p.key] = (fo[1] - b[1]) * sc
+        if m.get("pitch") and m["ptype"] in ("text", "mixed"):
+            pitch[p.key] = m["pitch"] * sc
+    usual_down = _densest(list(down.values())) if len(down) >= 16 else None
+    if usual_down and np.median(np.abs(np.array(list(down.values())) / usual_down - 1)) > 0.015:
+        usual_down = None                                           # not one place for the page number (or something else taken for it)
+    usual_pitch = _densest(list(pitch.values())) if len(pitch) >= 16 else None
+    for p in plist_all:
+        k, sc = p.key, place[p.key]["scale"]
+        says = [v for v in (down[k] / usual_down if usual_down and k in down else None, paper(p) * sc / paper_high if paper_high and paper(p) else None) if v and abs(v - 1) < TALL_MOST]
+        if not says:
+            continue
+        line = min((pitch[k] * n / usual_pitch for n in (0.5, 1, 2)), key=lambda v: abs(v - 1)) if usual_pitch and k in pitch else None      # (read as half or double the spacing now and then)
+        line = line if line and abs(line - 1) < TALL_MOST else None
+        tall = float(np.mean(says)) if max(says) - min(says) < 0.01 else min(says, key=lambda v: abs(v - (line or 1.0)))
+        agreed = len(says) == 2 and max(says) - min(says) < 0.01
+        if not agreed and abs(tall - 1) > 0.01 and (line is None or abs(line - tall) > 0.02):
+            continue
+        if abs(tall - 1) >= TALL_LEAST:
+            place[k]["scale_y"] = sc / tall
+
+
+def _hold_by_rule(groups: dict, feats: dict) -> tuple | None:
+    """Places a book by the line under its running head: ({key: {scale, dx, dy, anchor}}, height of the sheet, height of the line on it), None for a
+    book that has no such line. dx counts from the middle of the column, dy from the line.
+
+    It is the same line on every page, left and right: its length tells the size of the type (the pages of a thick book lie at another distance from the
+    camera from the first to the last), its ends the column, its height the height. The text itself says none of this as surely: whether the running head was
+    recognised differs from page to page and from side to side, and the top of the text jumps by the gap between head and body with it.
+    A page without the line (a chapter opening, a figure) takes its size from the height of its paper: line and paper have the same proportion on every page.
+    Its height it takes from the paper edge as well, else from the page number at the foot."""
+    def paper(p):                                                  # height of the paper, where both its edges were found
+        e = feats[p.key]["model"]["edges"]
+        return feats[p.key]["measure"]["H"] if e.get("top") and e.get("bottom") else None
+
+    every = [p for plist in groups.values() for p in plist]
+    share = [(b[2] - b[0]) / paper(p) for p in every if paper(p) and (b := _rule_of(feats[p.key]["measure"]))]
+    of_paper = _densest(share) if len(share) >= 16 else None          # (not the median: where the mat was taken for paper on many pages, the value of the others counts)
+    # is the height of the paper to be believed in this book? With a mat of nearly the colour of the paper it holds mat on many a page
+    trusted = bool(of_paper) and float(np.mean(np.abs(np.array(share) / of_paper - 1) < RULE_NEAR)) > 0.8
+    seen: dict[str, tuple] = {}                                    # key -> (rule, usual length of it around this page)
+    for plist in groups.values():
+        n_text = sum(feats[p.key]["measure"]["ptype"] in ("text", "mixed") for p in plist)
+        rules = [_rule_of(feats[p.key]["measure"]) for p in plist]
+        long = [b[2] - b[0] if b else None for b in rules]
+        lines = [(tb[2] - tb[0]) if (tb := feats[p.key]["measure"].get("text_box")) and feats[p.key]["measure"]["ptype"] in ("text", "mixed") else None for p in plist]
+        # how long the line is around this page: the value on which the lines and the widths of the print of the neighbours agree (many a line is found only in part, dirt widens many a print)
+        around = []
+        for i in range(len(plist)):
+            some, both = ([v for vals in of for v in vals[max(0, i - 8): i + 9] if v] for of in ((long,), (long, lines)))
+            mid = float(np.median(some)) if len(some) >= 6 else 0.0
+            clear = mid and np.mean(np.abs(np.array(some) / mid - 1) < 2 * RULE_NEAR) > 0.7                # nearly every line is found whole: they alone say it
+            around.append(mid if clear else _densest(both) if len(both) >= 4 else None)
+        by_paper = [of_paper * paper(p) if of_paper and paper(p) else None for p in plist]
+        usual = []                                                 # as long the line should be on this page: what the neighbours, the paper and the page's own lines of print say
+        for i, p in enumerate(plist):
+            says = [v for v in ((by_paper[i], around[i]) if trusted else (around[i], by_paper[i])) if v]
+            usual.append(min(says, key=lambda v: abs(v / lines[i] - 1)) if says and lines[i] and abs(says[0] / says[-1] - 1) > 2 * RULE_NEAR else says[0] if says else None)
+        whole = [bool(b and any(v and abs((b[2] - b[0]) / v - 1) < near for v, near in ((usual[i], RULE_NEAR), (lines[i], 0.04), (by_paper[i] if trusted else None, RULE_NEAR)))) for i, b in enumerate(rules)]
+        if n_text < 8 or sum(whole) < RULE_SHARE * n_text:
+            return None
+        any_of = float(np.median([v for v, ok in zip(long, whole) if ok]))
+        for i, p in enumerate(plist):
+            seen[p.key] = (rules[i], whole[i], usual[i] or any_of)
+    column = float(np.median([b[2] - b[0] for b, ok, _ in seen.values() if ok]))          # as long is the line on every finished page
+    place: dict = {}
+    pitches = [feats[p.key]["measure"]["pitch"] * column / (seen[p.key][0][2] - seen[p.key][0][0]) for p in every if seen[p.key][1] and feats[p.key]["measure"].get("pitch") and feats[p.key]["measure"]["ptype"] == "text"]
+    pitch = _densest(pitches) if len(pitches) >= 16 else None
+    for p in every:                                                # no whole line on the page: the width of its print tells the size, where the spacing of its lines says the same
+        m, (b, ok, near) = feats[p.key]["measure"], seen[p.key]
+        tb = m.get("text_box")
+        if not ok and pitch and tb and m["ptype"] in ("text", "mixed") and m.get("pitch") and 0.92 < (tb[2] - tb[0]) / near < 1.25 \
+                and abs(m["pitch"] * column / (tb[2] - tb[0]) / pitch - 1) < min(0.035, abs(m["pitch"] * column / near / pitch - 1) + 0.01):
+            seen[p.key] = (b, ok, float(tb[2] - tb[0]))
+    for p in every:
+        b, ok, near = seen[p.key]
+        place[p.key] = {"scale": float(np.clip(column / (b[2] - b[0] if ok else near), *TYPE_SIZE)), "dx": 0.0, "dy": 0.0, "anchor": "text"}
+    _heights(every, feats, place, seen, paper, column / of_paper if of_paper else None)
+    for plist in groups.values():
+        shift_x, shift_y = [None] * len(plist), [None] * len(plist)
+        for i, p in enumerate(plist):
+            m, (b, ok, near) = feats[p.key]["measure"], seen[p.key]
+            sc = place[p.key]["scale"]
+            if b and (ok or (b[2] - b[0]) < 1.2 * near):                # also a broken line, or one that runs on into a shadow, stands at the right height
+                shift_y[i] = -b[1] * place[p.key].get("scale_y", sc)
+                if ok:
+                    shift_x[i] = -(b[0] + b[2]) / 2 * sc
+                else:                                          # one end is missing: the other one holds the page, and it is the one that leaves the text inside the column
+                    tb = m.get("text_box") or b
+                    ends = (-b[0] * sc - column / 2, -b[2] * sc + column / 2)
+                    shift_x[i] = min(ends, key=lambda d: max(0.0, -column / 2 - (tb[0] * sc + d)) + max(0.0, tb[2] * sc + d - column / 2))
+        # the edge of the paper, and the page number at the foot: where they stand to the line
+        top = lambda p: feats[p.key]["model"]["edges"].get("top")      # noqa: E731
+        foot = lambda p: (feats[p.key]["measure"].get("folio") or [0, 0])[1]      # noqa: E731
+        held = [i for i, v in enumerate(shift_y) if v is not None]
+        edge = [shift_y[i] for i in held if top(plist[i])]
+        feet = [foot(plist[i]) * place[plist[i].key].get("scale_y", place[plist[i].key]["scale"]) + shift_y[i] for i in held if foot(plist[i]) > 0.8 * feats[plist[i].key]["measure"]["H"]]
+        for i, p in enumerate(plist):
+            m, sc = feats[p.key]["measure"], place[p.key]["scale"]
+            sy = place[p.key].get("scale_y", sc)
+            if shift_y[i] is None:
+                if top(p) and len(edge) >= 8:
+                    shift_y[i] = float(np.median(edge))
+                elif foot(p) > 0.8 * m["H"] and len(feet) >= 8:
+                    shift_y[i] = float(np.median(feet)) - foot(p) * sy
+                else:
+                    shift_y[i] = _rolling_median(shift_y, i, 8) or -0.05 * m["H"] * sy
+                    place[p.key]["anchor"] = "neighbors"
+            if shift_x[i] is None:
+                tb = m.get("text_box")
+                near_x = _rolling_median(shift_x, i, 8)
+                near_x = near_x if near_x is not None else -m["W"] * sc / 2
+                if tb and m["ptype"] in ("text", "mixed", "chapter"):
+                    wide = (tb[2] - tb[0]) * sc
+                    if abs(wide / column - 1) < 0.04:           # full lines: they are the column
+                        near_x = -(tb[0] + tb[2]) / 2 * sc
+                    elif wide < column:                          # short lines or a list: at least they stand inside it
+                        near_x += max(0.0, -column / 2 - (tb[0] * sc + near_x)) - max(0.0, tb[2] * sc + near_x - column / 2)
+                shift_x[i] = near_x
+            place[p.key].update(dx=float(shift_x[i]), dy=float(shift_y[i]))
+    # the sheet is the paper itself: as high as the paper of the book, the line as far below its edge as in the book
+    true = {p.key for p in every if paper(p) and (not of_paper or abs(paper(p) * place[p.key]["scale"] * of_paper / column - 1) < RULE_NEAR)}      # paper, not the mat around it
+    heights = [paper(p) * place[p.key].get("scale_y", place[p.key]["scale"]) for p in every if p.key in true] or [feats[p.key]["measure"]["H"] * place[p.key]["scale"] for p in every]
+    above = [-place[p.key]["dy"] for p in every if _rule_of(feats[p.key]["measure"]) and p.key in true]
+    high = float(np.median(heights))
+    return place, high, float(np.median(above)) if len(above) >= 8 else 0.055 * high
+
+
+def _level_sides(groups: dict, feats: dict, place: dict) -> None:
+    """Left and right pages at the same height. Every side is placed for itself; what both show (the line under the running head, the head itself, the page number, the foot of the full pages) then says
+    how far one lies above the other. The top of the text does not: it is the head on one page and the first line below it on the next."""
+    if not {"L", "R"} <= set(groups):
+        return
+    at: dict[str, dict[str, list]] = {}
+    for part in "LR":
+        rows = at.setdefault(part, {"rule": [], "folio": [], "head": [], "foot": []})
+        for p in groups[part]:
+            m, pl = feats[p.key]["measure"], place[p.key]
+            if m["ptype"] not in ("text", "mixed") or not m.get("text_box"):
+                continue
+            put = lambda y: pl["dy"] + y * pl["scale"]      # noqa: E731, B023
+            if (b := _rule_of(m)):
+                rows["rule"].append(put(b[1]))
+            if m.get("header"):
+                rows["head"].append(put(m["header"][1]))
+            if m.get("folio"):
+                rows["folio"].append(put(m["folio"][1]))
+            rows["foot"].append(put(m["text_box"][3]))
+    for what in ("rule", "folio", "head", "foot"):
+        a, b = at["L"][what], at["R"][what]
+        if min(len(a), len(b)) < max(8, 0.2 * min(len(groups["L"]), len(groups["R"]))):
+            continue
+        ya, yb = (np.percentile(a, 80), np.percentile(b, 80)) if what == "foot" else (np.median(a), np.median(b))
+        if what != "foot" and max(np.median(np.abs(np.array(a) - ya)), np.median(np.abs(np.array(b) - yb))) > 0.01 * np.median([m for m in (feats[p.key]["measure"]["H"] for p in groups["L"])]):
+            continue                                          # not one place (page numbers at the head and at the foot): it says nothing
+        for part, way in (("L", -0.5), ("R", 0.5)):
+            for p in groups[part]:
+                place[p.key]["dy"] += way * float(ya - yb)
+        return
 
 
 def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
@@ -375,6 +572,8 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
              for p in plist if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")
              and feats[p.key]["measure"]["ptype"] == "text" and feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"].get("mode", "normal") == "normal"]
     ref_w = float(np.median(known)) if len(known) >= 8 else 0.0
+    column = [tb[2] - tb[0] for p in plist if feats[p.key]["measure"]["ptype"] == "text" and (tb := feats[p.key]["measure"].get("text_box"))]
+    column = ref_w or (float(np.median(column)) if len(column) >= 8 else 0.0)
     for p in plist:
         m = feats[p.key]["measure"]
         edges = feats[p.key]["model"]["edges"]
@@ -392,6 +591,8 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
             ratio = other["pitch"] / m["pitch"]
             if 1.05 < ratio < 1.25:
                 sc *= ratio
+                if column and m.get("text_box"):                # but never past the width of the column: a page as wide as the others already is not small, its lines were only counted closer
+                    sc = max(base, min(sc, 1.02 * column / max(1.0, m["text_box"][2] - m["text_box"][0])))
         scale.append(sc)
         base_scale.append(base)
         tb = m.get("text_box")
@@ -516,8 +717,7 @@ def _fit_canvas(ok: list[Page], feats: dict, place: dict, cw: int, ch: int) -> t
         tb = feats[p.key]["measure"].get("text_box")
         pl = place.get(p.key)
         if tb and pl:
-            sc = pl["scale"]
-            ext.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+            ext.append(_on_sheet(pl, tb))
     if ext:
         E = np.array(ext)
         mx, my = 0.06 * cw, 0.04 * ch
@@ -537,7 +737,7 @@ def _fit_canvas(ok: list[Page], feats: dict, place: dict, cw: int, ch: int) -> t
     return cw, ch
 
 
-def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch: int) -> None:
+def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch: int, by_rule: bool = False) -> None:
     """Puts the type area in the middle of the sheet and keeps every text block on it."""
     # centre the common text block on the sheet: one shift per side for all its pages, so their relation stays
     for plist in groups.values():
@@ -546,14 +746,13 @@ def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch:
             m = feats[p.key]["measure"]
             tb, pl = m.get("text_box"), place[p.key]
             if tb and m["ptype"] == "text":
-                sc = pl["scale"]
-                boxes.append((pl["dx"] + tb[0] * sc, pl["dy"] + tb[1] * sc, pl["dx"] + tb[2] * sc, pl["dy"] + tb[3] * sc))
+                boxes.append(_on_sheet(pl, tb))
         if not boxes:
             continue
         B = np.array(boxes)
         # the usual width, not the right edges: a few boxes widened by a page stack or a thumb must not push a whole side over
         sx = cw / 2 - float(np.median(B[:, 0])) - float(np.median(B[:, 2] - B[:, 0])) / 2
-        sy = ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2
+        sy = 0.0 if by_rule else ch / 2 - (float(np.median(B[:, 1])) + float(np.percentile(B[:, 3], 80))) / 2      # (held by the line, the height is that of the book)
         for p in plist:
             place[p.key]["dx"] += sx
             place[p.key]["dy"] += sy
@@ -561,7 +760,7 @@ def _centre(ok: list[Page], groups: dict, feats: dict, place: dict, cw: int, ch:
     for p in ok:
         m = feats[p.key]["measure"]
         tb, pl = m.get("print_box") or m.get("text_box"), place.get(p.key)
-        if tb and pl and feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter"):
+        if tb and pl and (feats[p.key]["measure"]["ptype"] in ("text", "mixed", "chapter") or by_rule):
             lo, hi = pl["dx"] + tb[0] * pl["scale"], pl["dx"] + tb[2] * pl["scale"]
             edge = 0.02 * cw
             if hi - lo <= cw - 2 * edge:
@@ -608,23 +807,35 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         groups.setdefault(p.part, []).append(p)
     if crop_to == "paper":
         return _place_turned(_paper_layout(ok, special, feats, cw, ch, dpi, frozen), turned, feats)
-    for plist in groups.values():
-        place.update(_anchor_side(plist, feats, cw, ch))
-    cw, ch = _fit_canvas(ok, feats, place, cw, ch)
+    by_rule = _hold_by_rule(groups, feats)
+    if by_rule:
+        place, high, line_at = by_rule
+        cw, ch = int(np.median([feats[p.key]["measure"]["W"] * place[p.key]["scale"] for p in ok])), int(round(high))
+        for pl in place.values():
+            pl["dx"] += cw / 2
+            pl["dy"] += line_at
+    else:
+        for plist in groups.values():
+            place.update(_anchor_side(plist, feats, cw, ch))
+    cw, high_ = _fit_canvas(ok, feats, {k: dict(v) for k, v in place.items()} if by_rule else place, cw, ch)
+    ch = ch if by_rule else high_
     frozen_used = False
     if frozen:           # a canvas fixed earlier (while scanning) keeps the renders valid, as long as everything fits
         fw, fh = int(frozen[0]), int(frozen[1])
         low = 0.97 if snap != "off" else 1.0           # a canvas set to a book format may be a little smaller than the measured one
         if low * cw <= fw <= 1.02 * cw / low and low * ch <= fh <= 1.02 * ch / low:
             cw, ch, frozen_used = fw, fh, True
-    _centre(ok, groups, feats, place, cw, ch)
+    _centre(ok, groups, feats, place, cw, ch, bool(by_rule))
+    if not by_rule:
+        _level_sides(groups, feats, place)
     format_name = ""
     if frozen_used and snap != "off":
         fmt = next((n for n, (a, b) in FORMATS.items() if abs(cw * 25.4 / dpi - a) < 0.6 and abs(ch * 25.4 / dpi - b) < 0.6), "")
         format_name = fmt
     if snap != "off" and not frozen_used:
         cw, ch, format_name = snap_format(ok, feats, place, cw, ch, dpi, snap)
-    baseline_grid(ok, feats, place)
+    if not by_rule:
+        baseline_grid(ok, feats, place)
     # jitter (deviation of the text box from the group median, in mm)
     px_mm = dpi / 25.4
     jit = []
@@ -634,7 +845,7 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
             tb = feats[p.key]["measure"].get("text_box")
             if tb and feats[p.key]["measure"]["ptype"] == "text":
                 pl = place[p.key]
-                pos.append((p.key, pl["dx"] + tb[0] * pl["scale"], pl["dy"] + tb[1] * pl["scale"]))
+                pos.append((p.key, pl["dx"] + tb[0] * pl["scale"], _on_sheet(pl, tb)[1]))
         if pos:
             mx = np.median([q[1] for q in pos])
             my = np.median([q[2] for q in pos])
@@ -646,10 +857,10 @@ def book_layout(pages: list[Page], feats: dict[str, dict], dpi: float, frozen: l
         place[p.key] = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "anchor": feats[p.key]["measure"]["mode"],
                         "canvas": [feats[p.key]["measure"]["W"], feats[p.key]["measure"]["H"]]}
     for p in special:
-        if feats[p.key]["measure"].get("mode_reason") == "cover":
+        if feats[p.key]["measure"].get("mode_reason") in ("cover", "flap"):
             place[p.key]["cover"] = True
     for p in special:            # picture pages (not the covers and the spine) are cleared around their print
-        if feats[p.key]["measure"].get("mode_reason") not in ("cover", "spine") and (p.overrides or {}).get("mode") is None:
+        if feats[p.key]["measure"].get("mode_reason") not in ("cover", "spine", "flap", "foldout") and (p.overrides or {}).get("mode") is None:
             place[p.key]["plate"] = True
     for p in ok:                 # outside this area a page of print holds only margin: rests of the mat or a hand go there
         m = feats[p.key]["measure"]

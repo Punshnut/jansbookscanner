@@ -31,7 +31,7 @@ const ED_ICON = {
 const edIcon = (id) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ED_ICON[id] || ""}</svg>`;
 const RC_COLOURS = ["#c0392b", "#d35400", "#b7950b", "#1e8449", "#1f618d", "#6c3483", "#1b1b1b"];
 const rcExtra = (a) => (a.kind === "spots" ? { pts: a.pts, r: a.r } : a.kind === "corners" ? { points: a.points } : a.kind === "recolor" ? { mode: a.mode, color: a.color, from: a.from, tol: a.tol } : a.kind === "retype" ? { index: a.index, text: a.text, mode: a.mode } : {});
-const ED_GROUP_START = ["text", "redact", "recolor", "picture"];       // a small gap before each group: write, clean, colour, page
+// the toolbox has seven places to a row: writing and cleaning first, colour and page in the second row (four places are still free)
 const ED_ORDER = ["mark", "note", "text", "redact", "erase", "spots", "crop", "recolor", "picture", "corners"];
 const ED_COLOURS = ["yellow", "green", "blue", "pink"];
 const edToolsOrdered = () => ED_TOOLS().sort((a, b) => ED_ORDER.indexOf(a.id) - ED_ORDER.indexOf(b.id));
@@ -51,18 +51,23 @@ async function viewEdit() {
 }
 async function openEditor(p) {
   if (S.view !== "edit") { S.editPage = p; return go("edit"); }
+  EDTO = p;                                                       // the picture first, then the page: nothing goes blank in between
+  const src0 = `/api/${P("images/" + (ED && ["redact", "text", "corners"].includes(ED.tool) ? "page" : "render") + "/" + p.key)}?w=1800`, img0 = new Image();
+  img0.src = src0; await Promise.race([img0.decode().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  if (EDTO !== p || S.view !== "edit") return;
+  const strip0 = $("#edStrip"), strip1 = strip0 ? strip0.scrollTop : 0, side0 = $("#ed .ed-side")?.scrollTop || 0;
   ED = { tx: (ED && ED.tx) || "glyphs", rc: (ED && ED.rc) || { mode: "ink", color: RC_COLOURS[0] }, p, tool: (ED && ED.tool) || "mark", colour: (ED && ED.colour) || "yellow", notes: [], preview: 0, redacted: false, undo: [], sel: null };
   setHash({ page: p.pos });
   $("#v-edit").innerHTML = `<div id="ed" class="ed">
     <div class="ed-head"><button class="b" id="edPrev">‹</button><button class="b" id="edNext">›</button>
-      <h2>${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""}</h2>
+      <h2>${esc(t("Page {n}", { n: p.pos }))}${p.outer ? " (" + esc(OUTER()[p.outer]) + ")" : p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""}</h2>
       <span class="chip" id="edMarked">${p.overrides.mark === "keep" ? esc(t("Approved")) : ""}</span><span class="sp"></span>
-      <button class="b ic" id="edKeysBtn" title="${esc(t("Keyboard shortcuts"))} (?)" aria-label="${esc(t("Keyboard shortcuts"))}">?</button><button class="b" id="edInfo">${esc(t("Page details"))}</button></div>
+      <button class="b ic" id="edTurn" aria-label="${esc(t("Turn this page"))}" title="${esc(t("Turn this page"))}">↻</button><button class="b" id="edZoom">${esc(t("Zoom"))} <kbd>Z</kbd></button><button class="b ic" id="edKeysBtn" title="${esc(t("Keyboard shortcuts"))} (?)" aria-label="${esc(t("Keyboard shortcuts"))}">?</button><button class="b" id="edInfo">${esc(t("Page details"))}</button></div>
     <div class="ed-body">
       <div class="ed-strip" id="edStrip" aria-label="${esc(t("Pages"))}"></div>
       <div class="ed-stage"><div class="ed-paper" id="edPaper"><img id="edImg" alt=""><img id="edCmp" class="hidden" alt=""><div id="edCut" class="hidden"><i></i></div><div id="edLayer"></div></div><div class="hint" id="edWhere"></div></div>
       <div class="ed-side">
-        <div class="ed-tools">${edToolsOrdered().map((x) => `<button class="b tl${ED_GROUP_START.includes(x.id) ? " gs" : ""}" data-tool="${x.id}" data-key="${x.key}" title="${esc(x.name)} (${x.key}) - ${esc(x.hint)}" aria-label="${esc(x.name)}">${edIcon(x.id)}</button>`).join("")}</div>
+        <div class="ed-tools">${edToolsOrdered().map((x) => `<button class="b tl" data-tool="${x.id}" data-key="${x.key}" title="${esc(x.name)} (${x.key}) - ${esc(x.hint)}" aria-label="${esc(x.name)}">${edIcon(x.id)}</button>`).join("")}</div>
         <div class="ed-colours" id="edColours">${ED_COLOURS.map((c) => `<button type="button" class="sw ${c}" data-c="${c}" aria-label="${c}"></button>`).join("")}</div>
         <div class="ed-rc hidden" id="edRc"><span class="seg"><button class="b" data-rcm="ink" title="${esc(t("Text"))}">Aa</button><button class="b" data-rcm="hue" title="${esc(t("Picture area"))}">${edIcon("picture")}</button><button class="b" data-rcm="swap" title="${esc(t("Swap one colour for another"))}">⇄</button></span>${RC_COLOURS.map((c) => `<button type="button" class="sw" data-rc="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}<input type="color" id="edRcC" value="#c0392b" title="${esc(t("Custom colour"))}" aria-label="${esc(t("Custom colour"))}"><button class="b ic sm" id="edRcP" title="${esc(t("Pick a colour from the page (Alt+click)"))}" aria-label="${esc(t("Pick a colour from the page (Alt+click)"))}">${edIcon("pipette")}</button><i class="sw" id="edRcF" title="" hidden></i><button class="b hidden" id="edRcAll">${esc(t("Do this on every page of the book"))}</button></div>
         <div class="ed-rc hidden" id="edTx"><span class="seg"><button class="b" data-txm="glyphs" title="${esc(t("Letters cut from the page"))}">Aa</button><button class="b" data-txm="font" title="${esc(t("Closest shipped font"))}">${edIcon("text")}</button></span><span class="hint">Ctrl+⏎ ${edIcon("retype")}</span></div>
@@ -71,20 +76,22 @@ async function openEditor(p) {
             <label><input type="checkbox" id="edWhole" checked> ${esc(t("whole words only"))}</label><span class="hint" id="edFrN"></span>
             <button class="b" id="edFrGo" disabled>${esc(t("Replace in the whole book"))}</button></div></details>
         <div class="hint" id="edHint"></div>
-        <div class="ed-bright"><span>${esc(t("Brightness"))}</span><button class="b" data-br="-1" aria-label="${esc(t("Darker"))}">−</button><b id="edBr">0</b><button class="b" data-br="1" aria-label="${esc(t("Lighter"))}">+</button><button class="b" id="edTurn" title="${esc(t("Turn this page"))}">↻</button><button class="b" id="edZoom">${esc(t("Zoom"))} <kbd>Z</kbd></button></div>
-        <div class="ed-sl">${[["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
+        <div class="ed-sl">${[["bright", t("Brightness"), -2, 2, 1], ["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
         <div id="edNoteBox" class="hidden"><textarea id="edText" rows="3" placeholder="${esc(t("Your note"))}"></textarea><button class="b pri" id="edNoteOk">${esc(t("Add note"))}</button></div>
         <div class="ed-list" id="edList"></div>
         <button class="b bad hidden" id="edBurn">${esc(t("Black out for good …"))}</button>
         <div class="ed-others"><span>${esc(t("Erase, picture and crop areas to"))}</span><select id="edScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="all">${esc(t("all pages"))}</option></select><button class="b" id="edSpread">${esc(t("Apply to these"))}</button></div>
-        <button class="b pri ed-go" id="edMake">${esc(t("Make preview"))} <kbd>G</kbd></button>
+        <div class="ed-acts"><button class="b pri ed-go" id="edMake">${esc(t("Make preview"))} <kbd>G</kbd></button>
         <button class="b ed-go hidden" id="edCmpBtn" title="${esc(t("Drag the line to see the page before and after your changes"))}">${esc(t("Before / after"))}</button>
         <button class="b ed-go" id="edBack">${esc(t("Back to editing"))}</button>
-        <button class="b ed-go" id="edOk">${esc(t("Approve and next"))} <kbd>⏎</kbd></button>
+        <button class="b ed-go" id="edOk">${esc(t("Approve and next"))} <kbd>⏎</kbd></button></div>
       </div></div></div>`;
-  edStrip();
-  { const ed = $("#ed"), fit = () => { if (!ed.isConnected) return window.removeEventListener("resize", fit); if (matchMedia("(min-width:900px) and (min-height:560px)").matches) ed.style.height = Math.max(420, innerHeight - ed.getBoundingClientRect().top - 34) + "px"; else ed.style.height = ""; };
+  if (img0.naturalWidth) { img0.id = "edImg"; img0.alt = ""; img0.dataset.src = src0; $("#edImg").replaceWith(img0); }
+  if (strip0 && strip0.childElementCount === S.pages.length) $("#edStrip").replaceWith(strip0);      // the small pictures stay, only the mark moves
+  { const ed = $("#ed"), fit = () => { if (!ed.isConnected) return window.removeEventListener("resize", fit); if (matchMedia("(min-width:900px) and (min-height:560px)").matches) ed.style.height = Math.max(420, innerHeight - (ed.getBoundingClientRect().top + scrollY) - 34) + "px"; else ed.style.height = ""; };
     fit(); window.addEventListener("resize", fit); }
+  $("#edStrip").scrollTop = strip1; edStrip(); $("#ed .ed-side").scrollTop = side0;
+  $("#edPrev").disabled = S.pages[0].key === p.key; $("#edNext").disabled = S.pages[S.pages.length - 1].key === p.key;
   $("#ed .ed-tools").onclick = (e) => { const b = e.target.closest("[data-tool]"); if (b) edTool(b.dataset.tool); };
   const frCheck = async (apply) => {
     const find = $("#edFind").value.trim(), repl = $("#edRepl").value.trim();
@@ -126,12 +133,6 @@ async function openEditor(p) {
   $("#edTx").onclick = (e) => { const m = e.target.closest("[data-txm]"); if (m) { ED.tx = m.dataset.txm; edPaint(); } };
   $("#edRc").onclick = (e) => { const m = e.target.closest("[data-rcm]"), c = e.target.closest("[data-rc]"); if (m) ED.rc.mode = m.dataset.rcm; if (c) ED.rc.color = c.dataset.rc; edPaint(); };
   $("#edColours").onclick = (e) => { const b = e.target.closest("[data-c]"); if (b) { ED.colour = b.dataset.c; edTool("mark"); } };
-  $("#ed .ed-bright").onclick = async (e) => {
-    const b = e.target.closest("[data-br]"); if (!b) return;
-    const value = Math.max(-2, Math.min(2, (ED.p.overrides.bright || 0) + +b.dataset.br));
-    const before = ED.p.overrides.bright || 0;
-    await edZone("bright", { value }); ED.undo.push(() => edZone("bright", { value: before })); await edPreview();              // brightness shows only in a rendered page
-  };
   $("#edZoom").onclick = edZoom;
   $("#edTurn").onclick = async () => {                    // a quarter turn more; the page is straightened anew, which takes a run
     const now = typeof ED.p.overrides.turn === "number" ? ED.p.overrides.turn : 0;
@@ -197,10 +198,8 @@ function edPaint() {
   { const f = $("#edRcF"); f.hidden = !ED.rc.from || ED.rc.mode !== "swap"; if (ED.rc.from) f.style.background = ED.rc.from; $("#edRcC").value = ED.rc.color; $("#edRcAll").classList.toggle("hidden", !(ED.rc.mode === "swap" && ED.rc.from)); $("#edRcP").classList.toggle("hidden", !window.EyeDropper); }
   document.querySelectorAll("#edRc [data-rcm]").forEach((b) => b.classList.toggle("on", b.dataset.rcm === ED.rc.mode));
   document.querySelectorAll("#edRc [data-rc]").forEach((b) => b.classList.toggle("on", b.dataset.rc === ED.rc.color));
-  const br = ED.p.overrides.bright || 0;
   $("#edBurn").classList.toggle("hidden", !(ED.p.overrides.redact || []).some((r) => !(ED.p.overrides.burned || []).some((b) => b.join() === r.join())));
   document.querySelectorAll("#ed [data-sl]").forEach((r) => { const v = ED.p.overrides[r.dataset.sl] || 0; r.value = v; document.querySelector(`[data-slv="${r.dataset.sl}"]`).textContent = v; });
-  $("#edBr").textContent = br > 0 ? "+" + br : String(br);
   $("#edNoteBox").classList.toggle("hidden", !ED.pending);
   { const on = !!ED.preview && !!ED.cmp, cmp = $("#edCmp"); $("#edCmpBtn").classList.toggle("hidden", !ED.preview); $("#edCmpBtn").classList.toggle("on", on);
     cmp.classList.toggle("hidden", !on); $("#edCut").classList.toggle("hidden", !on);
@@ -456,9 +455,19 @@ const ED_KEYS = () => [...ED_TOOLS().map((x) => [x.key, x.name]), ["G", t("Make 
 function edStrip() {
   const box = $("#edStrip"); if (!box) return;
   const bad = new Set((S.issues || []).filter((i) => i.severity !== "info").map((i) => i.pos));
+  const mark = (soft) => {                                         // only the strip scrolls: scrollIntoView would push the whole page up with it
+    const on = box.querySelector(".on"); if (!on) return;
+    if (box.scrollHeight > box.clientHeight) box.scrollTo({ top: box.scrollTop + on.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - on.offsetHeight) / 2, behavior: soft && !matchMedia("(prefers-reduced-motion:reduce)").matches ? "smooth" : "auto" });
+    if (box.scrollWidth > box.clientWidth) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.offsetWidth) / 2;
+  };
+  if (box.dataset.of === S.project && box.childElementCount === S.pages.length) {
+    [...box.children].forEach((b, n) => { const x = S.pages[n]; b.classList.toggle("on", x.key === ED.p.key); });
+    return mark(true);
+  }
+  box.dataset.of = S.project;
   box.innerHTML = S.pages.map((x) => `<button class="sp${x.key === ED.p.key ? " on" : ""}" data-k="${esc(x.key)}" title="${esc(t("Page {n}", { n: x.pos }))}${x.label ? " (" + esc(x.label) + ")" : ""}"><img loading="lazy" alt="" src="/api/${P("images/page/" + x.key)}?w=160"><span>${x.pos}</span>${bad.has(x.pos) ? '<i class="dot"></i>' : ""}</button>`).join("");
   box.onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; const x = S.pages.find((q) => q.key === b.dataset.k); if (x && x.key !== ED.p.key) { edLeave(); openEditor(x); } };
-  box.querySelector(".on")?.scrollIntoView({ block: "center" });
+  mark(); requestAnimationFrame(() => mark());
 }
 /** Pictures turned to a hue and colours swapped are shown at once on the page picture itself, worked out in the browser like the renderer does (render.recolor_area): the
  * area is a small canvas laid over the picture. Text areas show their colour by blending (see edPaint). */
@@ -515,8 +524,9 @@ async function edApprove() {
   await api(P(`pages/${ED.p.pos}/mark`), "POST", { value: "keep" });
   S.pages = await api(P("pages")); edGo(1);
 }
+let EDTO = null;                                                   // the page that is being opened
 function edGo(d) {
-  const k = S.pages.findIndex((x) => x.key === ED.p.key) + d;
+  const k = S.pages.findIndex((x) => x.key === (EDTO || ED.p).key) + d;
   const next = S.pages[k];
   if (!next) return;
   edLeave(); openEditor(next);

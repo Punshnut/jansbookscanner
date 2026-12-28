@@ -76,6 +76,7 @@ def hand_on_page(img: np.ndarray, skin: np.ndarray | None = None) -> float:
 
 
 HAND_ISLAND = 0.01        # share of the frame: a smooth patch of skin this large, lying inside the printed area
+BOOK_EDGE = 0.11          # share of the width: this far into the book from its left and right edge a hand is only holding it
 HAND_BIG = 0.03           # share of the frame: a smooth patch of skin this large, lying on the open book, counts also where no print was found around it (a hand that covers the print itself)
 TEXT_WIDTH = 960          # print is told from paper at this width
 
@@ -103,15 +104,45 @@ def _text_area(img: np.ndarray, skin: np.ndarray):
     return small, cv2.erode(area, np.ones((7, 7), np.uint8)), print_
 
 
-def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
+HIDDEN_ROWS = 14          # picture rows (960 wide; a line of print has about 6 to 9) in which the print begins or ends at a hand instead of at the edge of its column
+
+
+def _columns(lines: np.ndarray, hand: np.ndarray) -> tuple[np.ndarray, int]:
+    """The columns of print as full rectangles: a hand over the beginning of the lines hides exactly the print by which the area would be found, so the
+    area ends beside the hand. The edge of the column is told by the other lines of it (a thumb on the last six lines of a page was not noticed).
+    Also returns in how many rows the space between the edge of the column and the first (or last) letter is taken by the hand."""
+    H, W = lines.shape
+    hidden = 0
+    out = np.zeros_like(lines)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(lines, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8)), 8)
+    for i in range(1, n):
+        if st[i, 4] <= 0.01 * H * W:
+            continue
+        rows = [np.flatnonzero(r) for r in ((lab == i) & (lines > 0))[st[i, 1]:st[i, 1] + st[i, 3]]]
+        ends = np.array([(r[0], r[-1], y) for y, r in enumerate(rows, st[i, 1]) if len(r)])
+        if len(ends) < 40:
+            continue
+        x0, x1 = int(np.percentile(ends[:, 0], 20)), int(np.percentile(ends[:, 1], 80))
+        if x1 - x0 > 40:
+            out[ends[0, 2]:ends[-1, 2], x0 + 4:x1 - 4] = 1
+            for a, b, y in ends:
+                hidden += bool((a - x0 >= 8 and hand[y, x0:a].mean() > 0.6) or (x1 - b >= 8 and hand[y, b + 1:x1 + 1].mean() > 0.6))
+    return out, hidden
+
+
+def _skin_tones(small: np.ndarray) -> np.ndarray:
+    """Everything in the colours of skin, wherever it lies."""
+    cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
+    h, s, v = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
+    raw = ((cr >= 137) & (cr <= 178) & (s >= 45) & (s <= 180) & (v >= 70) & ((h <= 22) | (h >= 172))).astype(np.uint8)
+    return cv2.morphologyEx(cv2.morphologyEx(raw, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+
+
+def _hand_island(small: np.ndarray, area: np.ndarray, raw: np.ndarray) -> float:
     """Share of the frame: the largest hand lying inside the printed area. It need not reach the picture border (the arm
     comes in a sleeve). Skin is smooth and irregular; a printed picture in skin tones has detail or a straight frame."""
     H, W = area.shape
     book = None
-    cr = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)[..., 1]
-    h, s, v = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
-    raw = ((cr >= 137) & (cr <= 178) & (s >= 45) & (s <= 180) & (v >= 70) & ((h <= 22) | (h >= 172))).astype(np.uint8)
-    raw = cv2.morphologyEx(cv2.morphologyEx(raw, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
     edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 60, 150) > 0
     n, lab, st, _ = cv2.connectedComponentsWithStats(raw, 8)
     worst = 0.0
@@ -133,6 +164,7 @@ def _hand_island(small: np.ndarray, area: np.ndarray) -> float:
                 book = np.zeros_like(paper)
                 if pts is not None and len(pts) > 0.02 * paper.size:
                     cv2.fillConvexPoly(book, cv2.convexHull(pts), 1)
+                    book = cv2.erode(cv2.copyMakeBorder(book, 0, 0, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((1, 2 * int(BOOK_EDGE * W) + 1), np.uint8))[:, 1:-1]      # hands holding the book at its sides are fine, however large they are
             if (blob & (book > 0)).sum() >= 0.5 * a:
                 worst = max(worst, float(a / (H * W)))
     return worst
@@ -145,9 +177,12 @@ def hand_look(img: np.ndarray) -> dict:
     skin = _skin_from_outside(img)
     small, area, lines = _text_area(img, skin)
     on_page = hand_on_page(img, skin)
-    island = _hand_island(small, area)
-    reaching = float(((cv2.resize(skin, (area.shape[1], area.shape[0]), interpolation=cv2.INTER_NEAREST) > 0) & (area > 0)).mean())
-    on_text = max(island, reaching)
+    tones = _skin_tones(small)
+    columns, hidden = _columns(lines, tones)
+    printed = area | columns
+    island = _hand_island(small, printed, tones)
+    reaching = float(((cv2.resize(skin, (area.shape[1], area.shape[0]), interpolation=cv2.INTER_NEAREST) > 0) & (printed > 0)).mean())
+    on_text = max(island, reaching, HAND_ON_TEXT if hidden >= HIDDEN_ROWS else 0.0)
     blocks = on_text >= HAND_ON_TEXT or (float(area.mean()) < MIN_PRINT and on_page >= HAND_ON_PAGE)
     return {"skin": skin, "area": area, "lines": lines, "on_page": on_page, "on_text": on_text, "blocks": blocks}
 

@@ -13,7 +13,7 @@ function jobPhrase(j, place) {
 }
 /** The place of a waiting task in the line (1 = next). */
 const queuePlace = (j, jobs = S.jobs || []) => jobs.filter((x) => x.state === "queued").sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.started - b.started).findIndex((x) => x.id === j.id) + 1;
-const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
+const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || (j.state === "queued" && !(S.view === "scan" && (j.params || {}).auto)));      // (a check that waits for the end of the scan is no news while scanning)
 const STAGE = () => ({ geo: t("straightening"), ocr: t("reading text"), render: t("rendering") });
 
 /** The progress of a job in percent, also between two reports of a slow stage: the bar creeps on by the share of a unit that the measured pace says has passed (never
@@ -113,15 +113,21 @@ function overallBar(j) {
   return `<div class="bar all ${j.paused ? "paused" : ""} ${real < 1.5 && !j.paused ? "starting" : ""} ${real >= 100 ? "full" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${real} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i></div>`;
 }
 
+/** What work that starts by itself is waiting for. */
+function autoSay(j) {
+  if (j.waits_for === "scan") return t("waits until the scan has ended");
+  if (j.waits_for === "switch") return t("waits: computing in the background is switched off");
+  return j.starts_at ? t("starts by itself at {c} if nothing is scanned until then", { c: new Date(j.starts_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : t("starts by itself some minutes after the scan");
+}
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
 function jobSay(j, withTime = true) {
-  if (j.state === "queued") return cap(t("waiting in the queue"));
+  if (j.state === "queued") return (j.params || {}).auto ? autoSay(j) : cap(t("waiting in the queue"));
   if (j.cancel) return t("stopping …");
   if (j.paused) return t("Paused");
   const parts = [];
   if (j.phase && j.phases > 1) parts.push(t("step {d} of {n}", { d: j.phase, n: j.phases }));
   parts.push(tsrv(j.stage));
-  if (j.total) parts.push(`${j.done}/${j.total}`);
+  if (j.total) parts.push(`${j.done}/${j.total}` + (j.ready ? ` (${t("{n} already done", { n: j.ready })})` : ""));      // the count is what is left to do: without this it looks as if pages were missing
   const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
   if (left && withTime) parts.push(left);
   return parts.join(" · ");

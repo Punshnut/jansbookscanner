@@ -5,7 +5,9 @@
 const CHANGE = () => ({ added: t("new pages"), removed: t("pages taken out"), moved: t("order of the pages"), redact: t("blacked out"), erase: t("erased areas"),
   crop: t("cropped"), picture: t("picture areas"), mode: t("page mode"), ptype: t("page type"), label: t("page number"), stitch: t("stitched"), stitch_into: t("stitched"),
   order: t("reading order"), doc_start: t("start of a document"), cover_side: t("front or back cover"), meta: t("book data"), settings: t("output settings"),
-  text: t("corrected words"), toc: t("table of contents"), notes: t("notes") });
+  recolor: t("areas in another colour"), spots: t("spots painted over"), retype: t("words set into the picture"), turn: t("page turned"), tilt: t("page turned"), corners: t("corners of the page"),
+  bright: t("brightness and contrast"), contrast: t("brightness and contrast"), blackpt: t("brightness and contrast"), shot: t("another picture of the page"), doc_name: t("data of a document"), doc_type: t("data of a document"),
+  text: t("corrected words"), ocr: t("Text recognition"), toc: t("table of contents"), notes: t("notes") });
 
 /** "84-85, 156" */
 function ranges(numbers) {
@@ -13,7 +15,13 @@ function ranges(numbers) {
   numbers.forEach((n) => { const last = out[out.length - 1]; if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]); });
   return out.map(([a, b]) => (a === b ? String(a) : `${a}-${b}`)).join(", ");
 }
-const changeLines = (changes) => changes.map((c) => `${CHANGE()[c.kind] || c.kind}${c.positions.length ? " (" + t("positions {n}", { n: ranges(c.positions) }) + ")" : ""}`);
+/** Several settings with one name (brightness, contrast, black point) are one line. */
+function sameName(changes) {
+  const by = new Map();
+  for (const c of changes) { const n = CHANGE()[c.kind] || c.kind, old = by.get(n); by.set(n, old ? { ...old, positions: [...new Set([...old.positions, ...c.positions])].sort((a, b) => a - b) } : c); }
+  return [...by.values()];
+}
+const changeLines = (changes) => sameName(changes).map((c) => `${CHANGE()[c.kind] || c.kind}${c.positions.length ? " (" + t("positions {n}", { n: ranges(c.positions) }) + ")" : ""}`);
 function todoText(item) {
   return item.kind === "missing" ? t("Still to scan while the book is here: pages {n}", { n: ranges(item.numbers) }) + (item.numbers.length >= 20 ? " - " + t("a long gap is often a misread page number: try Check and repair") : "")
     : item.kind === "unfinished" ? t("The book is not finished: page {a} of {b}", { a: item.last, b: item.of })
@@ -101,6 +109,7 @@ function tellOpen() {
   const info = S.info; if (!info) return;
   const first = (info.todo || []).find((i) => i.kind === "missing" || i.kind === "unfinished");
   document.querySelectorAll(".exportBadge").forEach((x) => x.classList.toggle("hidden", !(info.stale || []).length));
+  renewSoon(0);
   liveNote("todo:" + S.project, first ? todoText(first) : "", "warn", first ? { label: t("Show"), fn: () => go("scan") } : null);
 }
 
@@ -123,12 +132,12 @@ function staleCard(info) {
 document.addEventListener("click", async (e) => {                   // start an export of just these groups
   const b = e.target.closest("[data-renew]"); if (!b || !need()) return;
   b.disabled = true;
-  try { await api(P("jobs"), "POST", { kind: "export", only: b.dataset.renew.split(",") }); if (S.view !== "export") go("export"); } catch (err) { toast(tsrv(err.message), "bad"); b.disabled = false; }
+  try { await api(P("jobs"), "POST", { kind: "export", only: b.dataset.renew.split(","), ...(b.dataset.check ? { check: true } : {}) }); if (b.dataset.stay) renewStarted(); else if (S.view !== "export") go("export"); } catch (err) { toast(tsrv(err.message), "bad"); b.disabled = false; }
 });
 
 // ---------------------------------------------------------------- before the book goes back
 const HANDOVER = () => ({
-  complete: (i) => (i.ok ? t("No pages are missing") : t("Pages missing: {n}", { n: ranges(i.numbers) })),
+  complete: (i) => (i.ok ? t("No pages are missing") : [t("Pages missing: {n}", { n: ranges(i.numbers) }), i.binned.length ? t("In the bin, no new scan needed: {n}", { n: ranges(i.binned) }) : ""].filter(Boolean).join(" · ")),
   end: (i) => (i.ok ? t("The end of the book is there") : t("The end is missing: page {a} of {b}", { a: i.last, b: i.of })),
   front_cover: () => t("Front cover"), back_cover: () => t("Back cover"), spine: () => t("Spine"),
   imprint: () => t("Page with ISBN or copyright line"),
@@ -142,5 +151,10 @@ async function showHandover(name) {
   const open_ = list.filter((i) => !i.ok && i.must).length;
   openModal(`<div class="row"><h2 style="margin:0">${esc(t("Before the book goes back"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <p class="big ${open_ ? "badc" : "okc"}">${esc(open_ ? t("Not yet: {n} things need the book", { n: open_ }) : t("You can give the book back"))}</p>
-    ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}</div>`).join("")}`);
+    ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}</div>${(i.findings || []).map((x) => findingRow(name, x)).join("")}`).join("")}`);
+  $("#modalBody").querySelectorAll("[data-fix]").forEach((b) => (b.onclick = async () => {              // each finding with its picture: look, take again, or it is fine
+    const row = b.closest(".finding");
+    if (b.dataset.fix === "fine") { await api(`projects/${encodeURIComponent(name)}/advice/scan/dismiss`, "POST", { scan: Number(row.dataset.scan) }); return showHandover(name); }
+    closeModal(); settle(row, b.dataset.fix);
+  }));
 }

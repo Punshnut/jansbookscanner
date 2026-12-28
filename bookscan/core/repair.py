@@ -15,10 +15,11 @@ from pathlib import Path
 import cv2
 
 from . import progress as PG
+from .project import NAMED, is_extra, is_named
 
 JOURNAL = Path("cache") / "repair" / "journal.json"
 KEEP_RUNS = 20
-SPECIAL = ("cover", "spine", "back", "flap")           # pages whose "label" is a name, not a number
+SPECIAL = NAMED                                          # pages whose "label" is a name, not a number
 
 
 @dataclass
@@ -47,7 +48,7 @@ def _numeric(pg) -> int | None:
 
 
 def _special(pg) -> bool:
-    return (pg.overrides or {}).get("mode") in SPECIAL or (pg.label or "").lower() in SPECIAL
+    return (pg.overrides or {}).get("mode") in SPECIAL or is_named(pg.label)
 
 
 # ---------------------------------------------------------------- the repairers
@@ -55,7 +56,8 @@ def _special(pg) -> bool:
 def find_labels(p) -> list[Finding]:
     """A page number that is no sure number ("x", "i", "v", a year) between numbers that run on evenly: the number the
     run gives is proposed. Sure when numbers stand on both sides and agree on the count; a lone neighbour only proposes."""
-    pages = p.pages()
+    place = {q.key: i for i, q in enumerate(p.pages(), 1)}
+    pages = [q for q in p.pages() if not is_extra(q)]              # a fold-out between two pages is not counted
     nums = [None if _special(q) else _numeric(q) for q in pages]
     out = []
     for i, pg in enumerate(pages):
@@ -72,8 +74,8 @@ def find_labels(p) -> list[Finding]:
             continue
         sure = ja is not None and nums[ja] - nums[jb] == ja - jb
         out.append(Finding(f"labels:{pg.key}", "labels", "Page number at place {n}: {old} -> {new}",
-                           "between {a} and {b}" if ja is not None else "after {a}", [i + 1], sure, ["labels"],
-                           {"page": pg.id, "old": pg.label, "new": str(want)}, {"n": i + 1, "old": pg.label, "new": want, "a": nums[jb], "b": nums[ja] if ja is not None else ""}))
+                           "between {a} and {b}" if ja is not None else "after {a}", [place[pg.key]], sure, ["labels"],
+                           {"page": pg.id, "old": pg.label, "new": str(want)}, {"n": place[pg.key], "old": pg.label, "new": want, "a": nums[jb], "b": nums[ja] if ja is not None else ""}))
     return out
 
 
@@ -98,7 +100,8 @@ def find_runs(p) -> list[Finding]:
     from it): after a sure number the numbers jump back, run on evenly and then meet the next sure number only after a gap
     that is far too big. Moved onto the sure number before it, the stretch leaves only the few pages that really are
     missing. This changes many numbers at once, so it is only ever proposed."""
-    pages = p.pages()
+    place = {q.key: i for i, q in enumerate(p.pages(), 1)}
+    pages = [q for q in p.pages() if not is_extra(q)]
     sure = [None if _special(q) else _numeric(q) for q in pages]
     out, i, n = [], 0, len(pages)
     while i < n:
@@ -117,9 +120,9 @@ def find_runs(p) -> list[Finding]:
             if int(pages[i].label) != first and 0 <= missing <= 8 and sure[ja] > sure[jb]:
                 new = {pages[k].id: str(sure[jb] + (k - jb)) for k in range(i, j + 1)}
                 out.append(Finding(f"runs:{pages[i].key}", "runs", "Page numbers at places {a}-{b} count on from the wrong number: {old}-{old2} -> {new}-{new2}",
-                                   "after {x} the next sure number is {y}: {m} pages are missing there, not more", list(range(i + 1, j + 2)), False, ["labels"],
+                                   "after {x} the next sure number is {y}: {m} pages are missing there, not more", [place[pages[k].key] for k in range(i, j + 1)], False, ["labels"],
                                    {"labels": new, "old": {pages[k].id: pages[k].label for k in range(i, j + 1)}},
-                                   {"a": i + 1, "b": j + 1, "old": pages[i].label, "old2": pages[j].label, "new": first, "new2": first + (j - i),
+                                   {"a": place[pages[i].key], "b": place[pages[j].key], "old": pages[i].label, "old2": pages[j].label, "new": first, "new2": first + (j - i),
                                     "x": sure[jb], "y": sure[ja], "m": missing}))
         i = j + 1
     return out

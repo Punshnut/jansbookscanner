@@ -28,10 +28,11 @@ def _box(e: dict, h, canvas, bbox) -> list[int]:
     cw, ch = pl.get("canvas") or canvas
     fw, fh = e["flat_size"]
     sc = pl["scale"]
+    sy = pl.get("scale_y", sc)
     _, _, pw, ph = h.page
     x0, y0, x1, y1 = bbox
     f = lambda v, o, n, s_, tot: int(round(10000 * (o + v / n * s_) / tot))      # noqa: E731
-    return [f(x0, pl["dx"], pw, fw * sc, cw), f(y0, pl["dy"], ph, fh * sc, ch), f(x1, pl["dx"], pw, fw * sc, cw), f(y1, pl["dy"], ph, fh * sc, ch)]
+    return [f(x0, pl["dx"], pw, fw * sc, cw), f(y0, pl["dy"], ph, fh * sy, ch), f(x1, pl["dx"], pw, fw * sc, cw), f(y1, pl["dy"], ph, fh * sy, ch)]
 
 
 def _picture(src: str, dst: Path, width: int, quality: int):
@@ -43,7 +44,7 @@ def _picture(src: str, dst: Path, width: int, quality: int):
 
 
 def build(out: Path, meta: dict, pages: list, entries: list[dict], hocrs: dict, labels: list, canvas, outline: list | None = None,
-          width: int = 1100, quality: int = 72, rtl: bool = False, links: list | None = None) -> Path:
+          width: int = 1100, quality: int = 72, rtl: bool = False, links: list | None = None, made: bool = True) -> Path:
     """Writes the folder `out` (index.html, data.js, p/ pictures, w/ word boxes) and returns the path of index.html.
 
     Static viewer export. Data is shipped as script files, because browsers block fetch() on file:// URLs.
@@ -72,7 +73,7 @@ def build(out: Path, meta: dict, pages: list, entries: list[dict], hocrs: dict, 
         book_pages.append({"l": lab, "t": text})
     lang = (meta.get("language") or "de")[:2]
     book = {"title": meta.get("title") or "", "author": meta.get("author") or "", "year": meta.get("year") or "", "rights": meta.get("rights") or "",
-            "rtl": bool(rtl), "toc": [[t, i + 1] for t, i in (outline or [])], "pages": book_pages, "ui": TEXT.get(lang, TEXT["en"])}
+            "rtl": bool(rtl), "toc": [[t, i + 1] for t, i in (outline or [])], "pages": book_pages, "ui": {**TEXT.get(lang, TEXT["en"]), **({} if made else {"made": ""})}}
     (out / "data.js").write_text("const BOOK=" + json.dumps(book, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8")
     (out / "index.html").write_text(PAGE.replace("@@TITLE@@", (book["title"] or "Book").replace("<", "&lt;")), encoding="utf-8")
     return out / "index.html"
@@ -125,7 +126,7 @@ document.addEventListener("keydown",e=>{if(/INPUT|SELECT/.test(document.activeEl
  if(e.key===fw||e.key==="PageDown"){show(cur+(two?2:1))}else if(e.key===bk||e.key==="PageUp"){show(cur-(two?2:1))}else if(e.key==="Home"){show(1)}else if(e.key==="End"){show(N)}else if(e.key==="/"){e.preventDefault();$("#q").focus()}});
 $("#ti").textContent=BOOK.title||"";document.title=BOOK.title||document.title;$("#q").placeholder=U.search;$("#sp").textContent=U.spread;$("#ci").textContent=U.cite;
 $("#toc").innerHTML='<option value="">'+U.toc+"</option>"+BOOK.toc.map(t=>'<option value="'+t[1]+'">'+t[0].replace(/</g,"&lt;")+"</option>").join("");$("#toc").style.display=BOOK.toc.length?"":"none";
-$("#ft").textContent=U.rights+": "+(BOOK.rights||U.unstated)+" - "+U.note+" - "+U.made;
+$("#ft").textContent=U.rights+": "+(BOOK.rights||U.unstated)+" - "+U.note+(U.made?" - "+U.made:"");
 show(+(location.hash.slice(1))||1);
 </script></body></html>
 """

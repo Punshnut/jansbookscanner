@@ -168,6 +168,37 @@ def table() -> list[dict]:
             for f in folders()]
 
 
+def volumes(book: Path | None = None, extra: dict[str, str] | None = None) -> list[dict]:
+    """The disks behind the folders of the settings, each one once: name ("" = the inside disk), space, how many books, what it is used for and
+    whether it is the one in question (`here`: the disk of `book`, without a book the one that takes new books). Looks only, writes nothing.
+    extra: further folders that were set, {"export": path, "backup": path}."""
+    every, target = projects(), Path(_read().get("default") or main())
+    asked = Path(book) if book else target
+    rows: dict = {}
+    for use, folder in [("books", f) for f in folders()] + [(k, Path(v).expanduser()) for k, v in (extra or {}).items() if v]:
+        drive, at = mount_point(folder), folder
+        there = (drive is None or drive.is_dir()) and (use != "books" or folder == main() or folder.is_dir())
+        while there and not at.exists() and at != at.parent:             # a folder that is made later: the disk it will lie on
+            at = at.parent
+        try:
+            key, space, real = (at.stat().st_dev, shutil.disk_usage(at), at.resolve()) if there else (str(drive or folder), None, folder)
+        except OSError:                                                  # pulled out this very moment
+            there, key, space, real = False, str(drive or folder), None, folder
+        mount = mount_point(real)
+        name = mount.name if mount else real.drive or ("" if there else folder.name)
+        row = rows.setdefault(key, {"name": name, "ok": there, "writable": True, "free_gb": space and round(space.free / 1e9, 1),
+                                    "total_gb": space and round(space.total / 1e9), "books": 0, "uses": [], "folders": [], "new_books": False, "here": False})
+        row["writable"] = row["writable"] and (not there or os.access(at, os.W_OK))
+        row["folders"].append(str(folder))
+        if use not in row["uses"]:
+            row["uses"].append(use)
+        if use == "books":
+            row["books"] += sum(1 for p in every if p.parent == folder)
+            row["new_books"] = row["new_books"] or folder == target
+            row["here"] = row["here"] or folder == (asked.parent if book else asked)
+    return list(rows.values())
+
+
 def _sha(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:

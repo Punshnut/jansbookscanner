@@ -3,7 +3,7 @@
 > **Your books, searchable. On your machine.**
 
 ## 1. Requirements
-- A scanner or camera that shows up as a webcam (tested: **CZUR ET13S**), the book on a dark, matte mat (ideally a cutting mat with a 1 cm grid, see [tips](tips.md)).
+- A scanner or camera that shows up as a webcam (tested: **CZUR ET13S**), the book on a dark, matte surface (see [tips](tips.md)).
 - **uv** and **Tesseract** (German + English); install commands are in the [README](../README.md).
   Linux and Windows are still experimental.
 - Browser: we recommend **Firefox** or **Zen**.
@@ -72,7 +72,7 @@ On the start screen, **Try it with a sample book** (or `./jbs sample`) creates a
 
 1. `./jbs new <name> --profile book` (other materials: `magazine`, `notebook`, `sheet`, `album`, `comic`), then title, author and language under **Projects**.
 2. Set the printed length of the book (`expected_pages`) - the card **Ready to scan?** at the top of the Scan view offers a field for it and checks the camera, the OCR languages and the disk space. `./jbs preflight <name>` does the same in the terminal.
-3. Put a cutting mat or the sheet from `./jbs mat` under the book; optionally record the lamp once with a white sheet (`./jbs calibrate <name>`).
+3. Optionally record the lamp once with a white sheet (`./jbs calibrate <name>`).
 4. Scan. The program tells you about problems while the book is still on the table; retake those pages right away.
 5. Work through the **Check** view: **N** jumps to the next problem, **D** ticks it off. Sort pages with **P** (keep), **X** (retake), **U** (clear). Correct doubtful words under **Text**.
 6. `./jbs export <name> --vitrine --seal` writes the PDFs, text, EPUB, report, a folder to hand on and a provenance seal. `./jbs benchmark <name>` says how well the text was read, `./jbs verify-copy <name>` checks the copy against its seal later.

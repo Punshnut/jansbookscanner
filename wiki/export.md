@@ -112,6 +112,16 @@ The links are invisible rectangles over the page numbers; nothing on the page pi
 The PDFs are normal searchable PDFs, not PDF/A: the invisible text layer uses a standard font that is not embedded, and the colours have no output intent. The report says so in one line, and `./jbs pdfa <project>` checks every PDF and names what stops it from being PDF/A-2b (identification in the metadata, a colour profile, embedded fonts, scripts, links without the print flag). **`./jbs pdfa <project> --convert`** writes archive copies (`<name>_<variant>_pdfa.pdf`) with Ghostscript: fonts embedded, an sRGB output intent, the metadata flagged; the text layer, page labels, bookmarks and the clickable links stay. The check is no validator: it finds known blockers; if [veraPDF](https://verapdf.org) is installed it is asked as well. Converting a big book takes time, so it is a separate step.
 
 
+## After an edit: renew the files
+
+Change something on a page and a small bar tells you what the files do not hold yet, with about how long it takes. **Renew the files** makes only
+that anew: pages that did not change keep their pictures, their text and their PDF blocks, and an edit that only changes the look (brightness,
+contrast, colours, spots) leaves the text files alone. The bar then shows the progress and says when all files are up to date. An edit made while
+an export runs is not lost: the bar comes back for it. On the command line: `jbs export BOOK --only stale`.
+
+After blacking something out, the finished files are removed at once, because they still showed it. The bar turns red until they are made again.
+The export then opens every new PDF and looks at each area: black, and no text below. The result is shown in the bar.
+
 ## Blacking out
 
 Pages > page window > **Black out**: drag over the dewarped page. The pixels are overwritten before text recognition and
@@ -163,6 +173,35 @@ Books carry QR codes more and more (a video, a download, an online appendix). Wi
 The program only reads the codes. It never opens an address by itself. In the Export view the list **QR codes in the book** shows them; a click asks first ("Go to this address?", with the web site named) and then offers **Open in a new tab**, and, only on a further click, **Info about the page**: jbs asks that one page once and shows whether it is there and what it is called. Addresses in your own network are never asked, not even through a redirect. `jbs links <book>` shows the list of the last export; `jbs links <book> --check` asks each web address once (after you say yes) and shows the answer code and the title of the page, which tells a dead link from a living one. Only an ordinary request goes out, nothing of the book.
 
 
+## Watermark
+
+A small grey mark at the foot of the page recommends the program: "jbs" with a tiny "jansbookscanner" below it. It is entirely voluntary. The Export and Batch views always show the choice, and one click counts for all books from then on:
+
+| Choice | Where |
+|---|---|
+| off | nowhere |
+| Standard (as delivered) | books: the page with the copyright line or ISBN (without one: the second page) and the last page; documents: nowhere |
+| on every page | those two pages carry the mark, all others only the word "jansbookscanner" |
+
+**Standard is built so that it does not get in the way.** In an ordinary book scan you only notice it when you look for it: two pages out of hundreds, pale grey, on empty paper, beside the imprint and at the very end. Where it would disturb, there is none, and you need not set anything:
+
+| Work | Standard |
+|---|---|
+| bound work of 80 pages or more | on two pages |
+| 24 to 79 pages; loose sheets or a work with blacked-out places, however long | only if it is clearly a printed book: ISBN, publisher, or a captured cover or spine |
+| without text recognition (notebooks, albums) | only with an ISBN or a publisher |
+| fewer than 24 pages, letters and receipts | none |
+
+In doubt there is none. An excerpt or a trial is judged by the whole work.
+
+- It goes into the PDFs, also the reflowed one, and only where the paper is empty. A page without a free place gets none.
+- Covers, spine, flaps, fold-outs, the master copy, and letters and receipts (books split into documents) never get one.
+- It is drawn onto the finished PDF: the page pictures and the recognised text stay as they are.
+- Files already written keep what they have until you create them again.
+- The folder to hand on names the program in its footer unless the watermark is off. The file properties of the exports always name the program that made them.
+
+On the command line: `jbs set all watermark off` (`standard`, `every`).
+
 ## Pictures in the PDFs and in the reader
 
 The PDFs get a bookmark group **Figures** (German: Abbildungen) with every picture of the book, named by its own number and caption, each leading to its page (setting "Bookmarks for the pictures in the PDFs"). The pictures also come as files in `<book>_figures/` with `<book>_figures.md`. Rests of the underlay and hands that the cleaning left are not taken for pictures. In the Read view a click on a picture, table or formula enlarges it, see [web-ui.md](web-ui.md).
@@ -206,3 +245,5 @@ Setting `reflow` (`off`, `pages`, `long`, `both`; command line `jbs export <p> -
 - **Old pages:** a small mark in the margin (`[S. 114]`) where the printed page began (`reflow_marks`); the front and back cover stay the scans.
 - **Pictures, tables, formulas** are cut from the scan and set in; replacing them by newly set ones comes later (roadmap R-9).
 - Needs `pip install "jansbookscanner[reflow]"` (fpdf2, pyphen) and the fonts (`python3 scripts/fetch_fonts.py`); without the fonts the standard PDF fonts are used.
+
+**Why does it say 74/96 when the book has 1280 pages?** Straightening and rendering count only the pages that still have to be made. The ones that are there already stand behind it: `74/96 (1184 already done)`. All of them go into the files.

@@ -19,7 +19,7 @@ jansbookscanner is meant for both: someone who scans **one book or one huge docu
 | **Pages that look printed** | Gutter found, curved pages flattened, shadows and lamp spots removed, a calm layout where nothing jumps when you flip through. | [Processing](processing.md) |
 | **Clean edges** | Fingers and other things at the page edge are removed from the picture and the paper structure is rebuilt. This is a convenience, not a reason to put anything on a book: see [Handling books with care](care-of-books.md). The program is built to leave letters alone; check the pages that matter. | [Processing](processing.md) |
 | **Real page numbers** | Numbers follow from the whole sequence: unnumbered plates count, misreads are repaired, a skipped page is reported at once. | [Export](export.md) |
-| **Special pages** | Book cover and spine, glossy pages (second shot against reflections), maps, posters and fold-outs (stitched), pictures across the fold. | [Page modes](page-modes.md) |
+| **Special pages** | Book cover and spine, text on jacket flaps, fold-out maps over several pages (joined from several shots, numbered as figures), glossy pages (second shot against reflections), posters, pictures across the fold. | [Page modes](page-modes.md) |
 | **Knows the book** | ISBN (barcode or imprint, check digit verified), title, author, publisher and year are offered with one click, each with the scan it was read from. | [Export](export.md#details-of-the-book) |
 | **Scientific books** | Sideways tables and charts are turned upright; tables with rules become rows and columns (Markdown, CSV, EPUB); formulas are pictured, or LaTeX with an engine of your choice. | [Science](science.md) |
 | **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
@@ -46,7 +46,7 @@ and full text as for a book. For a sheet larger than the camera's view, take sev
 |---|---|
 | **Originals stay** | Raw pictures stay as taken (except by **Black out for good**); every result can be made again. |
 | **Traceable** | `jbs provenance` writes checksums of the raw pictures and the exported files. |
-| **True size** | With a 1 cm cutting mat in the picture the real resolution is measured. |
+| **True size** | The page size follows from the field of view of the camera (`field_width_mm`); what lies around the book plays no part. |
 
 Not yet there: a measured straightness and size error, front/back ordering and very long originals. The accuracy on A4
 sheets has not been measured yet.
@@ -82,8 +82,7 @@ sheets has not been measured yet.
 
 ### Pages and picture quality
 - Gutter detection from the outline of the book, dewarping of curved pages, shadow and lamp-spot correction.
-- Output at 400 dpi (colour, gray) and 600 dpi (black/white) with denoising and sharpening, at the real page size when a
-  cutting mat with a 1 cm grid is in the picture.
+- Output at 400 dpi (colour, gray) and 600 dpi (black/white) with denoising and sharpening, at the size of the page.
 - Book-wide stable layout: the text box stays where it is from page to page.
 
 ### Special cases

@@ -27,4 +27,5 @@ tall["model"]["edges"] = {"top": False, "bottom": False}
 check("a guessed height is no reason to report the size", "size_deviates" not in [c for _, c, _ in page_issues(tall, {}, (1800.0, 2600.0))])
 tall["model"]["edges"] = {"top": True, "bottom": True}
 check("a measured one is", "size_deviates" in [c for _, c, _ in page_issues(tall, {}, (1800.0, 2600.0))])
+check("one the layout evens out is not", "size_deviates" not in [c for _, c, _ in page_issues(tall, {}, (1800.0, 2600.0), (1.0, 2600.0 / tall["measure"]["H"]))])
 sys.exit(0 if ok else 1)

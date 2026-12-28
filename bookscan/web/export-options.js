@@ -28,11 +28,33 @@ function xOptsRow(st, neutral = false, book = true, X = "x") {
   const dash = (k) => (neutral && st[k] === undefined ? "data-neutral" : "");
   return `<div class="row xopts">${xcheck(`id="${X}Ocr" ${st.ocr === false ? "" : "checked"} ${dash("ocr")}`, `OCR (${st.ocr_langs || "…"})`)}`
     + `${xcheck(`id="${X}Own" ${st.own_page_sizes === false ? "" : "checked"} ${dash("own_page_sizes")}`, t("Fold-outs and maps keep their own size"))}`
-    + `${book ? xcheck('id="xForce"', t("recompute everything")) + xcheck('id="xVit"', t("also a folder to hand on (opens in any browser)")) + `<label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label>` : ""}</div>`;
+    + `${book ? xcheck('id="xVit"', t("also a folder to hand on (opens in any browser)")) + `<label>${esc(t("Only these pages (e.g. 1-100, empty = whole book)"))}<input id="xPages" size="10" placeholder="1-100"></label>` : ""}</div>`;
 }
 function xMoreRow(st, neutral = false, X = "x") {
   const on = st.variants || [];
   return `<div class="row" id="${X}More"><span class="hint">${esc(t("Also write:"))}</span>${MORE_LABELS().map(([id, label]) => xcheck(`value="${id}" ${on.includes(id) ? "checked" : ""} ${neutral && !st.variants ? "data-neutral" : ""}`, label)).join("")}</div>`;
+}
+
+/** The watermark: a row of its own that is always in sight, never folded away. One click counts for all books and stays; a value of the open book's own gives way to it. */
+async function paintWatermark(box) {
+  const book = S.project && box.dataset.book ? S.info : null;
+  let now = book ? (book.settings || {}).watermark : "";
+  if (!now) { const r = await api("settings").catch(() => null); if (!r) return; now = r.global.watermark || r.defaults.watermark; }
+  const docs = book && (book.settings || {}).bulk_documents;
+  const draw = () => {
+    box.innerHTML = `<span id="${box.id}L">${esc(t("Watermark"))}</span><div class="seg" role="group" aria-labelledby="${box.id}L">${[["off", t("Off")], ["standard", t("Standard")], ["every", t("on every page")]].map(([id, l]) => `<button type="button" data-wm="${id}" class="${now === id ? "on" : ""}" aria-pressed="${now === id}">${esc(l)}</button>`).join("")}</div>
+      <small class="hint">${esc(docs ? t("Letters and receipts never get one.") : t("A small “jbs” at the foot of the page. Standard: on two pages of a book, none on documents. Your choice stays for all books."))}</small>`;
+  };
+  draw();
+  box.onclick = async (e) => {
+    const b = e.target.closest("[data-wm]"); if (!b || b.dataset.wm === now) return;
+    const was = now; now = b.dataset.wm; draw(); box.querySelector(`[data-wm="${now}"]`).focus();
+    try {
+      await api("settings", "PATCH", { settings: { watermark: now } });
+      if (book && (book.own || {}).watermark !== undefined) await api(P(), "PATCH", { reset: ["watermark"] });
+      if (book) await refreshInfo();
+    } catch (err) { now = was; draw(); toast(tsrv(err.message), "bad"); }
+  };
 }
 
 /** `hooks` (the batch): neutral (untouched options mean "as set in each book"), save(patch) (writes into the draft instead of the book), repaint(), preset (the chosen
@@ -58,7 +80,8 @@ function refineExportOptions(v, i, hooks = {}) {
       ${group("reflow", t("Reflowed PDF"), reflowOn ? `${st.reflow}, ${st.reflow_format || "a5"}` : t("off"), `<div class="row xrow">${sel("reflow", t("Set the text anew"), [["off", t("off")], ["pages", t("pages of a format of your choice")], ["long", t("one long page per chapter")], ["both", t("both")]])}${sel("reflow_format", t("Page format"), ["a4", "a5", "a6", "b5", "b6", "letter", "pocket", "screen"].map((x) => [x, x]))}${num("reflow_size", t("Type size (pt)"), 0.5, 7, 18)}${num("reflow_margin", t("Margin (mm)"), 1, 6, 40)}${check("reflow_justify", t("Justified"), st.reflow_justify !== false)}${check("reflow_hyphenate", t("Hyphenation"), st.reflow_hyphenate !== false)}${check("reflow_marks", t("Old printed page in the margin"), st.reflow_marks !== false)}</div><div class="hint">${esc(t("New page numbers, contents and references; the covers stay the scans. See the wiki: export."))}</div>`)}
       ${group("paper", t("Paper"), t(({ off: "Off", light: "Gentle", normal: "Normal", strong: "Strong" })[st.paper_clean || "light"]), `<div class="row xrow">${sel("paper_clean", t("Paper clean-up"), [["off", t("Off")], ["light", t("Gentle")], ["normal", t("Normal")], ["strong", t("Strong")]])}</div><p class="hint">${esc(t("Stains, tint, shading and the light halos around the print are evened out; the grain of the paper and the print itself stay. The raw pictures are never touched."))}</p>`)}
       ${group("extras", t("More files and what to compute"), "", '<div class="row xrow" data-slot="extras"></div>')}
-    </div><div class="xnone hidden hint">${esc(t("No option matches."))}</div></div>`);
+    </div><div class="xnone hidden hint">${esc(t("No option matches."))}</div><div class="xwm" id="${X}Wm" ${neutral ? "" : 'data-book="1"'}></div></div>`);
+  paintWatermark(panel.querySelector(".xwm"));
   const slot = (name) => panel.querySelector(`[data-slot="${name}"]`);
   const wrap = (node, text) => { node.classList.add("xo"); node.dataset.text = (text || node.textContent).toLowerCase(); return node; };
   slot("files").append(...[...pdfRow.children].filter((c) => c.tagName === "LABEL").map((c) => wrap(c)));

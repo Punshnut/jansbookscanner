@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from bookscan.output import cleared
 from bookscan.imaging import redact
 
 ok = True
@@ -31,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
     flat = root / "cache" / "processed" / "s000001_L_flat.jpg"
     flat.parent.mkdir(parents=True)
     cv2.imwrite(str(flat), np.full((200, 200, 3), 230, np.uint8))
-    redact.purge(root, "Book", "s000001_L", [[0.25, 0.25, 0.75, 0.75]], "raw/s00/s000001_x.jpg", str(other))
+    cleared.purge(root, "Book", "s000001_L", [[0.25, 0.25, 0.75, 0.75]], "raw/s00/s000001_x.jpg", str(other))
     img = cv2.imread(str(flat))
     check("the page is painted over", img[60:140, 60:140].max() < 25 and img[10, 10].min() > 200)
     left = [f for f in files if (root / f).exists()]

@@ -17,7 +17,8 @@ from .presence import _features, one_to_one
 
 N_FEATURES = 400
 WIDTH = 1150             # the picture is compared at this width, slightly smoothed: a soft shot still shows the same page
-SURE = 0.25              # only from here on a capture is replaced or left out: keeping a duplicate is harmless, losing a page is not
+SURE = 0.34              # only from here on a capture is replaced or left out: keeping a duplicate is harmless, losing a page is not. Measured 2026-12-28 on three books: second shots of a
+                         # page 0.40 to 0.81 (also with a hand across it), different pages that show the same program windows up to 0.28 (at 0.25 a page of screenshots was taken for the one before it)
 SAME = 0.12              # share of features found again, consistently placed: the same page (different pages stay below 0.03)
 
 

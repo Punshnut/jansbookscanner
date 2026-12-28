@@ -145,7 +145,7 @@ Step by step: [Quickstart](wiki/quickstart.md)
 |---|---|
 | **Scanning** | page turns detected, best of three shots · manual trigger by key · light indicator · insert, replace or continue over several days |
 | **Pages** | gutter detection, dewarping, a calm layout · fingers and things at the edge removed |
-| **Special cases** | covers and spines, glossy pages, posters, maps, double-page spreads |
+| **Special cases** | covers and spines, jacket flaps, fold-out maps, glossy pages, posters, maps, double-page spreads |
 | **Output** | searchable PDFs (colour, grey, black and white, without paper structure, or compact) · full text · EPUB · CBZ · bookmarks and clickable contents |
 | **Text** | page numbers read from context · second opinion on doubtful words · corrections by hand that survive a new export |
 | **Checks** | a health card and a list of problems (crooked, covered, missing and duplicate pages) with one-click rescan |

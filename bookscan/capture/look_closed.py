@@ -156,9 +156,9 @@ def _tilt(quad: np.ndarray) -> float:
     return round(float(np.degrees(np.arctan2(-down[0], down[1]))), 1)
 
 
-def closed_book(small: np.ndarray, sure: bool = False) -> dict | None:
-    """{quad, kind, tilt, cut (reaches out of the picture), on (its area), ...} at WIDE, or None. sure: somebody said that a cover or a spine lies there, so it need not prove that it is one."""
-    im = shrink(small, WIDE)
+def apart(img: np.ndarray) -> dict:
+    """What is not the mat, at WIDE: fine (1 where something lies on it), skin, white (bright without a colour of its own), and what it was measured from."""
+    im = shrink(img, WIDE)
     H, W = im.shape[:2]
     lab = cv2.cvtColor(cv2.morphologyEx(cv2.medianBlur(im, 3), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)), cv2.COLOR_BGR2LAB).astype(np.float32)
     ring = np.ones((H, W), bool)
@@ -171,6 +171,14 @@ def closed_book(small: np.ndarray, sure: bool = False) -> dict | None:
     bright = _sharp(((d[..., 0] > BRIGHT) & ~held).astype(np.uint8), (far > DIFFERS) & ~held, lab[..., 0])
     white = bright & (far < DIFFERS)
     fine = _filled((((far > DIFFERS) & ~(held & (skin == 0) & (d[..., 0] > BRIGHT) & (d[..., 2] > 0))) | bright).astype(np.uint8))
+    return {"im": im, "lab": lab, "mat": mat, "far": far, "skin": skin, "white": white, "fine": fine.astype(np.uint8)}
+
+
+def closed_book(small: np.ndarray, sure: bool = False) -> dict | None:
+    """{quad, kind, tilt, cut (reaches out of the picture), on (its area), ...} at WIDE, or None. sure: somebody said that a cover or a spine lies there, so it need not prove that it is one."""
+    seen = apart(small)
+    im, lab, mat, far, skin, white, fine = (seen[k] for k in ("im", "lab", "mat", "far", "skin", "white", "fine"))
+    H, W = skin.shape
     free = fine * (cv2.dilate(skin, np.ones((5, 5), np.uint8)) == 0)
     n, blobs, st, _ = cv2.connectedComponentsWithStats(_open(_close(free, 15), THICK), 8)
     if sure and (n < 2 or st[1:, 4].max() < SMALLEST_BOOK * H * W):       # a cover as dark as the mat: it is where the grid is not

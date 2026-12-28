@@ -7,18 +7,17 @@ optional; the program works with less. But a good set-up saves rescans.
 The most common way to lose text: at the start or end of a book one side is much thinner and dives into the fold. The camera then sees the last letters of each line almost edge-on, and nothing can bring them back afterwards. Put a flat support under the thinner side until both pages lie at about the same height. The program warns after reading a page if the line ends at the fold cannot be read.
 
 ## Large books
-If a big book does not fit into the picture (the edges are cut off, a closed cover fills the whole frame), raise the scanner: stand it on a small, stable book or a flat block. The camera is then further away, sees a wider field and the whole book fits with a little mat around it. Do it before the first capture and keep that height for the whole book (see below), also for the covers. The lower resolution per page costs little; a page that is cut off cannot be brought back.
+If a big book does not fit into the picture (the edges are cut off, a closed cover fills the whole frame), raise the scanner: stand it on a small, stable book or a flat block. The camera is then further away, sees a wider field and the whole book fits with a little of the table around it. Do it before the first capture and keep that height for the whole book (see below), also for the covers. The lower resolution per page costs little; a page that is cut off cannot be brought back.
 
 ## The surface
 - Use a **dark, matte, flat** surface. The program finds the book by contrast, and a dark background gives the cleanest
   outline and the sharpest cut at the page edge.
-- A **cutting mat with a 1 cm grid** (self-healing mat, dark side up) is the best choice. The grid gives the true size
-  of the pages, so the PDFs come out at the real format and the resolution (dpi) is exact. Without a grid the size is
-  estimated from the setting `field_width_mm` (or fix `dpi`), which is fine but less exact.
+- Nothing special is needed: a plain desk, cloth or card will do. What lies around the book (a pattern, a cutting mat, tools) is ignored.
+  The size of the pages follows from the setting `field_width_mm` (or a fixed `dpi`).
 - Avoid shiny surfaces (glass, varnished wood, laminate): they reflect the lamps into the picture.
 - Avoid surfaces with bold printing or bright colours next to the book; the program may take them for part of the book.
-- A plain dark cloth or card works if you have no mat. Keep it flat; folds look like page edges.
-- The mat should be larger than the open book, with a margin on all sides, so that the whole outline is visible.
+- Keep a cloth flat; folds look like page edges.
+- The surface should be larger than the open book, with a margin on all sides, so that the whole outline is visible.
 
 ## Light
 Aim for **soft, even light that comes from the side**: a big, matte light source makes soft shadows and weak reflections, a small bright one (a bare bulb, a spot) makes hard shadows and bright spots on the page. Three ways that work:

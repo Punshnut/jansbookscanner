@@ -11,12 +11,17 @@ import cv2
 
 from ..core import progress as PG
 from ..core.log import swallowed
-from ..core.memo import Memo
+from ..core import codeversion as CV
+from ..core.memo import Memo, file_mark, key
 from . import chemistry, formulas, tables
 from . import formula_edits, table_edits
 from .blocks import Block, inside, markdown, table_csv
 
 VERSION = 1
+
+
+def _tables_code() -> str:
+    return CV.version(Path(tables.__file__), ["find"])
 
 
 def _gray(flat: str, hocr):
@@ -35,6 +40,8 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
     count = {"table": 0, "formula": 0}
     edits = table_edits.load(root) if root else []
     fedits = formula_edits.load(root) if root else []
+    tables_code = _tables_code() if memo else ""
+
     def look(p):
         """Everything that needs only this page: the chemistry, the tables and the places that may hold a formula (pages do not depend on one another here)."""
         h, f = hocrs.get(p.key), feats.get(p.key)
@@ -42,10 +49,19 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
             return None
         if settings.get("chemistry", True):
             chemistry.apply(h)
-        gray = _gray(f["flat"], h)
-        if gray is None:
-            return None
-        found = tables.find(p.key, gray, h, langs, memo) if settings.get("tables", True) else []
+        own = memo.page(p.key) if memo else None
+        gray, found = None, []
+        if settings.get("tables", True):
+            # most pages have no table: that they have none is remembered, and the picture is not opened again for it
+            name = key("no_table", tables_code, file_mark(f["flat"]), langs, list(h.page), [list(w) for w in h.words]) if own is not None and Path(str(f["flat"])).is_file() else ""
+            if not name or not own.get(name, lambda: 0):
+                gray = _gray(f["flat"], h)
+                if gray is None:
+                    return None
+                before = [tuple(w) for w in h.words]
+                found = tables.find(p.key, gray, h, langs, own)
+                if name and not found and before == [tuple(w) for w in h.words]:
+                    own.put(name, 1)
         if settings.get("formulas", True):
             found += [b for b in formulas.candidates(p.key, h)
                       if not any(inside(t.box, (b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2) for t in found)]
@@ -76,8 +92,10 @@ def analyse(pages: list, hocrs: dict, feats: dict, settings: dict, memo: Memo | 
                             b.rows, b.text = rows, " ".join(c for r in rows for c in r if c)
                     count[b.kind] += 1
                     b.number = count[b.kind]
-                    if b.kind == "formula" and how:
-                        b.latex = formulas.read(b, gray, how, memo)
+                    if b.kind == "formula" and how and gray is None:
+                        gray = _gray(feats[p.key]["flat"], h)
+                    if b.kind == "formula" and how and gray is not None:
+                        b.latex = formulas.read(b, gray, how, memo.page(p.key) if memo else None)
                     if b.kind == "formula" and fedits:                         # LaTeX typed by hand wins over the reading
                         typed = formula_edits.for_formula(fedits, p.key, [b.box[0] / h.page[2], b.box[1] / h.page[3], b.box[2] / h.page[2], b.box[3] / h.page[3]])
                         if typed:

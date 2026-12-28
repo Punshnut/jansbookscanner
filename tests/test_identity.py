@@ -85,5 +85,12 @@ p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80,
 check("much more paper in the picture (unfolded): a new page", judge(p, e.ident, fp, 99.0, 0.65)["verdict"] == "new")
 p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80}, "trigger": "manual"}', first))
 check("a shot taken by hand is never replaced by the automatic mode", judge(p, e.ident, fp, 99.0)["verdict"] == "new")
+from bookscan.capture import engine as EN  # noqa: E402
+raws = [cv2.imread(str(p.root / pg.file)) for pg in p.pages()]
+book = p.pages()
+mine, far = book[0], next(pg for pg in reversed(book) if pg.capture_id != book[0].capture_id)
+see = lambda pg: cv2.imread(str(p.root / pg.file))  # noqa: E731
+check("a retake of the same page replaces it", EN.ScanEngine._other_page(e, see(mine), mine.file, book, 1) is None)
+check("a retake that shows another page pushes nothing out", EN.ScanEngine._other_page(e, see(far), mine.file, book, 1) is not None)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

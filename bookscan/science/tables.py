@@ -141,7 +141,11 @@ def _read_again(gray: np.ndarray, mask: np.ndarray, box: tuple, langs: str, memo
     crop = gray[y0:y1, x0:x1].copy()
     crop[cv2.dilate(mask[y0:y1, x0:x1], np.ones((5, 5), np.uint8)) > 0] = 255
     crop = cv2.copyMakeBorder(crop, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
-    words = memo.get(key("table", crop.shape, crop.tobytes(), langs), lambda: _tesseract_block(crop, langs))
+    try:                                                   # nothing found is an answer too, only a failure is tried again next time
+        words = memo.get(key("table", crop.shape, crop.tobytes(), langs), lambda: _tesseract_block(crop, langs), keep_empty=True)
+    except Exception:  # noqa: BLE001
+        swallowed("science.tables")
+        words = []
     return [(t, c, a + x0 - 20, b + y0 - 20, d + x0 - 20, e + y0 - 20) for t, c, a, b, d, e in words if t.strip("|_-—=.'")]
 
 
@@ -149,12 +153,8 @@ def _tesseract_block(crop: np.ndarray, langs: str) -> list:
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "table.png"
         cv2.imwrite(str(probe), crop)
-        try:
-            _tess(probe, Path(tmp) / "read", langs, 300, psm=6)
-            return [list(w) for w in parse_hocr(Path(tmp) / "read.hocr").words]
-        except Exception:  # noqa: BLE001
-            swallowed("science.tables")
-            return []
+        _tess(probe, Path(tmp) / "read", langs, 300, psm=6)
+        return [list(w) for w in parse_hocr(Path(tmp) / "read.hocr").words]
 
 
 def _tilt_read(crop: np.ndarray, langs: str, memo: Memo | None = None) -> tuple[str, float]:

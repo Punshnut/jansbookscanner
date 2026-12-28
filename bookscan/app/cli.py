@@ -667,7 +667,7 @@ def cmd_check(a):
     from ..imaging import pipeline
     from ..output import verify as V
     p = _open(a.project)
-    res = pipeline.run(p, only_new=not a.force)
+    res = pipeline.run(p, only_new=not a.force, upto="layout")
     from ..core import repair as RP
     fixed = RP.auto_apply(p)                                  # what is sure is repaired by itself ("auto" mode); the rest waits for `jbs repair`
     for d in fixed["applied"]:
@@ -1764,12 +1764,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("--mode", {"choices": ["auto", "manual"]}), ("--layout", {"choices": ["double", "single"]}),
         ("--after", {"type": int, "help": "insert new pages after position N (0 = at the front)"}),
         ("--replace", {"type": int, "help": "replace the capture of position N"}),
-        ("--kind", {"choices": ["page", "glossy", "cover", "spine"], "default": "page", "help": "cover: closed book (one capture); glossy: shiny pages"}), ("--no-preview", {"action": "store_true"}))
+        ("--kind", {"choices": ["page", "glossy", "cover", "spine", "flap", "foldout"], "default": "page", "help": "cover: closed book (one capture); glossy: shiny pages; flap: text on the flap of a jacket; foldout: map or picture that folds out, from as many pictures as it needs"}), ("--no-preview", {"action": "store_true"}))
     cmd("import", cmd_import, "import existing pictures (files or folders) as captures", project, ("paths", {"nargs": "+"}),
         ("--layout", {"choices": ["auto", "double", "single"], "default": "auto", "help": "auto: wide pictures are open double pages"}),
         ("--order", {"choices": ["name", "date"], "default": "name"}),
         ("--after", {"type": int, "help": "insert after position N (0 = at the front)"}),
-        ("--kind", {"choices": ["page", "cover", "spine"], "default": "page"}),
+        ("--kind", {"choices": ["page", "cover", "spine", "flap", "foldout"], "default": "page"}),
         ("--keep-same", {"action": "store_true", "help": "also keep pictures that show a page already in the book"}),
         ("--watch", {"action": "store_true", "help": "keep running and import new pictures that appear in the (one) folder"}),
         ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
@@ -1884,8 +1884,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
     cmd("type", cmd_type, "override the page type: text|image|blank|chapter|mixed|toc|auto (toc = page belongs to the table of contents)", project, pos,
         ("ptype", {"choices": ["text", "image", "blank", "chapter", "mixed", "toc", "auto"]}))
-    cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed | spread (picture across the gutter) | glossy | cover",
-        project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"]}))
+    cmd("mode", cmd_mode, "page mode: auto | normal | fullbleed | spread (picture across the gutter) | glossy | cover | spine | flap (text on a flap) | foldout (sheet that folds out)",
+        project, pos, ("mode", {"choices": ["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine", "flap", "foldout"]}))
     cmd("watch", cmd_watch, "the progress of an export or process that runs in another window (p pauses it, q leaves)", project, ("--once", {"action": "store_true", "help": "show the state once and leave"}))
     cmd("links", cmd_links, "the QR codes of the book with their page (after an export); --check asks each web address once", project, ("--check", {"action": "store_true"}))
     cmd("toc", cmd_toc, "show the detected table of contents (after export)", project, ("--json", {"action": "store_true"}))

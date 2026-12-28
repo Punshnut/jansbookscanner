@@ -22,9 +22,12 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{p}/jobs` `{kind: process\|check\|export\|repair, force, ocr, variants}` | background job (`repair` applies the sure repairs of `jbs repair`) |
 | `GET /api/remote` · `POST /api/remote {on}` | the phone remote (beta): state, addresses and code; switch it, see [phone-remote.md](phone-remote.md) |
 | `GET /api/jobs[/{id}]` | job progress |
+| `GET /api/news` · `POST /api/news` `{seen, drop}` | the messages behind the bell, newest first · mark as seen or take away (lists of ids) |
 | `GET/POST /api/shutdown` | POST closes the program like Ctrl+C, GET says how far that is |
 | `GET/PATCH /api/settings` | settings for all books; `{settings: {...}, reset: [keys] or "all"}` (a project takes the same `reset`) |
+| `GET /api/volumes` | the disks of all folders that were set (books, finished files, backups) with free and total space, connected or not; `?project=` marks the disk of that book |
 | `GET/POST /api/places` | folders the books are stored in; POST `{action: add\|remove\|default, path}` |
+| `POST /api/projects/{name}/jobs` `{kind: "export", check: true}` | the check of the whole book first, then the files, as one job; a job that starts by itself carries `waits_for` (scan, quiet, switch) and `starts_at` |
 | `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
 | `GET /api/components`, `POST /api/components/{id}/install` | what is installed; install or update a listed Python package (header `X-JBS: 1`), see [Install](install.md) |
 | `GET /api/projects/{name}/bibliography` | ISBN, title, author, publisher, year as read off the book, with the scan each comes from |
@@ -32,8 +35,10 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET /api/projects/{name}/science` | tables and formulas of the last export; `/science/table/{n}.csv`, see [Science](science.md) |
 | `POST /api/projects/{name}/formulas/edit` | LaTeX typed by hand for a formula: `{page, share, latex}`; kept in `formula_edits.json` and put on the formula at that place at every export (an empty text forgets it) |
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
+| `GET/POST /api/projects/{name}/trash` | captures in the bin of the book; POST `{take: capture}` takes one out (into its gap, or in exchange for the capture that shows the same page) |
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
+| `GET /api/projects/{p}/renew` | what the files lack (`stale`, `stale_by`), the pages concerned, about how long renewing takes (`est_s`), whether blacking out removed the files (`cleared`) and what the last look into the new files found (`redact_check`) |
 | `GET /api/projects/{p}/repair` | check and repair: the plan (findings with `id`, `certain`, `text`, `why`), the mode, what is out of date (`stale_by`) |
 | `POST /api/projects/{p}/repair/apply` `{ids: [...] \| "sure"}` · `/undo` · `/auto` | apply chosen findings (the journal keeps the last 20 runs) · take the last run back · what is sure unless the mode is `ask` |
 | `POST /api/projects/{p}/jobs` also takes `only: ["pdf"\|"text"]`, `redo_ocr` | renew only one group of the export |

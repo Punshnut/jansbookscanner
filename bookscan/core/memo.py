@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import threading
 from pathlib import Path
 
@@ -31,10 +32,37 @@ class Memo:
 
     def __init__(self, folder: Path | None):
         self.folder = Path(folder) if folder else None
+        self.shared: Path | None = None
         self.hits = self.misses = 0
+
+    def page(self, name: str) -> "Memo":
+        """The answers that belong to one page, in a folder of their own: what was read there can be forgotten without the rest of the book."""
+        if self.folder is None:
+            return self
+        own = Memo(self.folder / name)
+        own.shared = self.folder
+        return own
+
+    def forget(self, name: str) -> None:
+        """Away with everything read on this page, and with what an older version kept without noting the page."""
+        if self.folder is None:
+            return
+        shutil.rmtree(self.folder / name, ignore_errors=True)
+        for f in self.folder.glob("*.json"):
+            f.unlink(missing_ok=True)
+
+    def put(self, name: str, value) -> None:
+        """Notes an answer found on another way than get()."""
+        self.get(name, lambda: value, keep_empty=True)
 
     def get(self, name: str, make, keep_empty: bool = False):
         f = self.folder / f"{name}.json" if self.folder else None
+        if self.shared is not None and f is not None and not f.is_file() and (self.shared / f.name).is_file():      # read by an older version: from now on it belongs to its page
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(self.shared / f.name, f)
+            except OSError:
+                pass
         if f is not None and f.is_file():
             try:
                 value = json.loads(f.read_text(encoding="utf-8"))
@@ -44,7 +72,7 @@ class Memo:
                 swallowed("memo.get")
         value = make()
         self.misses += 1
-        if f is not None and (keep_empty or value not in (None, "", [])):          # a failure is tried again next time (keep_empty: nothing found is an answer too)
+        if f is not None and (keep_empty or value not in (None, "", [], 0)):          # a failure is tried again next time (keep_empty: nothing found is an answer too)
             tmp = f.with_name(f"{name}.{os.getpid()}_{threading.get_ident()}.tmp")       # two threads may work on the same content at once
             try:
                 f.parent.mkdir(parents=True, exist_ok=True)

@@ -6,6 +6,7 @@ if not (_Path(__file__).resolve().parent / "fixtures").is_dir():
     print("SKIP: tests/fixtures (real photos, kept private) is not in this checkout")
     _sys.exit(0)
 import cv2
+import numpy as np  # noqa: E402
 
 from bookscan.capture.presence import hand_blocks, hand_share
 
@@ -47,5 +48,19 @@ check("washed-out fingers are still a hand", hand_share(lit) > 0.008, round(hand
 pale = base.copy()
 cv2.rectangle(pale, (0, int(H * .86)), (int(W * .14), H - 1), (222, 243, 254), -1)
 check("a pale warm patch alone is no hand", hand_share(pale) < hand_share(base) + 0.001, round(hand_share(pale), 4))
+# a thumb over the beginning of some lines: the print it hides is told by the other lines of the column
+ruled = np.full((H, W, 3), 30, np.uint8)
+cv2.rectangle(ruled, (int(W * .1), int(H * .05)), (int(W * .9), int(H * .95)), (235, 238, 240), -1)
+for y in range(int(H * .12), int(H * .88), max(8, H // 45)):
+    for x0, x1 in ((.17, .47), (.53, .83)):
+        for x in np.arange(x0, x1, .012):
+            cv2.rectangle(ruled, (int(W * x), y), (int(W * (x + .008)), y + max(3, H // 130)), (40, 40, 40), -1)
+def thumb(img, to):
+    out = img.copy()
+    cv2.ellipse(out, (int(W * (to - .035)), int(H * .72)), (int(W * .035), int(H * .1)), 0, 0, 360, (120, 150, 215), -1)
+    return out
+check("print without a hand", not hand_blocks(ruled)[0], hand_blocks(ruled))
+check("a thumb on the margin holds the page", not hand_blocks(thumb(ruled, .165))[0], hand_blocks(thumb(ruled, .165)))
+check("a thumb on the beginning of the lines blocks", hand_blocks(thumb(ruled, .205))[0], hand_blocks(thumb(ruled, .205)))
 print("Result:", "all ok" if ok else "FAILED")
 raise SystemExit(0 if ok else 1)

@@ -4,7 +4,8 @@
 function restart(node, cls) {
   if (!node) return;
   node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls);
-  node.addEventListener("animationend", () => node.classList.remove(cls), { once: true });
+  const done = (e) => { if (e.target !== node) return; node.classList.remove(cls); node.removeEventListener("animationend", done); };       // (the end of an animation inside of it counts for nothing)
+  node.addEventListener("animationend", done);
 }
 function toggleFullscreen() {
   const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();

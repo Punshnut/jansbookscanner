@@ -39,7 +39,7 @@ await ev("document.querySelector('#galGrid .galitem').click()"); await sleep(500
 check("a click in the gallery enlarges it", (await ev("!document.querySelector('#figBox').classList.contains('hidden')")) === true);
 await ev("document.querySelector('#galBox').classList.add('hidden');closeFigure()");
 await ev("document.querySelector('#rLoupe').click()"); await sleep(200);
-const box = JSON.parse(await ev("JSON.stringify((()=>{const r=document.querySelector('.sheet img').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})())"));
+const box = JSON.parse(await ev("JSON.stringify((()=>{const r=document.querySelector('.sheet:not(.off) img').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})())"));
 await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y }); await sleep(900);
 check("the magnifier shows over the page", (await ev("!!document.querySelector('.loupe-glass') && !document.querySelector('.loupe-glass').classList.contains('hidden')")) === true);
 check("with the page in a larger size", (await ev("document.querySelector('.loupe-glass').style.backgroundSize")).length > 4);

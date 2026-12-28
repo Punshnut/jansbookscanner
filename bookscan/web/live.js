@@ -21,12 +21,12 @@ function connect() {
     }
     paintChip();
     if (!was && s.running && !s.once) { S.doneSummary = null; S.scanStarted = Date.now(); S.pagesAtStart = null; }
-    if (was && !s.running) { if (!S.wasOnce) S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
+    if (was && !s.running) { if (!S.wasOnce) S.doneSummary = { captures: s.captures, minutes: S.scanStarted ? (Date.now() - S.scanStarted) / 60000 : 0 }; if (S.place === "fill") S.place = "append"; setTimeout(refreshGaps, 1500); renewSoon(1500); refreshInfo().then(paintScan); if (S.view === "pages") viewPages(); if (s.error) banner(`<b>${esc(t("Scan error:"))}</b> ${esc(tsrv(s.error))} <span class="sp"></span><button class="b" onclick="banner('');go('scan')">OK</button>`); }
     paintScan(); paintActivity();
   });
   es.addEventListener("scan", (e) => {
     const ev = JSON.parse(e.data);
-    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); S.newShot = ev.scan; renderStrip(); restart($(".preview"), "shot"); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } }
+    if (ev.kind === "saved") { feedback(); setTimeout(refreshAdvice, 6000); S.shots.push(ev.scan); S.flash = Date.now(); S.newShot = ev.scan; renderStrip(); holdMoment(); refreshInfo(); if ($("#hero")) { $("#hero").classList.add("flash"); setTimeout(() => $("#hero") && $("#hero").classList.remove("flash"), 900); } }
     if (ev.kind === "saved" && S.wasOnce) singleSaved(ev.scan);
     if (ev.kind === "separator" && typeof nameDocument === "function" && !ev.name) nameDocument(ev.index, true, { document: { index: ev.index, pages: ev.pages, name: "" }, default: ev.default });
     if (ev.kind === "undone") { S.shots = S.shots.filter((x) => x !== ev.scan); renderStrip(); }
@@ -35,7 +35,7 @@ function connect() {
       if (bad && bad !== S.setupBad && !muted()) warnSound();
       S.setupBad = bad;
     }
-    if (ev.kind === "error") toast(tsrv(ev.message), "bad");
+    if (ev.kind === "error") toast(plainError(ev.message), "bad");
     if (ev.kind === "blurred") {
       // one soft shot is noted quietly (the check lists it and the survey takes the better one of a retake); three within a few captures mean the
       // set-up itself is off (focus, light, a moving book): that stays on the screen
@@ -48,24 +48,22 @@ function connect() {
     }
     if (ev.kind === "pages_skipped") {                  // stays until dismissed: turning back is easy now, not later
       banner(`<b>${esc(t("Page {n} was skipped. Turn back and capture it.", { n: ev.pages }))}</b> <span class="sp"></span><button class="b" onclick="banner('')">OK</button>`);
+      S.skipBanner = $("#banner").innerHTML;
       if (!muted()) warnSound();
     }
+    if (ev.kind === "pages_caught_up" && S.skipBanner && $("#banner").innerHTML === S.skipBanner) { S.skipBanner = null; banner(""); }      // captured after all: only this notice goes, never another one
   });
-  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); fillNews(S.bg.fill); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); }      // the numbers of the new captures were read: what is still missing is asked again
-    if (S.bg.error && S.bg.error !== S.bgError) toast(t("Background work has trouble: {e}", { e: S.bg.error }), "warn"); S.bgError = S.bg.error; paintWork(); if (S.view === "scan") paintScan(); });
+  es.addEventListener("bg", (e) => { S.bg = JSON.parse(e.data); if (S.bg.fill && S.bg.fill.stamp !== S.fillStamp) { S.fillStamp = S.bg.fill.stamp; refreshInfo(); if (S.view === "scan") refreshGaps(); }      // the numbers of the new captures were read: what is still missing is asked again
+    paintWork(); if (S.view === "scan") paintScan(); });
   es.addEventListener("outline", (e) => takeOutline(JSON.parse(e.data)));
+  es.addEventListener("news", (e) => takeNews(JSON.parse(e.data)));
   es.addEventListener("jobs", (e) => takeJobs(JSON.parse(e.data)));
   es.addEventListener("web", (e) => {                     // jbs was updated while this page was open (or the page came from older files): the old scripts may not fit the new server
     const mine = (document.querySelector('meta[name="jbs-web"]') || {}).content;
     if (mine && mine !== e.data && !S.staleShown) { S.staleShown = true; banner(`<b>${esc(t("jbs was updated. Reload the page to use the new version."))}</b> <span class="sp"></span><button class="b pri" onclick="location.reload()">${esc(t("Reload"))}</button><button class="b" onclick="banner('')">OK</button>`); }
   });
-  function exportDone(j) {                // a finished export tells what it made and whether the files were checked, so the bell holds the details as an unread message
-    const m = j.result.summary, sec = m.seconds || 0;
-    const head = t("Export finished: {book} - {pages} pages, {files} files ({mb} MB), {time}", { book: bookTitle(j.project), pages: m.pages, files: m.files, mb: m.mb, time: sec >= 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec} s` });
-    return head + " - " + (m.problems ? t("{n} problems found when the files were opened again", { n: m.problems }) : t("all {n} files checked, no problems", { n: m.checked }));
-  }
   function takeJobs(list) {
-    S.jobs = list;
+    S.jobs = list; if (typeof paintRenew === "function") paintRenew();
     announceJobs(S.jobs);                               // first: a view that fails to paint must not swallow the message that a job finished
     for (const f of [paintJobs, paintWork, () => typeof paintQueueBadge === "function" && paintQueueBadge()]) { try { f(); } catch (err) { console.error(err); } }
   }
@@ -78,8 +76,7 @@ function connect() {
       const key = j.id + j.state + Math.round(j.ended || 0);
       if (j.ended && j.ended <= S.toldUntil) S.jobsSeen.add(key);                                 // old news: this page already knows it
       if (!S.jobsSeen.has(key)) {
-        S.jobsSeen.add(key); try { sessionStorage.setItem("jobsSeen", JSON.stringify([...S.jobsSeen].slice(-60))); } catch { /* no storage: told once per page */ } toast(j.state === "cancelled" ? t("{k} cancelled", { k: jobKind(j.kind) }) : j.state === "done" ? (j.kind === "export" && j.result && j.result.summary ? exportDone(j) : t("{k} finished", { k: jobKind(j.kind) })) : t("Error: {e}", { e: tsrv(j.error) }), j.state === "done" ? (j.result && j.result.summary && j.result.summary.problems ? "bad" : "ok") : "bad"); for (const w of (j.state === "done" && j.result && j.result.summary && j.result.summary.watch) || []) toast(w.kind === "slower" ? t("Development export tracker (it compares each export with the last one of this book): slower, {now} s per page against {was} s", w) : t("Development export tracker (it compares each export with the last one of this book): more findings, {now} warnings against {was}", w), "warn");
-        if (j.state === "done" && j.result && j.result.left_out) toast(t("Not in the files, could not be processed: positions {n}", { n: j.result.left_out }), "bad");
+        S.jobsSeen.add(key); try { sessionStorage.setItem("jobsSeen", JSON.stringify([...S.jobsSeen].slice(-60))); } catch { /* no storage: told once per page */ } if (j.state === "cancelled") toast(t("{k} cancelled", { k: jobKind(j.kind) }));       // what ended by itself is told by the server (news.js)
       refreshInfo(); if (S.view === "issues") viewIssues(); if (S.view === "export") viewExport(); if (S.view === "queue") viewQueue(); if (S.view === "history") viewHistory(); if (S.view === "todo" || S.view === "overview") viewTodo(); }
       if (j.ended && j.ended > S.toldUntil) { S.toldUntil = j.ended; try { sessionStorage.setItem("toldUntil", String(j.ended)); } catch { /* the page keeps it in memory */ } }
     });
@@ -210,7 +207,7 @@ poll(refreshAdvice, 4000);
 function feedback() {
   const st = (S.info && S.info.settings) || {};
   if (muted()) return;
-  if (st.sound) { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.09); } catch {} }
+  if (st.sound) tones([[0, 0.09]], 880, 0.08);
   if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
 }
 /** The stream speaks again: the word that the connection is lost goes. (A running scan is told by the chip beside it, paintActivity.) */
@@ -259,14 +256,35 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "u" || e.key === "U") api("scan/undo", "POST");
 });
 
-/** Three short low tones: unlike every other sound of the program. */
-function warnSound() {
-  try {
-    const a = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.22, 0.44].forEach((at) => {
-      const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 330; g.gain.value = 0.18;
-      o.connect(g).connect(a.destination); o.start(a.currentTime + at); o.stop(a.currentTime + at + 0.14);
-    });
-    setTimeout(() => a.close(), 1000);
-  } catch {}
+/** One sound output for the whole page. A new one for every beep (as before) was never given back: after some hundred captures or a break the browser stayed silent. */
+const SOUND = { ctx: null, at: -1, told: false };
+function soundOut() {
+  const a = SOUND.ctx;
+  if (!a || a.state === "closed" || (a.state === "running" && SOUND.at >= 0 && a.currentTime === SOUND.at && performance.now() - SOUND.asked > 1000)) {      // (its clock stands still: the loudspeaker was changed or the computer slept)
+    if (a && a.state !== "closed") a.close().catch(() => {});
+    SOUND.ctx = new (window.AudioContext || window.webkitAudioContext)(); SOUND.at = -1;
+  }
+  return SOUND.ctx;
 }
+/** Plays tones [[start, length], ...]; wakes the output first, and says so once when the browser keeps it silent. */
+async function tones(list, hz, loud) {
+  try {
+    let a = soundOut();
+    for (let i = 0; i < 2 && a.state !== "running"; i++) {
+      if (i) { a.close().catch(() => {}); SOUND.ctx = null; a = soundOut(); }
+      await Promise.race([a.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+    }
+    if (a.state !== "running") { if (!SOUND.told) { SOUND.told = true; toast(t("The browser keeps the sound silent. Click once anywhere on this page."), "warn"); } return; }
+    SOUND.told = false; SOUND.at = a.currentTime; SOUND.asked = performance.now();
+    for (const [at, len] of list) {
+      const o = a.createOscillator(), g = a.createGain(); o.frequency.value = hz; g.gain.value = loud;
+      o.connect(g).connect(a.destination); o.start(a.currentTime + at); o.stop(a.currentTime + at + len);
+    }
+  } catch { /* no sound output on this computer */ }
+}
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {        // a click or a key is what lets a browser make sounds (again)
+  if (!SOUND.ctx && S.view !== "scan") return;
+  try { const a = soundOut(); if (a.state !== "running") a.resume().catch(() => {}); } catch { /* none */ }
+}, true);
+/** Three short low tones: unlike every other sound of the program. */
+function warnSound() { tones([[0, 0.14], [0.22, 0.14], [0.44, 0.14]], 330, 0.18); }

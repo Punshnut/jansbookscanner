@@ -3,8 +3,8 @@ however often and in whatever order they were scanned.
 
 Front or back is decided by what the picture shows, not by when it was taken: a barcode means the back; a picture like a
 cover already known is the same side (a later, better scan); the words of the title mean the front. Said by hand, it stays
-as said. Of several pictures of one side the best one is kept, the others go to the trash (from where they can be taken
-back) - but only when they really show the same thing."""
+as said. Of several pictures of one side the best one leads and takes over what the others show better; those go to the trash (from where they can be
+taken back) - but only when they really show the same thing."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from ..core.log import swallowed
+from ..imaging.closed import lend
 
 SAME_COVER = 30          # consistent feature matches from which two pictures show the same cover
 
@@ -73,6 +74,15 @@ def _has_barcode(img: np.ndarray) -> bool:
     return bool(ok) and points is not None
 
 
+def _coded(project, page, picture: np.ndarray) -> bool:
+    """A barcode on the cover: looked for in the reduced picture, then in the whole one (a small or dull code shows only there)."""
+    if _has_barcode(picture):
+        return True
+    f = project.root / "cache" / "processed" / f"{page.key}_flat.jpg"
+    whole = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE) if f.is_file() else None
+    return whole is not None and _has_barcode(whole)
+
+
 def _quality(project, cid: int) -> tuple[float, int]:
     return float((_info(project, cid).get("report") or {}).get("score") or 0.0), cid
 
@@ -83,13 +93,15 @@ def sides(project, outer: list) -> dict[int, str]:
     pictures = {p.capture_id: _picture(project, p) for p in outer}
     out: dict[int, str] = {}
     open_ = []
+    ours = {p.capture_id for p in outer}
+    last = max((x.capture_id for x in project.pages() if x.capture_id not in ours), default=None)       # what was taken after the last page of the book is its back
     for p in sorted(outer, key=lambda x: x.capture_id):
         ov = p.overrides or {}
         if ov.get("mode") == "spine":
             out[p.capture_id] = "spine"
         elif ov.get("cover_side_by") == "hand" and ov.get("cover_side") in ("front", "back"):
             out[p.capture_id] = ov["cover_side"]
-        elif pictures[p.capture_id] is not None and _has_barcode(pictures[p.capture_id]):
+        elif pictures[p.capture_id] is not None and _coded(project, p, pictures[p.capture_id]):
             out[p.capture_id] = "back"
         elif _has_title(project, p, title) and ("front" not in out.values() or _alike_side(pictures, out, p, "front")):
             out[p.capture_id] = "front"                  # a back cover names the book too: only one picture is the front
@@ -98,7 +110,7 @@ def sides(project, outer: list) -> dict[int, str]:
     for p in open_:                              # by likeness to one already told apart, else by the order of capture
         img = pictures[p.capture_id]
         alike = next((s for cid, s in out.items() if s != "spine" and img is not None and pictures[cid] is not None and same_cover(pictures[cid], img)), None)
-        out[p.capture_id] = alike or ("front" if "front" not in out.values() else "back")
+        out[p.capture_id] = alike or ("back" if "front" in out.values() or last is not None and p.capture_id > last else "front")
     return out
 
 
@@ -107,13 +119,37 @@ def _alike_side(pictures: dict, out: dict, page, side: str) -> bool:
     return img is not None and any(s == side and pictures[c] is not None and same_cover(pictures[c], img) for c, s in out.items())
 
 
+def flap_sides(project, pages: list) -> dict[str, str]:
+    """page key -> "front" | "back" for the flaps of the jacket. Said by hand it stays; else the front flap folds out to the left and the back flap to the
+    right, which the picture shows; else (no picture yet) the flap belongs to the end of the book that is nearer."""
+    flaps = [p for p in pages if (p.overrides or {}).get("mode") == "flap" and not (p.overrides or {}).get("stitch_into")]
+    out = {}
+    for p in flaps:
+        ov = p.overrides or {}
+        said = ov.get("cover_side") if ov.get("cover_side") in ("front", "back") and (ov.get("cover_side_by") == "hand" or project is None) else None
+        lies = p.part if p.part in ("L", "R") else _flap_lies(project, p) if project is not None else None
+        i = pages.index(p)
+        out[p.key] = said or {"L": "front", "R": "back"}.get(lies) or ("front" if i <= len(pages) - 1 - i else "back")
+    return out
+
+
+def _flap_lies(project, page) -> str | None:
+    """L | R: the side of its picture the flap was found on (kept with the straightened page)."""
+    try:
+        d = json.loads((project.root / "cache" / "geometry" / f"s{page.capture_id:06d}.json").read_text())
+        return next((x["measure"].get("sheet_side") for x in d["pages"] if x.get("key") == page.key), None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def arrange(project) -> dict:
-    """Puts the outer captures where they belong: front cover first, then the pages, then the spine and the back cover.
+    """Puts the outer captures where they belong: front cover and front flap first, then the pages, then the back flap, the spine and the back cover.
     Returns {"changed": the order or a side changed, "superseded": [capture ids put into the trash]}."""
     pages = project.pages()
     outer = [p for p in pages if (p.overrides or {}).get("mode") in ("cover", "spine") and p.part == "F"]
     result = {"changed": False, "superseded": []}
-    if not outer:
+    flaps = flap_sides(project, pages)
+    if not outer and not flaps:
         return result
     try:
         side = sides(project, outer)
@@ -131,7 +167,11 @@ def arrange(project) -> dict:
                     continue
                 a, b = _picture(project, best), _picture(project, p)
                 if a is not None and b is not None and same_cover(a, b):
-                    project.trash_capture(p.capture_id)          # an earlier or weaker picture of the same thing
+                    if name == "spine":
+                        project.trash_capture(p.capture_id)      # an earlier or weaker picture of the same thing
+                    else:
+                        lend(project, best, p)                   # its picture still helps where the lamp stood in the better one
+                        result["changed"] = True
                     result["superseded"].append(p.capture_id)
                 else:
                     chosen[name].append(p)                       # something else: kept beside it, somebody decides
@@ -142,16 +182,22 @@ def arrange(project) -> dict:
                     ov["cover_side"] = name
                     project.update_page(p.id, overrides=ov)
                     result["changed"] = True
-        outer_ids = {p.id for p in outer}
+        for p in pages:
+            if p.key in flaps and (p.overrides or {}).get("cover_side") != flaps[p.key]:
+                project.update_page(p.id, overrides={**(p.overrides or {}), "cover_side": flaps[p.key]})
+                result["changed"] = True
+        head = chosen["front"] + [p for p in pages if flaps.get(p.key) == "front"]
+        tail = [p for p in pages if flaps.get(p.key) == "back"] + chosen["spine"] + chosen["back"]
+        outer_ids = {p.id for p in outer} | {p.id for p in pages if p.key in flaps}
         inner = [p for p in pages if p.id not in outer_ids]
-        order = chosen["front"] + inner + chosen["spine"] + chosen["back"]
+        order = head + inner + tail
         now = [p.id for p in pages if p.capture_id not in result["superseded"]]
         if [p.id for p in order] != now:
             low = inner[0].sort_key if inner else 0.0
             high = inner[-1].sort_key if inner else 0.0
-            for i, p in enumerate(chosen["front"]):
-                project.db.execute("UPDATE pages SET sort_key=? WHERE id=?", (low - len(chosen["front"]) + i, p.id))
-            for i, p in enumerate(chosen["spine"] + chosen["back"]):
+            for i, p in enumerate(head):
+                project.db.execute("UPDATE pages SET sort_key=? WHERE id=?", (low - len(head) + i, p.id))
+            for i, p in enumerate(tail):
                 project.db.execute("UPDATE pages SET sort_key=? WHERE id=?", (high + 1 + i, p.id))
             result["changed"] = True
         if result["changed"] or result["superseded"]:

@@ -2,7 +2,7 @@
 // View: page overview and the page dialog.
 // ---------------------------------------------------------------- pages
 /** Three kinds of page number: printed and read, counted from the neighbours (none on the page), or none at all. */
-const OUTER = () => ({ front: t("Front cover"), back: t("Back cover"), spine: t("Spine") });
+const OUTER = () => ({ front: t("Front cover"), back: t("Back cover"), spine: t("Spine"), flap_front: t("Front flap"), flap_back: t("Back flap"), foldout: t("Fold-out") });
 /** Where a finding is: "Page 12", or the part of the cover in the language of the interface (the book itself keeps the English word). */
 const pageName = (label) => ({ Cover: t("Front cover"), Back: t("Back cover"), Spine: t("Spine") })[label] || t("Page {n}", { n: label });
 /**
@@ -144,7 +144,7 @@ async function viewPages() {
   draw();
 }
 const PAGE_TYPES = () => ({ auto: t("automatic"), text: t("Text"), mixed: t("Text and picture"), image: t("Picture page"), chapter: t("Start of a chapter"), blank: t("Blank page"), toc: t("Table of contents") });
-const MODE_LABELS = () => ({ spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
+const MODE_LABELS = () => ({ flap: t("Flap with text"), foldout: t("Fold-out"), spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
 // sorting through a book: P keep, X retake, U clear; after each mark the next page opens (like culling photos)
 async function markPage(p, value) {
   const r = await api(P(`pages/${p.pos}/mark`), "POST", { value });
@@ -215,7 +215,7 @@ function pageDetail(p, view) {
   S.cur = p; setHash({ page: p.pos });
   const iss = S.issues.filter((i) => i.pos === p.pos);
   const headPos = p.overrides.stitch_into ? (S.pages.find((x) => x.key === p.overrides.stitch_into) || {}).pos : p.overrides.stitch ? p.pos : null;
-  openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b pri" id="dEdit">${esc(t("Edit page"))} <kbd>M</kbd></button><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
+  openModal(`<div class="row"><button class="b" id="dPrev">‹</button><button class="b" id="dNext">›</button><h2 style="margin:0">${esc(t("Page {n}", { n: p.pos }))}${p.outer ? " (" + esc(OUTER()[p.outer]) + ")" : p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""} · ${scanId(p.scan)} ${esc(p.part)}</h2><span class="sp"></span><button class="b pri" id="dEdit">${esc(t("Edit page"))} <kbd>M</kbd></button><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
   <div class="dstrip" id="dStrip"></div>
   <div class="seg" id="dSeg" style="margin:10px 0"><button data-k="page" class="on">${esc(t("Page (dewarped)"))}</button><button data-k="render">${esc(t("Output (color)"))}</button><button data-k="raw">${esc(t("Raw image"))}</button><button data-k="analysis">${esc(t("Analysis"))}</button><button data-k="compare">${esc(t("Compare"))}</button><button data-k="changes">${esc(t("Changes"))}</button><button data-k="regions">${esc(t("Regions"))}</button><button data-k="text">${esc(t("Text"))}</button></div>
   <div id="dView"><img class="big" id="dImg" src="/api/${P("images/page/" + p.key)}?w=1400"></div>
@@ -224,10 +224,10 @@ function pageDetail(p, view) {
   <div id="dShots"></div>
   <h3>${esc(t("Actions"))}</h3><div class="row">
     <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="${esc(t("auto"))}"></label>
-    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
+    <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine", "flap", "foldout"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
     <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option value="${m}" ${(p.overrides.ptype || "auto") === m ? "selected" : ""}>${esc(PAGE_TYPES()[m])}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
-    ${p.outer && p.outer !== "spine" ? `<label>${esc(t("Front or back cover"))}<select id="dSide"><option value="front" ${p.outer === "front" ? "selected" : ""}>${esc(t("Front cover"))}</option><option value="back" ${p.outer === "back" ? "selected" : ""}>${esc(t("Back cover"))}</option></select></label>` : ""}
+    ${p.outer && !["spine", "foldout"].includes(p.outer) ? `<label>${esc(p.mode === "flap" ? t("Front or back flap") : t("Front or back cover"))}<select id="dSide"><option value="front" ${p.outer.endsWith("front") ? "selected" : ""}>${esc(p.mode === "flap" ? t("Front flap") : t("Front cover"))}</option><option value="back" ${p.outer.endsWith("back") ? "selected" : ""}>${esc(p.mode === "flap" ? t("Back flap") : t("Back cover"))}</option></select></label>` : ""}
     <label>${esc(t("Take mode and type over to"))}<select id="dScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="all">${esc(t("all pages"))}</option></select></label>
     <button class="b" id="dApplyTo">${esc(t("Apply to these"))}</button>
     <label>${esc(t("Move to position"))}<input id="dMove" size="5"></label><button class="b" id="dMoveGo">${esc(t("Move"))}</button><span class="sp"></span>

@@ -53,6 +53,24 @@ def hand_wait_test():
     check("or after the longest wait", late is False and len(said) >= 2)
 
 
+def start_test():
+    """When a scan starts the print decides whether the last page still lies there: neighbouring pages of text differ little as whole pictures."""
+    from types import SimpleNamespace as NS
+    from bookscan.capture import engine as E
+    me = NS(last_capture_small=object(), last_capture_img=object(), kind="page", s={"duplicate_thresh": 3.0}, _why=lambda *a, **k: None)
+    cam, real = NS(latest=lambda: (object(), 1, 0.0)), (E.same_page, E.Q.motion)
+
+    def ask(same, diff):
+        E.same_page, E.Q.motion = (lambda a, b: same), (lambda a, b: diff)
+        return E.ScanEngine._still_there(me, cam, object())
+    try:
+        check("a page turned during the break is taken at the start", not ask(0.01, 4.8))
+        check("the same page is not, also when the light has changed", ask(0.56, 9.0))
+        check("blank pages: the picture as a whole decides", ask(E.UNJUDGED, 1.0) and not ask(E.UNJUDGED, 5.0))
+    finally:
+        E.same_page, E.Q.motion = real
+
+
 def main() -> int:
     """Run the engine on a static fake camera and count the captures."""
     tmp = Path(tempfile.mkdtemp(prefix="jbs-engine-"))
@@ -113,6 +131,7 @@ def main() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     hand_wait_test()
+    start_test()
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0
 

@@ -7,10 +7,13 @@ model (a list of blocks, see `build_model`): {"t": "h", level, text, anchor, mar
 {"t": "note", text, marks}, {"t": "toc"}, {"t": "cover", path}; marks = [(char offset, printed page label)]."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core import codeversion as CV
 from ..core import fonts
 from ..text import refs as RF
 
@@ -100,6 +103,38 @@ class Fonts:
         return w
 
 
+class Breaks:
+    """Where paragraphs were broken before, so that a book in which one page changed is not broken anew as a whole. Only the numbers of the break
+    places are kept, under a mark of the paragraph; never its words. Short paragraphs, whose words could be guessed from the mark, are not kept in the file."""
+    LONG = 12                                            # words
+
+    def __init__(self, file: Path | None = None, code: str = ""):
+        self.file, self.code, self.old, self.used = file, code, {}, {}
+        try:
+            d = json.loads(file.read_text(encoding="utf-8")) if file else {}
+            self.old = d["cuts"] if d.get("code") == code else {}
+        except (OSError, ValueError, KeyError, AttributeError):
+            pass
+
+    @staticmethod
+    def mark(*parts) -> str:
+        return hashlib.sha1(repr(parts).encode()).hexdigest()
+
+    def get(self, mark: str) -> list | None:
+        kept = self.used.get(mark)
+        return kept[1] if kept else self.old.get(mark)
+
+    def put(self, mark: str, cuts: list, words: int) -> None:
+        self.used[mark] = (words, cuts)
+
+    def save(self) -> None:
+        if self.file:
+            try:
+                self.file.write_text(json.dumps({"code": self.code, "cuts": {m: c for m, (n, c) in self.used.items() if n >= self.LONG}}), encoding="utf-8")
+            except OSError:
+                pass                                     # only a memory: the next time the breaks are found again
+
+
 def _hyphenator(lang: str):
     try:
         import pyphen
@@ -116,8 +151,9 @@ def _words(text: str) -> list[tuple[int, int, str]]:
 class Setter:
     """Lays out blocks onto pages."""
 
-    def __init__(self, o: Opts, F: Fonts, mapping: RF.Mapping | None = None, known: set[str] | None = None, lo: int | None = None, hi: int | None = None):
+    def __init__(self, o: Opts, F: Fonts, mapping: RF.Mapping | None = None, known: set[str] | None = None, lo: int | None = None, hi: int | None = None, breaks: Breaks | None = None):
         self.o, self.F, self.map = o, F, mapping
+        self.breaks = breaks if breaks is not None else Breaks()
         self.known, self.lo, self.hi = known, lo, hi
         self.hy = _hyphenator(o.lang) if o.hyphenate else None
         self.L = Layout()
@@ -200,6 +236,11 @@ class Setter:
                         marks.append((k, pos))
             marks.append((k, None))                  # after the whole word
         widths = [F.width(wd, size, family, style) for _, _, wd in words]
+        mark = Breaks.mark([wd for _, _, wd in words], [round(w, 4) for w in widths], round(sp, 4), round(width, 4), round(first_indent, 4), marks)
+        known = self.breaks.get(mark)
+        if known is not None:
+            self.breaks.put(mark, known, len(words))
+            return self._lines([(a, b, self._line_of(marks, words, widths, a, b, size, family, style, sp)) for a, b in known], len(marks), width, first_indent)
         INF = float("inf")
         best = [INF] * (len(marks) + 1)
         prev = [0] * (len(marks) + 1)
@@ -238,11 +279,17 @@ class Setter:
         while end:
             cuts.append((prev[end], end))
             end = prev[end]
+        cuts.reverse()
+        self.breaks.put(mark, cuts, len(words))
+        return self._lines([(a, b, cache[(a, b)]) for a, b in cuts], len(marks), width, first_indent)
+
+    @staticmethod
+    def _lines(cut: list, end: int, width: float, first_indent: float) -> list[dict]:
+        """The lines of a paragraph from its breaks: [(from, to, (parts, width, gaps))]."""
         lines = []
-        for a, b in reversed(cuts):
-            parts, wsum, _ = cache[(a, b)]
+        for a, b, (parts, wsum, _) in cut:
             first = a == 0
-            lines.append({"parts": parts, "width": wsum, "avail": width - (first_indent if first else 0.0), "indent": first_indent if first else 0.0, "last": b == len(marks)})
+            lines.append({"parts": parts, "width": wsum, "avail": width - (first_indent if first else 0.0), "indent": first_indent if first else 0.0, "last": b == end})
         for ln in lines:
             ln["text"] = " ".join(p[0] for p in ln["parts"])
         return lines
@@ -525,16 +572,17 @@ class Setter:
         pass
 
 
-def typeset(model: list[dict], o: Opts, toc_title: str = "Inhaltsverzeichnis", known: set[str] | None = None) -> Layout:
+def typeset(model: list[dict], o: Opts, toc_title: str = "Inhaltsverzeichnis", known: set[str] | None = None, breaks: Breaks | None = None) -> Layout:
     """Lay the model out until the places of pages, headings and figures stop moving; returns the last layout with its list of changed references."""
     F = Fonts()
+    breaks = breaks if breaks is not None else Breaks()           # the second pass finds the breaks of the first
     nums = [int(x) for x in (known or []) if str(x).isdigit()]
     lo, hi = (min(nums), max(nums)) if nums else (None, None)
     mapping: RF.Mapping | None = None
     last_sig = None
     L = None
     for _ in range(o.max_passes):
-        L = Setter(o, F, mapping, known, lo, hi).run(model, toc_title)
+        L = Setter(o, F, mapping, known, lo, hi, breaks).run(model, toc_title)
         sig = (tuple(sorted(L.label_page.items())), tuple(sorted(L.anchors.items())), tuple(sorted(L.sections.items())))
         if sig == last_sig:
             break
@@ -612,7 +660,7 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
     from ..text import register as RG
     index_level = 0                                       # the level of the heading of an index or register that is open (0: none)
     for label, paras in pg:
-        if str(label or "").lower().startswith(("cover", "back", "spine", "flap")):
+        if str(label or "").lower().startswith(("cover", "back", "spine")):
             continue
         pending = label
         for p in paras:
@@ -665,12 +713,15 @@ def build_model(pg: list, covers: dict | None = None, toc: bool = True, lang_tit
     return blocks
 
 
-def write(pg: list, out: Path, o: Opts, covers: dict | None = None, meta: dict | None = None, labels: set[str] | None = None) -> dict:
+def write(pg: list, out: Path, o: Opts, covers: dict | None = None, meta: dict | None = None, labels: set[str] | None = None, memory: Path | None = None) -> dict:
     """Model, layout (to a fixed point), PDF. Returns {path, pages, passes info, changes (the references that were rewritten or asked)}."""
     model = build_model(pg, covers, toc=any(p.get("kind") == "heading" for _, ps in pg for p in ps), lang_title="Abbildungsverzeichnis" if o.lang[:2] == "de" else "List of figures",
                         tables_title="Tabellenverzeichnis" if o.lang[:2] == "de" else "List of tables")
     known = labels if labels is not None else {str(l) for l, _ in pg if l}
     toc_title = "Inhaltsverzeichnis" if o.lang[:2] == "de" else "Contents"
-    L = typeset(model, o, toc_title, known)
+    breaks = Breaks(memory, CV.version(Path(__file__), ["Setter"])) if memory else None
+    L = typeset(model, o, toc_title, known, breaks)
+    if breaks:
+        breaks.save()
     render(L, o, out, meta)
     return {"path": out, "pages": len(L.pages), "changes": L.changes, "labels": len(L.label_page)}

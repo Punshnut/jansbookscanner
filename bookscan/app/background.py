@@ -12,7 +12,7 @@ import json
 import statistics
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,10 +37,11 @@ BOOK_ADVICE_S = 12        # while scanning the numbers of the whole book are com
 RENDER_EVERY = 5          # captures between two background rendering passes (about 10 pages)
 # findings worth a retake; the rest (size, fragments, light details ...) is left for the final check
 RETAKE = {"no_page", "gutter_wrong", "gutter_tight", "object_on_text", "strongly_rotated", "wavy_lines", "lines_tilted", "print_outside", "glare", "cropped", "number_covered", "text_at_gutter", "text_compressed", "hand_in_picture"}
-HEAVY = {"no_page", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
+HEAVY = {"no_page", "hand_in_picture", "gutter_wrong", "page_missing", "text_lost_at_fold"}           # worth an announcement, not only a line in the bar
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 POOL_IDLE_S = 90          # seconds without work after which the worker processes (and the texts kept in memory) are given back
 LOST_MAX = 3              # so often a capture may be under work while a worker dies before it counts as failed
+LIVE_HANG_S = 150         # while the camera runs a capture that is not straightened after this time hangs (it takes seconds): the next ones must get their pictures
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
 
 
@@ -66,6 +67,8 @@ class Background:
         self._pool_n = 0
         self._lost: dict[tuple, int] = {}                  # (book, capture, hash) -> how often a worker died while it was under work
         self._texts: dict[Path, tuple] = {}                # text of a page as read from its hOCR file: path -> (time and size of the file, text)
+        self._reading: set[int] = set()                    # captures whose text is being read right now ...
+        self._bending: set[int] = set()                    # ... and those that are being straightened (side by side, only while the camera runs)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_sync = 0.0
@@ -79,7 +82,7 @@ class Background:
 
     # ---------- control ----------
     def start(self):
-        if self._thread and self._thread.is_alive():
+        if self._stop.is_set() or self._thread and self._thread.is_alive():
             return
         self._thread = threading.Thread(target=self._loop, daemon=True, name="background")
         self._thread.start()
@@ -104,6 +107,10 @@ class Background:
         self.user_paused = bool(on)
 
     def status(self) -> dict:
+        if self._thread and not self._thread.is_alive() and not self._stop.is_set():      # it ended although nobody closed the program: it goes on by itself
+            swallowed("background: the worker thread had ended, started again")
+            self._last_sync = 0.0
+            self.start()
         return {**self.stat, "user_paused": self.user_paused}
 
     # ---------- the loop ----------
@@ -113,8 +120,10 @@ class Background:
             try:
                 busy = self._tick()
                 self.stat.pop("error", None)
-            except PG.Cancelled:                            # the program is closing: not a crash
-                return
+            except PG.Cancelled:                            # the program is closing; anything else that says "stop" ends one round, never the work itself
+                if self._stop.is_set():
+                    return
+                self._last_sync = 0.0
             except Exception as e:  # noqa: BLE001
                 swallowed("background._loop")
                 self.stat["error"] = f"{type(e).__name__}: {e}"
@@ -178,14 +187,20 @@ class Background:
         self.stat["later"] = 0
         if not scanning:
             return p.db.execute("SELECT * FROM tasks WHERE state='wait' ORDER BY prio, -capture_id LIMIT ?", (n,)).fetchall()
+        rows = self._fresh(p)
+        return [r for r in rows if r["kind"] == rows[0]["kind"]][:n]
+
+    def _fresh(self, p: Project) -> list:
+        """What waits while the camera runs, the newest capture first: straightening, then text."""
         now, last = time.time(), p.db.execute("SELECT MAX(ts) FROM captures WHERE status='ok'").fetchone()[0] or 0.0
         rows = p.db.execute("SELECT t.*, c.ts AS taken FROM tasks t LEFT JOIN captures c ON c.id=t.capture_id WHERE t.state='wait' "
                             "ORDER BY t.capture_id DESC, t.prio").fetchall()
+        self.stat["later"] = 0
         if now - last < REST_S:
             fresh = [r for r in rows if r["kind"] != "render" and now - (r["taken"] or 0) < RECENT_S]
             self.stat["later"] = sum(r["kind"] != "render" for r in rows) - len(fresh)
             rows = fresh
-        return [r for r in rows if r["kind"] == rows[0]["kind"]][:n]
+        return rows
 
     def _book(self, p: Project, s: dict):
         """Compare the page numbers of the whole book, and note when that was."""
@@ -216,7 +231,9 @@ class Background:
     # ---------- work list ----------
     def _sync(self, p: Project, s: dict):
         """Make the task table agree with the caches (cheap; done every few seconds)."""
-        p.db.execute("UPDATE tasks SET state='wait' WHERE state='run'")      # left over from an interrupted run
+        for r in p.db.execute("SELECT id, kind, capture_id FROM tasks WHERE state='run'").fetchall():      # left over from an interrupted run
+            if r["capture_id"] not in (self._reading if r["kind"] == "ocr" else self._bending if r["kind"] == "geo" else ()):
+                p.db.execute("UPDATE tasks SET state='wait' WHERE id=?", (r["id"],))
         pages = p.pages()
         caps: dict[int, list] = {}
         for pg in pages:
@@ -231,6 +248,8 @@ class Background:
                     p.db.execute("DELETE FROM tasks WHERE kind=? AND capture_id=?", (kind, cid))
                     p.db.execute("DELETE FROM advice WHERE capture_id=?", (cid,))
             for cid, plist in caps.items():
+                if cid in self._bending:
+                    continue
                 try:
                     _, h = P.capture_job(p, s, plist, None, lamp)
                 except OSError:
@@ -244,7 +263,7 @@ class Background:
                     else:
                         self._set(p, "geo", cid, "wait", h, keep_error=geo)
                         continue
-                if geo and geo["state"] == "error" and geo["hash"] == h:
+                if geo and geo["state"] == "error" and geo["hash"] == h or cid in self._reading:
                     continue
                 oh = stable_hash(h, langs)
                 ocr = rows.get(("ocr", cid))
@@ -355,47 +374,11 @@ class Background:
             caps.setdefault(pg.capture_id, []).append(pg)
         lamp = P.lamp_profile(p)
         n = background_workers(s)
+        if scanning and not ren:
+            self._beside(p)
+            return
         if geo:
-            self._busy("geo", [r["capture_id"] for r in geo])
-            jobs = [(r, *P.capture_job(p, s, caps[r["capture_id"]], None, lamp)) for r in geo if r["capture_id"] in caps]
-            before = [j for j in jobs if self._lost.get((p.name, j[0]["capture_id"], j[2]))]
-            if before:                                             # was under work when a worker died: alone, so that the one that does it is found and the others go on
-                jobs = before[:1]
-            pool, futs, broken, begun = self._get_pool(n), {}, [], time.monotonic()
-            for r, args, h in jobs:
-                p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
-                try:
-                    futs[pool.submit(P.process_capture, *args)] = (r, r["capture_id"], h)
-                except BrokenProcessPool:
-                    broken.append((r, r["capture_id"], h))
-            for fu, (r, cid, h) in futs.items():
-                try:
-                    if not wait([fu], timeout=max(1.0, P.HANG_S - (time.monotonic() - begun))).done:      # it hangs: without an end it would keep the machine from every export
-                        P.end_workers(pool)
-                        raise P.Hung([cid])
-                    res = fu.result()
-                    P.write_geometry(p, cid, h, res)
-                    self._remember(p, cid, res)
-                    self._set(p, "geo", cid, "done", h)
-                    self._lost.pop((p.name, cid, h), None)
-                    self._advice_page(p, cid, caps[cid], res)
-                    self._advice_light(p)
-                    self._advice_dups(p, cid)
-                except BrokenProcessPool:
-                    broken.append((r, cid, h))
-                except Exception as e:  # noqa: BLE001
-                    p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
-            if broken:                                             # a worker was killed (usually memory): this pool takes nothing more, the next pass makes a new one
-                self._drop_pool()
-                for r, cid, h in broken:
-                    k = (p.name, cid, h)
-                    self._lost[k] = self._lost.get(k, 0) + 1
-                    if self._lost[k] >= LOST_MAX:
-                        self._lost.pop(k)
-                        p.db.execute("UPDATE tasks SET state='error', error=?, hash=? WHERE id=?", ("the worker process was lost several times", h, r["id"]))
-                    else:
-                        p.db.execute("UPDATE tasks SET state='wait' WHERE id=?", (r["id"],))
-            self._last_sync = 0.0
+            self._straighten(p, s, geo, caps, lamp, n, scanning)
             return                       # the next pass does the text of what was just dewarped
         if ren and not ocr:
             r = ren[0]
@@ -404,36 +387,195 @@ class Background:
             p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
             try:
                 with PG.silent():
-                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK, give_way=self.wanted)
+                    P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK,
+                          give_way=lambda: self.wanted() or self.user_paused or (not scanning and bool(self.engine_info()[2])))      # (a scan that begins meanwhile gets the machine)
                 # pages are left (the code or the settings changed since they were made): the task stays, and the next captures go first
                 p.db.execute("UPDATE tasks SET state=? WHERE id=?", ("wait" if getattr(p, "_render_left", 0) else "done", r["id"]))
             except Exception as e:  # noqa: BLE001
                 p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
             self._last_sync = 0.0
             return
-        done_any = False
-        self._busy("ocr", [r["capture_id"] for r in ocr])
-        with ThreadPoolExecutor(n) as ex:
-            futs = {}
-            for r in ocr:
-                cid = r["capture_id"]
-                if cid not in caps:
-                    continue
-                p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
-                futs[ex.submit(self._ocr_capture, p, s, cid, caps[cid], lamp)] = (r, cid)
-            for fu, (r, cid) in futs.items():
-                try:
-                    oh = fu.result()
-                    self._set(p, "ocr", cid, "done", oh)
-                    done_any = True
-                except Exception as e:  # noqa: BLE001
-                    p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
-        if done_any:
-            if scanning and time.time() - self._last_advice < BOOK_ADVICE_S:
-                self._advice_due = p.name                          # soon, together with the next captures
-            else:
-                self._book(p, s)
+        if ocr:
+            self._read(p, s, ocr, caps, lamp, n)
         self._last_sync = 0.0
+
+    def _straighten(self, p: Project, s: dict, geo: list, caps: dict, lamp, n: int, scanning: bool):
+        """Geometry of some captures in the worker processes; a worker that dies or hangs costs only its own capture."""
+        self._busy("geo", [r["capture_id"] for r in geo])
+        jobs = [(r, *P.capture_job(p, s, caps[r["capture_id"]], None, lamp)) for r in geo if r["capture_id"] in caps]
+        before = [j for j in jobs if self._lost.get((p.name, j[0]["capture_id"], j[2]))]
+        if before:                                             # was under work when a worker died: alone, so that the one that does it is found and the others go on
+            jobs = before[:1]
+        pool, futs, broken, begun = self._get_pool(n), {}, [], time.monotonic()
+        for r, args, h in jobs:
+            p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+            try:
+                futs[pool.submit(P.work_of(args), *args)] = (r, r["capture_id"], h)
+            except BrokenProcessPool:
+                broken.append((r, r["capture_id"], h))
+        for fu, (r, cid, h) in futs.items():
+            try:
+                if not wait([fu], timeout=max(1.0, (LIVE_HANG_S if scanning else P.HANG_S) - (time.monotonic() - begun))).done:      # it hangs: without an end it would keep the machine from every export
+                    P.end_workers(pool)
+                    raise P.Hung([cid])
+                self._straightened(p, cid, h, fu.result(), caps[cid])
+            except BrokenProcessPool:
+                broken.append((r, cid, h))
+            except Exception as e:  # noqa: BLE001
+                p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+        self._workers_lost(p, broken)
+        self._last_sync = 0.0
+
+    def _straightened(self, p: Project, cid: int, h: str, res: list, plist: list):
+        """Keeps the geometry of one capture and looks at what it says."""
+        P.write_geometry(p, cid, h, res)
+        self._remember(p, cid, res)
+        self._set(p, "geo", cid, "done", h)
+        self._lost.pop((p.name, cid, h), None)
+        self._advice_page(p, cid, plist, res)
+        self._advice_light(p)
+        self._advice_dups(p, cid)
+
+    def _workers_lost(self, p: Project, broken: list):
+        """A worker was killed (usually memory): this pool takes nothing more, the next pass makes a new one."""
+        if not broken:
+            return
+        self._drop_pool()
+        for r, cid, h in broken:
+            k = (p.name, cid, h)
+            self._lost[k] = self._lost.get(k, 0) + 1
+            if self._lost[k] >= LOST_MAX:
+                self._lost.pop(k)
+                p.db.execute("UPDATE tasks SET state='error', error=?, hash=? WHERE id=?", ("the worker process was lost several times", h, r["id"]))
+            else:
+                p.db.execute("UPDATE tasks SET state='wait' WHERE id=?", (r["id"],))
+
+    def _beside(self, p: Project):
+        """The work next to a running scan: straightening on the workers the scan leaves room for and, beside it, the text of one capture at a time, the newest first in both. Each takes
+        about as long as the next page needs to be turned: one after the other the text never had its turn, and hundreds of captures stayed without a page
+        number. It lasts as long as the scan does, so settings and room are asked again all the time. With one worker (short of memory, on battery) the two take turns. Ends when nothing is left, or when somebody else needs the machine."""
+        geo, last, read, broken = {}, "ocr", False, []
+        reader, reading = ThreadPoolExecutor(1), {}
+        self._last_sync = 0.0
+        try:
+            while True:
+                proj, state, running = self.engine_info()
+                go = bool(running) and proj == p.name and not (self._stop.is_set() or self.user_paused or self.wanted() or broken)
+                if go and state not in PAUSE_STATES:
+                    if time.time() - self._last_sync > 2.0:
+                        s = p.settings()
+                        if s.get("background", "check") == "off":
+                            break
+                        n = background_workers(s)
+                        self._sync(p, s)
+                        self._last_sync = time.time()
+                        caps: dict[int, list] = {}
+                        for pg in p.pages():
+                            caps.setdefault(pg.capture_id, []).append(pg)
+                        lamp = P.lamp_profile(p)
+                    rows = [r for r in self._fresh(p) if r["capture_id"] in caps]
+                    bend, text = [r for r in rows if r["kind"] == "geo"], [r for r in rows if r["kind"] == "ocr"]
+                    if n == 1 and (geo or reading):
+                        bend = text = []
+                    elif n == 1 and bend and text:                       # one after the other, in turns
+                        bend, text = ([], text) if last == "geo" else (bend, [])
+                    before = [r for r in bend if any(k[:2] == (p.name, r["capture_id"]) for k in self._lost)]
+                    if before:                                           # was under work when a worker died: alone, so that the one that does it is found
+                        bend = [] if geo else before[:1]
+                    while bend and len(geo) < n and not (geo and any(k[:2] == (p.name, c) for k in self._lost for _, c, *_ in geo.values())):
+                        r = bend.pop(0)
+                        cid = r["capture_id"]
+                        args, h = P.capture_job(p, s, caps[cid], None, lamp)
+                        p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+                        try:
+                            pool = self._get_pool(n)
+                            geo[pool.submit(P.work_of(args), *args)] = (r, cid, h, time.monotonic(), pool)
+                            self._bending.add(cid)
+                            last = "geo"
+                        except BrokenProcessPool:
+                            broken.append((r, cid, h))
+                            break
+                    if text and not reading:
+                        r = text[0]
+                        cid = r["capture_id"]
+                        p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+                        self._reading.add(cid)
+                        reading[reader.submit(self._ocr_capture, p, s, cid, caps[cid], lamp)] = cid
+                        last = "ocr"
+                    if not geo and not reading:
+                        break
+                elif not geo and not reading:
+                    break
+                self._busy("geo" if geo else "ocr", sorted(self._bending or self._reading, reverse=True))
+                self.stat["reading"] = sorted(self._reading)
+                for fu in wait([*geo, *reading], timeout=1, return_when=FIRST_COMPLETED)[0]:
+                    if fu in reading:
+                        cid = reading.pop(fu)
+                        self._reading.discard(cid)
+                        try:
+                            self._set(p, "ocr", cid, "done", fu.result())
+                            read = True
+                        except Exception as e:  # noqa: BLE001
+                            p.db.execute("UPDATE tasks SET state='error', error=? WHERE kind='ocr' AND capture_id=?", (f"{type(e).__name__}: {e}"[:300], cid))
+                        continue
+                    r, cid, h, *_ = geo.pop(fu)
+                    self._bending.discard(cid)
+                    try:
+                        self._straightened(p, cid, h, fu.result(), caps[cid])
+                        self._last_sync = 0.0                            # its text can be read now
+                    except BrokenProcessPool:
+                        broken.append((r, cid, h))
+                    except Exception as e:  # noqa: BLE001
+                        p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+                for fu, (r, cid, h, since, pool) in list(geo.items()):         # one that hangs: without an end it would keep the machine from every export
+                    if time.monotonic() - since > LIVE_HANG_S and not fu.done():
+                        P.end_workers(pool)
+                        geo.pop(fu)
+                        self._bending.discard(cid)
+                        broken.append((r, cid, h))
+                if read and time.time() - self._last_advice > BOOK_ADVICE_S:
+                    self._book(p, s)
+                    read = False
+        finally:
+            reader.shutdown(wait=True)
+            self._reading.clear()
+            self._bending.clear()
+            self.stat["reading"] = []
+            self._workers_lost(p, broken)
+            self._last_sync = 0.0
+        if read:
+            self._advice_due = p.name
+
+    def _read(self, p: Project, s: dict, todo: list, caps: dict, lamp, n: int):
+        """The text of some captures, on `n` threads (Tesseract is a program of its own)."""
+        queue, futs, read = list(todo), {}, False
+        with ThreadPoolExecutor(n) as ex:
+            try:
+                while queue or futs:
+                    while queue and len(futs) < n:
+                        r = queue.pop(0)
+                        cid = r["capture_id"]
+                        if cid not in caps or cid in self._reading:
+                            continue
+                        p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+                        self._reading.add(cid)
+                        futs[ex.submit(self._ocr_capture, p, s, cid, caps[cid], lamp)] = (r, cid)
+                    self._busy("ocr", sorted(self._reading, reverse=True))
+                    for fu in wait(futs, timeout=1, return_when=FIRST_COMPLETED)[0]:
+                        r, cid = futs.pop(fu)
+                        self._reading.discard(cid)
+                        try:
+                            self._set(p, "ocr", cid, "done", fu.result())
+                            read = True
+                        except Exception as e:  # noqa: BLE001
+                            p.db.execute("UPDATE tasks SET state='error', error=? WHERE kind='ocr' AND capture_id=?", (f"{type(e).__name__}: {e}"[:300], cid))
+                    if read and not (queue or futs):
+                        self._book(p, s)
+                        read = False
+            finally:
+                self._reading.clear()
+        if read:
+            self._advice_due = p.name                              # soon, together with the next captures
 
     def _ocr_capture(self, p: Project, s: dict, cid: int, plist: list, lamp) -> str:
         """OCR all dewarped pages of one capture into cache/ocr and return the input hash that marks the task done."""
@@ -442,7 +584,7 @@ class Background:
         feats = P.read_geometry(p, cid, h)
         if feats is None:
             raise RuntimeError("geometry missing")
-        dpi = self._dpi(s, feats)
+        dpi = P.book_dpi(s, {x["key"]: x for x in feats})      # the camera says it, the same for every page and for the export
         ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
         ocr_dir = p.root / "cache" / "ocr"
         items = []
@@ -452,18 +594,8 @@ class Background:
             flat = Path(x["flat"])
             dst = ocr_dir / f"{x['key']}_in.png"
             items.append((x["key"], dst, flat, (lambda flat=flat, dst=dst: ocr_input_png(flat, dst, dpi, ocr_dpi))))
-        O.run_ocr(items, ocr_dir, s["ocr_langs"], ocr_dpi, 1, quiet=True)
+        O.run_ocr(items, ocr_dir, s["ocr_langs"], ocr_dpi, 1, quiet=True, page_dpi=dpi)
         return stable_hash(h, s["ocr_langs"])
-
-    @staticmethod
-    def _dpi(s: dict, feats: list) -> float:
-        if s.get("dpi"):
-            return float(s["dpi"])
-        for x in feats:
-            m = (x.get("model") or {}).get("pose", {}).get("mat_dpi") if x.get("ok") else None
-            if m and 120 <= m <= 500:
-                return float(m)
-        return s["width"] / s["field_width_mm"] * 25.4
 
     # ---------- findings ----------
     def _store(self, p: Project, cid: int, kind: str, items: list[dict]):
@@ -492,6 +624,9 @@ class Background:
             raw = json.loads((p.root / plist[0].file).with_suffix(".json").read_text())
         except (OSError, ValueError):
             raw = {}
+        on_print = V.hands_on_print(p, plist).get(cid)               # looked at in every capture, also in those of the automatic mode
+        if on_print is not None:
+            raw["hand_on_text"] = on_print
         items, seen = [], set()
         for x in feats:
             part = x["key"].rsplit("_", 1)[-1]
@@ -600,7 +735,7 @@ class Background:
             if not man and (lab is None or c < 0.9) and flat.exists():          # a number in white on a dark head band: the word reading does not see it (as in the export)
                 try:
                     bl, bc = O.band_folio(flat, pg.part, p.root / "cache" / "ocr" / f"{pg.key}.band")
-                    if bl and bc >= 0.75:
+                    if bl and bc >= (0.3 if lab is None else 0.75):
                         lab, c = bl, bc
                 except Exception:  # noqa: BLE001
                     swallowed("background.band_folio")

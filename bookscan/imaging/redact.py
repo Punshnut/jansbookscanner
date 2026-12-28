@@ -6,7 +6,6 @@ Areas are given as shares of the dewarped page. The raw pictures are untouched (
 into an export, and removing the area brings the page back)."""
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import cv2
@@ -49,49 +48,6 @@ def apply(pages: list, feats: dict) -> int:
         blacken(Path(f["flat"]), rects)
         n += 1
     return n
-
-
-def clear_outputs(root: Path, name: str) -> list[str]:
-    """Removes what earlier exports of this book left in pdf/ (they can all be made again, and may show what is now blacked
-    out), and the kept PDF blocks. Other files and a saved project archive (.jbs) stay. Returns the names removed."""
-    gone = []
-    for f in sorted((Path(root) / "pdf").glob("*")):
-        if not f.name.startswith((f"{name}.", f"{name}_")) or f.suffix == ".jbs":
-            continue
-        shutil.rmtree(f) if f.is_dir() else f.unlink()
-        gone.append(f.name)
-    shutil.rmtree(Path(root) / "cache" / "pdfparts", ignore_errors=True)
-    return gone
-
-
-def purge(root: Path, name: str, key: str, rects: list, raw: str = "", export_dir: str = "") -> list[str]:
-    """Takes what is to be blacked out off every derived file at once, not only at the next export: the straightened page is
-    painted over, and whatever was made from it before (renderings, recognised text, previews, finished files, also the
-    copies in the export folder) is removed. All of that can be made again; the raw picture stays, it is what brings the
-    page back if the area is removed. Returns what went."""
-    root, gone = Path(root), []
-    for flat in (root / "cache" / "processed" / f"{key}_flat.jpg", root / "cache" / "processed" / "prior" / f"{key}_flat.jpg"):
-        if flat.is_file():
-            blacken(flat, rects)
-    stale = [*(root / "cache" / "ocr").glob(f"{key}[._]*"), *(root / "cache" / "render").glob(f"{key}[._]*"),
-             *(root / "cache" / "preview").glob(f"{key}[._]*"),
-             root / "cache" / "science.json", root / "cache" / "toc.json", root / "debug" / "overlay.jpg", root / "debug" / "flipbook.mp4",
-             root / "debug" / "flipbook.txt"]
-    if raw:
-        stale.append(root / "debug" / f"{Path(raw).stem}_geo.jpg")       # the analysis picture shows the page as it was taken
-    for f in stale:
-        if f.is_file():
-            f.unlink()
-            gone.append(f.name)
-    shutil.rmtree(root / "cache" / "reads", ignore_errors=True)          # remembered readings of tables and pictures hold text
-    gone += clear_outputs(root, name)
-    copies = Path(export_dir).expanduser() / name if export_dir.strip() else None
-    if copies and copies.is_dir():
-        for f in sorted(copies.glob("*")):
-            if f.is_file() and f.name.startswith((f"{name}.", f"{name}_")) and f.suffix != ".jbs":
-                f.unlink()
-                gone.append(str(f))
-    return gone
 
 
 def leaks(pages: list, hocrs: dict) -> list[str]:
