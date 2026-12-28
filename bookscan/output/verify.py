@@ -169,7 +169,7 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None)
     att = f.get("attempts") or []
     tried = len(att)
     if sc >= 0.45:
-        out.append(("error", "gutter_wrong", {"pct": sc * 100, "tried": tried,
+        out.append(("error", "gutter_wrong", {"pct": min(100.0, sc * 100), "tried": tried,
                                               "tried_txt": f", {tried} gutter variants tried" if tried > 1 else ""}))
     elif sc >= 0.25:
         out.append(("warn", "gutter_tight", {"pct": sc * 100, "variant": att[-1]["spine"] if tried > 1 else "",

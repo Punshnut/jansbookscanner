@@ -93,6 +93,21 @@ def head_strip(flat: np.ndarray) -> np.ndarray:
     return out
 
 
+def printed_band(strip: np.ndarray) -> np.ndarray:
+    """What of `strip` (see head_strip) is a printed band for certain: it runs over at least half the page and is as high as a line of print
+    with its margins. A rest of the mat's ruler is as wide but only a third as high, the shadow at the fold is short (measured on 1432 pages of
+    four books: bands from 0.020 of the page height, rulers up to 0.009)."""
+    H, W = strip.shape
+    _n, lab, st, _ = cv2.connectedComponentsWithStats((strip > 0).astype(np.uint8))
+    wide = (st[:, cv2.CC_STAT_WIDTH] >= 0.5 * W) & (st[:, cv2.CC_STAT_AREA] >= 0.013 * H * st[:, cv2.CC_STAT_WIDTH])
+    wide[0] = False
+    for i in np.nonzero(wide)[0]:                # it is the first thing on the page: bands begin above 0.062 of the height, the title bar of a pictured
+        x, w = st[i, cv2.CC_STAT_LEFT], st[i, cv2.CC_STAT_WIDTH]             # window or a grey box below the running head from 0.074
+        part = lab[:, x: x + w] == i
+        wide[i] = np.median(part.argmax(axis=0)[part.any(axis=0)]) <= 0.068 * H
+    return wide[lab]
+
+
 def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarray:
     """Fill picture areas with a smooth 2-D polynomial surface fitted to the paper pixels.
 

@@ -14,7 +14,7 @@ are rejected.
 | `fulltext_frontmatter`, `fulltext_chunks`, `fulltext_chapters`, `fulltext_html`, `fulltext_cite_keys` | on, on, off, off, off | the full-text Markdown starts with a YAML front matter; also write `<p>_chunks.jsonl` (one JSON line per paragraph); also one Markdown file per chapter; also one HTML file of the whole book; the visible page marks carry the BibTeX key of the book (`*[@Pantle2024, S. 114]*`, with `fulltext_page_marks`; Pandoc and Obsidian resolve them with the `.bib` file) |
 | `multi_scan` | off | this book may have several separate scans (shown under one tab and one library entry; see [several-scans.md](several-scans.md)) |
 | `drop_duplicates` | on | at export, pages photographed twice are made once: the sharper shot stays, the other goes to the bin (restorable with `jbs repair --undo`) |
-| `orientation` | short | the path "jbs > book > view" for orientation: `short`, `long` (whole folder and group, page), `held` / `held_long` (only while Ctrl or Option is held), `off`; for all books or one book |
+| `orientation` | held | the path "jbs > book > view" for orientation: `short`, `long` (whole folder and group, page), `held` / `held_long` (only while Ctrl or Option is held), `off`; for all books or one book |
 | `orientation_place` | tabbar | where the path is shown: `tabbar` (right in the tab bar) or `corner` (bottom left of each pane, also in a second book) |
 | `repair_mode` | auto | check and repair: `auto` = what is sure is done by itself, `ask` = nothing without a question |
 | `temp_in_scans` | off | short-lived work files of the text recognition and the PDF tools go into `.tmp` inside the Scans folder instead of the system temp folder (for all books; slower on a slow drive) |

@@ -49,7 +49,7 @@ function paintQueue() {
     .sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3) || (a.order ?? 0) - (b.order ?? 0) || a.started - b.started);
   let waiting = 0;
   const left = jobs.some((j) => j.state === "interrupted");
-  setHtml(box, `<div class="row qhead"><b>${esc(t("Line of tasks"))}</b><span class="hint">${esc(queueSummary(jobs) || (bgRow() ? "" : t("Nothing is waiting")))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}${bgRow()}`);
+  setHtml(box, `<div class="row qhead"><span class="hint">${esc(queueSummary(jobs) || (bgRow() ? "" : t("Nothing is waiting")))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}${bgRow()}`);
 }
 
 let QCAND = [];
@@ -76,11 +76,11 @@ function paintQueueHead() {
   b.classList.toggle("hidden", !live.length);
   b.textContent = live.length && live.every((j) => j.paused) ? t("Continue all") : t("Pause all");
 }
-/** The last few finished tasks below the line (the whole list: Queue > Finished). */
+/** The last few finished tasks below the line (the whole list: Queue > Done). */
 async function paintQueueRecent() {
   const box = $("#qRecent"); if (!box) return;
   const rows = (await api("jobs/history").catch(() => [])).slice(0, 4);
-  setHtml(box, rows.length ? `<div class="row" style="align-items:center;margin-bottom:6px"><b>${esc(t("Finished"))}</b><span class="sp"></span><button class="b sm" data-go="history">${esc(t("All finished"))}</button></div><div class="card qhist">${rows.map(historyRow).join("")}</div>` : "");
+  setHtml(box, rows.length ? `<div class="row" style="align-items:center;margin-bottom:6px"><b>${esc(t("Done"))}</b><span class="sp"></span><button class="b sm" data-go="history">${esc(t("All finished"))}</button></div><div class="card qhist">${rows.map(historyRow).join("")}</div>` : "");
   box.onclick = (e) => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); };
 }
 /** One finished task: what, which book, how it ended, how long it took. */
@@ -91,15 +91,15 @@ function historyRow(j) {
   const res = j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" ? t("cancelled") : m ? t("{pages} pages, {files} files ({mb} MB)", { pages: m.pages, files: m.files, mb: m.mb }) + (m.problems ? " · " + t("{n} problems found when the files were opened again", { n: m.problems }) : "") : "";
   const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const kind = j.state === "error" || (m && m.problems) ? "bad" : j.state === "cancelled" ? "warn" : "ok";
-  return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, took, res].filter(Boolean).join(" · "))}</small></span>
+  return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, secs ? took : "", res].filter(Boolean).join(" · "))}</small></span>
     <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-again="${esc(j.id)}" data-first="1" title="${esc(t("Put it first in the line"))}">${esc(t("Run next"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
 }
-/** Queue > Finished: everything that ran since jbs started, newest first, with a way to run it again. */
+/** Queue > Done: everything that ran since jbs started, newest first, with a way to run it again. */
 async function viewHistory() {
   const v = $("#v-history");
   if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
   const rows = await api("jobs/history").catch(() => []);
-  setHtml(v, `<h2>${esc(t("Finished"))}</h2>` + (rows.length ? `<div class="card qhist">${rows.map(historyRow).join("")}</div><p class="hint">${esc(t("The list starts again when jbs is restarted."))}</p>` : `<div class="card empty">${esc(t("Nothing finished yet"))}</div>`));
+  setHtml(v, `<h2>${esc(t("Done"))}</h2>` + (rows.length ? `<div class="card qhist">${rows.map(historyRow).join("")}</div><p class="hint">${esc(t("The list starts again when jbs is restarted."))}</p>` : `<div class="card empty">${esc(t("Nothing finished yet"))}</div>`));
   v.onclick = async (e) => {
     const again = e.target.closest("[data-again]");
     if (again) {

@@ -47,9 +47,10 @@ def _line_sides(text: np.ndarray, segs: list, tb: list) -> tuple[int, int] | Non
 
 
 def _edge_to_edge(rows: np.ndarray) -> bool:
-    """Ink from one side of the picture to the other: print leaves a margin on both sides, a strip of the underlay does not."""
+    """Ink from one side of the picture to the other: print leaves a margin on both sides, a strip of the underlay does not. A line of print with a
+    speck beside it on the page edge leaves the margin between the two."""
     cols = np.nonzero(rows.sum(axis=0))[0]
-    return bool(len(cols)) and cols[-1] - cols[0] > 0.9 * rows.shape[1]
+    return len(cols) > 1 and cols[-1] - cols[0] > 0.9 * rows.shape[1] and int(np.diff(cols).max()) < 0.06 * rows.shape[1]
 
 
 BAND_DARK = 170                # grey level below which a row of the band counts as dark

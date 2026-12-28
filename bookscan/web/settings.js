@@ -1,4 +1,7 @@
 "use strict";
+/** What the choices are called on the screen; the settings file keeps the short English word. */
+const OPTION = () => ({ auto: t("Automatic"), manual: t("Manual"), off: t("Off"), none: t("Off"), type: t("Type"), year: t("Year"), "year/type": `${t("Year")} / ${t("Type")}`, double: t("double page"), single: t("single page"),
+  calm: t("Calm"), hud: "HUD", minimal: t("Minimal"), text: t("Text"), paper: t("Paper") });
 // View: settings. Two levels - this book, or all books - and every setting can be taken back at its level:
 // built in default  <  what is set for all books  <  what is set for this book. A change is saved at once.
 
@@ -52,7 +55,7 @@ async function viewSettings() {
     const val = value(k), aria = name ? ` aria-label="${esc(name)}"` : "";
     if (ty === "regions") return `<div class="chips" data-regions="${k}">${regions.map((r) => `<label class="chk" title="${esc(r.languages.join(" + ") + " · " + r.currency + " · " + r.types.slice(0, 4).join(", "))}"><input type="checkbox" data-rg="${esc(r.id)}" ${(val || []).includes(r.id) ? "checked" : ""}> ${esc(r.title)}${r.missing && r.missing.length ? ` <span class="hint">(${esc(t("language data missing: {l}", { l: r.missing.join(", ") }))})</span>` : ""}</label>`).join("")}</div>`;
     if (ty === "camera") return `<select data-k="${k}"${aria}>${[...new Set([val, ...cams])].map((n) => `<option ${n === val ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
-    if (Array.isArray(ty)) return `<select data-k="${k}"${aria}>${ty.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
+    if (Array.isArray(ty)) return `<select data-k="${k}"${aria}>${ty.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, OPTION()[o] || (/^[ab]\d$/.test(o) ? o.toUpperCase() : o)]; return `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
     if (ty === "bool") return `<label class="sw"><input type="checkbox" role="switch" data-k="${k}" data-b="1"${aria} ${val ? "checked" : ""}><i></i></label>`;
     return ty === "text" ? `<input data-k="${k}"${aria} type="text" value="${esc(val)}" size="34">` : `<input data-k="${k}"${aria} type="number" step="${ty}" value="${val}">`;
   };

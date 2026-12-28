@@ -12,12 +12,13 @@ async function viewRead() {
   v.innerHTML = `<div class="row readbar"><button class="b" id="rPrev" aria-label="${esc(t("Previous page"))}">‹</button><button class="b" id="rNext" aria-label="${esc(t("Next page"))}">›</button>
       <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span>
       <span class="row" style="gap:6px"><input id="rFind" type="search" size="11" placeholder="${esc(t("Find in this book"))}" value="${esc(READ.hl || "")}" aria-label="${esc(t("Find in this book"))}"><button class="b ic sm" id="rHitPrev" aria-label="${esc(t("Previous hit"))}" title="${esc(t("Previous hit"))}">↑</button><button class="b ic sm" id="rHitNext" aria-label="${esc(t("Next hit"))}" title="${esc(t("Next hit"))}">↓</button><span id="rHits" class="hint"></span></span><span class="sp"></span>
-      <label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label>
-      <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rGallery">${esc(t("All pictures"))}</button><button class="b" id="rSpeak"></button><button class="b" id="rShot">${esc(t("Copy as picture"))}</button><button class="b" id="rBib">BibTeX</button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button></div>
+      <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rSpeak"></button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button>
+      <details class="rmore"><summary class="b ic" title="${esc(t("More"))}" aria-label="${esc(t("More"))}">⋯</summary><div class="ctx"><button id="rGallery">${esc(t("All pictures"))}</button><button id="rShot">${esc(t("Copy as picture"))}</button><button id="rBib">BibTeX</button><label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label></div></details></div>
     <div class="spread" id="rPages"></div>`;
   $("#rPrev").onclick = () => turn(-1); $("#rNext").onclick = () => turn(1);
   $("#rView").onclick = () => { READ.single = !READ.single; localStorage.setItem("readSingle", READ.single ? "1" : "0"); paintRead(); };
   $("#rCopy").onclick = copyCited;
+  v.querySelector(".rmore").onclick = (e) => { if (e.target.closest(".ctx button")) e.currentTarget.open = false; };
   $("#rOutline").onclick = openOutline;
   $("#rShot").onclick = copyPicture;
   $("#rBib").onclick = async () => { await navigator.clipboard.writeText(READ.bibtex); toast(t("Copied"), "ok"); };
@@ -36,12 +37,13 @@ async function viewRead() {
   $("#rFollow").onclick = (e) => { READ.follow = e.target.checked; readOn(); };
   paintRead(); readOn(); toggleLoupe(LOUPE.on);
 }
+document.addEventListener("pointerdown", (e) => { const m = document.querySelector(".rmore[open]"); if (m && !m.contains(e.target)) m.open = false; });
 /** New pages appear while the book is still being scanned: look again every few seconds, without losing the place. */
 function readOn() {
   clearTimeout(READ.timer);
   if (S.view !== "read") return;
   READ.timer = setTimeout(async () => {
-    const d = S.view === "read" && !document.hidden ? await api(P("read")).catch(() => null) : null;
+    const d = S.view === "read" && !document.hidden ? await askQuiet(P("read")) : null;
     if (d && d.pages.length && d.pages.map((p) => p.key).join() !== READ.pages.map((p) => p.key).join()) {
       const here = READ.pages[READ.at] && READ.pages[READ.at].key;
       READ.pages = d.pages; await loadFigures();

@@ -6,7 +6,8 @@ import numpy as np
 from PIL import Image
 
 from . import paperclean as PCL
-from .light import head_strip
+from .pageclean import is_rule
+from .light import head_strip, printed_band
 
 
 def _above_head_band(g: np.ndarray, paper: float) -> np.ndarray:
@@ -25,6 +26,20 @@ def _above_head_band(g: np.ndarray, paper: float) -> np.ndarray:
     for x in np.nonzero(has & (first > 4))[0]:
         out[: first[x] - 3, x] = True          # a little room: the edge of the band is never touched
     return out
+
+
+def is_word(marks: np.ndarray) -> bool:
+    """Are these dark marks the letters of a word (and not a broken ruler of the mat)? Letters are separate marks as high as the word and hardly
+    wider than high, and they fill most of its width; the teeth of a ruler are low, solid blocks, its lines long and thin. Measured on 2057 pages
+    of four books: words from 0.42 of the width, rulers up to 0.30."""
+    h, w = marks.shape
+    _n, _lab, st, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
+    bw, bh, area = st[1:, cv2.CC_STAT_WIDTH], st[1:, cv2.CC_STAT_HEIGHT], st[1:, cv2.CC_STAT_AREA]
+    high = (area > 12) & (bh > 0.35 * h)
+    letters = high & (bw < 1.8 * bh)
+    if not letters.any() or float(np.median(area[high] / (bw[high] * bh[high]))) > 0.68:
+        return False
+    return float(bw[letters].sum()) >= 0.36 * w
 
 
 def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
@@ -46,6 +61,11 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     solid = (bst[:, cv2.CC_STAT_WIDTH] > 0.08 * W) & (bst[:, cv2.CC_STAT_HEIGHT] > 0.007 * H) & \
             (bst[:, cv2.CC_STAT_AREA] > 0.2 * bst[:, cv2.CC_STAT_WIDTH] * bst[:, cv2.CC_STAT_HEIGHT])
     solid[0] = False
+    for i in np.nonzero(solid)[0]:              # (letters set close together hang together as well, and the line under a running head slopes: no bars)
+        x, y, bw, bh = bst[i, :4]
+        marks = (inside & band)[y: y + bh, x: x + bw] & (blab[y: y + bh, x: x + bw] == i)
+        within = y >= y0 - 0.004 * H and y + bh <= y1 + 0.02 * H and x >= x0 - 0.08 * W and x + bw <= x1 + 0.08 * W
+        solid[i] = not (is_word(marks) or (within and is_rule(marks, H)))
     if solid.any():                             # the loose pieces beside such a bar belong to the same rest
         near = cv2.dilate(solid[blab].astype(np.uint8), np.ones((int(0.02 * H) | 1, int(0.12 * W) | 1), np.uint8)) > 0
         solid[np.unique(blab[near & (inside & band > 0)])] = True
@@ -70,7 +90,7 @@ def wipe_margin_fragments(flat: np.ndarray, box: list) -> np.ndarray:
     if lim > 0.008 * H:
         edge = np.zeros_like(gone)
         edge[:lim] = True
-        gone |= edge & (cv2.dilate((g < 0.85 * paper).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+        gone |= edge & (cv2.dilate((g < 0.85 * paper).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & ~printed_band(strip)
     out[gone] = tone
     return out
 

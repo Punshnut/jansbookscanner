@@ -41,7 +41,7 @@ async function paintPrecision() {
   const rows = (odd.length ? odd : []).map((b) => `<tr><td><a href="#" data-go="${b.first}">${b.first}-${b.last}</a></td><td>${esc(b.title || "")}</td><td>${b.conf === null ? "-" : Math.round(b.conf * 100) + " %"}</td><td>${f1(b.top_dev_mm, 1)}</td><td>${f1(b.rms, 1)}</td><td>${b.flags.map((x) => esc(why[x])).join(", ")}</td><td><button class="b" data-redo="${b.first}-${b.last}">${esc(t("Make these pages again"))}</button></td></tr>`).join("");
   const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("Equal precision"))}</b> <span class="chip hl ${odd.length ? "warn" : "ok"}">${esc(odd.length ? t("Stretches that stand out: {n}", { n: odd.length }) : t("every chapter alike"))}</span>
     <div class="hint" style="margin:6px 0">${esc(t("Every chapter is held to the same standard: reading, placement and straightening are compared across the whole book."))}</div>
-    ${odd.length ? `<table><tr><th>${esc(t("Pages"))}</th><th>${esc(t("Chapter"))}</th><th>${esc(t("Reading"))}</th><th>${esc(t("Top offset (mm)"))}</th><th>${esc(t("Line residual (px)"))}</th><th>${esc(t("Note"))}</th><th></th></tr>${rows}</table>` : ""}</div>`);
+    ${odd.length ? `<table><tr><th>${esc(t("Pages"))}</th><th>${esc(t("Chapter"))}</th><th>${esc(t("Text recognition"))}</th><th>${esc(t("Top offset (mm)"))}</th><th>${esc(t("Line residual (px)"))}</th><th>${esc(t("Note"))}</th><th></th></tr>${rows}</table>` : ""}</div>`);
   box.querySelectorAll("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); go("pages"); }));
   box.querySelectorAll("[data-redo]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(P("jobs"), "POST", { kind: "process", redo: { pages: b.dataset.redo, from: "geometry" } }); toast(t("The pages are made again - see the queue"), "ok"); } catch { b.disabled = false; } }));
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
@@ -72,7 +72,7 @@ function paintCommon(issues) {
   issues.filter(needsAttention).forEach((i) => ((by[i.code] = by[i.code] || []).push(i)));
   const top = Object.values(by).filter((l) => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 3);
   if (!top.length) return;
-  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("What keeps coming back"))}</b><ul class="steps" style="margin-top:8px">${top.map((l) => { const x = issueText(l[0]); return `<li><b>${esc(t("{n} pages", { n: l.length }))}</b>: ${esc(x.message.replace(/\d+([.,]\d+)?/g, "…"))}${x.action ? ` <span class="hint">- ${esc(x.action)}</span>` : ""}${LOSS.has(l[0].code) ? "" : ` <button class="b" data-quiet="${esc(l[0].code)}">${esc(t("Do not show this kind any more"))}</button>`}</li>`; }).join("")}</ul></div>`);
+  const box = el(`<div class="card" style="margin-top:14px"><b>${esc(t("What keeps coming back"))}</b><ul class="steps common" style="margin-top:8px">${top.map((l) => { const x = issueText(l[0]); return `<li><span><b>${esc(t("{n} pages", { n: l.length }))}</b>: ${esc(x.message.replace(/\d+([.,]\d+)?/g, "…"))}${x.action ? ` <span class="hint">- ${esc(x.action)}</span>` : ""}</span>${LOSS.has(l[0].code) ? "" : ` <button class="b sm" data-quiet="${esc(l[0].code)}">${esc(t("Do not show this kind any more"))}</button>`}</li>`; }).join("")}</ul></div>`);
   box.onclick = (e) => { const b = e.target.closest("[data-quiet]"); if (b) { setQuiet(b.dataset.quiet, true); badge(); viewIssues(); } };
   const ib = $("#ibody"); if (ib) ib.insertAdjacentElement("beforebegin", box);
 }
@@ -183,19 +183,19 @@ async function viewExport() {
   const vars_ = (i.settings.variants || ["color", "gray", "bw"]); const est = i.pages * vars_.reduce((s_, k) => s_ + (MB[k] || 1), 0);
   const open_ = issues.filter(needsAttention).length, fc = i.forecast || {};
   const preview = `<div class="card" style="margin-bottom:14px"><b>${esc(t("Before you start"))}</b><ul class="steps" style="margin-top:8px">
-    <li class="yes">${esc(t("{n} pages become {v}", { n: i.pages, v: vars_.join(" + ") }))}${i.settings.ocr === false ? ` - ${esc(t("without text recognition"))}` : ""}</li>
+    <li class="yes">${esc(t("{n} pages become {v}", { n: i.pages, v: vars_.map((k) => ({ color: t("color"), gray: t("gray"), bw: t("black and white") })[k] || k).join(" + ") }))}${i.settings.ocr === false ? ` - ${esc(t("without text recognition"))}` : ""}</li>
     <li class="yes">${esc(t("About {s} of files, {g} GB free", { s: est >= 1024 ? (est / 1024).toFixed(1) + " GB" : Math.round(est) + " MB", g: fc.free_gb != null ? fc.free_gb : "?" }))}</li>
     <li class="${open_ ? "" : "yes"}">${open_ ? esc(t("{n} findings are still open - check them first (Check view)", { n: open_ })) : esc(t("No open findings"))}</li>
     ${i.size_mb ? `<li class="yes">${esc(t("This book takes {s} on the disk", { s: fmtMB(i.size_mb) }))} · <a href="#" data-gostore>${esc(t("Storage"))}</a></li>` : ""}</ul></div>`;
   const cut = i.export_interrupted ? `<div class="card" role="status" style="margin-bottom:14px">${esc(t("The last export did not finish. Start it again: the finished parts are used, only the rest is computed."))}</div>` : "";
-  v.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="b" id="xQueue" title="${esc(t("Several books one after another, with options"))}">${esc(t("Queue"))}</button> <button class="b" id="xRepair" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button> <button class="b" id="xSurvey" title="${esc(t("Pages photographed more than once: what was kept, calculated into one or put aside"))}">${esc(t("Shots"))}</button>${isBulk() ? ` <button class="b" id="xDocs">${esc(t("Documents"))}</button>` : ""}</div>` + staleCard(i) + cut + finishedCard(i, issues) + preview + `<h2>${esc(t("Export"))}</h2><div class="grid cols2"><div>
+  v.innerHTML = `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">${esc(t("Export"))}</h2><span class="sp"></span><button class="b" id="xRepair" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button> <button class="b" id="xSurvey" title="${esc(t("Pages photographed more than once: what was kept, calculated into one or put aside"))}">${esc(t("Shots"))}</button>${isBulk() ? ` <button class="b" id="xDocs">${esc(t("Documents"))}</button>` : ""}</div>` + staleCard(i) + cut + finishedCard(i, issues) + preview + `<div class="grid cols2"><div>
    <div class="card">${xPdfRow(i.settings)}
    <div class="row xbtns" style="margin-top:8px">
      <button class="b" id="xHand">${esc(t("Before the book goes back"))}</button>
      <button class="b" id="xPack" title="${esc(t("Raw pictures, corrections and notes in one file, with checksums"))}">${esc(t("Save project as one file"))}</button>
      <button class="b" data-job="process">${esc(t("Process only"))}</button>
      <button class="b" data-job="export" data-trial="1" title="${esc(t("Ten pages from the body of the book as PDFs, to judge the look in a minute. The files of the whole book stay as they are."))}">${esc(t("Trial: 10 pages"))}</button>
-     <button class="b" data-renew="pdf,text"">${esc(t("Renew all files"))}</button>
+     <button class="b" data-renew="pdf,text">${esc(t("Renew all files"))}</button>
      <button class="b pri" data-job="export">${esc(t("Create PDFs"))}</button></div>
    ${xOptsRow(i.settings)}
      <div id="jobs" style="margin-top:12px"></div></div>
@@ -213,7 +213,7 @@ async function viewExport() {
   v.querySelectorAll("[data-see]").forEach((a) => (a.onclick = async (ev) => { ev.preventDefault(); S.pages = await api(P("pages")); const pg = S.pages[Number(a.dataset.see) - 1]; if (pg) pageDetail(pg); }));
   if ($("#xRead")) $("#xRead").onclick = () => go("read");
   v.querySelectorAll("[data-job]").forEach((b) => (b.onclick = async () => { if (b.dataset.job === "export" && !v.querySelector("#xPdf input:checked")) return toast(t("Choose at least one PDF"), "bad"); const r = await api(P("jobs"), "POST", { variants: chosen(), kind: b.dataset.job, ocr: $("#xOcr").checked, force: $("#xForce").checked, vitrine: $("#xVit").checked, pages: b.dataset.job === "export" && !b.dataset.trial && $("#xPages").value.trim() ? $("#xPages").value.trim() : undefined, trial: b.dataset.trial ? true : undefined }); toast(r.already ? t("This is already running") : t("Started"), "ok"); }));
-  $("#xRepair").onclick = openRepair; $("#xSurvey").onclick = openSurvey; if ($("#xDocs")) $("#xDocs").onclick = openDocuments; $("#xQueue").onclick = () => go("queue");
+  $("#xRepair").onclick = openRepair; $("#xSurvey").onclick = openSurvey; if ($("#xDocs")) $("#xDocs").onclick = openDocuments;
   v.querySelectorAll("[data-gostore]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); go("storage"); }));
   $("#xHand").onclick = () => showHandover(S.project);
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };

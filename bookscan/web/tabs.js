@@ -71,7 +71,7 @@ const ORI = { glob: {} };
 async function orientLoad() { try { const r = await api("settings"); ORI.glob = { ...(r.defaults || {}), ...(r.global || {}) }; if (S.project) await refreshInfo(); } catch {} paintCrumb(); }
 function orientCfg() {
   const own = (S.project && S.info && S.info.own) || {};                    // set for this book, else for all books, else the default
-  return { mode: own.orientation || ORI.glob.orientation || "short", place: own.orientation_place || ORI.glob.orientation_place || "tabbar" };
+  return { mode: own.orientation || ORI.glob.orientation || "held", place: own.orientation_place || ORI.glob.orientation_place || "tabbar" };
 }
 /** The pieces of the path: short is "jbs > book > view"; long adds the whole folder and the group, and the page when one is open. */
 function crumbParts(long) {
@@ -83,7 +83,9 @@ function crumbParts(long) {
 function crumbHtml(parts) { return parts.map((c, i) => `<span ${i === parts.length - 1 ? 'aria-current="page"' : ""}>${esc(c)}</span>`).join("<i>›</i>"); }
 function paintCrumb() {
   const { mode, place } = orientCfg();
-  const long = mode === "long" || mode === "held_long", held = mode === "held" || mode === "held_long", parts = mode === "off" ? [] : crumbParts(long);
+  const long = mode === "long" || mode === "held_long", held = mode === "held" || mode === "held_long", all = crumbParts(long);
+  document.title = all.slice(1).reverse().join(" · ") + " · jbs";
+  const parts = mode === "off" || (!S.project && !long && !held) ? [] : all;      // without a book the short path only repeats the lit entry of the navigation
   let host = null;
   const corner = $("#corner");
   if (parts.length && place === "corner") { host = corner || el(`<nav id="corner" class="crumb corner" aria-label="${esc(t("You are here"))}"></nav>`); if (!corner) document.body.append(host); }
@@ -93,7 +95,6 @@ function paintCrumb() {
   if (parts.length && place === "tabbar") { host = bar || el(`<nav class="crumb" aria-label="${esc(t("You are here"))}"></nav>`); if (!bar && $("#tabs")) $("#tabs").append(host); }
   if (!host) return;
   host.classList.toggle("held", held); host.innerHTML = crumbHtml(parts);
-  document.title = parts.slice(1).reverse().join(" · ") + " · jbs";
 }
 /** Ctrl or Option (Alt) held down: the "held" paths show. Both panes know, because they tell each other. */
 function modsSet(on, relay = true) {

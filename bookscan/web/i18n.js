@@ -122,7 +122,10 @@ function languagePicker(onPick) {
   const btn = document.querySelector("#langBtn"), pop = document.querySelector("#langPop");
   const search = pop.querySelector("input"), list = pop.querySelector("ul");
   let shown = [], at = 0;
-  const label = () => { document.querySelector("#langCur").textContent = (LANGUAGES.find((x) => x.code === LANG) || {}).name || LANG; };
+  const label = () => {                                 // the header shows the short code, the title the whole name
+    document.querySelector("#langCur").textContent = LANG.split("-")[0].toUpperCase();
+    btn.title = `${t("Language")}: ${(LANGUAGES.find((x) => x.code === LANG) || {}).name || LANG}`; btn.setAttribute("aria-label", btn.title);
+  };
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   const pick = async (code) => { await useLang(code); label(); close(); btn.focus(); onPick(); };
   const mark = () => [...list.children].forEach((li, n) => { li.classList.toggle("at", n === at); if (n === at) li.scrollIntoView({ block: "nearest" }); });

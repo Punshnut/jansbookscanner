@@ -30,6 +30,8 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { toast(tsrv(j.error || r.statusText), "bad"); throw new Error(j.error || r.statusText); }
   return j;
 }
+/** A question the page asks by itself every few seconds: no answer (the book was moved, the server is busy) is no news for the person in front of it. */
+async function askQuiet(path) { try { const r = await fetch("/api/" + path); return r.ok ? await r.json() : null; } catch { return null; } }
 /** Writes markup only when it differs: repainting the same thing must not reload pictures, lose the focus or scroll. */
 function setHtml(box, html) {
   if (!box || box.dataset.html === html) return false;
@@ -138,7 +140,7 @@ const VIEWS = () => ({ home: viewHome, todo: viewTodo, overview: viewTodo, batch
 // two levels: a few main groups, the views of the active group as a second row
 // by what it is about: books as objects (Start), getting pages in (Scan), working on the open book (Book, with what is still open in it), the work that runs and waits across books (Queue), setup
 const GROUPS = [["Start", ["home", "projects", "library", "bin"]], ["Scan", ["scan", "import"]], ["Book", ["pages", "read", "edit", "issues", "todo", "export"]], ["Queue", ["queue", "batch", "history", "overview"]], ["Settings", ["settings", "storage"]]];
-const VIEWNAME = { home: "Start", todo: "Still open", overview: "Open in all books", batch: "Batch", history: "Finished", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", edit: "Editor", issues: "Check", export: "Export", storage: "Storage", queue: "Line", bin: "Bin", settings: "Settings" };
+const VIEWNAME = { home: "Start", todo: "Still open", overview: "Open in all books", batch: "Batch", history: "Done", projects: "Projects", library: "Library", scan: "Scan", import: "Import", pages: "Pages", read: "Read", edit: "Editor", issues: "Check", export: "Export", storage: "Storage", queue: "Line", bin: "Bin", settings: "Settings" };
 function paintNav(v) {
   const g = GROUPS.find((x) => x[1].includes(v)) || GROUPS[0];
   const bad = (id) => (id === "issues" ? ` <span class="badge issueBadge hidden"></span>` : id === "todo" ? ` <span class="badge bookTodoBadge hidden"></span>` : id === "overview" ? ` <span class="badge todoBadge hidden"></span>` : id === "queue" ? ` <span class="badge queueBadge hidden"></span>` : id === "export" ? ` <span class="redo exportBadge hidden" title="${esc(t("A new export is needed"))}">↻</span>` : "");
@@ -146,6 +148,10 @@ function paintNav(v) {
   $("#nav").innerHTML = GROUPS.map(([name, views]) => `<button ${name === g[0] ? 'aria-current="page"' : ""} data-v="${views[0] === "home" ? "home" : views.includes(S.view) ? S.view : views[0]}" class="${name === g[0] ? "on" : ""}">${esc(t(name))}${name === "Book" ? bad("issues") : name === "Queue" ? bad("queue") : ""}</button>`).join("");
   $("#subnav").innerHTML = g[1].length > 1 ? g[1].map((id) => `<button ${id === v ? 'aria-current="page"' : ""} data-v="${id}" class="${id === v ? "on" : ""}">${esc(t(VIEWNAME[id]))}${bad(id)}</button>`).join("") : "";
   $("#subnav").classList.toggle("hidden", g[1].length < 2);
+  if (S.project && S.issuesOf !== S.project) {           // the number of findings belongs to the open book and is there in every view, not only after Pages or Check
+    const book = S.issuesOf = S.project; S.issues = [];
+    askQuiet(P("issues")).then((list) => { if (list && book === S.project) { S.issues = list; badge(); } else if (!list) S.issuesOf = null; });
+  }
   badge(); tellOpen(); countOpen(); if (typeof paintQueueBadge === "function") paintQueueBadge();
   if (typeof paintScanSwitch === "function") paintScanSwitch();
 }

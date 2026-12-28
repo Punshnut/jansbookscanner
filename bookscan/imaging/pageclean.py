@@ -84,6 +84,28 @@ def wipe_mat_strips(img: np.ndarray, pictures: np.ndarray | None = None) -> tupl
     return out, wiped
 
 
+def is_rule(marks: np.ndarray, page_height: int) -> bool:
+    """Are these dark marks one printed line (under the running head, the lower side of a frame or table)? It is thin, just as thick all along and
+    unbroken; a ruler of the mat has ticks, teeth or gaps. Only asked inside the print of the page."""
+    thick = marks.astype(np.uint8).sum(axis=0)
+    drawn = thick[thick > 0]
+    if len(drawn) < 0.9 * len(thick):
+        return False
+    middle = float(np.median(drawn))
+    return middle < 0.004 * page_height and float((drawn <= 2 * middle + 1).mean()) > 0.93
+
+
+def _ends_in_rule(run: np.ndarray, page_height: int) -> bool:
+    """Is the lowest mark of this strip one printed line over at least half the page (see is_rule)?"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(run.astype(np.uint8), connectivity=8)
+    if n < 2:
+        return False
+    i = 1 + int(np.argmax(st[1:, cv2.CC_STAT_WIDTH]))
+    x, y, bw, bh = st[i, :4]
+    lowest = y + bh >= st[1:, cv2.CC_STAT_TOP].max()                              # nothing but specks starts below it
+    return bool(lowest and bw >= 0.5 * run.shape[1] and is_rule(lab[y:y + bh, x:x + bw] == i, page_height))
+
+
 def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.004, strict: bool = False) -> tuple[np.ndarray, int]:
     """Wipe what the cutting mat's ruler left above or below the page: a tall, wide run of ink at the border, then a gap.
 
@@ -124,6 +146,8 @@ def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.00
         if strict and ((b - a + 1) > 0.07 * h or float(ink[a:b + 1, xs[0]:xs[-1] + 1].mean()) > 0.4):      # on a page of pictures only what is clearly a strip of marks: low, and sparse
             continue
         tall, at_border = (b - a + 1) >= 0.028 * h and near <= 0.07 * h, near <= 0.015 * h
+        if top and tall and not at_border and _ends_in_rule(ink[a:b + 1], h):
+            continue                                                            # a running head with its line below it is as high as a ruler
         if not (tall or at_border or narrow_ok):                                         # or a thin row of ticks right at the border
             continue
         edge = (b + int(0.006 * h)) * f if top else (h - band + a - int(0.006 * h)) * f
@@ -267,10 +291,15 @@ def clean_fragments(img: np.ndarray, meas: dict) -> tuple[np.ndarray, dict]:
     inw = words.ravel() > 0
     codes = np.unique(words.ravel()[inw].astype(np.int64) * (n + 1) + lab.ravel()[inw])
     per_word = np.bincount(codes // (n + 1))                       # distinct values of lab (the background counts) in each word
+    ends = [tb] + [meas[key] for key in ("header", "folio", "print_box") if meas.get(key)]
+    top, foot = min(b[1] for b in ends) / f, max(b[3] for b in ends) / f
     drop = []
     for i in range(1, n):
         x, y, bw, bh, a = st[i]
         w_i = int(word_of[i])
+        if bw > 0.2 * w and bh < 0.03 * h and y >= top and y + bh <= foot and x >= x0b - 0.03 * w and x + bw <= x1b + 0.03 * w \
+                and is_rule(lab[y:y + bh, x:x + bw] == i, h):
+            continue                                          # the line under the running head stands alone, but between print
         in_band_only = float(strong[y:y + bh, x:x + bw].mean()) < 0.5       # in the generic header/footer band, not in text
         loner = in_band_only and int(per_word[w_i]) < 4      # fewer than 3 marks around it: no word
         if bh < 0.025 * h and bw < 0.08 * w and w_i in printed and not loner:

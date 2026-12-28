@@ -111,7 +111,7 @@ DEFAULTS: dict = {
     "fulltext_chapters": False, # one Markdown file per chapter in <name>_chapters_md/
     "multi_scan": False,        # this book may have several separate scans (shown under one tab and one library entry)
     "drop_duplicates": True,    # at export: pages photographed twice are made once (the sharper shot stays, the other goes to the bin, restorable)
-    "orientation": "short",     # the path "jbs > book > view": short, long (whole folder), held / held_long (only while Ctrl or Option is held), off
+    "orientation": "held",      # the path "jbs > book > view": short, long (whole folder), held / held_long (only while Ctrl or Option is held), off
     "orientation_place": "tabbar",   # where it is shown: tabbar (right in the tab bar) or corner (bottom left of each pane)
     "overlay_style": "calm",    # the lines drawn over the live picture: calm, hud or minimal
     "overlay_book": True,

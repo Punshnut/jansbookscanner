@@ -109,7 +109,7 @@ function connect() {
     const book = S.project;
     if (S.view === "todo" || S.view === "overview") { if (!document.querySelector("#v-" + S.view + " input:focus")) viewTodo(); return; }
     if (!["issues", "export", "pages", "read", "scan"].includes(S.view)) return;
-    let list; try { list = await api(P("issues")); } catch { return; }
+    const list = await askQuiet(P("issues")); if (!list) return;
     if (book !== S.project) return;
     const sig = JSON.stringify(list); if (sig === lastIssues) return;
     const first = lastIssues === null; lastIssues = sig; if (first) return;
@@ -128,7 +128,7 @@ function connect() {
       u.searchParams.set("v", v); img.src = u.pathname + u.search;
     });
   });
-  es.onerror = () => { $("#scanChip").textContent = t("Connection lost …"); };
+  es.onerror = () => { const c = $("#scanChip"); c.textContent = t("Connection lost …"); c.classList.remove("hidden"); };
 }
 // The stream reports twice a second. If it falls silent (a tab that slept, a connection that hangs, a browser that holds back requests), it is made anew, so that
 // notes, findings and progress do not wait for a reload of the page.
@@ -212,10 +212,8 @@ function feedback() {
   if (st.sound) { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.09); } catch {} }
   if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
 }
-function paintChip() {
-  const c = $("#scanChip"), s = S.scan;
-  c.className = "chip " + (s.running ? "rec" : "dim"); c.textContent = s.running ? t("Scan running · {n} pages", { n: s.pages }) : t("Autoscan off");
-}
+/** The stream speaks again: the word that the connection is lost goes. (A running scan is told by the chip beside it, paintActivity.) */
+function paintChip() { $("#scanChip").classList.add("hidden"); }
 document.addEventListener("keydown", (e) => {
   if (S.monitor && e.key === "Escape") { S.monitor = false; paintMonitor(); return; }
   if (!$("#modal").classList.contains("hidden")) { if (e.key === "Escape") closeModal(); if ((e.key === "m" || e.key === "M") && $("#dEdit")) return void $("#dEdit").click(); if (e.key === "ArrowLeft") $("#dPrev") && $("#dPrev").click(); if (e.key === "ArrowRight") $("#dNext") && $("#dNext").click(); if (!["n", "N", "d", "D", "p", "P", "x", "X", "u", "U", "e", "E", "m", "M", "r", "R", "c", "C", "t", "T", "a", "A"].includes(e.key)) return; }

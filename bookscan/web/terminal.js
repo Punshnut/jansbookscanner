@@ -2,7 +2,7 @@
 // The terminal of jbs, mirrored in the browser: read-only, the same text, with colours, carriage returns and progress bars
 // drawn the way a terminal draws them. The server keeps the latest text (core/termlog.py); this panel asks for what is new.
 
-const TERM = { seq: 0, lines: [[]], row: 0, col: 0, style: "", open: false, follow: true, timer: null, unread: 0, dirty: new Set(), filter: "", kind: "" };
+const TERM = { seq: 0, lines: [[]], row: 0, col: 0, style: "", open: false, follow: true, timer: null, dirty: new Set(), filter: "", kind: "" };
 const TERM_MAX = 30000;                                                  // lines kept in the page
 const ANSI16 = ["k", "r", "g", "y", "b", "m", "c", "w"];
 
@@ -117,14 +117,9 @@ async function termPoll() {
   if (r.reset) { TERM.lines = [[]]; TERM.row = TERM.col = 0; TERM.style = ""; TERM.all = true; }
   if (r.text) {
     termFeed(r.text);
-    if (!TERM.open) { TERM.unread += (r.text.match(/\n/g) || []).length; termBadge(); }
-    else termDraw();
+    if (TERM.open) termDraw();
   } else if (r.reset && TERM.open) termDraw();
   TERM.seq = r.seq;
-}
-function termBadge() {
-  const b = document.querySelector("#termBtn"); if (!b) return;
-  b.classList.toggle("on", TERM.open); b.dataset.unread = TERM.unread && !TERM.open ? "1" : "";
 }
 function termSchedule() { clearTimeout(TERM.timer); TERM.timer = setTimeout(async () => { if (!document.hidden) await termPoll(); termSchedule(); }, TERM.open ? 1000 : 5000); }
 
@@ -161,19 +156,13 @@ function termToggle(on) {
   }
   if (p) p.classList.toggle("hidden", !TERM.open);
   document.body.classList.toggle("term-open", TERM.open);
-  if (TERM.open) { TERM.unread = 0; TERM.follow = true; TERM.all = true; termPoll().then(termDraw); }
-  termBadge(); termSchedule();
+  if (TERM.open) { TERM.follow = true; TERM.all = true; termPoll().then(termDraw); }
+  termSchedule();
 }
 
 (function () {
   if (EMBED) return;                                                              // a pane inside a tab has no terminal of its own
-  const menu = document.querySelector("#menuBtn"); if (!menu) return;
-  const b = document.createElement("button"); b.id = "termBtn"; b.className = "chip termBtn"; b.setAttribute("aria-pressed", "false");
-  const label = () => { b.title = t("Terminal") + "  (Ctrl+`)"; b.setAttribute("aria-label", t("Terminal")); };
-  b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2.5L7 15M12 15h5"/></svg>`;
-  menu.parentNode.insertBefore(b, menu); label();
-  b.onclick = () => { termToggle(); b.setAttribute("aria-pressed", TERM.open); };
-  document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "`") { e.preventDefault(); termToggle(); b.setAttribute("aria-pressed", TERM.open); } });
+  document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "`") { e.preventDefault(); termToggle(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && TERM.open && document.activeElement && document.activeElement.closest("#termPanel")) termToggle(false); });
   termPoll().then(termSchedule);
 })();

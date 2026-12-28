@@ -361,7 +361,8 @@ document.addEventListener("click", async (e) => {
   if (job && job.id && job.state !== "running" && job.state !== "queued") { S.jobs = (S.jobs || []).map((j) => (j.id === job.id ? job : j)); paintWork(); if (typeof paintJobs === "function") paintJobs(); }     // it had ended already: show that at once
   toast(t("Stopping - what is finished is kept for the next start"));
 });
-/** The chip in the header: what jbs is doing at this moment, in a picture and two words. */
+/** The chip in the header: what jbs is doing at this moment, in a picture and two words. Nothing to do, nothing shown.
+ *  Away from the scan view a running scan says so with its pages: the camera is on, wherever one looks. */
 function paintActivity() {
   const c = $("#act"); if (!c) return;
   const s = S.scan, bg = S.bg || {}, job = liveJobs()[0];
@@ -369,9 +370,10 @@ function paintActivity() {
   if (s.running && s.paused) [mode, text] = ["wait", t("Paused")];
   else if (s.running && s.shift_pending) [mode, text] = ["wait", t("Needs you")];
   else if (s.running) [mode, text] = ({ moving: ["turn", t("Page turning")], settling: ["hold", t("Hold still")], burst: ["shot", t("Capturing")] })[s.state] || ["watch", t("Watching")];
+  if (s.running && mode !== "wait" && S.view !== "scan") text = t("Scan running · {n} pages", { n: s.pages });
   else if (job) [mode, text] = ["think", jobPhrase(job, job.state === "queued" ? queuePlace(job) : 0)];
   else if ((bg.active || []).length || bg.stage === "render") [mode, text] = ["think", cap(STAGE()[bg.stage] || t("Working"))];
-  c.className = "chip act " + mode;
+  c.className = "chip act " + (mode || "hidden");
   c.lastElementChild.textContent = text; c.title = text;
 }
 document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);

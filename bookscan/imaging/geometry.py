@@ -803,6 +803,17 @@ def fit_model(lines: list[np.ndarray], edges: dict, model: PageModel, prior: lis
     return model
 
 
+def _edge_fits(model: PageModel, seen: np.ndarray, y0: float, dtheta: float, slack: float) -> bool:
+    """Does the flat height `y0` of a page edge, bent by the fitted model, run where the edge was seen in the picture (`seen`: its points)?
+    Called with the model as it was fitted: the sides still in picture coordinates."""
+    turn = np.radians(dtheta)
+    x, y = seen[:, 0] - model.cx, seen[:, 1] - model.cy
+    xr, yr = model.cx + x * np.cos(turn) + y * np.sin(turn), model.cy - x * np.sin(turn) + y * np.cos(turn)
+    x0 = model.cx + (xr - model.cx) / model.k(xr, y0)
+    laid = model.cy + model.k(x0, y0) * (y0 - model.cy)
+    return float(np.median(np.abs(laid - yr))) < slack
+
+
 def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
                     priors: dict | None = None, debug: bool = False, spine: tuple | None = None):
     """Analyse a raw capture. Returns a list of PageModel (+ debug image)."""
@@ -920,9 +931,12 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             model.y_bottom = float(np.percentile(ys2, 99.5)) if not y0l else max(float(np.percentile(ys2, 99.5)), max(y0l) + 20)
         # a failed fit can place an edge far inside the page and squeeze the page into a fraction of its height
         top_m, bot_m = float(np.percentile(ys2, 2)), float(np.percentile(ys2, 98))
-        if model.y_top > top_m + 0.04 * (bot_m - top_m):
+        # (a curved page rises towards the camera: its flat edge lies far inside the outline in the picture, and that is right - so the
+        # fitted edge is laid back into the picture and compared with the edge that was seen there)
+        slack = 0.04 * (bot_m - top_m)
+        if model.y_top > top_m + slack and not ("top" in y0e and _edge_fits(model, edges["top"], y0e["top"], dth, slack)):
             model.y_top = top_m
-        if model.y_bottom < bot_m - 0.04 * (bot_m - top_m):
+        if model.y_bottom < bot_m - slack and not ("bottom" in y0e and _edge_fits(model, edges["bottom"], y0e["bottom"], dth, slack)):
             model.y_bottom = bot_m
         columns = np.count_nonzero(band[:, xs_.min():xs_.max() + 1], axis=0)
         if np.count_nonzero(columns) >= 0.25 * columns.size:          # the grey head band belongs to the page

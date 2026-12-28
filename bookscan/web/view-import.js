@@ -85,7 +85,7 @@ async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
   const mats = (await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => [])).filter((x) => x.group === "material");
-  v.innerHTML = `<div class="row" style="align-items:center"><h2>${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2><span class="sp"></span>
+  v.innerHTML = `<div class="row" style="align-items:center;margin-bottom:12px"><h2 style="margin:0">${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2><span class="sp"></span>
     ${list.length ? `<button class="b pri" id="npToggle" aria-expanded="false">+ ${esc(t("New project"))}</button>` : ""}</div>
   ${list.length ? "" : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
   <div id="npBox" class="${list.length ? "hidden" : ""}" style="margin-bottom:16px">

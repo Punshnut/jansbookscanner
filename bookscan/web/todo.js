@@ -47,7 +47,7 @@ async function viewTodo() {
 
 // ---------------------------------------------------------------- settle a finding right in the list
 function findingRow(book, x) {
-  const msg = issueText(x), where = x.label ? t("Page {n}", { n: x.label }) : t("Position {n}", { n: x.pos });
+  const msg = issueText(x), where = x.label ? pageName(x.label) : t("Position {n}", { n: x.pos });
   return `<div class="finding" tabindex="0" data-book="${esc(book)}" data-pos="${x.pos}" data-scan="${x.scan}">
     <img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(book)}/images/thumb/${x.scan}">
     <div class="sp"><b>${esc(where)}</b><div>${esc(msg.message)}</div><div class="hint">${esc(msg.action)}</div></div>

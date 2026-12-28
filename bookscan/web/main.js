@@ -20,11 +20,12 @@ function paintBuild() {
   b.textContent = t("Self-built");
   b.title = t("This copy was compiled from the public build scripts ({date}), not made by the maintainer. It carries no official signature.", { date: i.built || "?" });
 }
+const sysOk = () => HEALTH.tools.tesseract && HEALTH.ocr_langs.includes("deu") && HEALTH.ocr_langs.includes("eng");
 function paintSys() {
   const h = HEALTH, c = $("#sys"); if (!h) return;
-  const ok = h.tools.tesseract && h.ocr_langs.includes("deu") && h.ocr_langs.includes("eng");
-  c.textContent = ok ? t("ready · {g} GB free", { g: h.free_gb }) : t("Tool missing"); c.className = "chip " + (ok ? "ok" : "dim");
-  $("#motto").textContent = t(h.motto);
+  const ok = sysOk(), low = h.free_gb < 5;                   // the header speaks only when something is wrong; the quiet line stands at the foot of the menu
+  c.classList.toggle("hidden", ok && !low); c.textContent = ok ? t("{g} GB free", { g: h.free_gb }) : t("Tool missing");
+  c.onclick = () => (ok ? go("storage") : showComponents());
 }
 async function paintUpdate(ask) {
   let u; try { u = await api("update", ask ? "POST" : "GET"); } catch { return; }
@@ -72,7 +73,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote …"), () => openControls()], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote …"), () => openControls()], [t("Terminal"), () => termToggle(), "Ctrl+`"], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
@@ -82,7 +83,10 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
     pop.innerHTML = items().map(([label, , key], i) => `<button role="menuitem" data-i="${i}">${esc(label)}${key ? ` <kbd>${key}</kbd>` : ""}</button>`).join("") +
       `<div class="seg" role="group" aria-label="${esc(t("Appearance"))}" title="${esc(t("Appearance"))}">${looks.map(([id, label]) => `<button data-theme-choice="${id}">${esc(label)}</button>`).join("")}</div>`
       + `<div class="seg" role="group" aria-label="${esc(t("Style"))}" title="${esc(t("Style"))}">${[["cozy", "Cozy"], ["clean", "Clean"]].map(([id, label]) => `<button data-skin-choice="${id}">${label}</button>`).join("")}</div>`
-      + `<div class="seg" role="group" aria-label="${esc(t("Font"))}" title="${esc(t("Font: the fonts of your computer, or the same one on every computer"))}">${[["system", t("System")], ["inter", "Inter"], ["source", "Source Sans"]].map(([id, label]) => `<button data-font-choice="${id}">${esc(label)}</button>`).join("")}</div>`;
+      + `<div class="seg" role="group" aria-label="${esc(t("Font"))}" title="${esc(t("Font: the fonts of your computer, or the same one on every computer"))}">${[["system", t("System")], ["inter", "Inter"], ["source", "Source Sans"]].map(([id, label]) => `<button data-font-choice="${id}">${esc(label)}</button>`).join("")}</div>`
+      + `<p class="hint msys"></p>`;
+    const sys = () => { if (HEALTH) pop.querySelector(".msys").textContent = sysOk() ? t("ready · {g} GB free", { g: HEALTH.free_gb }) : t("Tool missing"); };
+    sys(); api("health").then((h) => { HEALTH = h; paintSys(); sys(); }).catch(() => {});
     pop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
     pop.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => { close(); items()[+b.dataset.i][1](); }));
     const mark = () => pop.querySelectorAll("[data-theme-choice]").forEach((b) => b.classList.toggle("on", b.dataset.themeChoice === THEME.choice));

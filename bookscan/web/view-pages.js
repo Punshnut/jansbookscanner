@@ -3,6 +3,8 @@
 // ---------------------------------------------------------------- pages
 /** Three kinds of page number: printed and read, counted from the neighbours (none on the page), or none at all. */
 const OUTER = () => ({ front: t("Front cover"), back: t("Back cover"), spine: t("Spine") });
+/** Where a finding is: "Page 12", or the part of the cover in the language of the interface (the book itself keeps the English word). */
+const pageName = (label) => ({ Cover: t("Front cover"), Back: t("Back cover"), Spine: t("Spine") })[label] || t("Page {n}", { n: label });
 /**
  * The printed page number of a page as a badge on its picture, coloured by how sure the book is:
  * blue = read from the print, blue with a ring = set by hand, yellow = counted from the pages around it (? = a guess), grey = none.
@@ -45,7 +47,7 @@ async function viewPages() {
     <div class="seg" id="sizeSeg" role="group" aria-label="${esc(t("Size of the pictures"))}">${[["s", "S", t("Small: many per row")], ["m", "M", t("Medium")], ["l", "L", t("Large: few per row")]].map(([id, l, tip]) => `<button data-sz="${id}" title="${esc(tip)}" class="${(localStorage.getItem("pgSize") || "m") === id ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
     <div id="findRes"></div>
-    <div class="hint" id="rawHint" style="margin-top:6px"></div><div class="hint" style="margin-top:6px">${esc(t("Tip: drag a page onto another one to move it."))} · <span class="lb inline sure">12</span> ${esc(t("read from the print"))} <span class="lb inline hand">12</span> ${esc(t("set by hand"))} <span class="lb inline counted">12</span> ${esc(t("counted from the neighbours"))} <span class="lb inline guess">12?</span> ${esc(t("a guess"))} <span class="lb inline none">-</span> ${esc(t("none"))} · #12 ${esc(t("place in the book"))}</div>
+    <div class="hint" style="margin-top:6px"><span id="rawHint"></span>${esc(t("Tip: drag a page onto another one to move it."))}</div><div class="hint legend"><span class="lb inline sure">12</span> ${esc(t("read from the print"))} <span class="lb inline hand">12</span> ${esc(t("set by hand"))} <span class="lb inline counted">12</span> ${esc(t("counted from the neighbours"))} <span class="lb inline guess">12?</span> ${esc(t("a guess"))} <span class="lb inline none">-</span> ${esc(t("none"))} · #12 ${esc(t("place in the book"))}</div>
     <div class="grid pages" id="pgrid" data-size="${localStorage.getItem("pgSize") || "m"}" style="margin-top:10px"></div>`;
   fitPane($("#pgrid"));
   $("#riskBtn").onclick = () => reviewRisks(riskyPages(pages, issues), issues, 0);
@@ -75,7 +77,7 @@ async function viewPages() {
   let kind = "thumb", flt = "all";
   const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
   const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
-  const rawHint = () => { $("#rawHint").textContent = kind === "thumb" ? t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page.") : ""; };
+  const rawHint = () => { $("#rawHint").textContent = kind === "thumb" ? t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page.") + " " : ""; };
   /** Redraw the grid but stay where you were: the page that was at the top of the screen is at the top again (raw image or page, same place). */
   const keepPlace = (redraw) => {
     const top = 70, cards = [...document.querySelectorAll("#pgrid .pg")];
@@ -96,7 +98,7 @@ async function viewPages() {
     S.shown.slice(rendered, upto).forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=${{ s: 240, m: 320, l: 520 }[$("#pgrid").dataset.size] || 320}`;
       const mark = p.overrides.mark === "retake" ? t("retake") : p.overrides.mark === "keep" ? t("keep") : p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
-      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" data-scan="${p.scan}" data-pos="${p.pos}" draggable="${S.selecting ? "false" : "true"}"><div class="imgw"><img loading="lazy" decoding="async" src="${src}" onerror="this.style.opacity=.2">${handNote(p)}${labelBadge(p)}</div><div class="t"><span class="pos" title="${esc(t("Position in this book (not the printed number)"))} - ${esc(t("capture {n}", { n: p.scan }))}">#${p.pos}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type ? " · " + esc(p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
+      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" data-scan="${p.scan}" data-pos="${p.pos}" draggable="${S.selecting ? "false" : "true"}"><div class="imgw"><img loading="lazy" decoding="async" src="${src}" onerror="this.style.opacity=.2">${handNote(p)}${labelBadge(p)}</div><div class="t"><span class="pos" title="${esc(t("Position in this book (not the printed number)"))} - ${esc(t("capture {n}", { n: p.scan }))}">#${p.pos}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type && p.type !== "text" ? " · " + esc(PAGE_TYPES()[p.type] || p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
       c.ondragover = (e) => { e.preventDefault(); c.classList.add("drop"); };
@@ -141,6 +143,7 @@ async function viewPages() {
   };
   draw();
 }
+const PAGE_TYPES = () => ({ auto: t("automatic"), text: t("Text"), mixed: t("Text and picture"), image: t("Picture page"), chapter: t("Start of a chapter"), blank: t("Blank page"), toc: t("Table of contents") });
 const MODE_LABELS = () => ({ spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });
 // sorting through a book: P keep, X retake, U clear; after each mark the next page opens (like culling photos)
 async function markPage(p, value) {
@@ -222,7 +225,7 @@ function pageDetail(p, view) {
   <h3>${esc(t("Actions"))}</h3><div class="row">
     <label>${esc(t("Printed page number"))}<input id="dLab" value="${esc(p.overrides.label || "")}" size="8" placeholder="${esc(t("auto"))}"></label>
     <label title="${esc(t("normal: text page · full page: full-bleed/poster, no border cleanup · double page: picture across both pages, not split at the gutter"))}">${esc(t("Mode"))}<select id="dMode">${["auto", "normal", "fullbleed", "spread", "glossy", "cover", "spine"].map((m) => `<option value="${m}" ${(p.mode || "auto") === m ? "selected" : ""}>${esc(MODE_LABELS()[m])}</option>`).join("")}</select></label>
-    <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option ${((p.overrides.ptype || "auto") === m) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+    <label>${esc(t("Type"))}<select id="dTyp">${["auto", "text", "mixed", "image", "chapter", "blank", "toc"].map((m) => `<option value="${m}" ${(p.overrides.ptype || "auto") === m ? "selected" : ""}>${esc(PAGE_TYPES()[m])}</option>`).join("")}</select></label>
     <button class="b" id="dSave">${esc(t("Apply"))}</button>
     ${p.outer && p.outer !== "spine" ? `<label>${esc(t("Front or back cover"))}<select id="dSide"><option value="front" ${p.outer === "front" ? "selected" : ""}>${esc(t("Front cover"))}</option><option value="back" ${p.outer === "back" ? "selected" : ""}>${esc(t("Back cover"))}</option></select></label>` : ""}
     <label>${esc(t("Take mode and type over to"))}<select id="dScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="all">${esc(t("all pages"))}</option></select></label>

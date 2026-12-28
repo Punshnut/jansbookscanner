@@ -343,6 +343,17 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
 PLATE_PAPER = 0.35        # share of blank paper from which a coloured page counts as a plate with margins (a map has none)
 
 
+def lines_run_to(words: np.ndarray, edge: int) -> int:
+    """How far the lines of print that begin inward of column `edge` run on beyond it: a caption is often wider than its picture, and its one or
+    two lines are too little ink to count as a column of print."""
+    H, W = words.shape
+    joined = cv2.morphologyEx(words.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, max(3, W // 40)), np.uint8))
+    _n, _lab, st, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+    x0, w, h = st[1:, cv2.CC_STAT_LEFT], st[1:, cv2.CC_STAT_WIDTH], st[1:, cv2.CC_STAT_HEIGHT]
+    over = (x0 < edge) & (x0 + w > edge) & (w > 0.08 * W) & (h < 0.05 * H)
+    return int((x0 + w)[over].max()) if over.any() else edge
+
+
 def clear_plate_margin(flat: np.ndarray, part: str) -> np.ndarray:
     """A colour plate has white margins. What lies in the outer one beyond the pictures and their captions (a hand holding
     the page, the block of pages, the table) becomes paper. Maps and full-bleed pages are left as they are."""
@@ -363,10 +374,12 @@ def clear_plate_margin(flat: np.ndarray, part: str) -> np.ndarray:
     if not boxes:
         return flat
     edge = max(min(x1, stop) for _x0, _y0, x1, _y1 in boxes)
-    columns = np.nonzero((print_mask(page) > 0).mean(axis=0) > 0.03)[0]
+    words = print_mask(page) > 0
+    columns = np.nonzero(words.mean(axis=0) > 0.03)[0]
     columns = columns[columns < stop]
     if len(columns):
         edge = max(edge, int(columns[-1]))
+    edge = max(edge, min(stop, lines_run_to(words, edge)))
     cut = int(edge + 0.025 * W)
     if cut >= W - 2:
         return flat
@@ -518,7 +531,7 @@ def _faithful_page(m, flat, pm, skew, settings: dict) -> list:
 def _keep_head_strip(flat: np.ndarray, corr: np.ndarray) -> np.ndarray:
     """The band is ink, not shadow or a thing on the page: it stays a clear grey (lightened less than the paper),
     so that the white letters on it stay readable."""
-    band = Lt.head_strip(flat) > 0
+    band = Lt.printed_band(Lt.head_strip(flat))             # (not the shadow at the fold, not the grey of a picture below the running head)
     if band.any():
         H, W = band.shape
         paper = float(np.percentile(cv2.cvtColor(flat[H // 8: H // 3, W // 5: W * 4 // 5], cv2.COLOR_BGR2GRAY), 80))
