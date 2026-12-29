@@ -19,6 +19,7 @@ from ..core.system import end_orphaned_workers, exit_cleanly_on_signals
 from ..core import prefs
 from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.project import Project
+from ..core import finished as FIN
 
 console = Console()
 MODE_TEXT = {"auto": "automatic", "normal": "normal text page",
@@ -93,13 +94,13 @@ def cmd_new(a):
 
 
 def _mb(x: float) -> str:
-    return f"{x / 1024:.1f} GB" if x >= 1024 else f"{x:.0f} MB"
+    return f"{x / 1024:.1f} GB" if x >= 1024 else f"{x:.0f} MB" if x >= 1 or not x else f"{max(1, round(x * 1024))} KB"
 
 
 def _files_state(p: Project) -> str:
     """"never exported", "up to date" or what is behind (PDF / text)."""
     from ..output import stale
-    if not any((p.root / "pdf").glob("*.pdf")) if (p.root / "pdf").is_dir() else True:
+    if not FIN.exported(p.root):
         return "never exported"
     behind = [g for g, items in stale.by_group(p).items() if items]
     return "behind: " + " + ".join(behind) if behind else "up to date"
@@ -132,6 +133,73 @@ def cmd_pack(a):
     from ..core import archive
     out = archive.pack(_open(a.project), a.out)
     console.print(f"Saved: {out} ({out.stat().st_size / 1e6:.0f} MB)")
+    return 0
+
+
+def cmd_backup(a):
+    """Backups with several states: list | run [BOOK] | states BOOK | restore BOOK [--state DATE] [--back] | verify BOOK. The folder is the setting backup_dir."""
+    from ..core import backup as BK, places as PL
+    act, when = a.action or "list", lambda ts: time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "never"
+    if act == "list":
+        ov = BK.overview()
+        table = Table(title="Backups")
+        for c in ("Book", "Last backup", "States", "Folder"):
+            table.add_column(c, overflow="fold")
+        for b in ov["books"]:
+            table.add_row(b["name"], ("never" if not b["at"] else when(b["at"]) + (" (changed since)" if b["due"] else "")) if b["folder"] else "-", str(b["states"] or ""),
+                          (b["folder"] + ("" if b["ok"] else " (not connected)") + (" (same disk as the book)" if b["same_disk"] else "")) if b["folder"] else "no backup: jbs set BOOK backup_dir FOLDER")
+        console.print(table)
+        for t in ov["places"]:
+            for o in t["others"]:
+                console.print(f"Only in the backup: {o['name']} ({len(o['states'])} states, {t['shelf']})")
+        return 0
+    if act == "run":
+        names, rc = [a.project] if a.project else [b["name"] for b in BK.overview()["books"] if b["folder"]], 0
+        if not names:
+            console.print("No folder for backups is set: jbs set all backup_dir FOLDER")
+        for name in names:
+            p = _open(name)
+            try:
+                r = BK.run(p)
+                console.print(f"{name}: " + (f"new state, {r['copied_mb']:.0f} MB copied, {r['states']} states kept" if r["new"] else "nothing has changed since the last state"))
+                for x in r["left_out"]:
+                    console.print(f"  left out, too large for this drive (FAT): {x}")
+            except (ValueError, OSError) as e:
+                console.print(f"{name}: {e}")
+                rc = 1
+            finally:
+                p.db.close()
+        return rc
+    if not a.project:
+        console.print("Which book?")
+        return 2
+    home = None
+    if PL.find(a.project):
+        p = _open(a.project)
+        home = BK.home_of(p)
+        p.db.close()
+    if home is None:                                            # a book that is no longer here
+        home = next((Path(t["shelf"]) / o["name"] for t in BK.overview()["places"] for o in t["others"] if o["name"] == a.project), None)
+    rows = BK.states(home) if home else []
+    if not rows:
+        console.print("No backup of this book is within reach")
+        return 1
+    if act == "states":
+        for s in rows:
+            console.print(f"{s['id']}  {s['pages']} pages, {s['raw']} pictures, {s['mb']:.0f} MB" + (", with finished files" if s["finished"] else ""))
+        return 0
+    if act == "verify":
+        r = BK.verify(home)
+        console.print(f"{r['files']} files read, " + ("all are whole" if not r["bad"] else f"{len(r['bad'])} damaged or missing: {', '.join(r['bad'][:10])}"))
+        return 1 if r["bad"] else 0
+    state = next((s["id"] for s in rows if s["id"].startswith(a.state or "")), None)
+    if state is None:
+        console.print(f"No such state: {a.state}")
+        return 1
+    if a.back and not a.yes and input(f"The present book {a.project} goes into the bin, the state {state} takes its place. Type yes: ").strip().lower() != "yes":
+        console.print("Nothing changed.")
+        return 1
+    console.print(f"Brought back: {BK.restore(home, state, a.back)}")
     return 0
 
 
@@ -442,6 +510,46 @@ def cmd_sample(a):
     return 0
 
 
+def _free_up(a):
+    """`jbs clean [BOOK] --what KINDS [--keep BOOKS] [--dry-run]`: these kinds out of one book or, without one, out of every book on every connected disk."""
+    from ..core import freeing
+    kinds = [k for k in a.what.split(",") if k]
+    if any(k not in freeing.KINDS for k in kinds):
+        console.print(f"Kinds: {', '.join(freeing.KINDS)}")
+        return 2
+    spare = {x for x in (a.keep or "").split(",") if x}
+    only = _open(a.project).name if a.project else None
+    data = freeing.plan()
+    rows = [b for b in data["books"] if (only in (None, b["name"])) and not b["kept"] and b["name"] not in spare]
+    per: dict[str, float] = {}
+    t = Table(title="What would go")
+    for c in ("Book", *kinds, "Together"):
+        t.add_column(c, justify="right" if c != "Book" else "left")
+    for b in rows:
+        cells = [b["cells"].get(k) for k in kinds]
+        for c in filter(None, cells):
+            per[c["disk"]] = per.get(c["disk"], 0) + c["mb"]
+        t.add_row(b["name"], *(_mb(c["mb"]) if c else "-" for c in cells), _mb(sum(c["mb"] for c in cells if c)))
+    console.print(t)
+    for d in data["disks"]:
+        if per.get(d["name"]):
+            console.print(f"{d['name'] or 'This computer'}: {d['free_gb']} GB free, afterwards about {d['free_gb'] + per[d['name']] * 1.048576 / 1000:.1f} GB")
+    if a.dry_run or not per:
+        return 0
+    if not a.yes and not Confirm.ask("Remove it?", default=False):
+        return 0
+    for b in rows:
+        mine = [k for k in kinds if k in b["cells"]]
+        if mine:
+            try:
+                p = _open(b["name"])
+                p.check_lock()
+                console.print(f"[green]{b['name']}: freed {_mb(freeing.free(p.root, mine))}[/]")
+            except (ValueError, RuntimeError) as e:
+                console.print(f"[yellow]{b['name']}: {e}")
+    return 0
+
+
 def cmd_clean(a):
     """`jbs clean`: free disk space in three levels (light, medium, all).
 
@@ -450,6 +558,8 @@ def cmd_clean(a):
     """
     from ..core import clean
     from ..core.system import free_gb
+    if a.what:
+        return _free_up(a)
     if not a.project:
         rows = clean.all_projects()
         t = Table(title=f"What can be cleaned away (free: {free_gb(SCANS_ROOT.expanduser()):.1f} GB)")
@@ -490,7 +600,7 @@ def cmd_pdfa(a):
     """`jbs pdfa`: check every exported PDF for PDF/A and, with --convert, write *_pdfa.pdf copies via Ghostscript."""
     from ..output import pdfa
     p = _open(a.project)
-    files = [p.root / "pdf" / f"{p.name}_{v}.pdf" for v in ("color", "gray", "bw", "compact") if (p.root / "pdf" / f"{p.name}_{v}.pdf").is_file()]
+    files = [FIN.folder(p.root) / f"{p.name}_{v}.pdf" for v in ("color", "gray", "bw", "compact") if (FIN.folder(p.root) / f"{p.name}_{v}.pdf").is_file()]
     if not files:
         console.print("No PDFs yet: export the project first (jbs export).")
         return 1
@@ -552,6 +662,9 @@ def cmd_set(a):
         value = a.value
     try:
         validate_setting(a.key, value)
+        if a.key == "backup_dir":
+            from ..core import backup
+            value = backup.check_folder(value)
     except ValueError as e:
         console.print(f"[red]{e}[/]  Possible settings: {', '.join(DEFAULTS)}")
         return 1
@@ -641,7 +754,7 @@ def cmd_process(a):
     finally:
         progress.callback = None
         say.end()
-        progress.keep(p.root)
+        progress.keep(p.root, estimate.fingerprint())
     console.print(f"[bold green]Finished[/] [green]in {say.finish()}[/]")
     lay = res.layout
     console.print(f"[green]{len(res.renders)} pages processed[/] · page size {lay['canvas']} · "
@@ -885,7 +998,7 @@ class _Say:
 
     def __init__(self, units: dict, every: float = 20.0, live: Path | None = None):
         from ..core import progress
-        self.PG, self.units, self.past, self.every = progress, units, progress.history(), every
+        self.PG, self.track, self.every = progress, progress.Track(units, progress.history()), every
         self.stage, self.last, self.t0 = None, 0.0, time.monotonic()
         self.live, self.live_at = live, 0.0                  # cache/live.json: what `jbs watch` shows from a second window
 
@@ -906,15 +1019,14 @@ class _Say:
 
     def __call__(self, stage: str, done: int, total: int):
         now = time.monotonic()
-        left_now, pct_now = self.PG.estimate(stage, done, total, self.units, self.past)
-        self._publish(stage, done, total, pct_now, left_now)
+        pct, left = self.track.see(stage, done, total) if self.PG.phase_of(stage) else (self.track.shown, None)
+        self._publish(stage, done, total, pct, left)
         new = stage != self.stage
         if not new and done < total and now - self.last < self.every:
             return
         if new and total:
             console.print(f"[bold cyan]Step {self.PG.phase_of(stage) or '-'} of {self.PG.PHASES_TOTAL}[/] [bold]{stage}[/] [dim]({total} units)[/]")
         self.stage, self.last = stage, now
-        left, pct = self.PG.estimate(stage, done, total, self.units, self.past)
         from ..core import estimate
         bits = [f"{stage}", f"{done}/{total}", f"{pct:.0f} % of the whole job"]
         if left and (done >= 3 or new is False):
@@ -947,7 +1059,7 @@ def _export_one(p: Project, variants, ocr: bool, force: bool, page_range=None, v
     finally:
         progress.callback = None
         say.end()
-        progress.keep(p.root)                    # also of a run broken off: what was measured is measured
+        progress.keep(p.root, estimate.fingerprint())                    # also of a run broken off: what was measured is measured
     try:                                         # the written files are opened again and looked at (page count, metadata, text layer, EPUB)
         from ..output import selfcheck
         left = len([x for x in str(out.get("left_out") or "").split(",") if x.strip()])
@@ -1045,7 +1157,7 @@ def cmd_export_all(a):
             continue
         only = None
         if a.only == "stale":
-            by = {g for g, items in stale.by_group(p).items() if items} if any((p.root / "pdf").glob("*.pdf")) else set(stale.GROUPS)
+            by = {g for g, items in stale.by_group(p).items() if items} if FIN.exported(p.root) else set(stale.GROUPS)
             if not by:
                 console.print(f"[dim]{name}: up to date - skipped[/]")
                 continue
@@ -1139,6 +1251,83 @@ def cmd_storage(a):
     free = shutil.disk_usage(SCANS_ROOT.expanduser()).free / 2**20
     console.print(f"{_mb(sum(t['total_mb'] for _n, t in rows))} in {len(rows)} books · {_mb(free)} free on the disk. `jbs storage BOOK` opens one up.")
     return 0
+
+
+def _places_optimise(a) -> int:
+    from ..core import diskplan, places, workplace
+    if a.books and not a.apply:
+        console.print("--books goes with --apply")
+        return 2
+    rows = diskplan.disks()
+    want = [x.strip() for x in (a.disks or "").split(",") if x.strip()]
+    chosen = [r for r in rows if r["ok"] and not r["warn"] and (r["name"] in want or r["path"] in want if want else r["used"])]
+    if len({r["disk"] or r["path"] for r in chosen}) < 2:
+        console.print("At least two disks are needed: --disks NAME,NAME. Connected: " + ", ".join(r["name"] or r["path"] for r in rows if r["ok"] and not r["warn"]))
+        return 2
+    got = diskplan.run([r["path"] for r in chosen], lambda name: console.print(f"[dim]Measuring {name} ...[/]"))
+    table = Table(title="Disks (MB/s)")
+    for c in ("Folder", "Kind", "Reads", "Writes", "In turns"):
+        table.add_column(c, overflow="fold")
+    for d in got["disks"]:
+        s = d.get("speed") or {}
+        table.add_row(d["path"], {True: "SSD", False: "hard disk"}.get(d["solid"], ""), *(str(round(s[k])) if s else d.get("failed", "") for k in ("read", "write", "both")))
+    console.print(table)
+    for use, title in (("books", "Books"), ("work", "Work files"), ("finished", "Finished files")):
+        console.print(f"{title}: {got['best'][use]}" + ("" if got["best"][use] == got["now"][use] else f"  [dim](until now {got['now'][use]})[/]"))
+    was = f" instead of {got['seconds_now']:.1f} s" if got["change"] and got["seconds_now"] else ""
+    console.print(f"Reading and writing per 100 pages: about {got['seconds']:.1f} s{was}")
+    if not a.apply:
+        console.print("[dim]Nothing changed. --apply sets it for new books and the next exports, --apply --books also moves the work files and finished files of the books that are there" + (f" ({len(got['moves'])}, {got['mb'] / 1000:.1f} GB)" if got["moves"] else "") + ".[/]")
+        return 0
+    diskplan.apply(got["best"])
+    for m in got["moves"] if a.books else []:
+        console.print(f"Moving {m['name']} ...")
+        root = places.find(m["name"])
+        if m.get("work") is not None:
+            workplace.move(root, m["work"])
+        if m.get("finished") is not None:
+            FIN.move(root, m["finished"])
+    console.print("Set.")
+    return 0
+
+
+def cmd_places(a):
+    """Where books and finished files lie: list | add FOLDER | remove FOLDER | new FOLDER (new books go there) | finished FOLDER or "book" (finished files of all books
+    without a place of their own) | work FOLDER or "book" (the same for the work files) | move BOOK [--to FOLDER] [--finished FOLDER or "book"] [--work FOLDER or "book"] |
+    optimise [--disks A,B] [--apply [--books]]: measures the disks and says which one is best for what."""
+    from ..core import places, workplace
+    act, what = a.action or "list", a.what or ""
+    if act == "optimise":
+        return _places_optimise(a)
+    if act == "move":
+        p = _open(what)
+        root = p.root
+        p.db.close()
+        if a.work:
+            console.print(f"Work files: {workplace.move(root, '' if a.work == 'book' else places.adopt(a.work), stay=bool(a.to))}")
+        if a.finished:
+            console.print(f"Finished files: {FIN.move(root, '' if a.finished == 'book' else places.adopt(a.finished))}")
+        if a.to:
+            console.print(f"Book: {places.move(root.name, str(places.adopt(a.to)))}")
+        if not (a.finished or a.to or a.work):
+            console.print("Say where: --to FOLDER, --finished FOLDER and/or --work FOLDER")
+        return 0
+    if act != "list":
+        if not what:
+            console.print("Which folder?")
+            return 2
+        {"add": places.add, "remove": places.remove, "new": lambda f: places.set_default(str(places.adopt(f))),
+         "finished": lambda f: places.set_finished("" if f == "book" else str(places.adopt(f))),
+         "work": lambda f: places.set_work("" if f == "book" else str(places.adopt(f)))}[act](what)
+    table = Table(title="Where books are stored")
+    for c in ("Folder", "Books", "Free", "Used for"):
+        table.add_column(c, overflow="fold")
+    for f in places.table():
+        table.add_row(f["path"], str(f["projects"]), f"{f['free_gb']} GB" if f["free_gb"] is not None else "not connected",
+                      ", ".join(x for x in ("new books" if f["default"] else "", "finished files" if f["finished"] else "", "work files" if f["work"] else "") if x))
+    console.print(table)
+    for f in places.found():
+        console.print(f"[dim]Also connected: {f['path']} ({f['free_gb']} GB free)[/]")
 
 
 def cmd_bin(a):
@@ -1464,8 +1653,8 @@ def cmd_scanreport(a):
     from ..core import scanreport as SR
     p = _open(a.project)
     text = SR.markdown(p.root, p.get_meta("title", p.name))
-    (p.root / "pdf").mkdir(exist_ok=True)
-    (p.root / "pdf" / f"{p.name}_scan_report.md").write_text(text, encoding="utf-8")
+    FIN.need(p.root).mkdir(exist_ok=True)
+    (FIN.folder(p.root) / f"{p.name}_scan_report.md").write_text(text, encoding="utf-8")
     console.print(text, markup=False, highlight=False)
 
 
@@ -1643,7 +1832,7 @@ def cmd_ui(a):
         if not a.no_browser:
             webbrowser.open(url)
         return 0
-    serve(port=a.port, open_browser=not a.no_browser, keep=a.keep, remote=a.remote)
+    serve(port=a.port, open_browser=not a.no_browser, keep=a.keep, remote=a.companion)
 
 
 def cmd_cameras(_a):
@@ -1749,7 +1938,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("start", cmd_ui, "open the web UI (http://127.0.0.1:8765) - also what plain `jbs` does",
         ("--port", {"type": int, "default": 8765}), ("--no-browser", {"action": "store_true"}),
         ("--keep", {"action": "store_true", "help": "keep running after the starting terminal is gone"}),
-        ("--remote", {"action": "store_true", "help": "also switch on the phone remote (beta): big buttons for the phone, behind a code"}), aliases=("ui",))
+        ("--companion", {"action": "store_true", "help": "also switch on the jbs Companion (beta): remote control and library on the phone, behind a code"}),
+        ("--remote", {"action": "store_true", "dest": "companion", "help": "the same (its earlier name)"}), aliases=("ui",))
     cmd("version", cmd_version, "show the version; --check asks GitHub for a newer release", ("--check", {"action": "store_true"}))
     cmd("stop", cmd_stop, "stop all running web UI servers")
     cmd("status", cmd_status, "show running web UI servers")
@@ -1800,6 +1990,16 @@ def build_parser() -> argparse.ArgumentParser:
         ("--only", {"metavar": "pdf|text|stale", "help": "renew only the PDFs, only the text files, or whatever each book lacks"}),
         ("--redo-ocr", {"action": "store_true", "help": "read the text of every page again"}),
         ("--dry-run", {"action": "store_true", "help": "only say what would run and how long it takes"}))
+    cmd("places", cmd_places, "folders and disks for books and finished files; move a book or its finished files to another disk",
+        ("action", {"nargs": "?", "choices": ["list", "add", "remove", "new", "finished", "work", "move", "optimise"]}), ("what", {"nargs": "?", "metavar": "FOLDER|BOOK"}),
+        ("--to", {"help": "with move: the folder for the book"}), ("--finished", {"help": "with move: the folder for the finished files, or 'book'"}), ("--work", {"help": "with move: the folder for the work files, or 'book'"}),
+        ("--disks", {"metavar": "A,B", "help": "with optimise: the disks to measure, by name or folder (default: those jbs uses)"}), ("--apply", {"action": "store_true", "help": "with optimise: set what was found best"}),
+        ("--books", {"action": "store_true", "help": "with --apply: move the work files and finished files of the books that are already there too"}))
+    cmd("backup", cmd_backup, "backups with several states on another disk (settings backup_dir, backup_keep, backup_days ...): list | run | states | restore | verify",
+        ("action", {"nargs": "?", "choices": ["list", "run", "states", "restore", "verify"]}), ("project", {"nargs": "?"}),
+        ("--state", {"metavar": "DATE", "help": "with restore: the state, as `states` names it, or the beginning (default: the newest)"}),
+        ("--back", {"action": "store_true", "help": "with restore: in the place of the present book, which goes into the bin (default: as a further book)"}),
+        ("--yes", {"action": "store_true", "help": "with --back: without asking"}))
     cmd("storage", cmd_storage, "where the space goes: per book, or with a book its folders; --clear removes parts that can be made again", ("project", {"nargs": "?"}),
         ("--clear", {"metavar": "light|all|PART,PART", "help": "remove what can be made again (names as in the storage view, e.g. render,pdfparts)"}))
     cmd("bin", cmd_bin, "the bin for books: list | put | restore | purge | empty (all, shown first) | auto (what bin_days allows)", ("action", {"nargs": "?", "choices": ["list", "put", "restore", "purge", "empty", "auto"]}),
@@ -1872,7 +2072,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("sample", cmd_sample, "create a sample book (public domain text) to try the program without a scanner", ("name", {"nargs": "?", "default": "Sample book"}))
     cmd("clean", cmd_clean, "free disk space: caches and diagnostics that are made again when needed (never raw pictures, database, corrections or finished files)",
         ("project", {"nargs": "?"}), ("--level", {"choices": ["light", "medium", "all"], "default": "light"}),
-        ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
+        ("--what", {"help": "chosen kinds, without a book out of all books: small, temp, pdfparts, reads, render, ocr, processed, pdf_color, pdf_gray, pdf_bw, files_rest, aside"}),
+        ("--keep", {"help": "with --what: books to leave alone, separated by commas"}), ("--dry-run", {"action": "store_true"}), ("--yes", {"action": "store_true"}))
     cmd("apply", cmd_apply, "take the mode and/or type of one page over to others (the first double page of a book, a run of pictures ...)", project, ("pos", {"type": int}),
         ("--scope", {"choices": ["following", "every_other", "same_side", "all", "selection"], "default": "following"}),
         ("--fields", {"default": "mode,type", "help": "any of mode, type, areas, turn, tone, separated by commas"}), ("--positions", {"help": "with --scope selection: e.g. 4,5,9"}))

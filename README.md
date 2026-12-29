@@ -218,7 +218,7 @@ A small plugin system is planned for later: extra OCR engines, export formats an
 
 ## Translations
 
-The interface speaks **English, German, Spanish** and **Irish**, and in beta **French, Italian, Dutch, Portuguese (Portugal and Brazil), Spanish (Mexico), Polish, Czech, Swedish** and **Danish** (a native speaker has not read them yet; missing texts fall back to English). Adding a language takes one JSON file; see
+The interface speaks **English** and **German**, and in beta **Spanish, Irish, French, Italian, Dutch, Portuguese (Portugal and Brazil), Spanish (Mexico), Polish, Czech, Swedish, Danish, Finnish, Hungarian, Romanian, Turkish, Russian, Ukrainian, Greek** and **Bulgarian** (a native speaker has not read them yet; missing texts fall back to English). Adding a language takes one JSON file; see
 [how to contribute a translation](bookscan/web/lang/README.md). Pull requests are welcome.
 
 ## Development

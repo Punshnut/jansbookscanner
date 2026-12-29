@@ -51,6 +51,7 @@ from ..core.memo import Memo
 from ..core import term  # noqa: E402
 from . import stamp as STAMP
 from . import watermark as WM
+from ..core import finished as FIN, goal, places
 console = Console()
 PT = 72.0
 RUNNING = "export.running"      # file in cache/ while an export is under way
@@ -645,7 +646,7 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                 whole.save(merged)
             for src in sources:
                 src.close()
-        final = root / "pdf" / f"{name}{suffix}_{v}.pdf"
+        final = FIN.folder(root) / f"{name}{suffix}_{v}.pdf"
         with pikepdf.open(merged) as pdf:
             _set_metadata(pdf, meta, v, len(entries))
             _labels_to_pdf(pdf, labels_pdf)
@@ -707,7 +708,7 @@ def _write_list_files(pdf_dir: Path, name: str, reg_plan, labels: list) -> dict:
 
 def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: dict, labels: list, ocr_out: dict, toc, reg_plan, outline: list, meta: dict, res=None) -> dict:
     """Full text (Markdown and plain), table of contents and EPUB; nothing without recognised text."""
-    name, pdf_dir = project.name, project.root / "pdf"
+    name, pdf_dir = project.name, FIN.folder(project.root)
     outputs = {}
     if not ocr_out:
         return outputs
@@ -817,7 +818,7 @@ def _write_vitrine(pdf_dir: Path, name: str, s: dict, meta: dict, pages: list, e
 
 def _write_companions(project: Project, pages: list, hocrs: dict, labels: list, ocr_out: dict, meta: dict) -> dict:
     """Files that travel with the book: notes and cards, hOCR and page texts, citation data."""
-    name, pdf_dir = project.name, project.root / "pdf"
+    name, pdf_dir = project.name, FIN.folder(project.root)
     outputs = {}
     try:
         mine = NT.exportable(project)
@@ -865,7 +866,7 @@ def _shots_state(project: Project) -> str:
     kept = sorted([f.name, f.stat().st_size] for f in refused.folder(root).glob("*") if f.is_file()) if refused.folder(root).is_dir() else []
     text = sorted([f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in (root / "cache" / "ocr").glob("*.hocr"))
     code = [CV.version(here / f) for f in ("capture/survey.py", "capture/recall.py", "core/refused.py", "core/repair.py")]
-    return stable_hash(caps, rows, kept, text, code, MEASURE_VERSION, project.settings())
+    return stable_hash(caps, rows, kept, text, code, MEASURE_VERSION, {k: v for k, v in project.settings().items() if k not in ("scan_range", "return_by")})
 
 
 def _shots_seen(project: Project) -> str | None:
@@ -912,20 +913,36 @@ def _sort_shots(project: Project) -> None:
 def _prepare(project: Project, page_range) -> "P.ProcessResult":
     """Before anything is written: room on the disk, refused pictures that show missing pages taken over, shots with a hand over the
     print set aside, the pictures processed, covers told apart, files of blacked-out pages removed. Returns the result of processing."""
-    n_pages = len(project.pages())
-    need_gb = n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0      # the PDFs and their kept blocks, a second copy while joining, room to work
-    if free_gb(project.root) < need_gb:
-        raise RuntimeError(f"Not enough disk space for the export: {free_gb(project.root):.1f} GB free, about {need_gb:.1f} GB needed")
+    project.need_raw()
+    n_pages, files = len(project.pages()), FIN.ready(project)
+    work = project.root / "cache"
+    if work.stat().st_dev != project.root.stat().st_dev:               # the work files lie on another disk: the PDFs' blocks and the room to work are needed there
+        need_gb = {work: n_pages * (4.5 if files.stat().st_dev != work.stat().st_dev else 3.0 + project.PEAK_MB) / 1000 + 1.0}
+        if files.stat().st_dev != work.stat().st_dev:
+            need_gb[files] = n_pages * 4.0 / 1000 + 1.0
+    else:
+        need_gb = {project.root: n_pages * (3.0 + project.PEAK_MB) / 1000 + 1.0}  # the PDFs and their kept blocks, a second copy while joining, room to work
+    if work.stat().st_dev == project.root.stat().st_dev != files.stat().st_dev:              # the finished files lie on another disk: each one needs room for its part
+        need_gb = {project.root: n_pages * 4.5 / 1000 + 1.0, files: n_pages * 4.0 / 1000 + 1.0}
+    for place, gb in need_gb.items():
+        if free_gb(place) < gb:
+            raise RuntimeError(f"Not enough disk space for the export: {free_gb(place):.1f} GB free, about {gb:.1f} GB needed" + (f" ({places.disk_name(place.resolve())})" if places.disk_name(place.resolve()) else ""))
     if _shots_state(project) != _shots_seen(project):      # captures came, went or were changed since they were sorted last (an edit on a page does not)
         _sort_shots(project)
         _note_shots(project)
     project.stood = stale.standing(project)
-    res = P.run(project)
     from ..capture import recall
+    res = P.run(project, upto="layout")                    # first every page finds its place, then the pages are drawn - once
+    if not page_range and recall.maybe_late(project) and read_for_check(project, res)[0]:      # pages caught up later and appended: read now (kept for the export), then into their gap
+        moved = recall.late(project)
+        if moved:
+            console.print(f"[green]{len(moved)} captures taken later moved to the place of their page numbers: {', '.join('-'.join(map(str, m['numbers'])) for m in moved)}")
+            project.stood = stale.standing(project)
+            res = P.run(project, upto="layout")
     unfold = recall.fold_outs(project, res)
     if covers.arrange(project)["changed"] or unfold:      # covers and sheets that fold out are told apart once their pictures are straightened
         project.stood = stale.standing(project)
-        res = P.run(project)
+    res = P.run(project)
     project.stood = stale.settled(project, project.stood)
     if any((p.overrides or {}).get("redact") for p in res.pages) and not page_range:
         # earlier files may show what is blacked out now, so they go before new ones are written - once per state of the blacked-out areas: the files written since were
@@ -1191,7 +1208,7 @@ def _finish(run, outputs: dict) -> dict:
     PG.report("Full text and extras", at(2), steps)
     try:
         found = [f for p in pages for f in getattr(project, "figures", {}).get(p.key, [])] if do_text else []
-        listed = figures_out.write(root / "pdf", name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}) if not page_range and do_text else None
+        listed = figures_out.write(FIN.folder(root), name, found, {p.key: labels[i][0] or "-" for i, p in enumerate(pages)}, root / "cache") if not page_range and do_text else None
         if listed:
             outputs["figures"] = listed
     except Exception as e:  # noqa: BLE001
@@ -1284,12 +1301,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     exposed = redact.leaks(pages, hocrs)                  # rather no export than one that shows what must not be shown
     if exposed:
         marker.unlink(missing_ok=True)
-        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Delete cache/ocr and cache/processed of the project and export again.")
+        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Look at the blacked-out area of this page and export again.")
     toc, vocab, ocr_text_pdf = _correct_text(project, res, pages, hocrs, ocr_dpi, outer)
     exposed = redact.leaks(pages, hocrs)                  # corrections by hand, second readings and QR codes came in since
     if exposed:
         marker.unlink(missing_ok=True)
-        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Delete cache/ocr and cache/processed of the project and export again.")
+        raise RuntimeError(f"Text was read under a blacked-out area ({', '.join(exposed)}): nothing was written. Look at the blacked-out area of this page and export again.")
     labels = _number_pages(project, res, pages, outer, hocrs, ocr)
     figures_text.place_foldouts(pages, labels, getattr(project, "figures", {}), project.metadata().get("language"))
     _resolve_contents(project, toc, vocab, pages, hocrs, labels)
@@ -1300,7 +1317,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     meta.setdefault("language", "de")
     meta["retouched"] = _retouched(res, pages)
     name = project.name
-    pdf_dir = root / "pdf"
+    pdf_dir = FIN.folder(root)
     # bookmarks: chapter starts
     outline = []
     for i, p in enumerate(pages):
@@ -1611,12 +1628,17 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         if conf is not None and before is not None and abs(conf - before) >= 0.002:
             md.insert(md.index("## Overview") + 5 if "## Overview" in md else len(md),
                       f"- Text recognition run again: mean confidence {before * 100:.1f} % before, {conf * 100:.1f} % now")
-        md += health.markdown(health.rate([{"code": i.code, "params": i.params} for i in issues], ev, conf, len(pages), int(project.setting("expected_pages") or 0)))
+        md += health.markdown(health.rate([{"code": i.code, "params": i.params} for i in issues], ev, conf, len(pages), goal.length(project)))
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]Health card skipped: {e}")
     md += ["", "## Files", ""]
     for k, v in outputs.items():
         md.append(f"- {k}: `{v}`")
+    made, home = {Path(v).name for v in outputs.values()}, FIN.folder(project.root)      # only one group was renewed: the other files are there as well
+    kept = sorted(f.name for f in home.iterdir() if f.is_file() and f.name.startswith((f"{project.name}.", f"{project.name}_")) and f.name not in made
+                  and not f.name.endswith(("_report.md", "_summary.md", ".part"))) if home.is_dir() else []
+    if kept:
+        md += ["", "Unchanged since an earlier export:", ""] + [f"- `{n}`" for n in kept]
     isbns = getattr(project, "isbn_candidates", [])
     if isbns and not project.get_meta("isbn"):
         md.insert(md.index("## Files") - 1, f"- ISBN found in the text (not yet in the metadata): {', '.join(isbns)}  ->  `jbs meta {project.name} --isbn {isbns[0]}`")
@@ -1643,11 +1665,11 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
         console.print(f"[yellow]Equal-precision look skipped: {e}")
     md += ["", "## Findings (with reference to the scan and an option to repeat)", ""]
     md += V.issues_markdown(issues, project.name, chapters)
-    path = project.root / "pdf" / f"{project.name}_report.md"
+    path = FIN.folder(project.root) / f"{project.name}_report.md"
     try:                                                              # how the scanning itself went, kept beside the quality report
         from ..core import scanreport as _SR2
         sr = _SR2.markdown(project.root, project.get_meta("title", project.name))
-        (project.root / "pdf" / f"{project.name}_scan_report.md").write_text(sr, encoding="utf-8")
+        (FIN.folder(project.root) / f"{project.name}_scan_report.md").write_text(sr, encoding="utf-8")
     except Exception:  # noqa: BLE001
         swallowed("export._report")
     path.write_text("\n".join(md) + "\n")

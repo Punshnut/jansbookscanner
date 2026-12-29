@@ -16,6 +16,8 @@ import numpy as np
 from ..core.log import swallowed
 from ..core.memo import Memo
 from ..imaging.redact import blacken
+from ..core import copies as COPIES
+from ..core import finished as FIN
 
 WAITING = "cleared.json"            # the pages whose blacking out removed the finished files; gone when they are made again
 PARTS = "pages.json"                # beside the PDF blocks: which pages each of them holds
@@ -60,7 +62,7 @@ def clear_files(root: Path, name: str, keys: set[str]) -> list[str]:
     """The finished files of the book (they can all be made again) and the PDF blocks with these pages. Other files and a saved project
     archive (.jbs) stay. Returns the names removed."""
     gone = []
-    for f in sorted((Path(root) / "pdf").glob("*")):
+    for f in sorted(FIN.folder(root).glob("*")):
         if not f.name.startswith((f"{name}.", f"{name}_")) or f.suffix == ".jbs":
             continue
         shutil.rmtree(f) if f.is_dir() else f.unlink()
@@ -91,13 +93,8 @@ def purge(root: Path, name: str, key: str, rects: list, raw: str = "", export_di
     Memo(cache / "reads").forget(key)
     made = clear_files(root, name, {key})
     gone += made
-    copies = Path(export_dir).expanduser() / name if export_dir.strip() else None
-    if copies and copies.is_dir():
-        for f in sorted(copies.glob("*")):
-            if f.is_file() and f.name.startswith((f"{name}.", f"{name}_")) and f.suffix != ".jbs":
-                f.unlink()
-                gone.append(str(f))
-    if made or waiting(root):
+    gone += COPIES.clear(root, name, export_dir)
+    if made or waiting(root) or FIN.away(root):        # (files on a disk that is not connected go before the next export writes there)
         wait_for(root, {key})
     return gone
 

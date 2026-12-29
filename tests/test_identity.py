@@ -92,5 +92,20 @@ mine, far = book[0], next(pg for pg in reversed(book) if pg.capture_id != book[0
 see = lambda pg: cv2.imread(str(p.root / pg.file))  # noqa: E731
 check("a retake of the same page replaces it", EN.ScanEngine._other_page(e, see(mine), mine.file, book, 1) is None)
 check("a retake that shows another page pushes nothing out", EN.ScanEngine._other_page(e, see(far), mine.file, book, 1) is not None)
+# the automatic mode looks before it takes a picture
+first = p.pages()[0].capture_id
+p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80}}', first))
+cam = lambda im: SimpleNamespace(latest=lambda: (im, 1, 0.0))  # noqa: E731
+e.mode, e.report = "auto", None
+check("pages that are in the book: no picture is taken, and it says so", e._in_the_book(cam(moved)) is True and e.state == "wait_turn" and "already saved" in e.status, e.status)
+check("a new page is taken", e._in_the_book(cam(cv2.flip(b, 1))) is False)
+check("one old and one new page: taken", e._in_the_book(cam(mixed)) is False)
+p.set_setting("repeat_shots", True)
+check("with the setting on, known pages are taken again", e._in_the_book(cam(moved)) is False)
+p.set_setting("repeat_shots", False)
+pg = next(q for q in p.pages() if q.capture_id == first)
+p.update_page(pg.id, overrides={**(pg.overrides or {}), "mark": "retake"})
+check("a page marked for a retake is taken again and replaced", e._in_the_book(cam(moved)) is False and e._identify(moved, poor) is True and e.replace == 1, e.replace)
+e.replace = None
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -8,7 +8,7 @@ You choose the strength in **Export > Paper** or in the settings (*Paper clean-u
 | Level | What it does | For |
 |---|---|---|
 | Off | nothing: the pages come out as the camera and the tone correction made them | archive copies, "true to the original" |
-| Light (default) | evens out shading and tint, removes the light halos around the print | reading and sharing |
+| Gentle (default; `light` on the command line) | evens out shading and tint, removes the light halos around the print | reading and sharing |
 | Normal | also softens stains | most books |
 | Strong | also evens out the paper tone strongly | dirty or very blotchy originals |
 

@@ -68,7 +68,7 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     columns = np.nonzero((print_mask(img) > 0).mean(axis=0) > 0.03)[0]
     if len(columns):
         near = [max(tb[0], int(columns[0])), tb[1], min(tb[2], int(columns[-1])), tb[3]]
-        tb = _with_sparse_print(img, near, tb)
+        tb = _with_sparse_print(img, near, [min(tb[0], int(0.01 * W)), tb[1], max(tb[2], int(0.99 * W)), tb[3]])      # (up to the edge of the sheet: in a column of short lines the few long ones run past the measured box)
     if part == "R":
         edge = tb[2] + 0.30 * (W - tb[2])
         ramp = np.clip((np.arange(W) - edge) / max(8.0, 0.06 * W), 0, 1)
@@ -128,6 +128,35 @@ def wipe_mat_strips(img: np.ndarray, pictures: np.ndarray | None = None) -> tupl
         out[y0:y1, x0:x1] = np.median(ring, axis=0) if len(ring) > 50 else 245
         wiped += 1
     return out, wiped
+
+
+def has_words(gray: np.ndarray, page_height: int, share: float = 0.0) -> bool:
+    """Do words stand in this piece of the page? Letters of about the same height side by side, four and more without a wider gap. The mat's ruler has numbers of
+    one or two digits far apart, and ticks. Asked before a strip at the head or the foot is wiped as a rest of the mat: print there (the running head, the
+    imprint under the first page of a chapter, a footnote) always stays. share: how much of the ink has to be letters."""
+    if min(gray.shape[:2]) < 4:
+        return False
+    n, _lab, st, _ = cv2.connectedComponentsWithStats((gray < 140).astype(np.uint8), connectivity=8)
+    low, high = 0.003 * page_height, 0.014 * page_height
+    small = [(x, y + h, w, h, a) for x, y, w, h, a in st[1:] if low <= h <= high and 0.25 * h <= w <= 2.5 * h]
+    if sum(m[4] for m in small) < share * float(st[1:, cv2.CC_STAT_AREA].sum()):
+        return False
+    marks = sorted(m[:4] for m in small)
+    letters, used = 0, set()
+    if len(marks) >= 6 and float(np.median([h for *_x, h in marks])) < 0.004 * page_height:       # lower than the smallest print: the row of ticks along a ruler
+        return False
+    for i, (x, foot, w, h) in enumerate(marks):
+        if i in used:
+            continue
+        chain, end, k = 1, x + w, i + 1
+        while k < len(marks) and marks[k][0] - end <= 0.7 * high:
+            x2, foot2, w2, h2 = marks[k]
+            if k not in used and abs(foot2 - foot) <= 0.4 * max(h, h2) and x2 - end <= 0.45 * max(h, h2):      # (on one line, close by; lines may slope)
+                used.add(k)
+                chain, end, foot, h = chain + 1, max(end, x2 + w2), foot2, max(h, h2)
+            k += 1
+        letters += chain if chain >= 4 else 0
+    return letters >= 6
 
 
 def is_rule(marks: np.ndarray, page_height: int) -> bool:
@@ -195,6 +224,8 @@ def wipe_ruler_strips(img: np.ndarray, gap_min: float = 0.02, join: float = 0.00
         if top and tall and not at_border and _ends_in_rule(ink[a:b + 1], h):
             continue                                                            # a running head with its line below it is as high as a ruler
         if not (tall or at_border or narrow_ok):                                         # or a thin row of ticks right at the border
+            continue
+        if has_words(cv2.cvtColor(img[a * f: (b + 1) * f] if top else img[(h - band + a) * f: (h - band + b + 1) * f], cv2.COLOR_BGR2GRAY), H, share=0.6):      # (a ruler is mostly its long line)
             continue
         edge = (b + int(0.006 * h)) * f if top else (h - band + a - int(0.006 * h)) * f
         paper = np.array([245, 245, 245])
@@ -700,7 +731,7 @@ def wipe_above_band(img: np.ndarray) -> tuple[np.ndarray, int]:
     if y0 is None or y0 < 0.004 * H:
         return img, 0
     above = cv2.cvtColor(img[: y0 - 1], cv2.COLOR_BGR2GRAY)
-    if (above < 150).mean() < 0.003:                       # nothing there but paper
+    if (above < 150).mean() < 0.003 or has_words(above, H):      # nothing there but paper, or the running head: then the dark thing below it is a picture
         return img, 0
     pix = img[g.shape[0]:].reshape(-1, 3)[:: 97]
     pix = pix[pix.min(axis=1) > 170]
@@ -713,7 +744,7 @@ def wipe_above_band(img: np.ndarray) -> tuple[np.ndarray, int]:
 def wipe_foot_streaks(img: np.ndarray) -> tuple[np.ndarray, int]:
     """Thin dark dashes along the foot of the page, below the last print and with nothing above them: the edge of the sheet or of the mat
     that the straightening left in the picture (Kryptographie 116_R, 127_R). Only long, thin, isolated lines in the lowest 12 % go; a rule
-    that belongs to the print (a table's bottom line, a footnote rule) has print above it and stays."""
+    that belongs to the print (a table's bottom line, a footnote rule) has print above or right below it and stays."""
     H, W = img.shape[:2]
     top = int(0.88 * H)
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -732,7 +763,7 @@ def wipe_foot_streaks(img: np.ndarray) -> tuple[np.ndarray, int]:
             continue
         y += top
         above = (g[max(0, y - int(0.05 * H)): max(0, y - int(0.008 * H)), max(0, x - int(0.05 * W)): x + w + int(0.05 * W)] < 110).mean()
-        if above > 0.002:                                       # print stands above it: the line belongs to the page
+        if above > 0.002 or has_words(g[min(H, y + h + 2): y + h + int(0.05 * H), max(0, x - int(0.05 * W)): x + w + int(0.3 * W)], H):      # print stands above it, or right below it (a footnote, the caption of a framed picture): the line belongs to the page
             continue
         if out is img:
             out = img.copy()

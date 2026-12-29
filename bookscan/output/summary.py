@@ -7,6 +7,7 @@ import json
 import time
 from collections import Counter
 from pathlib import Path
+from ..core import finished as FIN
 
 TO_DO = ("page_missing", "page_gap", "number_gap", "text_lost_at_fold", "object_on_text", "cropped", "lines_tilted", "wavy_lines", "few_lines", "ocr_uncertain",
          "text_compressed", "gutter_tight", "glare", "double_capture")
@@ -30,7 +31,7 @@ def markdown(project) -> str:
     issues = _load(root / "cache" / "issues.json", [])
     conf = (_load(root / "cache" / "ocr_conf.json", {}) or {}).get("mean")
     prec = _load(root / "cache" / "precision.json", {}).get("book", {})
-    pdf = root / "pdf"
+    pdf = FIN.folder(root)
     files = sorted((f for f in pdf.iterdir() if f.is_file() and not f.name.startswith(".") and not f.name.endswith(("_report.md", "_scan_report.md", "_summary.md"))), key=lambda f: f.name) if pdf.is_dir() else []
     n_pages = len(project.pages())
     count = Counter(i["code"] for i in issues if i.get("severity") != "info")
@@ -62,7 +63,7 @@ def markdown(project) -> str:
 
 
 def write(project) -> Path:
-    path = Path(project.root) / "pdf" / f"{project.name}_summary.md"
+    path = FIN.need(project.root) / f"{project.name}_summary.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(markdown(project), encoding="utf-8")
     return path

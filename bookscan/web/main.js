@@ -74,7 +74,7 @@ window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 // ---------------------------------------------------------------- menu (top right): things you need now and then, out of the way
 (function () {
   const btn = $("#menuBtn"), pop = $("#menuPop");
-  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Pedal and remote …"), () => openControls()], [t("Terminal"), () => termToggle(), "Ctrl+`"], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
+  const items = () => [[document.fullscreenElement ? t("Leave full screen") : t("Full screen"), toggleFullscreen, "F"], [t("Companion and pedal") + " …", () => openControls()], [t("Terminal"), () => termToggle(), "Ctrl+`"], [t("Components"), showComponents], [t("Storage"), () => go("storage")], [t("Keyboard shortcuts"), () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))],
     [t("Report a problem"), () => $("#repProb").click()], [t("Check for updates"), () => $("#chkUpd").click()], [t("Shut down jbs …"), askShutdown, "Q"]];
   const close = () => { pop.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
   btn.onclick = (e) => {
@@ -130,22 +130,6 @@ async function showComponents() {
     await api(`components/${b.dataset.i}/install`, "POST").catch(() => {}); showComponents();
   }));
   if (list.some((c) => c.job && c.job.state === "running")) setTimeout(() => { if (!$("#modal").classList.contains("hidden") && $(".comps")) showComponents(); }, 3000);
-}
-async function freeSpace() {
-  const d = await api("cleanup").catch(() => null); if (!d) return toast(t("Could not read the folders"), "bad");
-  const mb = (x) => (x >= 1024 ? (x / 1024).toFixed(1) + " GB" : Math.round(x) + " MB");
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Free up space"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
-    <p class="hint">${esc(t("{g} GB free. Temporary files and caches are made again when needed; your raw pictures, pages, corrections, notes and finished files are never touched. Temporary files are also cleaned up automatically after an export.", { g: d.free_gb }))}</p>
-    <table class="clean"><tr><th>${esc(t("Project"))}</th><th class="n">${esc(t("Raw pictures"))}</th><th class="n">${esc(t("Temporary files"))}</th><th class="n">${esc(t("+ page renderings"))}</th><th class="n">${esc(t("Everything that can be rebuilt"))}</th><th></th></tr>
-    ${d.projects.map((p) => `<tr><td>${esc(p.name)}</td><td class="n">${mb(p.raw_mb)}</td><td class="n">${mb(p.light)}</td><td class="n">${mb(p.medium)}</td><td class="n">${mb(p.all)}</td>
-      <td style="white-space:nowrap"><button class="b" data-p="${esc(p.name)}" data-l="light">${esc(t("Clear temporary files"))}</button> <button class="b" data-p="${esc(p.name)}" data-l="all">${esc(t("Clear everything"))}</button></td></tr>`).join("") || `<tr><td colspan="6">${esc(t("No projects yet"))}</td></tr>`}</table>`);
-  document.querySelectorAll("#modalBody button[data-l]").forEach((b) => (b.onclick = async () => {
-    if (b.dataset.l === "all" && !confirm(t("Remove everything that can be rebuilt? The next export will take much longer (the pages are straightened and read again)."))) return;
-    try {
-      const r = await api(`projects/${encodeURIComponent(b.dataset.p)}/cleanup`, "POST", { level: b.dataset.l });
-      toast(t("Freed {n}", { n: mb(r.freed_mb) }), "ok"); freeSpace();
-    } catch (e) { toast(String(e.message || e), "bad"); }
-  }));
 }
 
 // the header wraps to different heights (width, language): what sticks below it needs to know how tall it is

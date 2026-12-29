@@ -541,10 +541,9 @@ def _faithful_page(m, flat, pm, skew, settings: dict) -> list:
     return [m, flat, np.zeros(flat.shape[:2], np.uint8), imask, lst, corr, skew]
 
 
-def _keep_head_strip(flat: np.ndarray, corr: np.ndarray) -> np.ndarray:
+def _keep_head_strip(flat: np.ndarray, corr: np.ndarray, band: np.ndarray) -> np.ndarray:
     """The band is ink, not shadow or a thing on the page: it stays a clear grey (lightened less than the paper),
     so that the white letters on it stay readable."""
-    band = Lt.printed_band(Lt.head_strip(flat))             # (not the shadow at the fold, not the grey of a picture below the running head)
     if band.any():
         H, W = band.shape
         paper = float(np.percentile(cv2.cvtColor(flat[H // 8: H // 3, W // 5: W * 4 // 5], cv2.COLOR_BGR2GRAY), 80))
@@ -583,7 +582,8 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     obj = np.maximum(obj, attached)
     skin, hands = hands_to_the_edge(flat, m.part)
     figures = pictures_without_hands(figure_mask(flat), skin, hands)
-    obj = np.where(figures > 0, 0, obj).astype(np.uint8)                    # never paint over a picture
+    head = Lt.printed_head(flat)                                           # the head band with the box of the chapter's number: dark, but printed
+    obj = np.where((figures > 0) | head, 0, obj).astype(np.uint8)           # never paint over a picture
     obj = np.maximum(obj, clamps)                                           # (a red and black clamp is none)
     # a hand beside the text is filled away, but it is no "object on the page": the findings look at everything else
     illum, imask, lst = Lt.estimate_illumination(flat, exclude=np.maximum(obj, hands))
@@ -614,7 +614,7 @@ def _paper_page(m, flat, obj, pm, skew, settings: dict) -> list:
     corr = O.fill_objects(corr, obj, texture=bool(settings.get("paper_texture", True)))
     corr[words] = clean[words]                                  # the fill may grow; letters stay
     corr = clear_plate_margin(corr, m.part)                     # pictures with wide margins: a hand or the page block there goes
-    corr = _keep_head_strip(flat, corr)
+    corr = _keep_head_strip(flat, corr, head)
     corr = outside_to_paper(corr, pm, flat)                    # what the mask puts outside the page along the borders and is black (the mat): paper - the white numerals of its ruler were left
     return [m, flat, obj, imask, lst, corr, skew]
 
@@ -709,7 +709,7 @@ def _finish_page(key: str, pg: list, lines: dict, g_shared: tuple, ov: dict, od:
                  "mode_manual": bool(ov.get("mode"))})
     frag = {"removed": 0, "removed_area": 0.0, "left": 0, "left_area": 0.0, "boxes": []}
     if mode == "normal" and not lst.get("faithful"):
-        pictures, before = (figure_mask(corr) > 0) | (Lt.head_strip(corr) > 0), corr.copy()
+        pictures, before = (figure_mask(corr) > 0) | (Lt.head_strip(corr) > 0) | Lt.printed_head(corr), corr.copy()
         corr = clean_outer_edge(corr, meas, m.part)
         corr, frag = clean_fragments(corr, meas)
         corr[pictures] = before[pictures]                  # cleanup is for paper only
@@ -960,6 +960,34 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     return (str(raw), str(out), keys_all, layout_c, s, priors, lamp, ov), h
 
 
+def _as_before(project: Project, cid: int, pages: list) -> bool:
+    """Whether a capture straightened again came out as it was kept (what is measured tells it)."""
+    try:
+        old = json.loads((project.root / "cache" / "geometry" / f"s{cid:06d}.json").read_text(encoding="utf-8"))["pages"]
+        return [x.get("model") for x in old] == [x.get("model") for x in json.loads(json.dumps(pages, default=float))]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def outdated(project: Project) -> set[int]:
+    """The captures whose straightened pages were made from something else than what counts now (settings, edits, image code): a quick look at the marks of
+    the kept results, for the time a job will take."""
+    s, lamp = project.settings(), lamp_profile(project)
+    caps: dict[int, list] = {}
+    for p in project.pages():
+        caps.setdefault(p.capture_id, []).append(p)
+    out = set()
+    for cid, plist in caps.items():
+        try:
+            with open(project.root / "cache" / "geometry" / f"s{cid:06d}.json", encoding="utf-8") as f:
+                head = f.read(80)
+            if capture_job(project, s, plist, None, lamp)[1] not in head:
+                out.add(cid)
+        except OSError:
+            out.add(cid)
+    return out
+
+
 def read_geometry(project: Project, cid: int, h: str, suffix: str = "") -> list | None:
     """Cached result of one capture if it is valid for hash h. Where only the measuring of pages has changed since, the
     straightened pages are measured again (a fraction of a second each) instead of straightened again."""
@@ -1088,6 +1116,8 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
                     console.print(f"[red]Scan s{cid:06d} again: {again}")
                     swallowed("pipeline.run_jobs")
             if res:                                     # a failure is never kept: the next run tries again
+                if not suffix:
+                    PG.meter.again = [a + b for a, b in zip(PG.meter.again, (len(res), 0 if _as_before(project, cid, res) else len(res)))]
                 write_geometry(project, cid, h, res, suffix)
             for x in _publish(project, res) if suffix else res:
                 feats[x["key"]] = x
@@ -1301,6 +1331,8 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
             pl = dict(pl, **zones)
         if zones.get("retype"):                                   # the line the new words stand in is read from the words of the page
             pl = dict(pl, retype_words=retype_words(project.root, p.key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
+        if p.overrides.get("redact"):                             # the black is in the straightened page already; nothing that cleans or brightens may touch it
+            pl = dict(pl, redact=p.overrides["redact"])
         canvas_p = pl.get("canvas") or lay["canvas"]
         pl = auto_erase(pl, f, canvas_p)
         bp = page_black.get(p.key, black)
@@ -1310,7 +1342,7 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         tone = page_tone.get(p.key)
         fixed_of = lambda st: stable_hash(RENDER_VERSION, f.get("flat"), st, canvas_p, s["keep_paper_tone"], qp,  # noqa: B023, E731
                             pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"), pl.get("recolor"), pl.get("retype"), [pl.get(k) for k in HAND_KEYS[6:]],
-                            *([pl["bright"]] if pl.get("bright") else []))      # (only where it is set: the pages without it keep their pictures)
+                            *([pl["bright"]] if pl.get("bright") else []), *([pl["redact"]] if pl.get("redact") else []))      # (only where it is set: the pages without it keep their pictures)
         fixed = fixed_of(stamp)
         ctx = {"fixed": fixed, "tone": tone, "pl": {**{k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "scale_y": float(pl.get("scale_y", pl.get("scale", 0.0)))}, "black": bp}
         base = rnd_dir / p.key
@@ -1432,6 +1464,8 @@ def preview_page(project: Project, key: str, paper: str | None = None) -> str:
     if f is None or key not in lay["place"]:
         raise ValueError("Process or export the book first, then single pages can be previewed")
     pl = dict(lay["place"][key], **{k: page.overrides[k] for k in HAND_KEYS if page.overrides.get(k)})
+    if page.overrides.get("redact"):
+        pl["redact"] = page.overrides["redact"]
     pl = auto_erase(pl, f, pl.get("canvas") or lay["canvas"])
     if pl.get("retype"):
         pl = dict(pl, retype_words=retype_words(root, key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
@@ -1484,6 +1518,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
         freeze: bool = False, render_limit: int | None = None, give_way=None) -> ProcessResult:
     """freeze: fix the page canvas, scale and black point once enough pages exist (work while scanning), so that later
     pages fit in and the finished renders stay valid."""
+    project.need_raw()
     s = project.settings()
     root = project.root
     proc_dir = root / "cache" / "processed"

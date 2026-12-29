@@ -26,6 +26,9 @@ const NEWS_TEXT = {
       v.missing.length ? t("still missing: {n}", { n: v.missing.join(", ") }) : open_ ? "" : t("All missing pages are in the book")].filter(Boolean).join(" · ");
   },
   disk: (v) => t("The disk is getting full: {g} GB free. Below {s} GB the scan stops.", { g: v.free, s: v.stop }),
+  "restore.done": (v) => t("The book is back: {name}", { name: v.name }),
+  "copy.done": (v) => t("{n} finished files copied to {p}", { n: v.files, p: folderName(String(v.to).replace(/[\\/][^\\/]+$/, "")) }),
+  "backup.fresh": (v) => t("The backup on “{d}” is up to date. The drive can be unplugged.", { d: v.disk }),
   background: () => t("The work in the background has trouble. It tries again by itself."),
 };
 const newsText = (r) => {
@@ -38,8 +41,8 @@ function newsPlace(r) {
   if (r.code === "check.done") return r.values.findings ? "issues" : "export";
   if (r.code === "disk") return "storage";
   if (r.code === "background") return "";
-  if (r.code === "move.done") return "";
-  return { scan: "scan", fill: "scan", export: "export", import: "pages" }[r.code.split(".")[0]] || (/failed$/.test(r.code) ? "queue" : "pages");
+  if (["move.done", "restore.done", "backup.fresh"].includes(r.code)) return "";
+  return { scan: "scan", fill: "scan", export: "export", copy: "export", import: "pages" }[r.code.split(".")[0]] || (/failed$/.test(r.code) ? "queue" : "pages");
 }
 async function openNews(r) {
   if (r.book && r.book !== S.project) {

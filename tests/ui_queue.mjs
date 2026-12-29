@@ -45,7 +45,7 @@ async function main() {
   await ev("go('queue')"); await sleep(900);
   const top = await ev("[...document.querySelectorAll('#nav button')].map((b) => b.textContent.replace(/[0-9\u21bb]+/g, '').trim()).join(',')");
   check("the top row has Start, Scan, Book, Queue, Settings", /Start,Scan,Book,Queue,Settings/.test(top), top);
-  check("Queue shows Line, Batch, Finished, Open in all books", (await ev("[...document.querySelectorAll('#subnav button')].map((b) => b.textContent.trim()).join(',')")).startsWith("Line,Batch,Finished,Open in all books"), await ev("[...document.querySelectorAll('#subnav button')].map((b) => b.textContent.trim()).join(',')"));
+  check("Queue shows Line, Batch, Finished, Open in all books", (await ev("[...document.querySelectorAll('#subnav button')].map((b) => b.textContent.trim()).join(',')")).startsWith("Line,Batch,Done,Open in all books"), await ev("[...document.querySelectorAll('#subnav button')].map((b) => b.textContent.trim()).join(',')"));
   await ev("go('pages')"); await sleep(400);
   check("Book has Still open between Check and Export", /Check,Still open,Export/.test(await ev("[...document.querySelectorAll('#subnav button')].map((b) => b.textContent.replace(/[0-9\u21bb]+/g, '').trim()).join(',')")));
   await ev("go('todo')"); await sleep(900);
@@ -71,7 +71,7 @@ async function main() {
   await ev("go('history')"); await sleep(1200);
   check("Finished lists the check that just ran, with Run again", /Run again/.test(await text("#v-history")) && /check/i.test(await text("#v-history")), (await text("#v-history")).slice(0, 200));
   await ev("go('queue')"); await sleep(1200);
-  check("the line shows the last finished tasks", /Finished/.test(await text("#v-queue")), (await text("#v-queue")).slice(0, 200));
+  check("the line shows the last finished tasks", /Done/.test(await text("#v-queue")), (await text("#v-queue")).slice(0, 200));
   check("no JavaScript errors", errors.length === 0, errors.join(" | "));
   ws.close();
 }

@@ -6,26 +6,29 @@ jbs, jbs.cmd     the command (macOS/Linux, Windows)
 bookscan/        the program
   scripts/       double-click starters
   core/          settings, project data, platform differences; repair.py (check and repair), estimate.py (time of a job),
-                 storage.py (where the space goes), trash.py (the bin for books)
+                 storage.py (where the space goes), trash.py (the bin for books), copies.py (further copies of the finished files)
   capture/       camera, live rating, scan engine, terminal preview
   imaging/       raw capture to finished page (pipeline, geometry, light, objects, reflections, layout)
   text/          text recognition, table of contents
   output/        PDFs, search, checks
   app/           command line, web server, running servers, system check
-  web/           browser interface; web/lang/ holds the translations
+  web/           browser interface; web/lang/ holds the translations; menu.js (the context menu), menus.js (what each one offers),
+                 ring.js (the ring of tools in the editor)
 tests/           test programs and fixtures
 wiki/            documentation (published as the GitHub wiki)
-internal/        private notes (working branch only, left out of the public branch) and sample scans (never tracked)
 ```
 
 ## Tests
 ```sh
 .venv/bin/python -m tests.test_api     # also: engine, figures, gloss, gutter, objects, fragments, toc, text, i18n, audio,
-                                       #       repair (check and repair, groups of the export), queue, storage, bin, cli_parity
+                                       #       repair (check and repair, groups of the export), queue, storage, bin, cli_parity, copies, goal, samespot, phone_library
 .venv/bin/python -m tests.synth <name> <captures> [--weights] [--fingers]     # synthetic book
 JBS_FAKE_CAMERA=path/to/jpgs ./jbs start --no-browser                    # UI without a scanner
 ruff check .                                                                   # style and errors (pip extra: dev)
 node tests/ui_smoke.mjs <port> <project>                                      # browser check (needs Chrome)
+node tests/ui_menus.mjs <port> <project> <pictures> en <folder>               # the context menus and the ring
+node tests/ui_goal.mjs <port> <project> <pictures> en                         # the day a book goes back, erasing the same thing everywhere
+node tests/ui_phone.mjs <port> <project> <pictures> en                        # the phone page: remote, library, reader with touch
 ```
 
 ## Wiki

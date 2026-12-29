@@ -1,5 +1,5 @@
 "use strict";
-// The link between this page and the phone remote: the page tells the program what it shows (view, language, the page being read, the calm of the book,
+// The link between this page and the jbs Companion on the phone: the page tells the program what it shows (view, language, the page being read, the calm of the book,
 // the work in progress) and takes the requests of the phone for the view that is open (turn a page, zoom, scroll). Only a few harmless actions exist,
 // and the program refuses them in any other view. While the remote is off the page asks only now and then.
 

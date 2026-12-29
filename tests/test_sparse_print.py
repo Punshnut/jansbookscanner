@@ -49,6 +49,8 @@ text = [("The quick brown fox jumps over the lazy", 130, y, 1.5) for y in rows]
 near = [130, 440, 1080, 2420]
 ruler = page(text + [(str(n), 1560, 330 + 173 * n, 1.0) for n in range(12)])
 check("a ruler beside the page is no print", C._with_sparse_print(ruler, near, [130, 300, 1650, 2420])[2] < 1300, C._with_sparse_print(ruler, near, [130, 300, 1650, 2420]))
+long = page(text[1:] + [("The quick brown fox jumps over the lazy dog and the cat 198", 130, rows[0], 1.5)])
+check("a few lines longer than the others keep their end, past the measured box", left_after(long, [128, 440, 1100, 2420], "R", 1330, 1690) > 0.95, left_after(long, [128, 440, 1100, 2420], "R", 1330, 1690))
 smudge = page(text)
 cv2.ellipse(smudge, (1500, 1300), (60, 200), 10, 0, 360, (90, 90, 90), -1)
 check("a smudge is no print", C._with_sparse_print(smudge, near, [130, 300, 1650, 2420])[2] < 1300)

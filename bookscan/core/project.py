@@ -17,8 +17,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .system import pid_alive
-from . import places, prefs
+from . import places, prefs, workplace
 from .config import SCANS_ROOT
+from . import finished as FIN
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -121,8 +122,11 @@ class Project:
         self.root = Path(root).expanduser().resolve()
         self.name = self.root.name
         places.require_connected(self.root)
+        workplace.settle(self.root)
+        gone = workplace.away(self.root)               # the work files lie on a disk that is not connected: the book can be looked at
         for sub in ("raw", "cache/geometry", "cache/processed", "cache/ocr", "calibration", "pdf", "debug", "pages"):
-            (self.root / sub).mkdir(parents=True, exist_ok=True)
+            if not (gone and sub.startswith("cache/")):
+                (self.root / sub).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "project.db", timeout=10, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -175,6 +179,7 @@ class Project:
     # ---------- lock ----------
     def check_lock(self):
         """Raise ProjectLocked with an understandable message if another program is using the project."""
+        workplace.need(self.root)
         if self._lock_path.exists():
             try:
                 pid = int(self._lock_path.read_text().strip())
@@ -187,7 +192,14 @@ class Project:
                 raise ProjectLocked(f"The project is currently in use by another program (process {pid}) - "
                                     "e.g. a scan in the terminal. Stop it there or delete the .lock file in the project folder.")
 
+    def need_raw(self):
+        """For everything that makes something from the raw pictures or adds to them: an error when they were deleted for good."""
+        from . import rawgone
+        rawgone.need(self.root)
+
     def lock(self):
+        workplace.need(self.root)
+        self.need_raw()
         if self._lock_path.exists():
             try:
                 pid = int(self._lock_path.read_text().strip())
@@ -222,7 +234,7 @@ class Project:
             d[r[0]] = json.loads(r[1])
         return d
 
-    PER_BOOK = ("expected_pages",)                 # what belongs to one book alone and is not handed on to the next
+    PER_BOOK = ("expected_pages", "scan_range", "return_by")                 # what belongs to one book alone and is not handed on to the next
     PER_BOOK_META = ("language", "rights")         # of the details of a book these hold for a series or a shelf
 
     def copy_setup_from(self, other: "Project") -> list[str]:
@@ -318,6 +330,7 @@ class Project:
         return mx + 1
 
     def _raw_path(self, cid: int, ts: float) -> Path:
+        self.need_raw()
         stamp = datetime.fromtimestamp(ts).strftime("%Y%m%d-%H%M%S")
         sub = self.root / "raw" / f"s{cid // 10000:02d}"
         sub.mkdir(parents=True, exist_ok=True)
@@ -440,10 +453,11 @@ class Project:
     def forecast(self) -> dict:
         """Disk space for the rest of the book: free space, what the missing pages will need, and the next printed page number
         to expect (last printed number seen + 1). Needs the setting expected_pages for the rest; without it only free space."""
+        from . import goal
         from .system import free_gb
         pages = self.pages()
         free = free_gb(self.root)
-        exp = int(self.setting("expected_pages") or 0)
+        exp = goal.length(self)
         left = max(0, exp - len(pages)) if exp else None
         need = round(left * self.PAGE_MB / 1000, 1) if left is not None else None
         peak = round(max(exp, len(pages)) * self.PEAK_MB / 1000, 1)
@@ -661,6 +675,8 @@ class Project:
     # ---------- consistency ----------
     def check_consistency(self) -> list[str]:
         """Register orphaned raw files and flag missing ones. Returns messages."""
+        if (self.root / "raw_gone.json").exists():
+            return []                                     # deleted on purpose: the pages stay in the book
         msgs = []
         known = {r["file"]: r["id"] for r in self.db.execute("SELECT id, file FROM captures")}
         for f in sorted((self.root / "raw").rglob("s*.tmp")):
@@ -743,5 +759,5 @@ class Project:
             **{k: self.get_meta(k) or "" for k in ("author", "year", "series", "keywords", "status")},
             "front": next((q.capture_id for q in pages if q.overrides.get("mode") == "cover"), pages[0].capture_id if pages else None),
             "front_key": next((q.key for q in pages if q.overrides.get("mode") == "cover"), pages[0].key if pages else None),   # the straightened cover for thumbnails
-            "exported": any((self.root / "pdf").glob("*.pdf")) if (self.root / "pdf").is_dir() else False,
+            "exported": FIN.exported(self.root), "return_by": self.setting("return_by"), "scan_range": self.setting("scan_range"),
         }

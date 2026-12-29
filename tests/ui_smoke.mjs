@@ -84,7 +84,7 @@ async function main() {
     await ev("document.querySelector('#pgrid .pg').click()"); await sleep(800);
     check("page detail opens", !(await ev("document.querySelector('#modal').classList.contains('hidden')")));
     await ev("document.querySelector('#dSeg button[data-k=compare]').click()"); await sleep(500);
-    check("compare slider present", (await ev("!!document.querySelector('#cmpR')")) === true);
+    check("compare: camera picture beside the finished page", (await ev("!!document.querySelector('#cmpRaw')")) === true);
     // mark an area: drag over the output picture, the marking is stored and drawn
     await ev("document.querySelector('#dEdit').click()"); await sleep(1500);
     await ev("(()=>{const l=document.querySelector('#edPaper'),r=document.querySelector('#edImg').getBoundingClientRect();l.setPointerCapture=()=>{};const f=(n,x,y)=>l['on'+n]({preventDefault(){},pointerId:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y});f('pointerdown',0.2,0.2);f('pointermove',0.5,0.3);f('pointerup',0.5,0.3)})()"); await sleep(1000);

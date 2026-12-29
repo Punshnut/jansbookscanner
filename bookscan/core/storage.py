@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import clean
 
-KEEP = {"raw", "pdf", "backup", "calibration", "project.db", "project.db-wal", "project.db-shm", "project.json", "events.jsonl",
+KEEP = {"raw", "pdf", "backup", "calibration", "project.db", "project.db-wal", "project.db-shm", "project.json", "finished.json", "work.json", "raw_gone.json", "burned.json", "events.jsonl",
         "corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json", "fill_wanted.json", "notes", "metadata.json"}
 ASIDE = {"duplicates", "alternates"}                     # shots that were set aside (a double, a second shot): listed, never removed by the program
 MAX_CHILDREN = 30
@@ -47,6 +47,12 @@ def _walk(path: Path, seen: set) -> int:
                 seen.add(key)
             total += st.st_size
     return total
+
+
+def _work(root: Path, seen: set) -> int:
+    """Bytes of the work files when they lie on another disk (the walk through the book does not follow the link)."""
+    cache = root / "cache"
+    return _walk(Path(os.path.realpath(cache)), seen) if cache.is_symlink() and cache.is_dir() else 0
 
 
 def _rebuild_map() -> dict[str, tuple[str, str, str]]:
@@ -90,7 +96,7 @@ def tree(root: Path) -> dict:
             continue
         p = Path(e.path)
         before = set(seen)
-        node = {"name": e.name, "rel": e.name, "mb": round(_walk(p, seen) / 2**20, 2), "dir": e.is_dir()}
+        node = {"name": e.name, "rel": e.name, "mb": round((_work(root, seen) if e.name == "cache" and e.is_symlink() else _walk(p, seen)) / 2**20, 2), "dir": e.is_dir()}
         if e.name in rebuild:
             node.update(kind="rebuild", key=rebuild[e.name][0], level=rebuild[e.name][1], note=rebuild[e.name][2])
         elif e.name in KEEP:
@@ -138,9 +144,14 @@ def total_mb(root: Path, ttl: float = 120.0) -> float:
     hit = _TOTALS.get(key)
     if hit and now - hit[0] < ttl:
         return hit[1]
-    mb = round(_walk(Path(root), set()) / 2**20, 1)
+    seen: set = set()
+    mb = round((_walk(Path(root), seen) + _work(Path(root), seen)) / 2**20, 1)
     _TOTALS[key] = (now, mb)
     return mb
+
+
+def size_mb(folder: Path) -> float:
+    return _walk(Path(folder), set()) / 2**20
 
 
 def forget(root: Path | None = None):
@@ -157,6 +168,9 @@ def remove_parts(root: Path, keys: list[str]) -> float:
     bad = [k for k in keys if k not in known]
     if bad:
         raise ValueError(f"Unknown part: {', '.join(bad)}")
+    clean.spared(root)
+    if "processed" in keys:
+        clean.note_sizes(root)
     freed = 0.0
     for item in clean.plan(root):
         if item["key"] in keys:

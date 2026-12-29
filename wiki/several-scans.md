@@ -25,5 +25,5 @@ Switch it on for a book in *Settings > Capture > Several separate scans of this 
 - **Scans side by side:** in the page dialog (Pages, click a page) the button *Scans side by side* shows the page and its counterpart in
   each other scan next to each other, once an export has matched them.
 
-What is not built yet (on the roadmap): filling parts that are hidden in one scan from another, choosing the best picture per page, one
+What is not built yet: filling parts that are hidden in one scan from another, choosing the best picture per page, one
 combined export from two or three scans, and merging an imported photo series or PDF with a scan taken with the camera.

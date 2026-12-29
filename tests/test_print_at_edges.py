@@ -64,7 +64,7 @@ img = page()
 cv2.putText(img, "8 Embedded System   518", (300, 130), FONT, 1.1, (30, 30, 30), 2, cv2.LINE_AA)
 img[200:260, 600:1300] = 120                                       # a grey picture right below the head
 check("a grey picture below it is no head band: nothing above it is painted over",
-      dark(P._keep_head_strip(img, img.copy()), 90, 160) == dark(img, 90, 160))
+      dark(P._keep_head_strip(img, img.copy(), P.Lt.printed_head(img)), 90, 160) == dark(img, 90, 160))
 
 img = page()                                                       # the title bar of a pictured window: as wide and as high as a head band
 cv2.putText(img, "8 Embedded System   518", (300, 130), FONT, 1.1, (30, 30, 30), 2, cv2.LINE_AA)
@@ -100,4 +100,28 @@ words[1900:1930, 301:1400:9] = True
 words[400:900, 1550:1560] = True                                    # something beside the page, not on a line
 check("a caption that runs past its picture sets the edge", 1380 < P.lines_run_to(words, 1000) < 1420)
 check("without such a line the picture's edge counts", P.lines_run_to(words[:1500], 1000) == 1000)
+img = page()                                                       # a big black picture right below the running head is no head band
+cv2.putText(img, "8.4 OrCAD-Capture   639", (300, 110), FONT, 1.1, (30, 30, 30), 2, cv2.LINE_AA)
+img[170:700, 200:1500] = 20
+check("the running head above a black picture stays", C.wipe_above_band(img)[1] == 0)
+img[0:160] = 245
+for x in range(60, 1660, 12):                                      # the mat's ruler: ticks, and a number of two digits every centimetre
+    img[60:90, x:x + 3] = 30
+for k, x in enumerate(range(60, 1600, 110)):
+    cv2.putText(img, str(10 + k), (x, 50), FONT, 0.9, (30, 30, 30), 2, cv2.LINE_AA)
+check("the ruler of the mat there goes", C.wipe_above_band(img)[1] == 1)
+
+img = page()                                                       # the imprint under the first page of a chapter
+img[1960:] = 245
+for k, line in enumerate(("Der Autor, exklusiv lizenziert an den Verlag, ein", "Teil des Verlags 2022", "Assembler, https://doi.org/10.1007")):
+    cv2.putText(img, line, (200, 2240 + 34 * k), FONT, 0.8, (30, 30, 30), 2, cv2.LINE_AA)
+check("three small lines at the foot are no ruler", C.wipe_ruler_strips(img)[1] == 0)
+
+img = page()                                                       # a footnote under its rule, paper above it
+img[1960:] = 245
+img[2200:2203, 200:560] = 30
+cv2.putText(img, "In der Praxis genuegt es, wenn das Wort", (240, 2240), FONT, 0.8, (30, 30, 30), 2, cv2.LINE_AA)
+check("the rule above a footnote stays", C.wipe_foot_streaks(img)[1] == 0)
+img[2204:2300] = 245
+check("a lone dash at the foot goes", C.wipe_foot_streaks(img)[1] == 1)
 sys.exit(1 if bad else 0)

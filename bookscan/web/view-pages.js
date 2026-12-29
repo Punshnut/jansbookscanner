@@ -74,7 +74,7 @@ async function viewPages() {
     $("#findRes").innerHTML = `<div class="card" style="margin-top:10px">${rows.length ? `<div class="hint">${esc(t("{n} pages contain it", { n: rows.length }))}</div><div class="row" style="gap:6px;margin-top:6px">${rows.slice(0, 80).map((r) => `<button class="b" data-fp="${r.pos}">${esc(t("Page {n}", { n: r.pos }))}${r.label ? " (" + esc(r.label) + ")" : ""}${r.count ? " ×" + r.count : ""}${r.tables ? " · " + esc(t("Tables")) : ""}${r.formulas ? " · " + esc(t("Formulas")) : ""}</button>`).join("")}</div>` : esc(t("Nothing found (the text comes from the last export with OCR)."))}</div>`;
     $("#findRes").querySelectorAll("[data-fp]").forEach((b) => (b.onclick = () => { const pg = S.pages[Number(b.dataset.fp) - 1]; if (pg) pageDetail(pg, "render"); }));
   };
-  let kind = "thumb", flt = "all";
+  let kind = "thumb", flt = S.wantFilter || "all"; S.wantFilter = "";
   const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
   const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
   const rawHint = () => { $("#rawHint").textContent = kind === "thumb" ? t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page.") + " " : ""; };
@@ -166,48 +166,6 @@ function duplicateCompare(p, otherScan) {
     toast(t("Page moved to the trash"), "", { label: t("Undo"), fn: async () => { await api(P("restore"), "POST", { scan: drop.scan }); viewPages(); } });
   }));
 }
-// correct the recognised text by hand: click a word on the page, type, Enter. Doubtful words are outlined; kept in the project,
-// applied on the next export (the text layer of the PDFs, the full text and the EPUB follow)
-async function textView(p) {
-  const box = $("#dView");
-  box.innerHTML = `<div class="hint">${esc(t("Loading the text …"))}</div>`;
-  const d = await api(P(`text/${p.pos}/words`)).catch(() => null);
-  if (!d || !d.ready) { box.innerHTML = `<div class="card">${esc(t("The text of this page has not been read yet - export the book first."))}</div>`; return; }
-  box.innerHTML = `<div class="row" style="margin-bottom:6px"><span class="hint">${esc(t("Click a word to correct it. Outlined: the recognition was unsure. Green: corrected by you."))}</span><span class="sp"></span><button class="b" id="tSecond">${esc(t("Second opinion"))}</button></div>
-    <div class="txt"><img class="big" src="/api/${P("images/page/" + p.key)}?w=1400"><div class="tw"></div></div>`;
-  const layer = box.querySelector(".tw");
-  showHits(p, box.querySelector(".txt"));            // the word searched for stands marked in the text view too
-  const alt = {};                          // second opinion: word index -> the other reading
-  const paint = () => { layer.innerHTML = d.words.map((w, n) => `<i data-n="${n}" class="${w[7] ? "fix" : alt[w[0]] ? "alt" : w[2] < 80 ? "doubt" : ""}" title="${esc(alt[w[0]] ? w[1] + " / " + alt[w[0]] : w[1])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""); };
-  paint();
-  $("#tSecond").onclick = async () => {
-    const b = $("#tSecond"); b.disabled = true; b.textContent = t("Reading again …");
-    const r = await api(P(`text/${p.pos}/second`)).catch(() => null);
-    b.disabled = false; b.textContent = t("Second opinion");
-    if (!r || !r.ready) return toast(t("No second reading possible - export the book first"), "bad");
-    r.diff.forEach((x) => (alt[x[0]] = x[2])); paint();
-    toast(r.diff.length ? t("{n} words read differently the second time (purple)", { n: r.diff.length }) : t("Both readings agree"), "ok");
-  };
-  layer.onclick = (e) => {
-    const el_ = e.target.closest("i"); if (!el_) return; const w = d.words[+el_.dataset.n];
-    layer.querySelectorAll("input,label.nm,button.sg").forEach((x) => x.remove());
-    const inp = document.createElement("input"); inp.value = w[1]; inp.className = "wi";
-    inp.style.cssText = `left:${w[3] * 100}%;top:${Math.min(w[6] * 100, 96)}%;min-width:${Math.max((w[5] - w[3]) * 100, 8)}%`;
-    const nm = el(`<label class="nm" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 30px)"><input type="checkbox"> ${esc(t("a name: leave it alone from now on"))}</label>`);
-    layer.append(inp, nm); inp.focus(); inp.select();
-    if (alt[w[0]]) { const sg = el(`<button class="b sg" style="left:${w[3] * 100}%;top:calc(${Math.min(w[6] * 100, 96)}% + 54px)">${esc(t("Other reading"))}: ${esc(alt[w[0]])}</button>`); sg.onclick = (ev) => { ev.stopPropagation(); inp.value = alt[w[0]]; inp.focus(); }; layer.append(sg); }
-    const stop = (ev) => ev.stopPropagation();
-    inp.onclick = stop; nm.onclick = stop;
-    inp.onkeydown = async (ev) => {
-      ev.stopPropagation();
-      if (ev.key === "Escape") { inp.remove(); nm.remove(); return; }
-      if (ev.key !== "Enter") return;
-      const text = inp.value.trim(); if (!text || /\s/.test(text)) { toast(t("One word, no spaces"), "bad"); return; }
-      await api(P(`text/${p.pos}/word`), "POST", { index: w[0], original: w[8], text, name: nm.querySelector("input").checked });
-      w[1] = text; w[7] = text !== w[8]; w[2] = 100; paint(); toast(t("Saved - takes effect on the next export"), "ok");
-    };
-  };
-}
 /**
  * Modal for one page: image variants, findings and all per-page actions, with previous/next navigation.
  */
@@ -280,7 +238,7 @@ function pageDetail(p, view) {
     await api(P("notes"), "POST", { key: p.key, text, quote: $("#dNoteQ").value.trim() });
     $("#dNoteT").value = ""; $("#dNoteQ").value = ""; paintNotes(); toast(t("Note saved - it goes into the next export (notes and cards)"), "ok");
   };
-  const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; if (list[k]) pageDetail(list[k], S.hl ? "render" : undefined); };
+  const nav = (d) => { const list = S.shown && S.shown.length ? S.shown : S.pages; const k = list.findIndex((x) => x.pos === p.pos) + d; const on = $("#dSeg .on"); if (list[k]) pageDetail(list[k], S.hl ? "render" : on ? on.dataset.k : undefined); };      // the next page in the same view
   $("#dPrev").onclick = () => nav(-1); $("#dNext").onclick = () => nav(1);
   paintStrip(p);
   api(P("scans/pairs") + "?key=" + encodeURIComponent(p.key)).then((pairs) => {      // the same page in another scan of the book: a view beside it
@@ -304,7 +262,7 @@ function pageDetail(p, view) {
     }
     if (k === "render") { showHits(p); paintMarks(); }
   };
-  if (view === "render") { const b = document.querySelector('#dSeg [data-k="render"]'); if (b) b.click(); }
+  if (view && view !== "page") { const b = document.querySelector(`#dSeg [data-k="${view}"]`); if (b) b.click(); }
   $("#dApplyTo").onclick = async () => {              // the first double page right, then the rest of the book the same way - any page can still differ
     if ($("#dMode").value !== (p.mode || "auto")) await api(P(`pages/${p.pos}/mode`), "POST", { mode: $("#dMode").value });
     await api(P(`pages/${p.pos}/type`), "POST", { type: $("#dTyp").value });
@@ -336,7 +294,7 @@ function paintStrip(p) {
   const at = S.pages.findIndex((x) => x.pos === p.pos), from = Math.max(0, Math.min(at - 4, S.pages.length - 9));
   const box = $("#dStrip");
   box.replaceChildren(...S.pages.slice(from, from + 9).map((x) => {
-    const b = el(`<button type="button" class="${x.pos === p.pos ? "on" : ""}" title="${esc(t("Page {n}", { n: x.pos }))}"${x.pos === p.pos ? ' aria-current="true"' : ""}><img loading="lazy" alt="" src="/api/${P("images/thumb/" + x.key)}">${labelBadge(x, true)}<small>#${x.pos}</small></button>`);
+    const b = el(`<button type="button" data-pos="${x.pos}" class="${x.pos === p.pos ? "on" : ""}" title="${esc(t("Page {n}", { n: x.pos }))}"${x.pos === p.pos ? ' aria-current="true"' : ""}><img loading="lazy" alt="" src="/api/${P("images/thumb/" + x.key)}">${labelBadge(x, true)}<small>#${x.pos}</small></button>`);
     b.onclick = () => pageDetail(x, S.hl ? "render" : undefined);
     return b;
   }));
@@ -381,23 +339,44 @@ function scansView(p, pairs) {
   const pic = (project, key, label) => `<figure class="scanpane"><img class="big" src="/api/projects/${encodeURIComponent(project)}/images/page/${encodeURIComponent(key)}?w=900" alt=""><figcaption class="hint">${esc(label)}</figcaption></figure>`;
   $("#dView").innerHTML = `<div class="hint">${esc(t("The same page in the other scans of this book."))}</div><div class="scanrow">${pic(S.project, p.key, name(S.project))}${pairs.map((x) => pic(x.name, x.key, name(x.name))).join("")}</div>`;
 }
-function compareView(p) {
+/** Compare: the camera picture beside the finished page, both there already; the levels of the paper clean-up are made when asked for. */
+function compareView(p, paper) {
+  const seg = `<div class="seg" id="cmpWhat" style="margin-bottom:8px"><button data-w="pair"${paper ? "" : ' class="on"'}>${esc(t("Raw image and result"))}</button><button data-w="paper"${paper ? ' class="on"' : ""}>${esc(t("Paper clean-up"))}</button></div>`;
+  const wire = () => ($("#cmpWhat").onclick = (e) => { const b = e.target.closest("button"); if (b) compareView(p, b.dataset.w === "paper"); });
+  if (!paper) {
+    const pic = (src, name, id) => `<figure><img alt="" id="${id}" src="${src}"><figcaption>${esc(name)}</figcaption></figure>`;
+    $("#dView").innerHTML = `${seg}<div class="pair">${pic(`/api/${P("images/thumb/" + p.key)}?w=1200`, t("Raw image"), "cmpRaw")}${pic(`/api/${P("images/render/" + p.key)}?w=1400`, t("Result"), "cmpOut")}</div>`;
+    $("#cmpRaw").onerror = function () { this.onerror = null; this.src = `/api/${P("images/raw/" + p.scan)}?w=1200`; };
+    $("#cmpOut").onerror = function () { this.onerror = null; this.src = `/api/${P("images/page/" + p.key)}?w=1400`; };        // not rendered yet: the straightened page
+    return wire();
+  }
   // the same page in the same geometry twice: without the paper clean-up below, with the chosen level above; the line moves over matching places
   const cur = (S.info && S.info.settings && S.info.settings.paper_clean) || "light";
-  let level = cur === "off" ? "light" : cur;
-  const img = (lv, cls, id) => `<img class="big ${cls}" id="${id}" src="/api/${P("images/paper/" + p.key)}?level=${lv}&w=1400">`;
-  const names = { light: t("Gentle"), normal: t("Normal"), strong: t("Strong") };
-  $("#dView").innerHTML = `<div class="seg" id="cmpLv" style="margin-bottom:8px">${Object.keys(names).map((k) => `<button data-k="${k}"${k === level ? ' class="on"' : ""}>${esc(names[k])}</button>`).join("")}</div>
-    <div class="cmp">${img("off", "", "cmpBase")}${img(level, "top", "cmpTop")}</div>
-    <input type="range" min="0" max="100" value="50" id="cmpR" style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Paper clean-up"))}: ${esc(t("Off"))}</span><span class="sp"></span><span id="cmpName">${esc(t("Paper clean-up"))}: ${esc(names[level])}</span></div>`;
+  let level = cur === "off" ? "light" : cur, busy = false;
+  const names = { light: t("Gentle"), normal: t("Normal"), strong: t("Strong") }, src = (lv) => `/api/${P("images/paper/" + p.key)}?level=${lv}&w=1400`;
+  $("#dView").innerHTML = `${seg}<div class="seg" id="cmpLv" style="margin:0 0 8px 8px">${Object.keys(names).map((k) => `<button data-k="${k}"${k === level ? ' class="on"' : ""}>${esc(names[k])}</button>`).join("")}</div>
+    <div class="cmp"><img class="big" id="cmpBase" alt="" src="/api/${P("images/page/" + p.key)}?w=1400"><img class="big top hidden" id="cmpTop" alt=""><div class="cmpwait" id="cmpWait" role="status"></div></div>
+    <input type="range" min="0" max="100" value="50" id="cmpR" disabled style="width:100%;margin-top:8px"><div class="row hint"><span>${esc(t("Paper clean-up"))}: ${esc(t("Off"))}</span><span class="sp"></span><span id="cmpName"></span></div>`;
+  wire();
+  const box = $("#cmpWait"), here = () => box.isConnected;
   const upd = () => { $("#cmpTop").style.clipPath = `inset(0 0 0 ${$("#cmpR").value}%)`; };
   $("#cmpR").oninput = upd; upd();
-  $("#cmpLv").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    level = b.dataset.k;
-    document.querySelectorAll("#cmpLv button").forEach((x) => x.classList.toggle("on", x === b));
-    $("#cmpTop").src = `/api/${P("images/paper/" + p.key)}?level=${level}&w=1400`; $("#cmpName").textContent = `${t("Paper clean-up")}: ${names[level]}`;
+  const load = (img, url) => new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+  let base = false;
+  const make = async () => {                                     // one after the other, and only what is wanted last: every level is the whole page once more
+    if (busy) return; busy = true;
+    try {
+      for (let lv = null; here() && lv !== level;) {
+        lv = level; box.innerHTML = `<span class="spin"></span> ${esc(t("Making the comparison …"))}`; box.classList.remove("hidden");
+        if (!base) { const im = new Image(); await load(im, src("off")); if (!here()) return; $("#cmpBase").src = im.src; base = true; if (lv !== level) continue; }
+        await load($("#cmpTop"), src(lv));
+      }
+      if (!here()) return;
+      box.classList.add("hidden"); $("#cmpTop").classList.remove("hidden"); $("#cmpR").disabled = false; $("#cmpName").textContent = `${t("Paper clean-up")}: ${names[level]}`;
+    } catch { if (here()) box.textContent = t("The comparison could not be made: process or export the book first"); } finally { busy = false; }
   };
+  $("#cmpLv").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; level = b.dataset.k; document.querySelectorAll("#cmpLv button").forEach((x) => x.classList.toggle("on", x === b)); make(); };
+  make();
 }
 window.closeModal = closeModal; window.go = go; window.banner = banner;
 

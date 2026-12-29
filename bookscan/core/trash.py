@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import places
+from . import finished, places, workplace
 
 MARK = ".trashed"
 
@@ -53,6 +53,8 @@ def purge(root: Path):
     root = Path(root)
     if not is_trashed(root) or root.parent not in places.roots() or not (root / "project.db").is_file():
         raise ValueError("Only a book in the bin can be deleted for good")
+    finished.forget(root)                               # also what was put on another disk; an error when that is not connected
+    workplace.forget(root)
     shutil.rmtree(root)
 
 

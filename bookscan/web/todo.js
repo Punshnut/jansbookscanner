@@ -40,7 +40,7 @@ async function viewTodo() {
   let books = await api("todos").catch(() => []);
   if (!all) books = books.filter((b) => b.project === S.project);
   const behind = books.filter((b) => b.items.some((i) => i.kind === "export"));
-  setHtml(v, `<h2>${esc(all ? t("Open in all books") : t("Still open"))}</h2>` + (all && behind.length > 1 ? `<div class="row" style="margin-bottom:10px"><button class="b pri" data-allex="1">${esc(t("Export all {n} books that are behind", { n: behind.length }))}</button><span class="hint">${esc(t("One after the other; you can leave the computer to it."))}</span></div>` : "") + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b><button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
+  setHtml(v, `<h2>${esc(all ? t("Open in all books") : t("Still open"))}</h2>` + (all && behind.length > 1 ? `<div class="row" style="margin-bottom:10px"><button class="b pri" data-allex="1">${esc(t("Export all {n} books that are behind", { n: behind.length }))}</button><span class="hint">${esc(t("One after the other; you can leave the computer to it."))}</span></div>` : "") + (books.length ? books.map((b) => `<div class="card" style="margin-bottom:12px"><div class="row"><b class="sp">${esc(b.title)}</b>${dueChip(b.return_by)}<button class="b" data-hand="${esc(b.project)}">${esc(t("Before the book goes back"))}</button></div>
     ${b.items.map((i) => `<div class="row todo ${i.level}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(todoText(i))}</span><button class="b" data-book="${esc(b.project)}" data-go="${TODO_VIEW[i.kind]}">${esc(t("Show"))}</button></div>${(i.findings || []).map((x) => findingRow(b.project, x)).join("")}`).join("")}</div>`).join("")
     : `<div class="card empty">${esc((all ? t("Nothing is open: every book is complete and its files are up to date.") : t("Nothing is open in this book: it is complete and its files are up to date.")))}</div>`));
   v.onclick = async (e) => {
@@ -49,7 +49,7 @@ async function viewTodo() {
       return toast(t("Started"), "ok");
     }
     const act = e.target.closest("[data-fix]"); if (act) return settle(act.closest(".finding"), act.dataset.fix);
-    const h = e.target.closest("[data-hand]"); if (h) return showHandover(h.dataset.hand); const b = e.target.closest("[data-go]"); if (!b) return; setProject(b.dataset.book); await refreshInfo(); go(b.dataset.go); };
+    const h = e.target.closest("[data-hand]") || (e.target.closest("[data-due]") && e.target.closest(".row").querySelector("[data-hand]")); if (h) return showHandover(h.dataset.hand); const b = e.target.closest("[data-go]"); if (!b) return; setProject(b.dataset.book); await refreshInfo(); go(b.dataset.go); };
   pickFinding(v.querySelector(".finding.kf") || v.querySelector(".finding"));
 }
 
@@ -146,12 +146,45 @@ const HANDOVER = () => ({
   findings: (i) => (i.ok ? t("No serious findings left") : t("{n} captures have serious findings", { n: i.count })),
   exported: (i) => (i.ok ? t("The exported files are current") : t("Not exported yet, or changed since")),
 });
+/** How many days are left until the book goes back ("2027-01-31"), and how that is said. */
+const dueDays = (day) => Math.round((new Date(day + "T12:00") - new Date(new Date().setHours(12, 0, 0, 0))) / 864e5);
+function dueText(day) { const n = dueDays(day); return n < 0 ? t("Should be back since {d}", { d: dueDate(day) }) : n === 0 ? t("Goes back today") : n === 1 ? t("Goes back tomorrow") : t("Goes back in {n} days", { n }); }
+const dueDate = (day) => new Date(day + "T12:00").toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" });
+const dueTone = (day) => (dueDays(day) <= 1 ? "bad" : dueDays(day) <= 7 ? "warn" : "ok");
+const dueChip = (day) => (day ? `<button type="button" class="chip due ${dueTone(day)}" data-due title="${esc(dueDate(day))}">${esc(dueText(day))}</button>` : "");
+
+/** What can be done about a line that is still open: the way straight there. */
+const HANDFIX = () => ({
+  complete: (i) => [i.numbers.length ? ["fill", t("Scan the missing pages")] : null, i.binned.length ? ["bin", t("Take out")] : null],
+  end: () => [["scan", t("Continue scanning")]], front_cover: () => [["cover", t("Scan")]], back_cover: () => [["cover", t("Scan")]], spine: () => [["spine", t("Scan")]],
+  placed: () => [["scan", t("Show")]], retakes: () => [["retakes", t("Show")]], exported: () => [["export", t("Export")]],
+});
+async function handFix(name, what) {
+  if (S.scan.running && ["fill", "cover", "spine"].includes(what)) return toast(t("Stop the scan first, then add the missing pages"), "bad");
+  closeModal(); if (name !== S.project) setProject(name); await refreshInfo();
+  if (what === "fill") return startFill();
+  if (what === "bin") return showBinned();
+  if (what === "retakes") { S.wantFilter = "retake"; return go("pages"); }
+  if (what === "cover" || what === "spine") { S.nextKind = what; S.place = "append"; }
+  go(what === "export" ? "export" : "scan");
+}
+/** What is still open as plain lines, for a slip of paper or a message. */
+const handText = (title, list) => [title, ...list.filter((i) => !i.ok).flatMap((i) => [`- ${HANDOVER()[i.key](i)}`, ...(i.findings || []).map((x) => `  - ${x.label ? pageName(x.label) : t("Position {n}", { n: x.pos })}: ${issueText(x).message}`)])].join("\n");
 async function showHandover(name) {
-  const list = await api(`projects/${encodeURIComponent(name)}/handover`);
+  const [list, info] = await Promise.all([api(`projects/${encodeURIComponent(name)}/handover`), api(`projects/${encodeURIComponent(name)}`)]), day = info.settings.return_by || "", part = info.settings.scan_range || "";
   const open_ = list.filter((i) => !i.ok && i.must).length;
   openModal(`<div class="row"><h2 style="margin:0">${esc(t("Before the book goes back"))}</h2><span class="sp"></span><button class="x" onclick="closeModal()" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
-    <p class="big ${open_ ? "badc" : "okc"}">${esc(open_ ? t("Not yet: {n} things need the book", { n: open_ }) : t("You can give the book back"))}</p>
-    ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}</div>${(i.findings || []).map((x) => findingRow(name, x)).join("")}`).join("")}`);
+    <p class="handsay ${open_ ? "badc" : "okc"}">${esc(open_ === 1 ? t("Not yet: one thing needs the book") : open_ ? t("Not yet: {n} things need the book", { n: open_ }) : t("You can give the book back"))}</p>
+    <div class="row handplan"><label>${esc(t("Goes back on"))}<input type="date" id="hoDay" value="${esc(day)}"></label>${day ? dueChip(day) : ""}
+      <label title="${esc(t("Pages outside are never reported as missing"))}">${esc(t("Only these pages"))}<input id="hoPart" size="14" value="${esc(part)}" placeholder="${esc(t("whole book"))}"></label><span class="sp"></span>
+      ${list.some((i) => !i.ok) ? `<button type="button" class="b" id="hoCopy">${esc(t("Copy the list"))}</button>` : ""}</div>
+    ${list.map((i) => `<div class="row todo ${i.ok ? "ok" : i.must ? "bad" : "warn"}"><i class="nicon" aria-hidden="true"></i><span class="sp">${esc(HANDOVER()[i.key](i))}</span>${!i.ok && !i.must ? `<span class="hint">${esc(t("can wait"))}</span>` : ""}${i.ok || !HANDFIX()[i.key] ? "" : HANDFIX()[i.key](i).filter(Boolean).map(([k, label]) => `<button type="button" class="b sm" data-hfix="${k}">${esc(label)}</button>`).join("")}</div>${(i.findings || []).map((x) => findingRow(name, x)).join("")}`).join("")}`);
+  const day_ = $("#hoDay");
+  const keep = async (settings) => { try { await api(`projects/${encodeURIComponent(name)}`, "PATCH", { settings }); } catch { return; /* the message is shown */ } if (name === S.project) refreshInfo().then(refreshGaps); if (S.view === "home") viewHome(); countOpen.at = 0; countOpen(); if (day_.isConnected && !$("#modal").classList.contains("hidden")) showHandover(name); };
+  $("#hoDay").onchange = (e) => { if (!e.target.value || e.target.value >= "2000") keep({ return_by: e.target.value }); };
+  $("#hoPart").onchange = (e) => keep({ scan_range: e.target.value.trim() });
+  if ($("#hoCopy")) $("#hoCopy").onclick = () => copyText(handText(info.title || niceName(name), list));
+  $("#modalBody").querySelectorAll("[data-hfix]").forEach((b) => (b.onclick = () => handFix(name, b.dataset.hfix)));
   $("#modalBody").querySelectorAll("[data-fix]").forEach((b) => (b.onclick = async () => {              // each finding with its picture: look, take again, or it is fine
     const row = b.closest(".finding");
     if (b.dataset.fix === "fine") { await api(`projects/${encodeURIComponent(name)}/advice/scan/dismiss`, "POST", { scan: Number(row.dataset.scan) }); return showHandover(name); }

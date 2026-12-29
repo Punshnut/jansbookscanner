@@ -5,8 +5,10 @@ const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstChild; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 /** Small line icons for square buttons (drawn in the text colour); the button itself keeps an aria-label and a title. */
-const ICONS = { tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
-  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
+const ICONS = { lock: '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>', tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 13l4 4L19 7"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
+/** A time of day for a sentence. German says "16:20 Uhr", which needs the 24 hours whatever the browser is set to; every other language follows the browser. */
+const clockAt = (ms) => new Date(ms).toLocaleTimeString(document.documentElement.lang === "de" ? "de" : [], { hour: "2-digit", minute: "2-digit" });
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const S = { project: localStorage.getItem("project") || null, view: "home", scan: { running: false }, jobs: [], pages: [], issues: [],
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
@@ -52,14 +54,14 @@ function setHtml(box, html) {
   if (old.length) [...box.querySelectorAll(".bar>i, .wmini>i")].forEach((i, k) => {
     const to = i.style.width, from = old[k];
     if (from && to && parseFloat(to) > parseFloat(from) && parseFloat(to) - parseFloat(from) < 30) {   // going back (emptied, restarted) is not animated: the bar jumps at once
-      if (i.closest(".qbars") && i.animate) i.animate([{ width: from, "--w": Math.max(1, parseFloat(from)) }, { width: to, "--w": Math.max(1, parseFloat(to)) }], { duration: 1800, easing: "linear" });      // the queue bars: an animation of their own, no CSS transition to be lost with a repaint
+      if (i.closest(".qbars") && i.animate) i.animate([{ width: from, "--w": Math.max(1, parseFloat(from)) }, { width: to, "--w": Math.max(1, parseFloat(to)) }], { duration: 1800, easing: "steps(10)" });      // the queue bars: an animation of their own, no CSS transition to be lost with a repaint; in steps, a smooth one would keep the graphics chip busy
       else { const w1 = i.style.getPropertyValue("--w"); i.style.width = from; if (w1) i.style.setProperty("--w", Math.max(1, parseFloat(from))); i.getBoundingClientRect(); i.style.width = to; if (w1) i.style.setProperty("--w", w1); } }
   });
   const now = (performance.now() / 1000).toFixed(2);
   box.querySelectorAll(".qbars .bar>i, .wrow .bar>i, .job .bar>i, #work .wmini>i, .progress>i, #work .wring-svg").forEach((i) => i.style.setProperty("--now", now));      // the markup is made anew with every repaint: the animations take up where the clock is (each one by its own period, see style.css), so nothing jumps
   return true;
 }
-const mins = (s) => (s < 90 ? t("less than a minute") : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`);        // (also used by the work bar: it must not depend on the queue script)
+const mins = (s) => (s < 90 ? t("less than a minute") : s >= 3600 ? `${Math.floor(Math.round(s / 60) / 60)} h ${Math.round(s / 60) % 60} min` : `${Math.round(s / 60)} min`);        // (also used by the work bar: it must not depend on the queue script)
 function banner(html) { const b = $("#banner"); if (!html) { b.classList.add("hidden"); return; } b.innerHTML = html; b.classList.remove("hidden"); }
 const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : ""}`;
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };

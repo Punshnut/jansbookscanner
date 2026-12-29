@@ -5,7 +5,7 @@ pages) → page numbers → PDFs → full text → report.
 
 ## Renewing only part of it
 
-The files fall into two groups: the **PDFs** (with what is made from the page pictures) and the **text files** (full text, contents, EPUB, tables, lists, extras). Each group notes how the book stood when it was last written, so the web interface can say what is behind and offer *Renew the PDFs only* or *Renew full text, contents and EPUB only*; on the command line `jbs export <p> --only pdf|text|stale`. The finished PDF blocks are kept between exports; the job says how many it made again. Several books one after another: the *Queue* tab or `jbs export-all`.
+The files fall into two groups: the **PDFs** (with what is made from the page pictures) and the **text files** (full text, contents, EPUB, tables, lists, extras). Each group notes how the book stood when it was last written, so the web interface can say what is behind and offer *Renew the PDFs only* or *Renew full text, contents and EPUB only*; on the command line `jbs export <p> --only pdf|text|stale`. The finished PDF blocks are kept between exports; the job says how many it made again. The report also names the files that were left as they were. Several books one after another: the *Queue* tab or `jbs export-all`.
 
 | File in `pdf/` | Contents |
 |---|---|
@@ -80,6 +80,18 @@ For viewers of libraries and archives (Mirador, Universal Viewer): `./jbs export
 
 `./jbs provenance <p>` (or `export --seal`) writes `<p>_provenance.json`: the checksum of every raw picture and of every file the export wrote, the program version, the date and the settings (no title, author or ISBN). `./jbs verify-copy <p>` checks later that the PDFs still belong to these pictures and that nothing changed. With `--sign <gpg key>` the seal is signed with your key (needs GnuPG); `verify-copy` then checks the signature as well. The raw pictures are never changed by the program, which is what makes the seal meaningful.
 
+## A copy in another folder or on another disk
+
+Three ways, from always to once:
+
+- **Every export:** the setting for a second copy of the finished exports names a folder, for all books or for one.
+- **This export:** right click on a book or a task, *Export and copy to*.
+- **What is there already:** right click on a book, *Finished files > Copy to*; nothing is computed again, and it also works when the raw pictures were deleted.
+
+The files go into `<folder>/<book>`. If the project folder of a book with that name lies there, jbs takes `<book>_files` beside it. When the disk is not connected or has too little room, it says so and writes nothing. The copies are listed in the book (`copies.json`), so that blacking out can remove them as well.
+
+To keep the finished files themselves on another disk instead of a copy, see [Where things lie](settings.md#where-things-lie).
+
 ## Your own commands after an export
 
 `./jbs export <p> --then "<command>"` runs a command of yours when the export is done, for example to copy the PDF somewhere or to start another program. It receives `JBS_PROJECT`, `JBS_PROJECT_DIR`, `JBS_PDF` (the best PDF) and `JBS_OUTPUTS` (JSON: kind to file). Executable files named `after_export*` in `~/Scans/hooks/` run after every export in the same way. Nothing runs unless you ask or put a file there; the commands run with your own rights, so only use ones you wrote or trust.
@@ -128,7 +140,9 @@ Pages > page window > **Black out**: drag over the dewarped page. The pixels are
 before any file is made, so there is nothing under the black: no picture, no hidden text, no searchable word. Notes of such
 a page are left out of the export, and the next export first removes this book's earlier export files in the project's `pdf/` folder.
 
-What this does **not** cover: copies of earlier exports you already saved or sent elsewhere, the raw pictures, and the
+Copies that jbs made in other folders go too; on a disk that is not connected they are removed after the first export once it is back.
+
+What this does **not** cover: files you saved or sent elsewhere yourself, the raw pictures, and the
 project archive (`.jbs`), which all still show everything. Never pass the project folder on; pass on the exported files.
 
 ## Pictures in the text
@@ -218,11 +232,9 @@ The PDFs get a bookmark group **Figures** (German: Abbildungen) with every pictu
 - **EPUB:** the headings become heading elements (`h2`, `h3` ...) with their anchors.
 - **PDF bookmarks** are the same headings, nested by depth (a chapter holds its sections), with the printed table of contents as a bookmark in front and its entries still clickable on the contents pages. Without at least three headings the bookmarks stay as before (the entries of the table of contents, or the chapter pages).
 
-Further ideas for the text exports are on the roadmap (X-1 to X-8).
-
 ## Fonts of the reflowed PDF
 
-The reflowed PDF (in preparation, roadmap R-1 to R-12) is set in **Libertinus** (Serif for the text, Sans for small print), SIL Open Font License 1.1.
+The reflowed PDF ([beta](#the-reflowed-pdf-beta)) is set in **Libertinus** (Serif for the text, Sans for small print), SIL Open Font License 1.1.
 The OFL lets fonts be bundled and embedded with software; the program stays under the AGPL, the font files keep their own free licence (`bookscan/fonts/OFL.txt`).
 No fonts from Google are used. `python3 scripts/fetch_fonts.py` fetches the release and its licence texts once (`--check` says what is there); your own
 `fonts/` folder inside the Scans folder, with the same file names, is used first. Without any font the typesetting falls back to the standard PDF fonts
@@ -243,7 +255,7 @@ Setting `reflow` (`off`, `pages`, `long`, `both`; command line `jbs export <p> -
 - **A look before the whole book:** `jbs export <p> --reflow-preview 8` sets only the first 8 pages anew (as `<p>_reflow_preview.pdf`, keeps your settings and the other
   files), to judge format, size and look first.
 - **Old pages:** a small mark in the margin (`[S. 114]`) where the printed page began (`reflow_marks`); the front and back cover stay the scans.
-- **Pictures, tables, formulas** are cut from the scan and set in; replacing them by newly set ones comes later (roadmap R-9).
+- **Pictures, tables, formulas** are cut from the scan and set in; replacing them by newly set ones comes later.
 - Needs `pip install "jansbookscanner[reflow]"` (fpdf2, pyphen) and the fonts (`python3 scripts/fetch_fonts.py`); without the fonts the standard PDF fonts are used.
 
 **Why does it say 74/96 when the book has 1280 pages?** Straightening and rendering count only the pages that still have to be made. The ones that are there already stand behind it: `74/96 (1184 already done)`. All of them go into the files.

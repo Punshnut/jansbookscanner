@@ -8,10 +8,10 @@ The ET13S foot pedal sends nothing to a Mac; use auto mode, the space bar, or an
 ## Auto and manual
 - **Auto:** detect the page turn, wait for calm (`settle_s`), take `auto_shots` pictures and keep the sharpest. An
   unchanged page is not stored twice.
-- **Manual:** capture only on space/enter or the button.
+- **Manual:** capture only on space/enter or the button. One press is one picture: jbs asks for a second shot only if you chose a cover, spine or similar yourself.
 
 ## Light
-Brightness, clipping, colour cast and glare are rated live and shown as a traffic light with advice. Calibrating the
+Brightness, clipping, colour cast and glare are rated live and shown by the lamp sign next to the page count (circle: all right, triangle: look at it, square: act), with advice. Calibrating the
 lamp once with a white sheet (`calibrate`) removes its two hot spots from all pages.
 
 ## Placement
@@ -30,8 +30,8 @@ A retake that shows another page than the one it was meant for never pushes that
 
 ## Which page is this?
 Each capture gets a fingerprint of its content. A new capture is compared with all earlier ones, not only the last. A page
-that is already in the book is not added again: a clearly better shot replaces the old one, otherwise the new one is dropped
-and the status says "Page N is already there". A capture taken by hand (key, button, pedal) is always kept and replaces nothing - use **Retake** to replace a page. The automatic mode leaves a shot out or replaces one only when the two are clearly the same page: a duplicate is easy to delete, a lost page is not.
+that is already in the book is not added again. The automatic mode looks before it takes a picture: if the pages are there, it takes none,
+says so and waits for the next page. Only a flawed page (marked for a retake, a hand over the print, poor quality) is taken again. With **Take known pages again** (the options of the Scan view) every page is taken again and the better shot stays. Pages you scan afterwards simply go to the end: the next check or export reads their page numbers and moves them into the gap they fill. A capture taken by hand (key, button, pedal) is always kept and replaces nothing - use **Retake** to replace a page. The automatic mode leaves a shot out or replaces one only when the two are clearly the same page: a duplicate is easy to delete, a lost page is not.
 
 Pictures the automatic mode did not take are kept in full in the project folder `duplicates/`. Every export looks at them again: one that shows a page the book does not have is taken over. A page that is in the book twice is counted once in the page numbers; where only one of the two shots has a hand over the print, that one goes to the bin (it can be restored).
 A second shot for reflections is only accepted if it shows the same page. A standing book spine is only suggested (a card

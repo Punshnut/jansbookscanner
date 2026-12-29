@@ -4,7 +4,7 @@
 
 /** What a task is called on the screen: always a proper name with a capital ("Export", "Check"), never the bare word of the program ("export"). */
 const cap = (x) => (x ? x[0].toLocaleUpperCase() + x.slice(1) : x);
-const jobKind = (k) => ({ export: t("Export"), process: t("Process pages"), check: t("Check"), repair: t("Repair"), import: t("Import"), move: t("Move") }[k] || cap(t(k)));
+const jobKind = (k) => ({ export: t("Export"), process: t("Process pages"), check: t("Check"), repair: t("Repair"), import: t("Import"), move: t("Move"), backup: t("Backup"), restore: t("Bring back"), verify: t("Check the backup"), copy: t("Copy files") }[k] || cap(t(k)));
 /** One task as a short phrase that says what it does and where it stands: "Export running", "Export next in the queue", "Check in the queue (no. 3)". */
 function jobPhrase(j, place) {
   if (j.state === "running" || j.state === "paused" || j.paused) return j.paused ? `${jobKind(j.kind)} · ${t("Paused")}` : t("{k} running", { k: jobKind(j.kind) });
@@ -14,6 +14,12 @@ function jobPhrase(j, place) {
 /** The place of a waiting task in the line (1 = next). */
 const queuePlace = (j, jobs = S.jobs || []) => jobs.filter((x) => x.state === "queued").sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.started - b.started).findIndex((x) => x.id === j.id) + 1;
 const liveJobs = () => (S.jobs || []).filter((j) => j.state === "running" || (j.state === "queued" && !(S.view === "scan" && (j.params || {}).auto)));      // (a check that waits for the end of the scan is no news while scanning)
+/** A finished export stays where it was for a few seconds with full bars (the queue takes a breath as long, see REST_S in app/server.py), then it goes. */
+const REST_S = () => (SKIN.choice === "clean" ? 5 : 10);
+const justDone = (j) => j.state === "done" && j.phases > 1 && j.ended && Date.now() / 1000 - j.ended < REST_S();
+const asFull = (j) => ({ ...j, state: "running", finished: true, paused: false, cancel: false, done: j.total || 1, total: j.total || 1, phase: (j.stages || [])[j.phases - 1] || j.phase, nth: j.phases, overall: 100, step: 0, left_s: 0, ready: 0 });
+/** What the work bar shows: the finished one that still stands there, then what runs and waits. */
+const shownJobs = () => [...(S.jobs || []).filter(justDone).map(asFull), ...liveJobs()];
 const STAGE = () => ({ geo: t("straightening"), ocr: t("reading text"), render: t("rendering") });
 
 /** The progress of a job in percent, also between two reports of a slow stage: the bar creeps on by the share of a unit that the measured pace says has passed (never
@@ -25,12 +31,14 @@ function jobOverall(j) {
 }
 /** Time left for the whole export, as the server works it out from what each stage took here before and takes now. */
 function overallLeft(j) {
-  if (j.state !== "running" || !j.phase || j.paused || !j.left_s) return "";
-  return j.left_s < 90 ? t("less than a minute left") : t("about {m} min left", { m: Math.round(j.left_s / 60) });
+  if (j.state !== "running" || j.paused || !j.left_s) return "";
+  return j.left_s < 90 ? t("less than a minute left") : t("about {m} left", { m: mins(j.left_s) });
 }
 
 /** The kind of work of each stage of an export, in the order of the server (PHASES in core/progress.py): the colour of its part of the bars. */
 const PHASE_TONE = ["geo", "geo", "render", "ocr", "text", "text", "pdf", "pdf", "pdf", "text"];
+/** The how-manieth step a job is at, in its own order (an export that checks the book first reads before it draws the pages). */
+const stepNo = (j) => j.nth || j.phase;
 /** What is being done now, as the colour token of the palette (the --p-* colours in style.css). */
 function stageTone(j) {
   if (j && j.phase >= 1 && PHASE_TONE[j.phase - 1]) return PHASE_TONE[j.phase - 1];
@@ -41,31 +49,31 @@ function stageTone(j) {
  * the fill shows its left part. Blended in OKLab: the colours melt into each other without grey in between. */
 const waves = (stops) => `--waves:linear-gradient(in oklab 90deg,${stops.map(([p, c]) => `${c} ${Math.max(0, Math.min(100, p)).toFixed(1)}%`).join(",")});--c0:${stops[0][1]}`;
 const tone = (tn) => `var(--p-${tn})`;
-/** The whole bar is drawn on purpose with a changed scale: the first half is shorter, the middle a little shorter, the last steps are drawn out. It looks better
- * (the beautiful end gets room) and it is nearer to the time, since the steps near the end often hang a little. Pieces of straight lines through these points. */
-const SHOWN = [[0, 0], [50, 28], [75, 48], [100, 100]];
-function barScale(p) {
-  p = Math.max(0, Math.min(100, p));
-  for (let i = 1; i < SHOWN.length; i++) if (p <= SHOWN[i][0]) { const [a, b] = SHOWN[i - 1], [c, d] = SHOWN[i]; return b + (d - b) * (p - a) / (c - a); }
-  return 100;
+/** The stages of a job in the order it goes through them, each with its place on the whole bar: [{k: number from 0, from, to, tone}], in percent. The server deals out the
+ * places (shares in core/progress.py): half by time, half evenly to the kinds of work, so that no border crowds at the end. Stages without work have none. */
+function stageParts(j) {
+  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0), order = (j.stages && j.stages.length ? j.stages : w.map((_, i) => i + 1)).map((n) => n - 1);
+  let c = 0;
+  return sum ? order.filter((k) => w[k] > 0).map((k) => { const from = c; c += 100 * w[k] / sum; return { k, from, to: c, tone: PHASE_TONE[k] || "geo" }; }) : [];
 }
 /** Each stage runs through a few colours, so that the first half is as lively as the end: blue, sky, mint and green early, then cyan, violet, rose and amber. */
 const PHASE_SEQ = [["geo", "sky", "mint"], ["mint", "green"], ["green", "mint", "render"], ["render", "geo", "ocr"], ["ocr", "text"], ["text"], ["text", "pdf"], ["pdf"], ["pdf"], ["text"]];
 const seqOf = (k, fallback) => PHASE_SEQ[k] || [fallback];
+/** The stops of the whole bar of an export as [place on the track, colour name]: the same colours the bar is drawn with (see overallWaves). */
+function overallStops(j) {
+  const stops = stageParts(j).flatMap((p) => { const seq = seqOf(p.k, p.tone); return seq.map((tn, i) => [p.from + (p.to - p.from) * (i + 0.5) / seq.length, tn]); });
+  return stops.length ? stops : [[0, stageTone(j)]];
+}
 /** The whole export: the colours of each stage at even places inside its share of the track (the shares are the weights the server works out). A stage that
  * is done keeps its colours; the bar needs no memory, so it looks the same after a reload. */
 function overallWaves(j) {
-  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
-  if (!sum) return waves([[0, tone(stageTone(j))], [100, tone(stageTone(j))]]);
-  const stops = []; let c = 0;
-  w.forEach((x, k) => { if (x > 0) { const seq = seqOf(k, PHASE_TONE[k] || "geo"); seq.forEach((tn, i) => stops.push([barScale(100 * (c + x * (i + 0.5) / seq.length) / sum), tone(tn)])); } c += x; });
+  const stops = overallStops(j).map(([p, tn]) => [p, tone(tn)]);
   return waves(stops.length > 1 ? stops : [[0, stops[0][1]], [100, stops[0][1]]]);
 }
 /** The step that is running: the last colour of the stage before at the start, then the colours of this stage one after the other over the whole bar. */
 function stepWaves(j, pct) {
-  const w = (j.weights || []).map(Number), k = (j.phase || 1) - 1, seq = seqOf(k, stageTone(j));
-  let prev = null;
-  for (let i = k - 1; i >= 0; i--) if (w[i] > 0 || !w.length) { const s = seqOf(i, PHASE_TONE[i]); prev = s[s.length - 1]; break; }
+  const k = (j.phase || 1) - 1, seq = seqOf(k, stageTone(j));
+  const parts = stageParts(j), at = parts.findIndex((p) => p.k === k), before = at > 0 ? seqOf(parts[at - 1].k, parts[at - 1].tone) : null, prev = before && before[before.length - 1];
   const stops = seq.map((tn, i) => [Math.max(14, 100 * (i + 1) / seq.length * 0.9), tone(tn)]);
   if (prev && prev !== seq[0]) stops.unshift([0, tone(prev)]);
   return waves(stops.length > 1 ? stops : [[0, stops[0][1]], [100, stops[0][1]]]);
@@ -90,13 +98,12 @@ function bgBar(bg) {
   const pct = Math.round((1000 * bg.done) / Math.max(1, bg.total)) / 10, tn = { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo";
   return `<div class="bar all"><i style="width:${pct}%;--w:${Math.max(1, pct)};--busy:${Math.min(2, Math.max(1, ((bg.active || []).length + 1) / 2))};${historyWaves("bg:" + bg.project, pct, tn)}"></i></div>`;
 }
-/** The stages of an export as parts of the track: [start, end] in percent for the stage that runs and the borders between all stages that are part of it. */
+/** What is drawn of them: [start, end] in percent of the kind of work that runs, and the borders between the kinds of work (the three PDFs are one part). */
 function stageSpans(j) {
-  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0);
-  if (!sum) return { here: null, borders: [] };
-  let c = 0, here = null; const borders = [];
-  w.forEach((x, k) => { if (x > 0) { if (k + 1 === j.phase) here = [barScale(100 * c / sum), barScale(100 * (c + x) / sum)]; c += x; if (c < sum - 0.01) borders.push(barScale(100 * c / sum)); } });
-  return { here, borders };
+  const kinds = [];
+  for (const p of stageParts(j)) { const last = kinds[kinds.length - 1]; if (last && last.tone === p.tone && !(p.k === 9 || last.ks.includes(9))) { last.to = p.to; last.ks.push(p.k); } else kinds.push({ from: p.from, to: p.to, tone: p.tone, ks: [p.k] }); }
+  const now = kinds.find((x) => x.ks.includes(j.phase - 1));
+  return { here: now ? [now.from, now.to] : null, borders: kinds.slice(1).map((x) => x.from) };
 }
 const hairs = (ps, c) => `linear-gradient(90deg,${ps.map((p) => `transparent calc(${p.toFixed(2)}% - .07%),${c} calc(${p.toFixed(2)}% - .07%),${c} calc(${p.toFixed(2)}% + .07%),transparent calc(${p.toFixed(2)}% + .07%)`).join(",")})`;      // ONE picture (shares of the track, as fine on the fill as beside it)
 /** The thin bar of the step that is running. At the very start it breathes (a light runs over the empty track), so it is never a dead line. */
@@ -107,25 +114,26 @@ function stepBar(j, pct) {
  * has a light field on the track (you see how much of it is still to come),  */
 function overallBar(j) {
   if (!j.phase || j.state !== "running") return "";
-  const real = Math.min(100, Math.round(jobOverall(j) * 10) / 10), pct = Math.round(barScale(real) * 10) / 10, sp = stageSpans(j);
+  const pct = Math.min(100, Math.round(jobOverall(j) * 10) / 10), sp = stageSpans(j);
   const here = sp.here ? `--here:linear-gradient(90deg,transparent ${sp.here[0].toFixed(2)}%,var(--p-field) ${sp.here[0].toFixed(2)}% ${sp.here[1].toFixed(2)}%,transparent ${sp.here[1].toFixed(2)}%);` : "";
   const ticks = sp.borders.length ? `--ticks:${hairs(sp.borders, "var(--p-tick)")};` : "";
-  return `<div class="bar all ${j.paused ? "paused" : ""} ${real < 1.5 && !j.paused ? "starting" : ""} ${real >= 100 ? "full" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: j.phase, n: j.phases }))} · ${real} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i></div>`;
+  return `<div class="bar all ${j.paused ? "paused" : ""} ${pct < 1.5 && !j.paused ? "starting" : ""} ${pct >= 100 ? "full" : ""} ${j.finished ? "finished" : ""}" style="${here}${ticks}" title="${esc(t("Whole export: step {d} of {n}", { d: stepNo(j), n: j.phases }))} · ${pct} %"><i style="width:${pct}%;--w:${Math.max(1, pct)};${overallWaves(j)}"></i></div>`;
 }
 
 /** What work that starts by itself is waiting for. */
 function autoSay(j) {
   if (j.waits_for === "scan") return t("waits until the scan has ended");
   if (j.waits_for === "switch") return t("waits: computing in the background is switched off");
-  return j.starts_at ? t("starts by itself at {c} if nothing is scanned until then", { c: new Date(j.starts_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : t("starts by itself some minutes after the scan");
+  return j.starts_at ? t("starts by itself at {c} if nothing is scanned until then", { c: clockAt(j.starts_at * 1000) }) : t("starts by itself some minutes after the scan");
 }
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
 function jobSay(j, withTime = true) {
   if (j.state === "queued") return (j.params || {}).auto ? autoSay(j) : cap(t("waiting in the queue"));
+  if (j.finished) return cap(t("done"));
   if (j.cancel) return t("stopping …");
   if (j.paused) return t("Paused");
   const parts = [];
-  if (j.phase && j.phases > 1) parts.push(t("step {d} of {n}", { d: j.phase, n: j.phases }));
+  if (j.phase && j.phases > 1) parts.push(t("step {d} of {n}", { d: stepNo(j), n: j.phases }));
   parts.push(tsrv(j.stage));
   if (j.total) parts.push(`${j.done}/${j.total}` + (j.ready ? ` (${t("{n} already done", { n: j.ready })})` : ""));      // the count is what is left to do: without this it looks as if pages were missing
   const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
@@ -134,7 +142,7 @@ function jobSay(j, withTime = true) {
 }
 /** The time part of a job on its own: "about 2 min left · done around 17:24" (the floating bar sets it right-aligned above the bars). */
 function jobWhen(j) {
-  if (j.state !== "running" || j.paused || j.cancel) return "";
+  if (j.state !== "running" || j.paused || j.cancel || j.finished) return "";
   const left = overallLeft(j) || (typeof timeLeft === "function" ? timeLeft(j).replace(/^ - /, "") : "");
   return [left, j.left_s ? t("done around {c}", { c: endAt(j.left_s) }) : ""].filter(Boolean).join(" · ");
 }
@@ -156,18 +164,11 @@ const viewBox = (() => { let p = null; return () => { if (!p || !p.isConnected) 
 const VW = () => viewBox().width, VH = () => viewBox().height;       // the area a fixed element can use: the window without its scrollbars (measured by a fixed probe)
 
 /** The clock time that is `seconds` from now. */
-const endAt = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const endAt = (seconds) => clockAt(Date.now() + seconds * 1000);
 
-/** The stops of the whole bar of an export as [place on the track, colour name]: the same colours the bar is drawn with (see overallWaves). */
-function overallStops(j) {
-  const w = (j.weights || []).map(Number), sum = w.reduce((a, b) => a + b, 0), stops = []; let c = 0;
-  if (!sum) return [[0, stageTone(j)]];
-  w.forEach((x, k) => { if (x > 0) { const seq = seqOf(k, PHASE_TONE[k] || "geo"); seq.forEach((tn, i) => stops.push([barScale(100 * (c + x * (i + 0.5) / seq.length) / sum), tn])); } c += x; });
-  return stops.length ? stops : [[0, stageTone(j)]];
-}
 /** The colour the bar of this task has just been drawn in at its end: the colour of a ring that shows the same progress. */
 function leadTone(j) {
-  const real = Math.min(100, jobOverall(j) || (j.total ? (100 * j.done) / j.total : 0)), at = barScale(real), stops = overallStops(j);
+  const at = Math.min(100, jobOverall(j) || (j.total ? (100 * j.done) / j.total : 0)), stops = overallStops(j);
   let tn = stops[0][1];
   for (const [p, c] of stops) if (p <= at + 0.01) tn = c;
   return tn;
@@ -180,10 +181,10 @@ function stepTone(j) {
 /** One task for the ring forms. The number in the middle is how far the whole task is (like the lower, thick bar); the arc is how far the step is that runs now
  * (like the upper, thin bar), in the colour that bar has at its end. The same for the running ones, the waiting ones and the work in the background. */
 function workItems() {
-  const items = liveJobs().map((j) => {
+  const items = shownJobs().map((j) => {
     const all = Math.round(j.state === "queued" ? 0 : jobOverall(j) || (j.total ? (100 * j.done) / j.total : 0)), step = j.state === "queued" || !j.total ? 0 : Math.round((100 * j.done) / j.total);
     return { id: j.id, pct: all, step, tone: j.state === "queued" ? "base" : stepTone(j), state: j.paused ? "paused" : j.state, kind: jobKind(j.kind), book: bookTitle(j.project), left: overallLeft(j),
-      what: j.phase && j.phases > 1 ? t("step {d} of {n}", { d: j.phase, n: j.phases }) + (j.total ? ` · ${j.done}/${j.total}` : "") : "" };
+      what: j.phase && j.phases > 1 ? t("step {d} of {n}", { d: stepNo(j), n: j.phases }) + (j.total ? ` · ${j.done}/${j.total}` : "") : "" };
   });
   const bg = bgActive();
   if (bg) { const p = Math.round((100 * bg.done) / Math.max(1, bg.total)); items.push({ id: "bg", pct: p, step: p, tone: { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo", state: "running", kind: t("Background"), book: bookTitle(bg.project), left: "", what: "" }); }
@@ -214,12 +215,13 @@ function workHead() {
 /** Puts the bar where it belongs: unfolded wherever it was dragged and as large as it was made; folded docked at an edge, free along it. */
 function placeWork() {
   const bar = $("#work"); if (!bar || bar.classList.contains("hidden")) return;
-  bar.classList.toggle("col", !!WP.collapsed); bar.classList.toggle("movable", deskBar()); bar.classList.toggle("sized", !WP.collapsed && !!WP.h);
-  bar.dataset.edge = WP.collapsed ? WP.edge || "bottom" : "";
+  const ask = leftOver().length > 0, col = folded();
+  bar.classList.toggle("col", col); bar.classList.toggle("asks", ask); bar.classList.toggle("movable", deskBar()); bar.classList.toggle("sized", !col && !ask && !!WP.h);
+  bar.dataset.edge = col ? WP.edge || "bottom" : "";
   const reset = () => { for (const k of ["left", "top", "right", "bottom", "width", "height"]) bar.style[k] = ""; };
   if (!deskBar()) { reset(); return; }
   const vw = VW(), vh = VH();
-  if (WP.collapsed) {
+  if (col) {
     reset();
     const w = bar.offsetWidth, h = bar.offsetHeight, edge = WP.edge || "bottom", along = WP.along ?? WP.cx ?? 18;
     bar.style.left = bar.style.top = bar.style.right = bar.style.bottom = "auto";             // (the stylesheet has a left and a bottom of its own: every side is said)
@@ -227,8 +229,8 @@ function placeWork() {
     else { bar.style.top = clampN(along, 0, vh - h) + "px"; bar.style[edge] = "0"; }
     return;
   }
-  const w = clampN(WP.w ?? Math.min(440, vw - 36), WORK_MIN_W, vw - 16);
-  bar.style.width = w + "px"; bar.style.height = WP.h ? clampN(WP.h, WORK_MIN_H, vh - 16) + "px" : "";
+  const w = clampN(ask ? Math.max(WP.w ?? 0, 440) : WP.w ?? Math.min(440, vw - 36), WORK_MIN_W, vw - 16);
+  bar.style.width = w + "px"; bar.style.height = WP.h && !ask ? clampN(WP.h, WORK_MIN_H, vh - 16) + "px" : "";
   const h = bar.offsetHeight;
   if (WP.from) {                                              // just unfolded from a docked pill: it opens beside it, on the same edge
     const { edge, along } = WP.from; delete WP.from;
@@ -257,7 +259,7 @@ document.addEventListener("pointerdown", (e) => {
       if (d.includes("w")) x0 = clampN(ev.clientX, 0, x1 - WORK_MIN_W); if (d.includes("e")) x1 = clampN(ev.clientX, x0 + WORK_MIN_W, vw);
       if (d.includes("n")) y0 = clampN(ev.clientY, 0, y1 - WORK_MIN_H); if (d.includes("s")) y1 = clampN(ev.clientY, y0 + WORK_MIN_H, vh);
       WP.x = x0; WP.y = y0; WP.w = x1 - x0; if (d.includes("n") || d.includes("s")) WP.h = y1 - y0;      // only a pull on the top or bottom fixes the height: a pull on the sides keeps it free, so nothing has to scroll as the content changes
-    } else if (WP.collapsed) {                                 // free while dragged, docked when let go
+    } else if (folded()) {                                 // free while dragged, docked when let go
       bar.style.left = clampN(ev.clientX - dx, 0, vw - bar.offsetWidth) + "px"; bar.style.top = clampN(ev.clientY - dy, 0, vh - bar.offsetHeight) + "px"; bar.style.bottom = bar.style.right = "auto";
       return;
     } else { WP.x = clampN(ev.clientX - dx, 0, vw - bar.offsetWidth); WP.y = clampN(ev.clientY - dy, 0, vh - bar.offsetHeight); }
@@ -265,7 +267,7 @@ document.addEventListener("pointerdown", (e) => {
   };
   const up = () => {
     bar.classList.remove("drag"); bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up);
-    if (!zone && WP.collapsed) {
+    if (!zone && folded()) {
       if (!moved) { unfoldWork(); return; }
       const b = bar.getBoundingClientRect(), vw = VW(), vh = VH();
       const near = { left: b.left, right: vw - b.right, top: b.top, bottom: vh - b.bottom };
@@ -296,16 +298,21 @@ function bgActive() {
 }
 function bgSay(bg) { return `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`; }
 
+/** What was not finished when jbs ended is offered in a quiet moment: while other work runs or waits it would only stand in the way, and it comes back when the line is empty. */
+const leftOver = () => ((S.jobs || []).some((j) => j.state === "running" || (j.state === "queued" && !(j.params || {}).auto)) ? [] : (S.jobs || []).filter((j) => j.state === "interrupted"));
+/** Folded, and nothing asks for an answer: the folded forms know running work only, and which form a browser shows is its own memory - the question what to do with
+ * unfinished work was missing in every browser where the bar happened to be folded or very narrow. */
+const folded = () => !!WP.collapsed && !leftOver().length;
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
-  const rows = liveJobs().map((j) => {
+  const rows = shownJobs().map((j) => {
     const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
-    return workRow({ spin: true, title: `<b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
-      bars: `${stepBar(j, pct)}${overallBar(j)}`,
-      actions: `<button class="b ic sm" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}" title="${esc(j.paused ? t("Continue") : t("Pause"))}" aria-label="${esc(j.paused ? t("Continue") : t("Pause"))}">${ico(j.paused ? "play" : "pause")}</button><button class="b ic sm" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Cancel"))}" aria-label="${esc(t("Cancel"))}">${ico("close")}</button>` });
+    return workRow({ spin: j.state === "running" && !j.finished && !j.paused, title: `<b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
+      bars: j.state === "queued" ? "" : `${stepBar(j, pct)}${overallBar(j)}`,
+      actions: j.finished ? "" : `<button class="b ic sm" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}" title="${esc(j.paused ? t("Continue") : t("Pause"))}" aria-label="${esc(j.paused ? t("Continue") : t("Pause"))}">${ico(j.paused ? "play" : "pause")}</button><button class="b ic sm" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Cancel"))}" aria-label="${esc(t("Cancel"))}">${ico("close")}</button>` });
   });
   if (typeof queueLeft === "function" && queueLeft().count > 1) rows.push(workRow({ cls: "qsum", title: `<b>${esc(t("Queue"))}</b>`, hint: esc(queueSummary()) }));      // the times of all of them added up
-  const left = (S.jobs || []).filter((j) => j.state === "interrupted");
+  const left = leftOver();
   if (left.length) {                                  // what was not finished when jbs ended: nothing runs until the user says so
     rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${jobKind(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
       actions: `<button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` }));
@@ -316,7 +323,7 @@ function paintWork() {
   const alone = S.view === "scan" && !liveJobs().length;      // on the scan view only for a task somebody started: the header says that the reading goes on, the queue and every other view offer what was left unfinished
   const here = S.view === "queue" || alone;                  // the queue tab shows all of this itself: the bar would only cover it
   const items = workItems();
-  const body = WP.collapsed ? workPill(items) : workHead() + `<div class="wrows">${rows.join("")}</div>` + workRings(items) + WZ.map((z) => `<i class="wz" data-z="${z}" aria-hidden="true"></i>`).join("");
+  const body = folded() ? workPill(items) : workHead() + `<div class="wrows">${rows.join("")}</div>` + workRings(items) + WZ.map((z) => `<i class="wz" data-z="${z}" aria-hidden="true"></i>`).join("");
   setHtml(bar, here || !rows.length ? "" : body);
   placeWork();
   bar.classList.toggle("hidden", here || !rows.length);
@@ -335,8 +342,8 @@ function paintRings() {
     c.classList.toggle("busy", busy);
     // the disc stays on every picture while the export runs and fills with the runs it has been through; only the turning ring says "this one is being worked on now"
     if (job && job.phase) {
-      const w = job.weights || [], before = w.slice(0, job.phase - 1).reduce((x, y) => x + y, 0), f = Math.round(before + (pos <= job.done ? w[job.phase - 1] || 0 : 0));
-      c.style.setProperty("--run", f); c.dataset.run = `${job.phase}/${job.phases}`;
+      const now = stageParts(job).find((x) => x.k === job.phase - 1), f = now ? Math.round(pos <= job.done ? now.to : now.from) : Math.round(jobOverall(job));
+      c.style.setProperty("--run", f); c.dataset.run = `${stepNo(job)}/${job.phases}`;
     } else { c.style.removeProperty("--run"); delete c.dataset.run; }
     c.classList.toggle("queued", !busy && (queued.has(scan) || (!!job && pos > job.done)));
   });
@@ -354,9 +361,9 @@ function paintRings() {
 document.addEventListener("click", async (e) => {
   const rs = e.target.closest("[data-resume],[data-dismiss]");
   if (rs) {
-    rs.disabled = true;
-    try { await api(rs.dataset.resume ? "jobs/resume" : "jobs/dismiss", "POST", {}); } catch (err) { toast(tsrv(err.message), "bad"); }
-    S.jobs = (S.jobs || []).filter((j) => j.state !== "interrupted"); paintWork(); return;
+    rs.disabled = true; const one = rs.dataset.one;
+    try { await api(rs.dataset.resume ? "jobs/resume" : "jobs/dismiss", "POST", one ? { ids: [one] } : {}); } catch (err) { toast(tsrv(err.message), "bad"); }
+    S.jobs = (S.jobs || []).filter((j) => j.state !== "interrupted" || (one && j.id !== one)); paintWork(); if (typeof paintQueue === "function") paintQueue(); return;
   }
   const p = e.target.closest("[data-pause]");
   if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }

@@ -62,6 +62,39 @@ check("a cover or a single sheet has no gutter", "spine" not in look(table(), sp
 again = look(table([(959, 300), (822, 330), (815, 420), (959, 470)]), before=d)
 moved = look(np.roll(table(), 30, axis=1), before=d)
 check("the gutter is taken over while the book lies still, and looked for again when it moved", again["fold"] is d["fold"] and moved["fold"] is not d["fold"] and 0.02 < moved["spine"][0] - d["spine"][0] < 0.045)
+
+
+# ---- the outline follows the book: the dip at the gutter, rounded corners; neither a sleeve nor a hand pulls it along (capture/outline.py)
+def spread(sleeve=False, hand=False, band=False):
+    im = np.full((720, 960, 3), 12, np.uint8)
+    x = np.arange(130, 831)
+    dip = 26 * np.exp(-np.abs(x - 480) / 60.0)
+    top, bottom = (80 + dip).astype(int), (640 - dip * 0.6).astype(int)
+    for k, a, b in zip(x, top, bottom):
+        im[a:b, k] = 225 - int(70 * np.exp(-abs(k - 480) / 8.0))
+        if band:
+            im[a:a + 24, k] = 105
+    truth = np.zeros(im.shape[:2], np.uint8)
+    truth[im[..., 0] > 60] = 1
+    if sleeve:
+        cv2.fillPoly(im, [np.array([(0, 560), (170, 610), (250, 645), (260, 719), (0, 719)])], (205, 200, 185))
+    if hand:
+        cv2.fillPoly(im, [np.array([(959, 380), (800, 400), (790, 450), (959, 560)])], (120, 150, 205))
+    return im, truth
+
+
+def apart(d, truth):
+    """The share of the book by which the outline and the book differ."""
+    m = np.zeros_like(truth)
+    cv2.fillPoly(m, [(np.array(d["book"]) * [960, 720]).round().astype(np.int32)], 1)
+    return float((m != truth).sum() / truth.sum())
+
+
+for name, kw in (("the dip at the gutter", {}), ("a light sleeve that touches the page", {"sleeve": True}), ("a hand at the edge", {"hand": True}), ("a grey band across the head", {"band": True}),
+                 ("sleeve, hand and band at once", {"sleeve": True, "hand": True, "band": True})):
+    im, truth = spread(**kw)
+    e = apart(look(im), truth)
+    check(f"the outline lies on the book: {name}", e < 0.02, round(e, 4))
 mat = np.full((720, 960, 3), 38, np.uint8)
 mat[::22] = mat[:, ::22] = 150
 check("an empty mat with its grid names nothing", look(mat, details=True) == {})

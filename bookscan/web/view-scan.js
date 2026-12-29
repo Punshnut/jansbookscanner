@@ -60,6 +60,7 @@ function viewScan() {
           <button data-kd="cover"><b>${esc(t("Book cover"))}</b><span>${esc(t("The closed book, one picture"))}</span></button><button data-kd="spine"><b>${esc(t("Book spine"))}</b><span>${esc(t("The book standing on its edge"))}</span></button>
           <button data-kd="flap"><b>${esc(t("Flap with text"))}</b><span>${esc(t("The flap of a jacket, folded open"))}</span></button><button data-kd="foldout"><b>${esc(t("Fold-out"))}</b><span>${esc(t("Map or picture over several pages, from as many pictures as it needs"))}</span></button></div>
           <label class="optc"><input type="checkbox" id="bBurst"><span><b>${esc(t("Burst mode"))}</b><i>${esc(t("Many pictures as fast as the camera delivers them: the best one counts, two more are kept"))}</i></span></label>
+          <label class="optc"><input type="checkbox" id="bRepeat"><span><b>${esc(t("Take known pages again"))}</b><i>${esc(t("Pages that are already in the book are photographed again, and the better picture stays. Off: the automatic mode waits for a new page; only flawed pages are taken again."))}</i></span></label>
           <button class="b" id="bDoc" disabled title="${esc(t("The next capture is the first page of a new document; each document gets its own PDF"))}">${esc(t("New document"))}</button></div></div>
       <div class="opt"><button class="optb" data-opt="place" aria-expanded="false"><small>${esc(t("Place"))}</small><b id="optPlace"></b></button>
         <div class="optp hidden" data-pop="place" id="whereCard"><b>${esc(t("Where does it continue?"))}</b>
@@ -134,6 +135,7 @@ function viewScan() {
   $("#bStop").onclick = () => api("scan/stop", "POST").then(() => toast(t("Scan is stopping …")));
   $("#bPause").onclick = () => api(S.scan.paused ? "scan/resume" : "scan/pause", "POST");
   $("#bShot").onclick = () => { $("#bShot").blur(); takeShot(); };
+  $("#bRepeat").onchange = async () => { await api(P(), "PATCH", { settings: { repeat_shots: $("#bRepeat").checked } }); await refreshInfo(); };      // counts at once, also in a running scan
   $("#bBurst").onchange = async () => { const on = !((S.info || {}).settings || {}).burst_mode; await api(P(), "PATCH", { settings: { burst_mode: on } }); await refreshInfo(); if (S.scan.running) toast(t("Burst mode counts from the next start of the scan")); };
   $("#bDoc").onclick = () => api("scan/newdoc", "POST");
   $("#bFinishDoc").onclick = finishDocument;
@@ -185,10 +187,11 @@ async function pollOverlay() {
 }
 /** A picture by hand, at any time: during a scan it is one more, otherwise a single one after which nothing keeps running. */
 async function takeShot() {
-  if (S.scan.running) return api("scan/trigger", "POST");
-  if (takeShot.busy) return;
+  const single = S.scan.once && !S.scan.shift_pending;             // a single picture ends by itself: the next one is a new one, never a part of it
+  if (S.scan.running && !single) return api("scan/trigger", "POST");
+  if (takeShot.busy) { takeShot.again = true; return; }            // pressed quickly: it is taken right after
   takeShot.busy = true;
-  try { await startScan(true); } finally { setTimeout(() => (takeShot.busy = false), 600); }
+  try { await startScan(true); } finally { setTimeout(() => { takeShot.busy = false; if (takeShot.again) { takeShot.again = false; takeShot(); } }, 400); }
 }
 async function startScan(once) {
   once = once === true;                                          // (also used as a click handler)
@@ -382,7 +385,7 @@ function paintScan() {
   const [cls, , big, sub] = heroState();
   paintHero(s, cls, big, sub);
   paintFlat();
-  const nPages = run ? s.pages : (S.info ? S.info.pages : "-"), exp = ((S.info || {}).settings || {}).expected_pages || 0;
+  const nPages = run ? s.pages : (S.info ? S.info.pages : "-"), exp = (S.info || {}).goal_pages || 0;
   const caps = S.info && typeof S.info.captures === "number" ? S.info.captures : "-";
   let eta = "";
   if (exp && run && s.rate_per_min && typeof nPages === "number" && nPages < exp) eta = " · " + t("about {m} min left", { m: Math.max(1, Math.round((exp - nPages) / (s.rate_per_min * (s.layout === "double" ? 2 : 1)))) });
@@ -400,7 +403,7 @@ function paintScan() {
   paintPresence();
   const at = S.bg || {}, step = `${at.stage || ""}:${(at.active || []).join()}`; if (step !== STRIP.step) { STRIP.step = step; stripFill(true); }          // another step in the background: something may have become a page
   $("#lamp").title = $("#lightTxt").textContent;
-  $("#bBurst").checked = !!((S.info || {}).settings || {}).burst_mode; $("#bMute").checked = !muted();
+  $("#bBurst").checked = !!((S.info || {}).settings || {}).burst_mode; $("#bRepeat").checked = !!((S.info || {}).settings || {}).repeat_shots; $("#bMute").checked = !muted();
   const bg = S.bg, bgOff = ((S.info || {}).settings || {}).background === "off";
   $("#bgWrap").classList.toggle("hidden", bgOff); $("#bgPause").checked = !(bg && bg.user_paused);
   $("#bgInfo").textContent = bg && bg.user_paused ? t("Background work is paused") : bgOff ? t("Background work is off") : !bg || !bg.total ? "" : bg.paused ? t("Background work waits while capturing") :

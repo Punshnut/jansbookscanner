@@ -14,7 +14,7 @@ import numpy as np
 from . import quality as Q
 from . import setup_check
 from .folio_watch import FolioWatch, from_book, read_pair
-from .identity import SURE, FingerprintStore, SAME as SAME_IDENTITY, fingerprint, judge, match, other_view
+from .identity import SURE, FingerprintStore, SAME as SAME_IDENTITY, fingerprint, half_repeat, judge, match, other_view
 from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_blocks, same_page
 import os
 
@@ -572,11 +572,13 @@ class ScanEngine:
         near_usual = len(usual) >= 5 and score >= 78 and score >= usual[len(usual) // 2] - 4.5
         self._scores.append(score)
         grade = "good" if score >= 88 or near_usual else "fair" if score >= 75 else "low"
-        a, b = first, self.pages_total
+        a, b = (rep_pos, rep_pos + len(pids) - 1) if rep_pos else (first, self.pages_total)
         span = f"positions {a}-{b}" if len(pids) > 1 else f"position {b}"      # place in the book, not the printed number
         self.status = {"good": f"Saved {span} in good quality - please turn the page",
                        "fair": f"Saved {span} - quality is fair, please turn the page",
                        "low": f"Saved {span} - quality is low, please check the light and retake if you can"}[grade]
+        if rep_pos and grade != "low":
+            self.status = "These pages were already in the book: the new picture replaces the earlier one - please turn the page"
         hints = list(rep.hints) if rep else []
         if rep is not None and rep.center and rep.coverage >= 0.08:
             self.centers.append(rep.center)
@@ -598,6 +600,8 @@ class ScanEngine:
                 self._sheet_start(img, cid, kind)
             elif suggest_spine:
                 pass                                         # wait for the answer: no second-shot questions for a page that may be a spine
+            elif self.once and kind == "page":
+                pass                                         # one picture by hand is one picture: nothing is asked for, the next key press is the next page
             elif not self._glare_logic(img, cid, kind) and not self._cone_logic(img, cid, kind) and kind != "cover":
                 self._shift_logic(img, cid)
         except Exception as e:  # noqa: BLE001
@@ -957,6 +961,8 @@ class ScanEngine:
             self._wait_for_focus(cam)
             self.refocus = False
         self.burst_saved = False
+        if self._in_the_book(cam):
+            return
         self._hooks("before_capture", wait=HK.BEFORE_WAIT)
         many = bool(self.s.get("burst_mode")) and self.kind == "page"
         n = self._burst_frames() if many else max(1, int(self.s["auto_shots"]))
@@ -1137,6 +1143,54 @@ class ScanEngine:
         except Exception:  # noqa: BLE001
             swallowed("engine._note_repeat")
 
+    def _flawed(self, cid: int) -> str:
+        """Why the shot in the book is worth taking again: "marked" (retake), "hand" (over the print), "low" (poor picture), or "" when it is fine."""
+        if any((q.overrides or {}).get("mark") == "retake" for q in self.p.pages() if q.capture_id == cid):
+            return "marked"
+        row = self.p.db.execute("SELECT info FROM captures WHERE id=?", (cid,)).fetchone()
+        try:
+            info = json.loads((row["info"] if row else None) or "{}")
+        except ValueError:
+            info = {}
+        try:
+            seen = json.loads((self.p.root / "cache" / "hands.json").read_text()).get(str(cid)) or [None, 0]
+        except (OSError, ValueError):
+            seen = [None, 0]
+        if max(float(info.get("hand_on_text") or 0), float(seen[1] or 0)) >= HAND_ON_TEXT:
+            return "hand"
+        score = (info.get("report") or {}).get("score")
+        return "low" if score is not None and score < 75 else ""
+
+    def _in_the_book(self, cam) -> bool:
+        """Asked by the automatic mode before it takes a picture: do these pages stand in the book already? Then nothing is taken and the status says so.
+        A page with a flaw is taken again, and all of them are with the setting `repeat_shots`; the button, key or pedal takes a picture in any case."""
+        if (self.mode != "auto" or self.fill or self.kind != "page" or self.shift_pending or self.replace is not None or self.after is not None
+                or not self.s.get("page_identity", True) or self.p.setting("repeat_shots")):
+            return False
+        frame = cam.latest()[0]
+        if frame is None:
+            return False
+        try:
+            fp = fingerprint(frame)
+            cid, score = self.ident.find(fp)
+            if cid is None or score < SURE or half_repeat(fp, self.ident.get(cid)) or other_view(self._coverage_of(cid), self.report.coverage if self.report else None):
+                return False
+            at = next(((i, q) for i, q in enumerate(self.p.pages(), 1) if q.capture_id == cid), None)
+            if at is None:                                     # it lies in the bin: the page is missing in the book
+                return False
+            flaw = self._flawed(cid)
+        except Exception:  # noqa: BLE001
+            swallowed("engine._in_the_book")
+            return False
+        if flaw:
+            self._why("identity", "the page is already in the book, but that shot has a flaw: taken again", same_as_scan=cid, position=at[0], match=score, flaw=flaw)
+            return False
+        self._why("waiting", "the page is already in the book: no picture is taken", same_as_scan=cid, position=at[0], match=score)
+        name = at[1].label if str(at[1].label or "").isdigit() else at[0]
+        self.state, self.status = "wait_turn", f"Page {name} is already saved in good quality - please turn to a new page"
+        self.last_capture_small = Q.small_gray(frame)          # where the book lies now: the next turn is told from here
+        return True
+
     def _identify(self, img: np.ndarray, rep) -> bool:
         """By content: is this page already in the book (anywhere, not only the last capture)? A better shot replaces the old
         one, a worse one is not kept. Returns False if the capture should not be saved."""
@@ -1160,7 +1214,7 @@ class ScanEngine:
                           same_as_scan=cid, position=j["position"], match=score, half=j["half"])
             return True
         pos, old = j["position"], j["old_score"]
-        better = j["verdict"] == "replace"
+        better = j["verdict"] == "replace" or self._flawed(cid) in ("marked", "hand")      # the score does not see a hand; this shot has none
         if better:
             self._why("identity", "the page is already in the book: the new shot replaces it (it is better)",
                       same_as_scan=cid, position=pos, match=score, new_score=rep.score, old_score=old)
@@ -1295,7 +1349,7 @@ class ScanEngine:
 
     def _hand_in_way(self, cam) -> bool:
         """True while a hand lies over the print (or far on a page without print) in the frame that would be captured now. The automatic mode waits
-        for it to go instead of taking a burst that is refused (Lea's scan: 11 of 30 automatic bursts were lost to a hand that stayed still)."""
+        for it to go instead of taking a burst that is refused (in one scan 11 of 30 automatic bursts were lost to a hand that stayed still)."""
         frame = cam.latest()[0]
         if frame is None or self.kind in (*OUTSIDE, *EXTRA) or (getattr(self, "shift_pending", None) or {}).get("kind") in EXTRA:
             return False

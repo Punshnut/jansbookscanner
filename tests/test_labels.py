@@ -87,7 +87,16 @@ def leaves_turned_at_once():
     print("missing double pages leave a gap ok")
 
 
+def no_roman_inside():
+    """A stray "x" read on a page in the middle of the count is no roman number; in the front matter it is."""
+    raw = [(r, 0.8, None) for r in ("viii", "ix", "x")] + [("x" if n == 20 else str(n), 0.84 if n == 20 else 0.95, None) for n in range(1, 41)]
+    got = [lab for lab, _ in O.correct_labels(raw, list(range(43)))]
+    assert got == ["viii", "ix", "x"] + [str(n) for n in range(1, 41)], got
+    print("no roman number inside the count ok")
+
+
 if __name__ == "__main__":
+    no_roman_inside()
     leaves_turned_at_once()
     main()
     stray_number_in_a_line()

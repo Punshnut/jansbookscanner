@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import statistics
 
+from . import goal
+
 GAP = 600.0                 # ten minutes without a capture ends a run
 BREAK_MIN = 45              # minutes of scanning without a pause before the break hint
 LIGHT_STEP = 18.0           # paper brightness this far from the earlier captures counts as another light
@@ -83,4 +85,4 @@ def for_project(project, now: float) -> dict | None:
             br.append(None)
     per = 2 if project.setting("layout") == "double" else 1
     pg = project.pages()
-    return hints(times, br, now, len(pg), int(project.setting("expected_pages") or 0), per, [q.label for q in pg])
+    return hints(times, br, now, len(pg), goal.length(project), per, [q.label for q in pg])

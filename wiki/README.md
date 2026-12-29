@@ -16,9 +16,9 @@
 | [research.md](research.md) | Using it for research: citing, page numbers, what to check by hand |
 | [overview.md](overview.md) | Workflow, project folder, terms |
 | [command-line.md](command-line.md) | All commands and options |
-| [web-ui.md](web-ui.md) | Views (also queue, storage, bin), buttons, keyboard shortcuts |
+| [web-ui.md](web-ui.md) | Views (also queue, storage, bin), menus on the right mouse button, the page editor and its ring of tools, keyboard shortcuts |
 | [progress-and-colours.md](progress-and-colours.md) | The progress bars, their colours and glow, the gauges of the scan (calm, lamp, status), the strip of the last captures |
-| [phone-remote.md](phone-remote.md) | The phone as a remote control while scanning (beta) |
+| [companion.md](companion.md) | jbs Companion: the phone as a remote control while scanning, and as a reader for your books (beta) |
 | [paper-cleanup.md](paper-cleanup.md) | Paper clean-up: stains, tint, shading and halos evened out, the grain of the paper and the print kept (and why good equipment shows more flaws) |
 | [several-scans.md](several-scans.md) | Several separate scans of one book: one tab, one library entry, separate files |
 | [scanning.md](scanning.md) | Capture modes, light, insert/replace, maps, covers, reflections |

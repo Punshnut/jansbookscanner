@@ -56,9 +56,12 @@ def checkpoint() -> None:
 PHASES = ("Dewarping pages", "Weak pages with neighbour model", "Rendering pages (3 variants)", "OCR", "Tables and formulas", "Text and page numbers",
           "PDF color", "PDF gray", "PDF bw", "Full text and extras")
 PHASES_TOTAL = len(PHASES)
+GROUP = dict(zip(PHASES, ("straighten", "straighten", "draw", "read", "text", "text", "pdf", "pdf", "pdf", "extras")))      # the kinds of work the bar is divided into
+SORTING = "Sorting the shots"          # comes before them: no part of the bar, but it takes its time
 
 # Seconds one unit (a capture or a page) of each stage takes, before this computer has measured its own.
 SECONDS = dict(zip(PHASES, (3.0, 3.0, 1.5, 3.0, 0.4, 0.3, 0.2, 0.2, 0.2, 0.08)))      # (the last stage counts one unit per page of the book)
+SECONDS[SORTING] = 0.2                 # per capture
 
 
 TRUST_UNITS = 25          # units of a stage after which the pace measured in this run counts alone
@@ -72,6 +75,7 @@ class Meter:
 
     def reset(self):
         self.stages: dict[str, dict] = {}
+        self.again = [0, 0]                       # pages straightened again so far, and how many of them came out other than before
 
     def see(self, stage: str, done: int, total: int):
         now = time.monotonic()
@@ -97,6 +101,10 @@ class Meter:
             return w * s["seconds"] / s["units"] + (1 - w) * before
         return before
 
+    def note(self, stage: str, units: int, seconds: float):
+        """A stage that does not report its units: measured as a whole."""
+        self.stages[stage] = {"first": 0, "done": units, "total": units, "at": time.monotonic(), "waited": 0.0, "units": units, "seconds": seconds, "base": (0, 0.0)}
+
     def table(self) -> list[dict]:
         return [{"stage": k, "units": v["units"], "seconds": round(v["seconds"], 2), "per_unit": round(v["seconds"] / v["units"], 3)}
                 for k, v in self.stages.items() if v["units"] > 0]
@@ -105,82 +113,104 @@ class Meter:
 meter = Meter()
 
 
-def estimate(stage: str, done: int, total: int, units: dict[str, int], history: dict) -> tuple[float, float]:
-    """(seconds left, percent done) of the whole export while `stage` is at done/total. units: how many each later stage
-    will have at most; stages already computed earlier turn out quicker, so the answer errs on the long side."""
-    k = phase_of(stage)
-    if not k:
-        return 0.0, 0.0
-    cost = lambda name, n: n * meter.rate(name, history)         # noqa: E731
-    before = sum(cost(n, units.get(n, 0)) for n in PHASES[:k - 1])
-    here, left = cost(stage, total), cost(stage, max(0, total - done))
-    later = sum(cost(n, units.get(n, 0)) for n in PHASES[k:])
-    whole = before + here + later
-    return left + later, round(100.0 * (before + here - left) / whole, 1) if whole else 0.0
-
-
-def plan_of(units: dict[str, int], history: dict) -> dict[str, float]:
-    """Seconds each stage is expected to take (units times the seconds per unit of the history)."""
-    return {n: units.get(n, 0) * float(history.get(n) or SECONDS.get(n, 0.5)) for n in PHASES}
-
-
 def pace(history: dict) -> float:
     """How much slower (>1) or quicker (<1) this run works than the history said, from the stages that have run for a while (the computer may be busy, the book may
     have larger pictures): the stages still to come are scaled by it."""
     mine = ref = 0.0
     for n, st in meter.stages.items():
-        if st["units"] >= 10 and st["seconds"] > 5:
+        if n in PHASES and st["units"] >= 10 and st["seconds"] > 5:
             mine += st["seconds"]
             ref += st["units"] * float(history.get(n) or SECONDS.get(n, 0.5))
     return min(2.5, max(0.6, mine / ref)) if ref > 20 else 1.0
 
 
-def left_seconds(stage: str, done: int, total: int, units: dict[str, int], history: dict) -> float:
-    """Seconds left of the whole job: the rest of this stage at its pace, the stages to come at the history scaled by the pace of this run."""
-    k = phase_of(stage)
-    if not k:
-        return 0.0
-    here = max(0, total - done) * meter.rate(stage, history)
-    later = sum(units.get(n, 0) * float(history.get(n) or SECONDS.get(n, 0.5)) for n in PHASES[k:])
-    return here + later * pace(history)
+READ_FIRST = ("Dewarping pages", "Weak pages with neighbour model", "OCR", "Rendering pages (3 variants)", *PHASES[4:])      # an export that checks the book before reads first and draws the pages after
 
 
-class Plan:
-    """The percentage of a job, measured against a plan made at the start (seconds each stage is expected to take), so that it does not jump when a rate
-    is measured anew. When a stage turns out much larger than planned the plan is made again, and what would then be a step back is faded out over the rest of
-    the job (the bar never falls back, it only waits a little longer on the way to the end)."""
+def shares(cost: dict[str, float]) -> dict[str, float]:
+    """The part of the bar (in percent) each stage gets. By time alone the straightening and the drawing of the pages would take nine tenths of it and the borders of
+    all other stages would crowd at its right end; so half of the bar goes by time, the other half is dealt out evenly to the kinds of work there are."""
+    groups: dict[str, list[str]] = {}
+    for n in PHASES:
+        if cost.get(n, 0) > 0:
+            groups.setdefault(GROUP[n], []).append(n)
+    whole = sum(cost[n] for g in groups.values() for n in g)
+    out = dict.fromkeys(PHASES, 0.0)
+    for names in groups.values():
+        mine = sum(cost[n] for n in names)
+        wide = 50.0 * mine / whole + 50.0 / len(groups)
+        for n in names:
+            out[n] = wide * (0.5 * cost[n] / mine + 0.5 / len(names))
+    return out
 
-    def __init__(self, units: dict[str, int], history: dict):
-        self.units, self.history = dict(units), history
-        self.cost = plan_of(self.units, history)
+
+class Track:
+    """Where a job stands on its bar and how long it still takes. The parts of the bar are dealt out once, at the start, so its borders stand still and the bar never
+    falls back. The time left is worked out apart from that, from what the stages really turn out to have to do; a stage that runs a second time for some
+    pages leaves the bar where it is, but its time counts, and so does that of the stages it brings along."""
+
+    def __init__(self, units: dict[str, int], history: dict, read_first: bool = False, same_drawing: bool = False):
+        self.units, self.history, self.read_first = dict(units), history, read_first
+        self.same_drawing = same_drawing
+        self.order = READ_FIRST if read_first else PHASES
+        self.cost = {n: self.units.get(n, 0) * self._before(n) for n in PHASES}
+        self.share = shares(self.cost)
+        self.ran: dict[str, int] = {}             # stage -> units of its last run in this job
+        self.drawn: int | None = None             # the pages of the largest run of the drawing
+        self.top = -1                             # the stage furthest along, as a place in the order
         self.shown = 0.0
-        self.adj = 0.0
-        self.raw0 = 0.0
 
-    def _raw(self, stage: str, done: int, total: int) -> float:
-        k = phase_of(stage)
-        whole = sum(self.cost.values())
-        if not k or not whole:
-            return 0.0
-        frac = min(1.0, done / total) if total else 0.0
-        return 100.0 * (sum(self.cost[n] for n in PHASES[:k - 1]) + self.cost[stage] * frac) / whole
+    def _before(self, name: str) -> float:
+        return float(self.history.get(name) or SECONDS.get(name, 0.5))
 
-    def percent(self, stage: str, done: int, total: int) -> float:
-        if phase_of(stage) and total > self.units.get(stage, 0) * 1.25 + 3:       # much more than planned: plan again with the real size
-            self.units[stage] = total
-            self.cost = plan_of(self.units, self.history)
-            raw = self._raw(stage, done, total)
-            if self.shown > raw:
-                self.adj, self.raw0 = self.shown - raw, raw
-        raw = self._raw(stage, done, total)
-        out = raw + (self.adj * (100.0 - raw) / (100.0 - self.raw0) if self.adj and self.raw0 < 100 else 0.0)
-        self.shown = out = max(0.0, min(100.0, out))
-        return round(out, 1)
+    def _place(self, stage: str) -> int:
+        """The place of a stage in the order. The page numbers are read twice where the book is read first: the first time belongs to the reading."""
+        if self.read_first and stage == "Text and page numbers" and not any(n in self.ran for n in self.order[3:] if n != stage):
+            stage = "OCR"
+        return self.order.index(stage)
+
+    def see(self, stage: str, done: int, total: int) -> tuple[float, float]:
+        """(percent, seconds left) now that `stage` reports done/total."""
+        at = self._place(stage)
+        name = self.order[at]
+        if at >= self.top:
+            self.top = at
+            part = 1.0 if name != stage else min(1.0, done / total) if total else 0.0
+            self.shown = max(self.shown, min(100.0, sum(self.share[n] for n in self.order[:at]) + self.share[name] * part))
+        if name == stage:
+            self.ran[stage] = total
+            if stage == "Rendering pages (3 variants)":
+                self.drawn = max(self.drawn or 0, total)
+        return round(self.shown, 1), self._left(stage, at, max(0, total - done), total)
+
+    def _left(self, stage: str, at: int, rest: int, total: int) -> float:
+        later = 0.0
+        drawn = self.drawn
+        looked, other = meter.again
+        still = self.same_drawing and drawn is None and looked >= 12 and other <= 0.05 * looked      # the pages come out as they were: they need no new picture and no new reading
+        for n in self.order[at + 1:]:
+            todo = self.units.get(n, 0)
+            if n in self.ran:                     # it is done; what this stage makes again it has to do again
+                todo = min(self.ran[n], total)
+            elif n == "OCR" and drawn is not None:            # pages that came out as they were are not read again either
+                todo = min(todo, drawn)
+            elif still and n in ("Rendering pages (3 variants)", "OCR"):
+                todo = round(todo * other / looked)
+            later += todo * self._before(n)
+        return rest * meter.rate(stage, self.history) + later * pace(self.history)
+
+    def planned(self) -> float:
+        """Seconds the whole job is expected to take, before anything is known about it."""
+        return sum(self.cost.values())
 
     def step(self, stage: str, total: int) -> float:
-        """Percent one unit of this stage is worth: the page uses it to let the bar creep on between two reports of a slow stage."""
-        whole = sum(self.cost.values())
-        return round(100.0 * self.cost.get(stage, 0) / whole / total, 4) if whole and total else 0.0
+        """Percent one unit of this stage is worth: the page uses it to let the bar creep on between two reports of a slow stage (not where the bar stands still)."""
+        at = self._place(stage)
+        return round(self.share[stage] / total, 4) if total and at == self.top and self.order[at] == stage else 0.0
+
+    def number(self, stage: str) -> int:
+        """The how-manieth stage this is, in the order of this job (the bar's own: it does not go back either)."""
+        return max(self._place(stage), self.top) + 1
 
 
 def smooth_left(prev: tuple[float, float] | None, now: float, new: float) -> float:

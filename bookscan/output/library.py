@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from ..core import places
+from ..core import finished as FIN
 from ..core.config import SCANS_ROOT
 from . import stamp as STAMP
 
@@ -32,6 +33,14 @@ def _pages_of_markdown(md: str) -> list[tuple[str, str]]:
     return pages
 
 
+def _fulltexts(root: Path):
+    """(book, full text) of every book in this folder, wherever its finished files lie."""
+    for d in (root.iterdir() if root.is_dir() else ()):
+        if d.is_dir() and not d.name.startswith("."):
+            for f in FIN.folder(d).glob("*_fulltext.md"):
+                yield d.name, f
+
+
 def search(query: str, base: Path | None = None, limit: int = 200, context: int = 70) -> list[dict]:
     """Case-insensitive search over the full text of the exports and over the notes of all projects. Returns hits with a snippet."""
     q = query.strip()
@@ -42,8 +51,9 @@ def search(query: str, base: Path | None = None, limit: int = 200, context: int 
     hits: list[dict] = [h for root in roots for h in _note_hits(root, rx, limit)][:limit]
     if len(hits) >= limit:
         return hits
-    for proj in sorted(f for root in roots for f in root.glob("*/pdf/*_fulltext.md")):
-        name = proj.parent.parent.name
+    names = {f: name for root in roots for name, f in _fulltexts(root)}
+    for proj in sorted(names):
+        name = names[proj]
         for number, (label, text) in enumerate(_pages_of_markdown(proj.read_text(errors="replace"))):
             for m in rx.finditer(text):
                 a, b = max(0, m.start() - context), min(len(text), m.end() + context)

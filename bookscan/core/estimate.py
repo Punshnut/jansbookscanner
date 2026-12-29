@@ -6,12 +6,14 @@ import os
 
 from . import progress as PG
 from ..core.config import VARIANTS
+from . import finished as FIN
 
 
 def fingerprint() -> str:
-    """What decides whether the pictures (and so their cached text) come out the same as at the last run: the versions of the image code."""
-    from .utils import PARAMS_VERSION
-    return PARAMS_VERSION
+    """What decides whether the pictures (and so their cached text) come out the same as at the last run: the versions of the code that straightens, measures
+    and draws the pages."""
+    from .utils import RENDER_VERSION
+    return f"{_first_fingerprint()}|{RENDER_VERSION}"
 
 
 def _first_fingerprint() -> str:
@@ -60,33 +62,55 @@ def names(folder) -> set[str]:
         return set()
 
 
+def same_drawing(p, params: dict | None = None) -> bool:
+    """Whether the pages were last drawn by the same code: then a page that comes out of the straightening as it was keeps its picture."""
+    last = last_run(p.root)
+    return bool(last and last["fp"].count("|") == 2 and last["fp"].split("|")[2] == fingerprint().split("|")[2] and not (params or {}).get("force"))
+
+
+def _to_draw(p, missing: int, straighten: int) -> int:
+    """How many pages will be drawn. A book that is as it was at its last run keeps its pictures; where captures came since or the image code is another one, the
+    layout of the whole book is worked out anew, and then nearly every page moves a little."""
+    last = last_run(p.root)
+    if last and last["fp"] == fingerprint() and straighten <= missing <= 2:
+        return missing
+    return len(p.pages()) if straighten or missing or not last or last["fp"] != fingerprint() else 0
+
+
 def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
-    """{stage: units it will have to do}: captures not yet straightened, pages not yet rendered or read, PDF blocks that are out of date."""
+    """{stage: units it will have to do}: pages not yet straightened, drawn or read, PDF blocks that are out of date. Every stage counts pages, as it reports them."""
     params = params or {}
     pages = p.pages()
     n, root, force = len(pages), p.root, bool(params.get("force"))
     cids = {pg.capture_id for pg in pages}
     flat, made, read = (names(root / "cache" / d) for d in ("geometry", "render", "ocr"))
-    geo = len(cids) if force else sum(1 for c in cids if f"s{c:06d}.json" not in flat)
-    render = n if force else sum(1 for pg in pages if f"{pg.key}_color.jpg" not in made)
+    if force:
+        old = cids
+    else:
+        from ..imaging import pipeline
+        old = {c for c in cids if f"s{c:06d}.json" not in flat} | pipeline.outdated(p)
+    geo = sum(1 for pg in pages if pg.capture_id in old)
+    render = n if force else _to_draw(p, sum(1 for pg in pages if f"{pg.key}_color.jpg" not in made), geo)
     ocr_n = n if (force or params.get("redo_ocr")) else sum(1 for pg in pages if f"{pg.key}.hocr" not in read)
     if kind == "export":
         ocr_n = expected_units(p, kind, params, {}).get("OCR", ocr_n)
+        if not (force or params.get("redo_ocr")):            # a page that is not straightened again keeps its text
+            ocr_n = min(ocr_n, geo + sum(1 for pg in pages if f"{pg.key}.hocr" not in read))
     units = {"Dewarping pages": geo, "Rendering pages (3 variants)": render}
     if kind == "check":                                  # a check looks and reads, it makes no finished pictures
         units["Rendering pages (3 variants)"] = 0
     if kind == "export":
         from ..output import stale
         only = {g for g in (params.get("only") or []) if g in stale.GROUPS} or set(stale.GROUPS)
-        exported = any((root / "pdf").glob("*.pdf")) if (root / "pdf").is_dir() else False
+        exported = FIN.exported(root)
         by = stale.by_group(p) if exported else {}
         full_pdf = force or not exported or bool(by.get("pdf"))
         variants = [v for v in (params.get("variants") or p.setting("variants") or VARIANTS) if v in ("color", "gray", "bw")]
-        units.update({"OCR": ocr_n, "Tables and formulas": n if (force or not exported) else 0, "Text and page numbers": 2 * n,
+        units.update({"OCR": ocr_n, "Tables and formulas": n if (force or not exported) else 0, "Text and page numbers": n,
                       "Full text and extras": max(6, n) if "text" in only else 0,
                       **{f"PDF {v}": (n if full_pdf else max(1, n // 20)) if "pdf" in only else 0 for v in variants}})
     elif kind == "check" and p.setting("ocr") is not False:           # a check reads the text and the page numbers too (the export then finds them in the cache)
-        units.update({"OCR": ocr_n, "Text and page numbers": 2 * n})
+        units.update({"OCR": ocr_n, "Text and page numbers": n})
     return units
 
 

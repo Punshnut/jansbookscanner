@@ -17,6 +17,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `orient <p> [--workers N]` | find pages that stand on their head or on their side, and recommend language data for the script (Fraktur, Greek ...) |
 | `sample [name]` | create a sample book (public domain text) to try the program without a scanner |
 | `clean [p] [--level light\|medium\|all] [--dry-run]` | free disk space: caches and diagnostics (never raw pictures, database, corrections or finished files); without a project: an overview |
+| `clean [p] --what KINDS [--keep BOOKS] [--dry-run] [--yes]` | remove chosen kinds from one book or all books on all disks: small, temp, pdfparts, reads, render, ocr, processed, pdf_color, pdf_gray, pdf_bw, files_rest, aside; shows the room it gives first |
 | `apply <p> <pos> [--scope following\|every_other\|same_side\|all\|selection] [--fields mode,type,areas,turn,tone]` | take the mode, type, erase/picture/crop areas, hand turn and/or tone (lighter or darker, contrast, black point) of one page over to others |
 | `pdfa <p> [--convert]` | check the PDFs for PDF/A-2b; `--convert` writes archive copies with Ghostscript |
 | `benchmark <p> [--label text]` | how well the text is recognised, compared with the run before (after an export) |
@@ -36,7 +37,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `scan <p> [--mode auto\|manual] [--after N] [--replace N] [--kind page\|glossy\|cover] [--no-preview]` | scan |
 | `process <p> [--force]` | process pages without creating PDFs |
 | `check <p> [--force] [--no-ask]` | self-check, offers to rescan |
-| `export <p> --paper-clean off\|light\|normal\|strong` | the paper clean-up for this and the next exports (setting `paper_clean`, default light; see [paper-cleanup.md](paper-cleanup.md)) |
+| `export <p> --paper-clean off\|light\|normal\|strong` | the paper clean-up for this and the next exports (setting `paper_clean`, default `light`, called *Gentle* in the web interface; see [paper-cleanup.md](paper-cleanup.md)) |
 | `export <p> --reflow-preview N` | set only the first N pages anew as `<p>_reflow_preview.pdf` to judge the look (keeps settings and other files) |
 | `export <p> --reflow off\|pages\|long\|both` | also set the text anew as a reflowed PDF and keep that setting (see [export.md](export.md)) |
 | `export <p> [--variants color,gray] [--no-ocr] [--redo-ocr] [--vitrine] [--iiif-base URL] [--force] [--no-ask]` | PDFs, text, report; `--redo-ocr` reads the text of every page again (pictures stay), e.g. after changing the OCR languages; `--vitrine` also writes the folder to hand on |
@@ -84,6 +85,8 @@ Long jobs (`jbs export`, `jbs process`, `jbs export-all`) say up front how long 
 |---|---|
 | `jbs list` | every book with its size and whether its files are up to date, behind (PDF, text) or never exported |
 | `jbs storage [BOOK]` | where the space goes: kept, can be made again, the rest; with a book its folders. `--clear light\|all\|render,pdfparts` removes work files; `--clear duplicates` or `--clear alternates` deletes the doubles or second shots set aside (asks first) |
+| `jbs places` | the folders and disks for books and finished files. `add FOLDER`, `remove FOLDER`, `new FOLDER` (new books go there), `finished FOLDER` and `work FOLDER` (or `book`: with the book), `move BOOK --to FOLDER --finished FOLDER --work FOLDER`, `optimise` (measures the disks and proposes what lies where; `--disks A,B`, `--apply`, `--books`) |
+| `jbs backup` | how old the backup of every book is. `run [BOOK]` backs up now, `states BOOK` lists what you can go back to, `verify BOOK` reads the backup and compares it, `restore BOOK [--state DATE]` brings a state back as a further book, with `--back` in the place of the present one (that goes into the bin; asks first, `--yes` skips that). The folder: `jbs set all backup_dir FOLDER` |
 | `jbs bin list\|put\|restore\|purge BOOK` | the bin for books; `purge` asks you to type the name, `--yes` skips that |
 | `jbs bin empty` | deletes everything in the bin for good: shows every book with its size and the total first, asks for `yes` (`--yes` skips that) |
 | `jbs bin auto` | deletes what has been in the bin longer than the setting `bin_days` allows (the web interface does this by itself every few hours) |
@@ -94,7 +97,7 @@ Long jobs (`jbs export`, `jbs process`, `jbs export-all`) say up front how long 
 
 While `jbs export`, `jbs process` and other long jobs run in a terminal, **p** (or the space bar) pauses the job at the next small step and goes on with the same key; Ctrl+C still ends it. Nothing is read when the input is not a terminal.
 
-`jbs start --remote` also switches on the phone remote (beta) and prints its address and code, see [phone-remote.md](phone-remote.md).
+`jbs start --companion` also switches on the jbs Companion on the phone (beta) and prints its address and code, see [companion.md](companion.md).
 
 `jbs links BOOK` lists the QR codes of the last export with their pages; `--check` asks each web address once (after a question) and shows the answer and the page title.
 

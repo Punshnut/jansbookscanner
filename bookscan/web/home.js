@@ -28,8 +28,9 @@ function homeMatch(b, f) {
   if (f === "unread" || f === "reading") return b.status === f;
   return b._st.state === f;
 }
+const soon = (b) => { const d = dueOf(b); return d && dueDays(d) <= 14 ? 1000 - dueDays(d) : 0; };          // a book that goes back soon stands first
 const homeSorter = () => ({
-  recent: (a, b) => String(b._last).localeCompare(String(a._last)),
+  recent: (a, b) => (soon(b) - soon(a)) || String(b._last).localeCompare(String(a._last)),
   title: (a, b) => (a.title || a.name).localeCompare(b.title || b.name),
   author: (a, b) => (a.author || "~").localeCompare(b.author || "~") || (a.title || "").localeCompare(b.title || ""),
   size: (a, b) => (b._size || 0) - (a._size || 0),
@@ -42,13 +43,20 @@ function homeGroupOf(b) {
   return "";
 }
 
+const dueOf = (b) => b._items.map((q) => q.return_by || "").filter(Boolean).sort()[0] || "";
+/** The day the book goes back, and what has to be scanned until then (as far as it is known already). */
+function dueLine(b) {
+  const day = dueOf(b); if (!day) return "";
+  const open = (countOpen.book || []).filter((x) => b._items.some((q) => q.name === x.project)).flatMap((x) => x.items), gone = open.filter((i) => i.kind === "missing").reduce((n, i) => n + i.numbers.length, 0);
+  return `<span class="duel">${dueChip(day)}${gone ? `<span class="hint">${esc(t("{n} pages are missing", { n: gone }))}</span>` : ""}</span>`;
+}
 function homeCard(b, save) {
   const st = b._st;
   const badge = st.running ? [st.queued ? "queued" : "run", st.phrase] : st.state === "empty" ? ["new", t("Nothing scanned yet")] : st.state === "never" ? ["warn", t("Not exported yet")] : st.state === "behind" ? ["warn", t("Export is behind")] : ["ok", t("Up to date")];
   const many = b._items.length > 1;
   const c = el(`<article class="hbook" data-proj="${esc(b.name)}">
     <button class="hcover" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 520) || '<span class="nocover"></span>'}<span class="hbadge ${badge[0]}">${esc(badge[1])}</span></button>
-    <div class="hbody"><b class="htitle">${esc(b.title || niceName(b.name))}</b>
+    <div class="hbody"><b class="htitle">${esc(b.title || niceName(b.name))}</b>${dueLine(b)}
       <span class="hint">${esc([b.author, b.year].filter(Boolean).join(", ") || "\u00a0")}${b.series ? ` · ${esc(b.series)}` : ""}</span>
       <span class="hint hmeta">${esc(t("{n} pages", { n: b._pages }))}${b._size ? ` · <span class="sz">${fmtMB(b._size)}</span>` : ""}${b._last ? ` · ${esc(b._last)}` : ""}</span>
       ${many ? `<span class="chips" role="group" aria-label="${esc(t("Scans of this book"))}">${b._items.map((q) => `<button class="b sm" data-open="${esc(q.name)}" title="${esc(t("{n} pages", { n: q.pages }))}">${esc(q._label)}</button>`).join("")}</span>` : ""}
@@ -58,6 +66,7 @@ function homeCard(b, save) {
   if (b._items.some((q) => q.name === S.project)) c.classList.add("here");
   const open = async (name, view) => { setProject(name); await refreshInfo(); go(view); };
   c.onclick = async (e) => {
+    if (e.target.closest("[data-due]")) return showHandover((b._items.find((q) => q.return_by) || b).name);
     const o = e.target.closest("[data-open]"); if (o) return open(o.dataset.open, "pages");
     const a = e.target.closest("[data-a]"); if (!a) return;
     const k = a.dataset.a;
@@ -67,7 +76,7 @@ function homeCard(b, save) {
       const tags = prompt(t("Tags, separated by commas"), b.keywords || ""); if (tags === null) return;
       await save(b, { series: series.trim(), keywords: tags.trim() }); return viewHome();
     }
-    if (k === "move") return moveBook(b.name, b.folder);
+    if (k === "move") return moveBook(b.name);
     if (k === "bin") { if (await binBook(b.name, b.title)) viewHome(); return; }
     open(b.name, k);
   };
@@ -80,9 +89,9 @@ function homeRow(b) {
   const st = b._st;
   const badge = st.running ? st.phrase : st.state === "empty" ? t("Nothing scanned yet") : st.state === "never" ? t("Not exported yet") : st.state === "behind" ? t("Export is behind") : t("Up to date");
   const c = el(`<div class="hrow" data-proj="${esc(b.name)}"><button class="hthumb" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 120)}</button>
-    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.author, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
+    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.author, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${dueOf(b) ? dueChip(dueOf(b)) : esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
     <span class="hacts"><button class="b sm" data-a="scan">${esc(t("Scan"))}</button><button class="b sm" data-a="pages">${esc(t("Pages"))}</button><button class="b sm" data-a="read">${esc(t("Read"))}</button><button class="b sm" data-a="export">${esc(t("Export"))}</button></span></div>`);
-  c.onclick = async (e) => { const a = e.target.closest("[data-a]"); const k = a ? a.dataset.a : "pages"; if (k === "scan" && b._items.length > 1) return addScan("scan", b.name); setProject(b.name); await refreshInfo(); go(k); };
+  c.onclick = async (e) => { if (e.target.closest("[data-due]")) return showHandover((b._items.find((q) => q.return_by) || b).name); const a = e.target.closest("[data-a]"); const k = a ? a.dataset.a : "pages"; if (k === "scan" && b._items.length > 1) return addScan("scan", b.name); setProject(b.name); await refreshInfo(); go(k); };
   return c;
 }
 async function viewHome() {

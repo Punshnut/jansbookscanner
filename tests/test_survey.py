@@ -105,6 +105,31 @@ fur[250:580, 300:560] = blob
 res_ = survey.mend(base_, [fur])
 cat_ok = res_ is None or float(np.abs(res_[0][300:540, 330:530].astype(int) - base_[300:540, 330:530].astype(int)).mean()) < 12
 check("the fur of the other shot is not taken over", cat_ok)
+
+
+# two pages of a manual with the same window on them, other text around it: alike enough to be laid over each other, never calculated into one
+def manual(seed: int) -> np.ndarray:
+    img, own, win = np.full((900, 1200, 3), 25, np.uint8), np.random.default_rng(seed), np.random.default_rng(3)
+    img[100:800, 150:1050] = 235
+    for (y, end), rng in (((130, 330), own), ((350, 480), win), ((500, 770), own)):
+        while y < end:
+            x = 180 + int(rng.integers(0, 60))
+            while x < 960:
+                w = int(rng.integers(10, 60))
+                cv2.rectangle(img, (x, y), (x + w, y + 7), (30, 30, 30), -1)
+                x += w + int(rng.integers(8, 40))
+            y += int(rng.integers(18, 34))
+    return img
+
+
+one = manual(1)
+moved = cv2.warpAffine(cv2.GaussianBlur(one, (0, 0), 1.0), np.float32([[1, 0.01, 4], [-0.01, 1, 6]]), (1200, 900))
+check("the print of two shots of one page agrees", survey.print_agrees(one, moved) >= survey.AGREES, survey.print_agrees(one, moved))
+check("that of two pages with the same window does not", survey._align(one, manual(2)) is not None and survey.print_agrees(one, manual(2)) < survey.AGREES, survey.print_agrees(one, manual(2)))
+old_ = mended.dir_of(p.root) / "s000099.jpg"
+old_.write_bytes(b"x"), old_.with_suffix(".json").write_text("{}")
+survey.run(p)
+check("a calculated picture nobody stands behind goes, the others stay", not old_.exists() and not old_.with_suffix(".json").exists() and mended.path_for(p.root, a, p.root / p.pages()[0].file) is not None)
 # a reflection on one shot is filled from the other (the book moved a little between the shots)
 from bookscan.imaging.gloss import glare_map  # noqa: E402
 glassy = scene(False)

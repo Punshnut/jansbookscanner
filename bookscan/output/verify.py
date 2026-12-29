@@ -27,6 +27,7 @@ from rich.table import Table
 from ..text import ocr as O
 from ..capture.presence import HAND_ON_TEXT
 from ..core import codeversion as CV
+from ..core import goal
 from ..core.log import swallowed
 from ..core.project import is_named
 
@@ -765,7 +766,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         msg, act = describe("number_gap", params)
         issues.append(Issue(pos, p.key, p.capture_id, "warn", "number_gap", msg, act, p.label, {"raw": str(project.root / p.file)}, params))
     if labels:
+        spans = goal.ranges(project)
         for pos, sev, code, params in label_issues(pages, labels):
+            if code == "page_missing" and spans and not goal.between(spans, params["a"], params["b"]):
+                continue                                         # not part of what is meant to be scanned
             p = pages[pos - 1]
             msg, act = describe(code, params)
             issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label,

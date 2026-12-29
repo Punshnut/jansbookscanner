@@ -13,6 +13,7 @@ import numpy as np
 from ..imaging import geometry as G
 from ..imaging import objects as O
 from .look_closed import closed_book, things_at
+from .outline import book_outline
 from .presence import HAND_ISLAND, hand_look
 
 SMALLEST = 0.0008         # share of the picture: anything smaller is not worth an outline
@@ -171,9 +172,6 @@ def look(small: np.ndarray, objects: bool = True, spine: bool = True, details: b
     book = cv2.convexHull(np.vstack(big)).reshape(-1, 2).astype(np.float32)
     hull = np.zeros_like(paper)
     cv2.fillConvexPoly(hull, book.astype(np.int32), 1)
-    out["book"] = (book / [W, H]).round(4).tolist()
-    cell = O.mat_grid_period(small, paper)
-    out["cell"] = round(cell / W, 6) if cell else None
     fold = None
     if spine:
         now = time.time()
@@ -189,6 +187,14 @@ def look(small: np.ndarray, objects: bool = True, spine: bool = True, details: b
             a, b = fold
             out["spine"] = [round(float(v), 4) for v in (b / W, 0.0, (a * H + b) / W, 1.0)]
             out["tilt"] = round(float(np.degrees(np.arctan(a))), 1)
+    body = ((bare > 0) & (core > 0)).astype(np.uint8)
+    clear = book_outline(small, bare, body, cv2.resize(seen["skin"].astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST), fold)
+    book = book if clear is None else clear                      # (edges that are not clear enough: at least the rubber band around the paper)
+    hull = np.zeros_like(paper)
+    cv2.fillPoly(hull, [book.astype(np.int32)], 1)
+    out["book"] = (book / [W, H]).round(4).tolist()
+    cell = O.mat_grid_period(small, paper)
+    out["cell"] = round(cell / W, 6) if cell else None
     if details:
         lines = seen["lines"] * hull
         sides = [("L", clip(book, *fold, True)), ("R", clip(book, *fold, False))] if fold else [("F", book)]

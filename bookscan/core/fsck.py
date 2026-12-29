@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .project import Project
+from . import finished as FIN
 
 SEAL = "raw.sha256"                       # lines "<sha256>  <relative path>", like sha256sum
 
@@ -39,6 +40,10 @@ def check(p: Project, deep: bool = False) -> list[tuple[str, str]]:
     bad = p.damaged()
     if bad:
         out.append(("error", bad))
+    from . import rawgone
+    if rawgone.gone(p.root):
+        out.append(("warn", f"The raw pictures were deleted for good on {rawgone.gone(p.root)}"))
+        return out
     known = set()
     for r in p.db.execute("SELECT id, file, status FROM captures"):
         known.add(r["file"])
@@ -82,12 +87,12 @@ def check(p: Project, deep: bool = False) -> list[tuple[str, str]]:
         except ImportError:
             pikepdf = None
         if pikepdf:
-            for f in sorted((p.root / "pdf").rglob("*.pdf")):
+            for f in sorted(FIN.folder(p.root).rglob("*.pdf")):
                 try:
                     with pikepdf.open(f):
                         pass
                 except Exception as e:  # noqa: BLE001
-                    out.append(("error", f"PDF does not open: {f.relative_to(p.root)} ({e})"))
+                    out.append(("error", f"PDF does not open: {f.name} ({e})"))
     return out
 
 

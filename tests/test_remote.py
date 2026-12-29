@@ -1,4 +1,4 @@
-"""The phone remote (beta): code, lock after wrong tries, only the few actions, nothing else reachable."""
+"""The jbs Companion on the phone (beta): code, lock after wrong tries, only the few actions, nothing else reachable."""
 import http.client
 import json
 import socket
@@ -72,7 +72,7 @@ def call(method, path, body=None, cookie=None, header=True):
 
 
 code, _, page = call("GET", "/")
-check("the page is served", code == 200 and b"jbs remote" in page)
+check("the page is served", code == 200 and b"jbs Companion" in page)
 check("no state without a code", call("GET", "/state")[0] == 401)
 check("no action without a code", call("POST", "/do", {"action": "trigger"})[0] == 401)
 check("a post without the header is refused", call("POST", "/login", {"pin": r.pin}, header=False)[0] == 403)

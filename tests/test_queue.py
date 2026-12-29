@@ -70,5 +70,34 @@ est_job = {"id": "jx", "project": "NoSuchBook", "kind": "export", "params": {}, 
 S.Jobs._estimate(est_job)
 check("an estimate that cannot be made is None, not an error", est_job["est_s"] is None, est_job)
 J4.run_lock.release()
+
+# what is left from last time and part of a new job is not offered beside it
+J5 = S.Jobs()
+J5.run_lock.acquire()
+for n, (book, kind, params) in enumerate([("Qa", "process", {}), ("Qa", "check", {}), ("Qb", "process", {}), ("Qa", "export", {}), ("Qc", "export", {"only": ["text"]})]):
+    J5.items[f"o{n}"] = {"id": f"o{n}", "project": book, "kind": kind, "params": params, "state": "interrupted", "stage": "interrupted", "started": now, "ended": None, "order": n}
+open_ = lambda: sorted((j["project"], j["kind"]) for j in J5.items.values() if j["state"] == "interrupted")  # noqa: E731
+J5.create("Qa", "export", {"only": ["text"]})
+check("an export of the text takes the straightening and the check with it, not the full export", open_() == [("Qa", "export"), ("Qb", "process"), ("Qc", "export")], open_())
+J5.create("Qb", "check", {"auto": True})
+check("work nobody asked for replaces nothing", ("Qb", "process") in open_())
+J5.create("Qc", "export", {})
+check("a full export takes one of the text only", open_() == [("Qa", "export"), ("Qb", "process")], open_())
+J5.run_lock.release()
+# between two tasks the queue takes a breath, also for the one that already stands at the door
+J9 = S.Jobs()
+J9.run_lock.acquire()
+w = J9.create("Pr", "check", {})
+time.sleep(0.5)
+J9.rest_until = time.time() + 1.5
+J9.run_lock.release()
+time.sleep(0.8)
+check("the next task waits while the finished one still stands there", w["state"] == "queued", w["state"])
+for _ in range(40):
+    if w["state"] != "queued":
+        break
+    time.sleep(0.1)
+check("and starts by itself afterwards", w["state"] != "queued", w["state"])
+
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 
 import cv2
@@ -18,6 +19,8 @@ from ..imaging import redact
 from ..output import notes as NT
 from . import refused as REFUSED
 from . import shots as SHOTS
+from . import copies as COPIES
+from . import finished as FIN, workplace
 
 MARGIN = 0.012              # of the page height, added around every area
 FIT_MIN = 60                # matched points that make a place on a camera picture believable
@@ -185,6 +188,8 @@ def _forget(project, key: str):
 
 def apply(project, position: int, planned: dict, extra: dict) -> dict:
     """Does what `planned` showed, plus the areas a person drew on the camera pictures ({capture: [[x0, y0, x1, y1]]})."""
+    workplace.need(project.root)
+    FIN.need(project.root)                               # the finished files show it too: they have to be within reach
     page = project.pages()[position - 1]
     if page.key != planned["key"] or page.overrides.get("redact") != planned["rects"]:
         raise ValueError("The page has changed since it was shown: look again")
@@ -243,16 +248,12 @@ def apply(project, position: int, planned: dict, extra: dict) -> dict:
     from ..output import cleared
     cleared.clear_files(root, project.name, {page.key})
     cleared.wait_for(root, {page.key})
-    for f in (root / "pdf").glob("*.jbs"):                      # a saved project archive holds the old pictures
+    for f in FIN.folder(root).glob("*.jbs"):                      # a saved project archive holds the old pictures
         _shred(f)
-    export_dir = str(project.setting("export_dir") or "")
-    copies = Path(export_dir).expanduser() / project.name if export_dir.strip() else None
-    if copies and copies.is_dir():
-        for f in copies.glob("*"):
-            if f.is_file() and f.name.startswith((f"{project.name}.", f"{project.name}_")):
-                _shred(f)
+    COPIES.clear(root, project.name, str(project.setting("export_dir") or ""), _shred)
     project.db.execute("VACUUM")                                # deleted rows do not stay readable inside the database file
     project.rebuild_pages_dir()
     project.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     project.backup(keep=1)
+    (root / "burned.json").write_text(json.dumps({"at": time.time()}), encoding="utf-8")      # older states in the backups show it: they go with the next backup (core/backup.py)
     return {"burned": len(polys), "destroyed": len(planned["destroy"]), "notes": notes}

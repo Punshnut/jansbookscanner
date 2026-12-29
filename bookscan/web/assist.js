@@ -2,7 +2,7 @@
 // Help while the book is still here: go through the flagged pages one by one, correct a page number at once,
 // and teach the program which keys a foot pedal or a remote sends.
 
-// ---------------------------------------------------------------- pedal and remote
+// ---------------------------------------------------------------- the Companion (phone) and the pedal
 const KEY_DEFAULTS = { shot: "PageDown", again: "PageUp" };
 function pedalKeys() {
   try { return { ...KEY_DEFAULTS, ...JSON.parse(localStorage.getItem("pedalKeys") || "{}") }; } catch { return { ...KEY_DEFAULTS }; }
@@ -12,7 +12,7 @@ const CTL = { tab: "phone" };
 /** One window to set up everything that controls jbs from outside: the phone (a page that follows what the computer shows) and a pedal or other keys. */
 function openControls(tab) {
   CTL.tab = tab || CTL.tab || "phone";
-  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Pedal and remote"))}</h2><div class="seg" id="ctlTabs" role="tablist">${[["phone", t("Phone")], ["pedal", t("Pedal and keys")]].map(([id, label]) => `<button role="tab" data-tab="${id}">${esc(label)}</button>`).join("")}</div><span class="sp"></span><button class="x" id="ctlClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
+  openModal(`<div class="row"><h2 style="margin:0">${esc(t("Companion and pedal"))}</h2><div class="seg" id="ctlTabs" role="tablist">${[["phone", t("Phone")], ["pedal", t("Pedal and keys")]].map(([id, label]) => `<button role="tab" data-tab="${id}">${esc(label)}</button>`).join("")}</div><span class="sp"></span><button class="x" id="ctlClose" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button></div>
     <div id="ctlBody" style="margin-top:12px"></div>`);
   $("#modalBody").classList.add("wide");
   $("#ctlClose").onclick = closeModal;

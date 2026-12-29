@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import time
 from pathlib import Path
+from ..core import finished as FIN
 
 
 def write(project, name: str, note: str = "") -> Path:
@@ -25,7 +26,7 @@ def write(project, name: str, note: str = "") -> Path:
              f"- Checksum of the raw pictures: sha256 {digest.hexdigest()}"]
     if note.strip():
         lines += ["", " ".join(note.split())[:1000]]
-    out = Path(project.root) / "pdf" / f"{project.name}_acceptance_{time.strftime('%Y%m%d-%H%M%S')}.md"
+    out = FIN.need(project.root) / f"{project.name}_acceptance_{time.strftime('%Y%m%d-%H%M%S')}.md"
     out.parent.mkdir(exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out

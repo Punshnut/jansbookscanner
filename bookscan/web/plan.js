@@ -18,7 +18,7 @@ function paintAfterScan() {
   const line = (done, name, facts) => `<li class="${done ? "yes" : ""}"><b>${esc(name)}</b><br>${esc(facts.filter(Boolean).join(" · "))}</li>`;
   const checked = looked && looked.done && !chk;
   const rows = [
-    line(true, t("Scan"), [t("{n} pages", { n: S.info.pages }), sum && sum.captures ? pace : "", missing ? t("{n} pages are missing", { n: missing }) : t("No gaps in the page numbers")]),
+    line(true, t("Scan"), [t("{n} pages", { n: S.info.pages }), sum && sum.captures ? pace : "", missing ? t("{n} pages are missing", { n: missing }) : t("No gaps in the page numbers"), (S.info.todo || []).some((i) => i.kind === "unfinished") && S.info.last_label ? t("Lay the book open after printed page {l}.", { l: S.info.last_label }) : ""]),
     line(checked, t("Check"), [chk ? jobSay(chk) : checked ? (looked.findings ? t("{n} findings to look at", { n: looked.findings }) : t("No findings")) : exp && (exp.params || {}).check ? t("with the files") : t("not checked since the last capture")]),
     line(r && !behind && !exp, t("Files"), [exp ? jobSay(exp) : !r ? "…" : behind ? t("Not in the files yet") + ": " + changeLines(r.stale).join(", ") : t("All files are up to date"), !exp && behind && r.est_s ? `≈ ${mins(r.est_s)}` : ""])];
   const auto = chk && chk.state === "queued" && (chk.params || {}).auto, free = !exp && (!chk || auto);

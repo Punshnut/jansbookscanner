@@ -353,6 +353,8 @@ def baseline_grid(ok: list, feats: dict, place: dict) -> int:
     return moved
 
 
+SAME_SIZE = 0.03         # two measures of the size of a page that differ by less say the same
+FLUSH = 0.02             # share of the page width: a block this close to the side of the column stands on it
 PAGE_TO_TEXT = 1.33      # page width over the usual width of the text lines
 MIN_TEXT_PAGES = 12      # fewer text pages do not say how wide the type area is
 
@@ -568,18 +570,26 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
     scale, base_scale, tx, ty, ty2 = [], [], [], [], []
     # what the type area measures on the pages whose paper height is known: the others are brought to it where they deviate (they were
     # dewarped at a scale that follows from a guessed paper height; the width of the lines is the same on every page of a book)
-    known = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * float(np.clip(ch / max(1, feats[p.key]["measure"]["H"]), 0.94, 1.06))
+    known = [(feats[p.key]["measure"]["text_box"][2] - feats[p.key]["measure"]["text_box"][0]) * ch / max(1, feats[p.key]["measure"]["H"])
              for p in plist if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom")
              and feats[p.key]["measure"]["ptype"] == "text" and feats[p.key]["measure"].get("text_box") and feats[p.key]["measure"].get("mode", "normal") == "normal"]
     ref_w = float(np.median(known)) if len(known) >= 8 else 0.0
     column = [tb[2] - tb[0] for p in plist if feats[p.key]["measure"]["ptype"] == "text" and (tb := feats[p.key]["measure"].get("text_box"))]
     column = ref_w or (float(np.median(column)) if len(column) >= 8 else 0.0)
-    for p in plist:
+    # A page taken from nearer or farther away (the arm was moved, the book grew thinner) is as much larger or smaller as it is. The height of its paper
+    # says how much; where the width of its lines says the same, or the pages beside it do, it is followed all the way, otherwise only a little.
+    by_paper = [ch / max(1, feats[p.key]["measure"]["H"]) if feats[p.key]["model"]["edges"].get("top") and feats[p.key]["model"]["edges"].get("bottom") else None
+                for p in plist]
+    sure = [bool(ref_w and r and 0.7 < r < 1.4 and (m := feats[p.key]["measure"])["ptype"] == "text" and m.get("text_box") and m.get("mode", "normal") == "normal"
+                 and abs(ref_w / max(1.0, m["text_box"][2] - m["text_box"][0]) / r - 1) < SAME_SIZE) for p, r in zip(plist, by_paper)]
+    for i, p in enumerate(plist):
         m = feats[p.key]["measure"]
         edges = feats[p.key]["model"]["edges"]
         sc = 1.0
-        if edges.get("top") and edges.get("bottom"):
-            sc = float(np.clip(ch / max(1, m["H"]), 0.94, 1.06))
+        if by_paper[i]:
+            sc = by_paper[i]
+            if not sure[i] and not any(sure[j] and abs(by_paper[j] / sc - 1) < SAME_SIZE for j in range(max(0, i - 4), min(n, i + 5))):
+                sc = float(np.clip(sc, 0.94, 1.06))
         elif ref_w and m["ptype"] == "text" and m.get("text_box") and m.get("mode", "normal") == "normal":
             r = ref_w / max(1.0, m["text_box"][2] - m["text_box"][0])
             if 1.025 < r < 1.09 or 0.92 < r < 0.975:
@@ -628,6 +638,7 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
     ty_h = float(np.median([ty2[j] - ty[j] for j in range(n) if ty[j] is not None])) if gy else 0.0
     widths = [(tb[2] - tb[0]) * scale[i] for i, tb in enumerate(feats[p.key]["measure"].get("text_box") for p in plist) if tb and tx[i] is not None]
     medw = float(np.median(widths)) if widths else 0.0
+    widths_at = [(tb[2] - tb[0]) * scale[i] if tb else 0.0 for i, tb in enumerate(feats[p.key]["measure"].get("text_box") for p in plist)]
     by = [v for v in ty2 if v is not None]
     medy2 = float(np.median(by)) if by else 0.0
     # pass 1: text pages (anchor = top-left of the text box)
@@ -653,6 +664,27 @@ def _anchor_side(plist: list[Page], feats: dict, cw: int, ch: int) -> dict:
               and abs((ty2[i] - ty[i]) - ty_h) < 0.06 * ty_h and abs(ty[i] - medy) < 0.12 * ch):
             offs_y[i] = target_y - ty[i]       # the whole block of print stands higher or lower by the same amount, with the usual height: the page (a tilted book) is held by its text
         kinds[i] = "text"
+    # A narrow block (a table, an exercise, a short passage) says where the column begins only if it is flush with one of its sides. How far the page itself
+    # is moved is known from the full pages around it: the side that agrees with them holds the page, and if none does, the page goes with them. Moving
+    # an indented block to the edge of the column pushed the page number off the sheet.
+    # (Counted from the side of the picture that is steadier in this book: the one a hand or the page block widens now and then is no measure.)
+    full_at = [i for i in range(n) if offs_x[i] is not None and medw and abs(widths_at[i] - medw) < 0.06 * medw]
+    wide = [feats[p.key]["measure"]["W"] * scale[i] for i, p in enumerate(plist)]
+
+    def unsteady(add):
+        v = np.array([offs_x[i] + add[i] for i in full_at])
+        return float(np.median(np.abs(v - np.median(v)))) if len(v) else np.inf
+    fold = min(([0.0] * n, wide), key=unsteady)
+    steady = unsteady(fold) < FLUSH * cw                          # (a book whose cut wanders says nothing about a single page)
+    near = [offs_x[i] + fold[i] if i in full_at else None for i in range(n)]
+    for i, p in enumerate(plist):
+        if offs_x[i] is None or near[i] is not None or not steady:
+            continue
+        usual = _rolling_median(near, i, 8)
+        if usual is None or abs(offs_x[i] - (usual := usual - fold[i])) < FLUSH * cw:
+            continue
+        right = medx + medw - feats[p.key]["measure"]["text_box"][2] * scale[i]
+        offs_x[i] = right if abs(right - usual) < FLUSH * cw else usual
     # The running head stands on the same place of every page of a book. Where one was found, the page is held by it, not by the
     # top of its body (a first line, a heading or a figure there varies from page to page by a few millimetres).
     hy = [feats[p.key]["measure"]["header"][1] * scale[i] if feats[p.key]["measure"].get("header") and ty[i] is not None else None for i, p in enumerate(plist)]

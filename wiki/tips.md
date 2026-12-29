@@ -30,7 +30,7 @@ For any set-up: stay away from the glare angle. On shiny pages a light that sits
 
 - Work **without daylight changes**: close the curtain or scan in the evening, so that the light stays the same from the
   first page to the last. The check reports when the light changes between captures (`light_changed`).
-- The **light indicator** on the scan view should be green. Red or yellow: raise the lamp, lower it, or switch it on.
+- The **lamp sign** on the scan view should show its circle. Triangle or square: raise the lamp, lower it, or switch it on; the line below says which.
 - With glossy paper keep the lamp low or tilt the book slightly. Reflections that remain are removed by a second shot
   (see below).
 - **Calibrate the light once** with a plain white sheet (`jbs calibrate <project>`): the bright spots of the lamps
@@ -112,6 +112,14 @@ To check: switch the live picture to *HUD* and lay your hand at the edge as you 
   battery that runs out in the middle of a book costs time.
 - On a slow or small computer switch on **power saving mode** in the settings (fewer worker processes).
 
+## Quicker with the right mouse button
+- A task in the **Queue** went wrong or needs another PDF: right click, *Run again differently*.
+- The finished files are wanted on a stick or another disk: right click on the book, *Finished files > Copy to*.
+- In the **page editor** hold the right button and flick towards a tool. If you black out a lot, set the short right click to *Delete what lies there* or *Undo* (inner circle).
+- Several pages with the same fault: *Select* in the Pages view, tick them, right click.
+
+All of it: [Menus on the right mouse button](web-ui.md#menus-on-the-right-mouse-button).
+
 ## Long books and several sessions
 - Do a **test of four pages first**: check light, dewarping and the cut at the gutter, then scan the rest.
 - Scan in sessions of 50 to 100 pages. At the start of a session the program says where the book stands (pages, last
@@ -122,6 +130,7 @@ To check: switch the live picture to *HUD* and lay your hand at the edge as you 
   scan warns below 8 GB free and stops cleanly below 1 GB.
 - A copy of the project database is kept after every session (`backup/` in the project folder). The raw images are the
   real data; they are not changed (except by **Black out for good**).
+- That copy lies on the same disk as the book. Against a broken disk choose a folder on another one under *Settings > Backups*.
 - Export when you are done, or in parts (`jbs export <project> --pages 1-100`). Finished work is kept, so a later export
   only does what changed.
 - Look at **Check** before the final export. The report groups the findings by chapter.
@@ -148,5 +157,6 @@ None of this is needed. jbs keeps the computer awake by itself while it scans, p
 - **Camera settings the browser does not offer** (fixed focus, exposure, white balance): the app of the camera maker, or `v4l2-ctl` and `guvcview` on Linux. Set them once, before the first page, and leave them.
 
 ## Respect the book and the law
+Set the day a borrowed book goes back (*Before the book goes back*), and jbs counts the days and lists what is still missing.
 Only scan what you are allowed to. A private copy is not a licence to share. Treat old and library books gently:
 never press a brittle spine flat for the sake of a better scan.

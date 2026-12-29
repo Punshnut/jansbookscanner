@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -102,7 +103,7 @@ class News:
         kind, book, res = job["kind"], job["project"], job.get("result") if isinstance(job.get("result"), dict) else {}
         if job["state"] == "error":
             return self.add(f"{kind}.failed", book, "bad", task=kind, error=str(job.get("error") or "")[:300])
-        if job["state"] != "done" or kind == "backup":
+        if job["state"] != "done" or kind in ("backup", "verify"):
             return None
         if kind == "check":
             return self.add("check.done", book, "" if res.get("findings") else "ok", findings=res.get("findings", 0))
@@ -114,6 +115,10 @@ class News:
                             **{k: s.get(k) for k in ("pages", "files", "mb", "seconds", "checked", "problems", "watch")})
         if kind == "import":
             return self.add("import.done", book, "bad" if res.get("failed") else "ok", captures=len(res["imported"]) if isinstance(res.get("imported"), list) else res.get("imported"), failed=res.get("failed", 0))
+        if kind == "restore":
+            return self.add("restore.done", book, "ok", name=re.split(r"[\\/]", str(res.get("folder") or book))[-1])
+        if kind == "copy":
+            return self.add("copy.done", book, "ok", to=str(res.get("copied_to") or ""), files=res.get("files", 0))
         return self.add(f"{kind}.done", book, "ok", task=kind)
 
     def scan(self, book: str, captures: int, minutes: float, error: str | None):

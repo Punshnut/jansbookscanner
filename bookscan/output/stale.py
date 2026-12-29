@@ -10,6 +10,7 @@ from functools import lru_cache
 from ..core import prefs
 from ..core.utils import stable_hash
 from . import cleared
+from ..core import finished as FIN
 
 FILE = "export_state.json"
 # page settings that change the finished page; "mark" (keep / retake) only sorts and is left out
@@ -110,7 +111,7 @@ def _unread(project, then: dict) -> bool:
         return False
     if "read" in then:
         return not then["read"]
-    f = next((f for v in ("bw", "gray", "color") if (f := project.root / "pdf" / f"{project.name}_{v}.pdf").is_file()), None)
+    f = next((f for v in ("bw", "gray", "color") if (f := FIN.folder(project.root) / f"{project.name}_{v}.pdf").is_file()), None)
     return f is not None and not _pdf_has_text(str(f), f.stat().st_mtime)
 
 
@@ -156,7 +157,7 @@ def _state(project) -> tuple:
     finished files, the raw pictures and the settings for all books. A few looks at the disk instead of one for every page."""
     root = project.root
     seen = []
-    for f in (*(root / f"project.db{end}" for end in ("", "-wal")), root / "cache" / FILE, root / "cache" / cleared.WAITING, root / "raw", root / "pdf",
+    for f in (*(root / f"project.db{end}" for end in ("", "-wal")), root / "cache" / FILE, root / "cache" / cleared.WAITING, root / "raw", root / "raw_gone.json", FIN.folder(root),
               *(root / f for f in ("corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json"))):
         try:
             st = f.stat()
@@ -179,7 +180,10 @@ def by_group(project) -> dict[str, list[dict]]:
 
 
 def _by_group(project) -> dict[str, list[dict]]:
-    pdfs = list((project.root / "pdf").glob("*.pdf"))
+    pdfs = list(FIN.folder(project.root).glob("*.pdf"))
+    from ..core import rawgone
+    if rawgone.gone(project.root):                     # nothing can be exported any more
+        return {g: [] for g in GROUPS}
     saved = _saved(project)
     if not pdfs:
         gone = set(cleared.waiting(project.root))      # blacking out took the files away: they have to be made again, or the book is left without any

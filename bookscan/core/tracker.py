@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import __version__
 from .log import swallowed
+from . import finished as FIN
 
 NAME = "export_history.jsonl"
 
@@ -56,16 +57,15 @@ def summarise(rows: list[dict], analysis: dict) -> dict:
         gaps = sorted(b - a_ for a_, b in zip(marks, marks[1:]))
         if len(gaps) >= 4:
             st["gap_p50"], st["gap_p90"], st["gap_max"] = (round(gaps[len(gaps) // 2], 2), round(gaps[int(len(gaps) * 0.9)], 2), round(gaps[-1], 2))
-    units, left = head.get("units") or {}, head.get("units_left") or {}
+    pages = head.get("pages")
     for st in stages:                                     # what the stage really had to do against the whole: the rest came from the cache
-        u, l_ = units.get(st["stage"]), left.get(st["stage"])
-        if u and l_ is not None:
-            st["cached_share"] = round(1 - min(1.0, l_ / u), 2)
+        if pages and st.get("units") is not None:
+            st["cached_share"] = round(1 - min(1.0, st["units"] / pages), 2)
     loads_all = sorted(r["load"] for r in samples)
     free = [r["free_gb"] for r in rows if r.get("ev") == "s" and r.get("free_gb") is not None]
     busy_share = round(sum(1 for r in loads_all if r < 0.5 * cpus) / len(loads_all), 2) if loads_all else None
     return {"at": head.get("at"), "kind": head.get("kind"), "state": analysis.get("state"), "seconds": round(wall, 1), "cpus": cpus,
-            "units": sum(int(v or 0) for v in (head.get("units") or {}).values()), "pages": (head.get("units") or {}).get("OCR"),
+            "units": sum(int(v or 0) for v in (head.get("units") or {}).values()), "pages": pages,
             "scan_s": analysis.get("seconds_scanning"), "paused_s": analysis.get("seconds_paused"),
             "load_mean": analysis.get("load_mean"), "load_max": analysis.get("load_max"), "stages": stages,
             "overlap_guess_s": round(min(idle, wall / 2)), "version": __version__, "commit": _commit(),
@@ -91,7 +91,7 @@ def book_facts(root: Path) -> dict:
     root = Path(root)
     out: dict = {}
     try:
-        pdfs = [f for f in (root / "pdf").glob("*.pdf")] if (root / "pdf").is_dir() else []
+        pdfs = list(FIN.folder(root).glob("*.pdf"))
         out["pdf_files"], out["pdf_mb"] = len(pdfs), round(sum(f.stat().st_size for f in pdfs) / 2**20, 1)
     except OSError:
         pass

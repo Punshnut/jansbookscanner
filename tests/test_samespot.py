@@ -1,6 +1,7 @@
 """The same thing elsewhere in the book: a name over a line break, another number, a stamp put down askew; blacking out and taking back."""
 import http.client
 import json
+import os
 import tempfile
 import threading
 import time
@@ -9,9 +10,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from bookscan.app import server as S
-from bookscan.core.project import Project
-from bookscan.text import samespot as X
+os.environ.setdefault("JBS_HOME", tempfile.mkdtemp(prefix="jbs-test-"))          # also when the file is started directly: never between somebody's books
+from bookscan.app import server as S  # noqa: E402
+from bookscan.core.project import Project  # noqa: E402
+from bookscan.text import samespot as X  # noqa: E402
 
 ok = True
 
@@ -118,6 +120,32 @@ code, done = ask(f"same/{r2['id']}/apply", "POST", {"n": [1]})
 code, back = ask(f"same/{r2['id']}/undo", "POST", {})
 left = {pg.key: len((pg.overrides or {}).get("redact") or []) for pg in P2.pages()}
 check("taking back removes only what this search added", back["areas"] == 1 and list(left.values()) == [1, 1, 0, 1], (back, left))
+geo = {"canvas": [1200, 1600], "place": {k: {"scale": 1.0, "dx": 100, "dy": 50} for k in keys[:3]}}          # the finished page shows the straightened one moved
+(p.root / "cache" / "layout.json").write_text(json.dumps(geo))
+H, Wd = black(2).shape[:2]
+r3 = wait(ask("same", "POST", {"key": keys[0], "rect": [(100 + 0.05 * Wd) / 1200, (50 + 0.03 * H) / 1600, (100 + 0.75 * Wd) / 1200, (50 + 0.1 * H) / 1600], "space": "render"})[1])
+check("an area of the finished page is read where it lies on the straightened one", "Hans Miller" in r3["text"], r3["text"])
+r3 = wait(ask("same", "POST", {"text": "Hans Miller"})[1])
+n3 = [h["n"] for h in r3["hits"] if h["pos"] == 3 and h["sure"]]
+code, done = ask(f"same/{r3['id']}/apply", "POST", {"n": n3, "as": "erase"})
+zone = ((P2.pages()[2].overrides or {}).get("erase") or [[0] * 4])[0]
+hit = next(h for h in r3["hits"] if h["n"] == n3[0])["rects"][0]
+check("the same can be erased instead, on the finished page", done == {"places": 1, "pages": 1, "left": 0} and abs(zone[0] - (100 + hit[0] * Wd) / 1200) < 2e-3 and abs(zone[1] - (50 + hit[1] * H) / 1600) < 2e-3
+      and black(2).max() > 200, (done, zone, hit))
+ask(f"same/{r3['id']}/undo", "POST", {})
+from bookscan.core import freeing  # noqa: E402
+SRV = type("S", (), {})()
+flat3 = black(2)
+page3 = np.full((1600, 1200, 3), 255, np.uint8)
+page3[50:50 + H, 100:100 + Wd] = flat3[:1550, :1100]
+(p.root / "cache" / "render").mkdir(exist_ok=True)
+cv2.imwrite(str(p.root / "cache" / "render" / f"{keys[2]}_color.jpg"), page3)
+before = S.Handler._render_map(SRV, P2, keys[:3])
+freeing.free(p.root, ["processed"])
+check("the places on the finished pages are known after the straightened ones were cleaned up", before and S.Handler._render_map(SRV, P2, keys[:3]) == before and not list((p.root / "cache" / "processed").glob("*_flat.jpg")))
+seen = S.SAMESPOT.begin(P2, text="Hans Miller")._flat(keys[2])
+check("and a place can still be looked at, cut out of the finished page", seen is not None and seen.shape == flat3.shape and np.abs(seen.astype(int) - flat3).mean() < 4, seen is None)
+check("and be taken back", not (P2.pages()[2].overrides or {}).get("erase"))
 check("too little to look for is said", ask("same", "POST", {"text": "ab"})[0] == 400)
 traces = [f for f in p.root.rglob("*") if f.is_file() and f.suffix in (".json", ".log", ".txt") and "Miller" in f.read_text(errors="ignore")]
 check("nothing of what was looked for is written down", not traces, traces)

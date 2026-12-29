@@ -15,9 +15,10 @@ async function addScan(source, from) {
   go(source === "import" ? "import" : "scan");
 }
 /** The menu of "+" and of the scan chips: another scan with the camera or from files, rename, make it a book of its own. */
-function scanMenu(x, y) {
+function scanMenu(x, y) { ctxMenu(scanItems(), x, y); }
+function scanItems() {
   const here = S.project, many = S.info && S.info.scans && S.info.scans.length > 1;
-  ctxMenu([
+  return [
     { label: t("Another scan with the camera"), run: () => addScan("scan") },
     { label: t("Another scan from photos or a PDF"), run: () => addScan("import") },
     "-", { label: t("Rename this scan …"), run: async () => {
@@ -25,7 +26,7 @@ function scanMenu(x, y) {
       await api(`projects/${encodeURIComponent(here)}`, "PATCH", { metadata: { scan_label: v.trim() } }); await fillProjSel().catch(() => {}); await refreshInfo(); paintScanSwitch(); tabPaint && tabPaint();
     } },
     { label: t("Make this scan a book of its own"), off: !many, run: async () => { await api(`projects/${encodeURIComponent(here)}/scans`, "POST", { action: "detach" }); await fillProjSel().catch(() => {}); await refreshInfo(); paintScanSwitch(); tabPaint && tabPaint(); } },
-  ], x, y);
+  ];
 }
 /** In the second row of the navigation: the scans of the open book (when it has more than one, or when the book is set up for it). */
 function paintScanSwitch() {

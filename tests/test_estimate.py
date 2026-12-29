@@ -17,29 +17,37 @@ def check(name, cond, info=""):
 
 hist = {"Dewarping pages": 1.0, "Rendering pages (3 variants)": 0.5, "OCR": 2.0, "Text and page numbers": 0.02}
 at_most = {"Dewarping pages": 100, "Rendering pages (3 variants)": 100, "OCR": 100, "Text and page numbers": 200}
-really = {**at_most, "OCR": 0}
+GEO, WEAK, DRAW, OCR, TEXT = "Dewarping pages", "Weak pages with neighbour model", "Rendering pages (3 variants)", "OCR", "Text and page numbers"
+
+# the parts of the bar: they fill it, the short stages have room, a stage without work has none
+book = {GEO: 760, DRAW: 760, OCR: 760, "Tables and formulas": 760, TEXT: 760, "PDF color": 760, "PDF gray": 760, "PDF bw": 760, "Full text and extras": 760}
+sh = PG.shares({n: book.get(n, 0) * PG.SECONDS[n] for n in PG.PHASES})
+check("the parts fill the bar", abs(sum(sh.values()) - 100) < 1e-6 and sh[WEAK] == 0, sh)
+check("the end of the bar is not crowded: drawing the pages is over before two thirds", sh[GEO] + sh[DRAW] < 60 and sh["Full text and extras"] >= 8, sh)
+
+# a run through: no step back, the end at 100, the time left follows what the stages really turn out to have to do
 PG.meter.reset()
-left_most, pct_most = PG.estimate("Rendering pages (3 variants)", 100, 100, at_most, hist)
-left_real, pct_real = PG.estimate("Rendering pages (3 variants)", 100, 100, really, hist)
-check("the time left counts only the text that will really be read", abs(left_most - 204) < 1 and abs(left_real - 4) < 1, (left_most, left_real))
-check("the percentage is still worked out from the counts at most (as before)", pct_most < pct_real and abs(pct_most - 100 * 150 / 354) < 0.2, (pct_most, pct_real))
-
-
-# the percentage against a plan: no step back, also when a stage turns out larger than planned; one unit is worth a known step
-planned = {"Dewarping pages": 100, "Rendering pages (3 variants)": 100, "OCR": 0, "Text and page numbers": 200}
-pl = PG.Plan(planned, hist)
-seq, went_back = [], False
-last = -1.0
-for stage, total in (("Dewarping pages", 100), ("Rendering pages (3 variants)", 100), ("OCR", 100), ("Text and page numbers", 200)):
+tr = PG.Track(at_most, hist)
+check("before it starts: the whole plan", abs(tr.planned() - 354) < 1, tr.planned())
+seq = []
+for stage, total in ((GEO, 100), (DRAW, 100), (WEAK, 4), (DRAW, 40), (OCR, 100), (TEXT, 200)):
     for d in range(0, total + 1, max(1, total // 20)):
-        v = pl.percent(stage, d, total)
-        went_back |= v < last - 0.05
-        last = v
-check("the percentage never falls back, also when text had to be read after all", not went_back)
-check("it ends at 100", last == 100.0, last)
-pl2 = PG.Plan(at_most, hist)
-check("one unit of a stage is worth its share of the plan", abs(pl2.step("Dewarping pages", 100) - 100 * 100 / sum(pl2.cost.values()) / 100) < 0.001, pl2.step("Dewarping pages", 100))
-check("a stage of the plan: the percentage at its end is the share so far", abs(pl2.percent("Dewarping pages", 100, 100) - 100 * 100 / sum(pl2.cost.values())) < 0.1)
+        seq.append((stage, total, d, *tr.see(stage, d, total)))
+check("the percentage never falls back, also when a stage runs again", all(b[3] >= a[3] for a, b in zip(seq, seq[1:])))
+check("it ends at 100 with nothing left", seq[-1][3:] == (100.0, 0.0), seq[-1])
+again = next(x for x in seq if x[:3] == (DRAW, 40, 0))
+check("a stage that runs again counts in the time left", abs(again[4] - (40 * 0.5 + 200 + 4)) < 1, again)
+tr = PG.Track(at_most, hist)
+check("few pages to draw: few to read", abs(tr.see(DRAW, 0, 5)[1] - (2.5 + 10 + 4)) < 0.1, tr.see(DRAW, 0, 5))
+tr = PG.Track(at_most, hist, same_drawing=True)
+PG.meter.again = [50, 0]
+check("pages that come out of the straightening as they were are not drawn again", abs(tr.see(GEO, 50, 100)[1] - (50 + 4)) < 1, tr.see(GEO, 50, 100))
+PG.meter.reset()
+tr = PG.Track(at_most, hist, read_first=True)
+for stage in (GEO, OCR, TEXT):
+    tr.see(stage, 100, 100)
+at, left = tr.see(DRAW, 0, 100)
+check("a book that is read first: drawing has its own part after it", at < 75 and left > 50 and tr.number(DRAW) == 4 and tr.see(DRAW, 100, 100)[0] > at + 10, (at, left))
 
 
 # the pace measured in the first units is noisy and counts only a little; later it counts alone
@@ -50,8 +58,6 @@ check("four units hardly move the rate", 1.0 < r4 < 2.5, r4)
 PG.meter.stages["Dewarping pages"].update(units=60, seconds=120.0, done=60)
 check("after many units the measured rate counts alone", abs(PG.meter.rate("Dewarping pages", hist) - 2.0) < 0.01, PG.meter.rate("Dewarping pages", hist))
 check("this run is twice as slow as the history: the pace says so", 1.9 < PG.pace(hist) < 2.1, PG.pace(hist))
-left = PG.left_seconds("Dewarping pages", 60, 100, at_most, hist)
-check("the time left: the rest of the stage at its pace, later stages stretched by the pace", abs(left - (40 * 2.0 + (100 * 0.5 + 100 * 2.0 + 200 * 0.02) * PG.pace(hist))) < 1, left)
 PG.meter.reset()
 
 
@@ -99,8 +105,8 @@ tmp_hist = Path(tempfile.mkdtemp()) / "perf.json"
 PG.history_file = lambda: tmp_hist                      # (never the real file of the computer)
 tmp_hist.write_text(json.dumps({"Full text and extras": 6.556, "OCR": 0.5}), encoding="utf-8")
 check("a history value of the old kind (seconds per six steps of a whole book) is left out", "Full text and extras" not in PG.history() and PG.history()["OCR"] == 0.5)
-small = PG.plan_of({"OCR": 80, "Full text and extras": 80}, {"OCR": 0.5, "Full text and extras": 0.08})
-large = PG.plan_of({"OCR": 800, "Full text and extras": 800}, {"OCR": 0.5, "Full text and extras": 0.08})
+small = PG.Track({"OCR": 80, "Full text and extras": 80}, {"OCR": 0.5, "Full text and extras": 0.08}).cost
+large = PG.Track({"OCR": 800, "Full text and extras": 800}, {"OCR": 0.5, "Full text and extras": 0.08}).cost
 check("the share of the last stage is the same for a small and a large book", abs(small["Full text and extras"] / sum(small.values()) - large["Full text and extras"] / sum(large.values())) < 1e-9)
 print("Result:", "all ok" if ok else "FAILURES")
 raise SystemExit(0 if ok else 1)

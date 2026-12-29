@@ -1,7 +1,7 @@
 """Paper refinement: stains, tints, shading and the light halos around letters are smoothed, the print and the grain of the paper stay.
 
 The way a photographer retouches a skin: split the picture into the slowly changing veil (light, tint, stains, shadows) and the fine texture (fibres, grain). Only the veil is
-evened out, the texture is laid back on, and everything that is print is left alone. Concept, measures and the reasons for every number: internal/papier-veredelung.md.
+evened out, the texture is laid back on, and everything that is print is left alone.
 
     scan = veil(x, y) * paper-and-print(x, y)
 

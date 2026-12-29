@@ -9,7 +9,7 @@ An export has ten stages (straightening, weak pages, rendering, text recognition
 - **The upper, thin bar** is the stage that runs now (how many of its pages are done). It starts again at every stage.
 - **The lower, thick bar** is the whole export. Fine lines mark the borders between its stages, and a light field on the track shows the stage that runs now, so you see how much of it is still to come.
 
-A tooltip on the lower bar says "step 4 of 10" and the real percentage. Pausing makes both bars warm and still.
+A tooltip on the lower bar says "step 4 of 10" and the real percentage. Pausing makes both bars warm and still. A finished export stays for a few seconds with both bars full, and the light then comes from the lower one.
 
 **The whole bar is drawn on a changed scale on purpose.** The first half of the work is drawn shorter (half of the work is about a quarter of the bar), the middle a little shorter, and the last steps are drawn out (the last quarter of the work takes half the bar). It looks better, and it fits the time better, because the last steps tend to hang a little. The tooltip gives the real value. The upper bar stays linear.
 
@@ -56,7 +56,7 @@ At the right of the scan view the last captures of the session show as the **pag
 
 ## What the bell holds
 
-The list behind the bell keeps what happened, also while no browser was open: a finished or failed export, a finished check, a scan that ended, a disk that runs full, work in the background that keeps failing. There is one line per book and subject, a newer one takes the place of the older, and *Show* leads to the place it is about. A line counts as unread until you have looked at the list. Small words of confirmation ("Saved") only float past and are not kept.
+The list behind the bell keeps what happened, also while no browser was open: a finished or failed export, a finished check, a scan that ended, a disk that runs full, work in the background that keeps failing. There is one line per book and subject, a newer one takes the place of the older, and *Show* leads to the place it is about. A line counts as unread until you have looked at the list. Remove a message with its cross, or all of them at once. Small words of confirmation ("Saved") only float past and are not kept.
 
 ## Messages that follow what is going on
 

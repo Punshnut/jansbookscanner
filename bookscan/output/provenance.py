@@ -12,13 +12,14 @@ from pathlib import Path
 from .. import __version__
 from ..core.fsck import _sha
 from . import targets
+from ..core import finished as FIN
 
 PRIVATE = {"title", "author", "isbn", "publisher", "year", "language", "keywords", "rights"}
 NAME = "{}_provenance.json"
 
 
 def manifest_path(project) -> Path:
-    return Path(project.root) / "pdf" / NAME.format(project.name)
+    return FIN.folder(project.root) / NAME.format(project.name)
 
 
 def build(project, sign: str | None = None) -> Path:
@@ -41,6 +42,7 @@ def build(project, sign: str | None = None) -> Path:
     m = {"format": 1, "program": "jansbookscanner", "version": __version__, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
          "project": project.name, "pages": len(project.pages()),
          "settings": {k: v for k, v in project.settings().items() if k not in PRIVATE}, "raw": raw, "files": files}
+    FIN.need(project.root)
     path = manifest_path(project)
     path.write_text(json.dumps(m, indent=1, ensure_ascii=False), encoding="utf-8")
     if sign:
@@ -59,6 +61,7 @@ def verify(project) -> list[tuple[str, str]]:
     Recompute every checksum in the manifest and report the differences.
     """
     root = Path(project.root)
+    FIN.need(project.root)
     path = manifest_path(project)
     if not path.is_file():
         return [("error", "No seal found: run `jbs provenance` first")]
@@ -74,7 +77,7 @@ def verify(project) -> list[tuple[str, str]]:
             out.append(("error", f"Raw picture changed: {r['file']}"))
             bad += 1
     for name, v in m["files"].items():
-        f = root / "pdf" / name
+        f = FIN.folder(root) / name
         if not f.is_file():
             out.append(("note", f"Not present any more: {name}"))
         elif _sha(f) != v["sha256"]:

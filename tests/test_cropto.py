@@ -66,5 +66,17 @@ for i in range(1, 25):
 lay3 = book_layout(pages3, feats3, 300.0, None, "text")
 heads = [120 * lay3["place"][p.key]["scale"] + lay3["place"][p.key]["dy"] for p in pages3]
 check("the running head stands on the same place of every page, whatever the body below it", max(heads) - min(heads) < 3, (min(heads), max(heads)))
+# narrow blocks: an indented table goes where its page goes, not to the edge of the column (its page number went over the edge of the sheet);
+# a block flush right is held by its right side
+pages4, feats4 = [], {}
+for i in range(1, 31):
+    p = pg(300 + i, "L")
+    pages4.append(p)
+    w = 1000 + (i % 5) * 40                                         # outside a hand widens the cut now and then
+    box = {12: (w - 640, 150, w - 160, 1200), 20: (w - 640, 150, w - 100, 1200)}.get(i, (w - 850, 150, w - 100, 1850))
+    feats4[p.key] = feat(w, 2000, box)
+lay4 = book_layout(pages4, feats4, 300.0, None, "text")
+fold = {p.capture_id - 300: lay4["place"][p.key]["dx"] + feats4[p.key]["measure"]["W"] * lay4["place"][p.key]["scale"] for p in pages4}
+check("a page with an indented table lies like its neighbours", abs(fold[12] - fold[11]) < 4 and abs(fold[20] - fold[19]) < 4, (fold[11], fold[12], fold[20]))
 print("Result:", "all ok" if not bad else f"{bad} failed")
 raise SystemExit(bool(bad))

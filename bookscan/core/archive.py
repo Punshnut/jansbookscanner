@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
+from . import finished as FIN
 
 SUMS = "SHA256SUMS"
 KEPT_FOLDERS = ("raw", "calibration")
@@ -25,7 +26,9 @@ def _sha(stream) -> str:
 def pack(project, out: Path | None = None) -> Path:
     """Writes the archive (default: <project>/pdf/<name>.jbs) and returns its path."""
     root = Path(project.root)
-    out = Path(out) if out else root / "pdf" / f"{project.name}.jbs"
+    from . import rawgone
+    rawgone.need(root)                                          # without the raw pictures it would replace a good archive by an empty one
+    out = Path(out) if out else FIN.folder(root) / f"{project.name}.jbs"
     from . import places
     places.make_dirs(out.parent)
     sums, part = [], out.with_name(out.name + ".part")

@@ -41,6 +41,7 @@ DEFAULTS: dict = {
     "sound": True,
     "speech": False,            # say the page numbers
     "page_identity": True,      # recognise a page by its content: no duplicates, a better shot replaces an older one
+    "repeat_shots": False,      # automatic mode: also photograph pages that are already in the book (the better shot stays); off = it waits for a new page
     "mute": False,              # quick switch: no sound and no speech at all, whatever the two settings say
     "background": "check",      # work while scanning: "check" = geometry, text and early checks per capture, "off" = only at export
     "temp_in_scans": False,     # short-lived work files (text recognition, PDF tools) go into <Scans>/.tmp instead of the system temp folder; slower on a drive that is slow
@@ -63,7 +64,12 @@ DEFAULTS: dict = {
     "chemistry": True,          # known chemical formulas misread by the text recognition are set right
     "pdfa": False,              # also write archive copies (PDF/A-2b, <name>_<variant>_pdfa.pdf) of the exported PDFs; needs Ghostscript
     "export_dir": "",           # after every export, also put the finished files into <this folder>/<project> (external disk, network drive)
-    "backup_dir": "",           # after every scan, also save the project as <name>.jbs into this folder (second disk ...)
+    "backup_dir": "",           # backups with several states go into <this folder>/jbsbackup (another disk, a stick, a network drive); empty = none (core/backup.py)
+    "backup_auto": True,        # by itself: whenever a book has changed and the folder is within reach
+    "backup_keep": 3,           # so many states of a book stay, older ones make room
+    "backup_days": 0,           # states older than this many days go too (0 = no limit); the newest always stays
+    "backup_step": "day",       # a new state at every change, or one a day / a week (what comes in between renews the last one)
+    "backup_finished": True,    # also the finished files (with the newest state only)
     "sheet_format": "off",      # single sheets: straighten by the four corners to a true format (auto, a4, a5, a6, letter)
     "own_page_sizes": True,     # fold-outs, maps and other odd pages keep their size in the PDF (off = fitted onto the book page)
     "match_pages": True,        # book-wide evenness: a stretch scanned in other light gets its own black point (E2)
@@ -77,6 +83,8 @@ DEFAULTS: dict = {
     "jpeg_out": 90,             # JPEG quality inside the PDFs
     "ocr_langs": "deu+eng",
     "pdf_chunk": 25,
+    "scan_range": "",           # only these printed pages are wanted ("1-180, 200"; empty = the whole book): what lies outside is never missing
+    "return_by": "",            # the day the book has to go back (2027-01-31, empty = none)
     "expected_pages": 0,          # printed length of the book (0 = unknown): progress and time left while scanning
     "workers": 0,               # 0 = automatic (cores - 2)
     "reading_direction": "ltr", # ltr or rtl (manga, Arabic, Hebrew): goes into the CBZ and the folder to hand on
@@ -133,7 +141,7 @@ RANGES: dict[str, tuple[float, float]] = {
     "reflow_margin": (6, 40), "reflow_size": (7, 18),
     "jpeg_quality": (50, 100), "jpeg_out": (30, 100), "auto_shots": (1, 9), "auto_shot_gap_s": (0, 5), "burst_frames": (3, 15), "burst_keep": (0, 2), "motion_on": (0.5, 100),
     "motion_off": (0.05, 50), "settle_s": (0, 10), "duplicate_thresh": (0, 50), "out_dpi": (72, 1200), "bw_dpi": (72, 1200),
-    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "workers": (0, 64), "bin_days": (0, 3650), "dpi": (50, 1200), "field_width_mm": (50, 2000),
+    "denoise": (0, 30), "sharpen": (0, 5), "pdf_chunk": (1, 1000), "expected_pages": (0, 5000), "volume_pages": (0, 5000), "backup_keep": (1, 20), "backup_days": (0, 3650), "workers": (0, 64), "bin_days": (0, 3650), "dpi": (50, 1200), "field_width_mm": (50, 2000),
     "focal_factor": (0.3, 3), "preview_rest_min": (0, 240), "knock_ratio": (2, 50), "warmup_s": (0, 30), "width": (0, 10000), "height": (0, 10000),   # 0 = the largest the camera offers
 }
 SNAP_CHOICES = ("auto",
@@ -148,7 +156,7 @@ CHOICES = {"reflow": ("off", "pages", "long", "both"),
            "orientation": ("short", "long", "held", "held_long", "off"), "orientation_place": ("tabbar", "corner"), "overlay_style": ("calm", "hud", "minimal"), "sheet_format": ("off", "auto", "a4", "a5", "a6", "letter"),
            "crop_to": ("text", "paper"), "snap_format": SNAP_CHOICES,
            "bw_method": ("adaptive", "sauvola", "wolf", "otsu"), "paper_clean": ("off", "light", "normal", "strong"), "reading_direction": ("ltr", "rtl"), "layout": ("single", "double"), "mode": ("auto", "manual"), "background": ("check", "off"),
-           "watermark": ("off", "standard", "every"),
+           "watermark": ("off", "standard", "every"), "backup_step": ("change", "day", "week"),
            "repair_mode": ("auto", "ask"), "doc_folders": ("none", "type", "year", "year/type")}
 
 
@@ -173,6 +181,12 @@ def validate_setting(key: str, value):
         lo, hi = RANGES.get(key, (float("-inf"), float("inf")))
         if not lo <= value <= hi:
             raise ValueError(f"{key}: must be between {lo} and {hi}")
+    elif key in ("scan_range", "return_by"):
+        from . import goal
+        if not isinstance(value, str) or len(value) > 200:
+            raise ValueError(f"{key}: must be a text")
+        goal.parse(value) if key == "scan_range" else goal.valid_date(value)
+        return value.strip()
     elif key in ("backup_dir", "export_dir", "doc_type_words"):                 # empty switches it off
         if not isinstance(value, str) or len(value) > 500:
             raise ValueError(f"{key}: must be a folder path")

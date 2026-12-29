@@ -166,6 +166,12 @@ def _look(img, h) -> dict:
     return {"size": [W, H], "boxes": [[int(v) for v in b] for b in boxes]}
 
 
+def _blacked_out(share: tuple, rects: list) -> bool:
+    """A blacked-out area is no picture of the book: it gets no number, no place in the list and no word in the text layer."""
+    size = max(1e-9, (share[2] - share[0]) * (share[3] - share[1]))
+    return any(max(0.0, min(share[2], c) - max(share[0], a)) * max(0.0, min(share[3], d) - max(share[1], b)) > 0.5 * size for a, b, c, d in rects)
+
+
 def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | None = None, memo: Memo | None = None) -> dict[str, list[Figure]]:
     """pages: the pages of the book in order. Every printed picture gets the next number; the cover parts named in
     outer ({page key: "Cover" | "Spine" | "Back"}) are listed by name and not counted."""
@@ -196,6 +202,8 @@ def find(pages: list, hocrs: dict, feats: dict, langs: str = "", outer: dict | N
         boxes = [(0, 0, W, H)] if whole else [tuple(b) for b in look["boxes"]]
         for box in boxes:
             share = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
+            if not whole and _blacked_out(share, (getattr(p, "overrides", None) or {}).get("redact") or []):
+                continue
             on_text = (share[0] * PW, share[1] * PH, share[2] * PW, share[3] * PH)
             number += 0 if part else 1
             fig = Figure(0 if part else number, p.key, on_text, share, f["flat"], part=part)

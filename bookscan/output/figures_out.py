@@ -158,7 +158,7 @@ def caption_of(lines: list[tuple[str, tuple]], box: tuple, height: int) -> str:
     return " ".join(caption_lines(lines, box, height))
 
 
-def write(pdf_dir: Path, name: str, figures: list, labels: dict[str, str]) -> Path | None:
+def write(pdf_dir: Path, name: str, figures: list, labels: dict[str, str], cache: Path | None = None) -> Path | None:
     """figures: text/figures_text.Figure in book order; labels: printed page number by page key. Returns the list file,
     None if there are no pictures."""
     folder = pdf_dir / f"{name}_figures"
@@ -177,7 +177,7 @@ def write(pdf_dir: Path, name: str, figures: list, labels: dict[str, str]) -> Pa
         rows.append(f"- {what}: [{file.name}]({folder.name}/{file.name}) {fig.caption}".rstrip())
         index.append({"number": fig.number, "part": fig.part, "page": fig.page, "share": [round(v, 4) for v in fig.share], "file": f"{folder.name}/{file.name}",
                       "caption": fig.caption, "own": fig.own, "size": [int(x1 * w) - int(x0 * w), int(y1 * h) - int(y0 * h)]})
-    cache = pdf_dir.parent / "cache"
+    cache = cache or pdf_dir.parent / "cache"
     if cache.is_dir():                                              # the reader enlarges them on click: where they stand and which file shows them
         (cache / "figures.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
     if not rows:

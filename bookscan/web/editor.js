@@ -77,6 +77,7 @@ async function openEditor(p) {
             <button class="b" id="edFrGo" disabled>${esc(t("Replace in the whole book"))}</button></div></details>
         ${smBox()}
         <div class="hint" id="edHint"></div>
+        <button type="button" class="ed2nd" id="ed2nd" title="${esc(t("Hold the right button, or Alt"))}: ${esc(t("The tools around the pointer"))}"></button>
         <div class="ed-sl">${[["bright", t("Brightness"), -2, 2, 1], ["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
         <div id="edNoteBox" class="hidden"><textarea id="edText" rows="3" placeholder="${esc(t("Your note"))}"></textarea><button class="b pri" id="edNoteOk">${esc(t("Add note"))}</button></div>
         <div class="ed-list" id="edList"></div>
@@ -149,13 +150,14 @@ async function openEditor(p) {
   edCompareDrag();
   $("#edBack").onclick = () => { ED.preview = 0; edPaint(); };
   $("#edOk").onclick = edApprove;
-  edDrag(); edWheel(); edOthers();
+  edDrag(); edWheel(); edOthers(); ringWire();
   smWire();
   $("#edBurn").onclick = () => finalBurn(ED.p.pos);
   ED.notes = (await api(P("notes")).catch(() => [])).filter((n) => n.key === p.key);
   edTool(ED.tool);
 }
 function edTool(id) {
+  if (ED.tool !== id) RING.last = ED.tool;
   ED.sel = null; ED.tool = id; ED.preview = 0; ED.pending = null; edPaint();
 }
 // which picture the areas of the current tool refer to: blacking out happens on the straightened page, all else on the output
@@ -177,6 +179,8 @@ function edAreas() {
   if (ED.pending) out.push({ kind: "note", space: "render", rect: ED.pending, colour: "yellow", pending: true });
   return out;
 }
+/** Only areas of the tool in hand are taken hold of; with every other tool one can draw on top of them. */
+const edOwn = (a) => a.kind === ED.tool || (["mark", "note"].includes(a.kind) && ["mark", "note"].includes(ED.tool));
 function edPaint() {
   if (!$("#ed")) return;
   const space = edSpace(), img = $("#edImg"), p = ED.p;
@@ -196,7 +200,7 @@ function edPaint() {
   $("#edRc").classList.toggle("hidden", ED.tool !== "recolor");
   $("#edTx").classList.toggle("hidden", ED.tool !== "text");
   $("#edFr").classList.toggle("hidden", ED.tool !== "text");
-  $("#edSm").classList.toggle("hidden", ED.tool !== "redact" || !!ED.preview);
+  $("#edSm").classList.toggle("hidden", !["redact", "erase"].includes(ED.tool) || !!ED.preview); smPaint();
   document.querySelectorAll("#edTx [data-txm]").forEach((b) => b.classList.toggle("on", b.dataset.txm === ED.tx));
   { const f = $("#edRcF"); f.hidden = !ED.rc.from || ED.rc.mode !== "swap"; if (ED.rc.from) f.style.background = ED.rc.from; $("#edRcC").value = ED.rc.color; $("#edRcAll").classList.toggle("hidden", !(ED.rc.mode === "swap" && ED.rc.from)); $("#edRcP").classList.toggle("hidden", !window.EyeDropper); }
   document.querySelectorAll("#edRc [data-rcm]").forEach((b) => b.classList.toggle("on", b.dataset.rcm === ED.rc.mode));
@@ -210,7 +214,7 @@ function edPaint() {
   $("#edBack").classList.toggle("hidden", !ED.preview); $("#edMake").classList.toggle("hidden", !!ED.preview);
   const all = edAreas(), shown = all.filter((a) => a.rect && (a.space === space || (space === "preview" && (a.kind === "mark" || a.kind === "note"))));   // highlights travel as PDF annotations
   ED.shown = shown.filter((a) => !(ED.hid && ED.hid.has(edKey(a))));
-  $("#edLayer").innerHTML = ED.shown.map((a, n) => `<i class="z ${a.kind} ${a.colour || ""}${a.pending || a.still || ED.preview ? "" : " live"}${ED.sel === n || (ED.multi && ED.multi.has(edKey(a))) ? " sel" : ""}" data-n="${n}" style="left:${a.rect[0] * 100}%;top:${a.rect[1] * 100}%;width:${(a.rect[2] - a.rect[0]) * 100}%;height:${(a.rect[3] - a.rect[1]) * 100}%${a.kind === "recolor" ? (a.mode === "ink" ? `;background:${a.color};mix-blend-mode:lighten` : `;background:${a.color}40`) : ""}">${a.pending || ED.preview ? "" : "<u></u>"}</i>`).join("");
+  $("#edLayer").innerHTML = ED.shown.map((a, n) => `<i class="z ${a.kind} ${a.colour || ""}${a.pending || a.still || ED.preview || !edOwn(a) ? "" : " live"}${ED.sel === n || (ED.multi && ED.multi.has(edKey(a))) ? " sel" : ""}" data-n="${n}" style="left:${a.rect[0] * 100}%;top:${a.rect[1] * 100}%;width:${(a.rect[2] - a.rect[0]) * 100}%;height:${(a.rect[3] - a.rect[1]) * 100}%${a.kind === "recolor" ? (a.mode === "ink" ? `;background:${a.color};mix-blend-mode:lighten` : `;background:${a.color}40`) : ""}">${a.pending || a.still || ED.preview || !edOwn(a) ? "" : "<u></u>"}</i>`).join("");
   edLiveRecolour();
   if (ED.tool === "text" && !ED.preview) edWords();
   if (ED.tool === "corners" && !ED.preview) edCorners();
@@ -270,7 +274,7 @@ function edDrag() {
   const layer = $("#edPaper");
   const at = (e) => { const r = $("#edImg").getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
   layer.onpointerdown = (e) => {
-    if (ED.preview) return;
+    if (ED.preview || e.button) return;                            // the other buttons: ring.js
     e.preventDefault(); layer.setPointerCapture(e.pointerId);
     if (ED.tool === "recolor" && e.altKey) { const c = ED.sample && ED.sample(e.clientX, e.clientY); if (c) { ED.rc.from = c; if (ED.rc.mode !== "swap") ED.rc.color = c; edPaint(); } return; }
     if (ED.tool === "corners") { const ch = e.target?.closest?.(".ch"); if (ch) edCornerDrag(ch, at); return; }
@@ -308,7 +312,7 @@ function edDrag() {
         else if (ED.tool === "mark") await edNote(rect, "");
         else {
           const kind = ED.tool, before = kind === "crop" ? ED.p.overrides.crop || null : null;
-          if (kind === "redact") await smArea(rect);             // read first, then black: the same elsewhere in the book is offered beside the page
+          if (kind === "redact" || kind === "erase") await smArea(rect);             // read first, then black: the same elsewhere in the book is offered beside the page
           await edZone(kind, kind === "recolor" ? { rect, mode: ED.rc.mode, color: ED.rc.color, from: ED.rc.from } : { rect });
           ED.undo.push(kind === "crop" ? () => edZone(kind, { rect: before }) : () => edZone(kind, { remove: zones(kind).length - 1 }));
         }
@@ -454,7 +458,7 @@ function edOthers() {
 }
 /** Every key of the page editor, once: the small sheet in the editor and the list of all shortcuts read it. */
 const ED_KEYS = () => [...ED_TOOLS().map((x) => [x.key, x.name]), ["G", t("Make preview")], ["Z", t("Zoom")], ["Ctrl/Cmd + " + t("wheel"), t("Zoom around the pointer")], [t("Space + drag"), t("Hold to move the page")],
-  ["← →", t("Previous / next page")], ["Enter", t("Approve and next")], ["Ctrl/Cmd + Z", t("Undo the last change")], ["Shift + " + t("click"), t("Select several areas")], ["Alt + " + t("click"), t("Edit the whole paragraph")], [t("Arrows, Del"), t("Delete or nudge the selected areas")], ["?", t("Keyboard shortcuts")]];
+  ["← →", t("Previous / next page")], ["Enter", t("Approve and next")], ["Ctrl/Cmd + Z", t("Undo the last change")], ["Shift + " + t("click"), t("Select several areas")], ["Alt + " + t("click"), t("Edit the whole paragraph")], [t("Hold the right button, or Alt"), t("The tools around the pointer")], ["W", t("The tools around the pointer")], [t("Right click"), t("Menu")], [t("Middle mouse button"), t("Hold to move the page")], [t("Arrows, Del"), t("Delete or nudge the selected areas")], ["?", t("Keyboard shortcuts")]];
 /** The strip of pages along the left edge: small pictures in book order, the open page marked, a dot where findings wait; a click opens the page. */
 function edStrip() {
   const box = $("#edStrip"); if (!box) return;
@@ -546,6 +550,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) { e.preventDefault(); e.stopImmediatePropagation(); return void edUndo(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   e.stopImmediatePropagation();                                  // the keys belong to the editor while it is open
+  if (ringKeys(e)) return;
   if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) { if (e.key === "Escape") document.activeElement.blur(); return; }
   const tool = ED_TOOLS().find((x) => x.key === e.key.toUpperCase());
   if (tool) { e.preventDefault(); return edTool(tool.id); }

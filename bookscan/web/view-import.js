@@ -62,7 +62,7 @@ function paintPlan(v, st, opts) {
 }
 
 // ---------------------------------------------------------------- start screen
-const NEWS = ["Tabs: several books open at once, side by side, in groups", "Several separate scans of one book under one tab", "Reflowed PDF: new pages, new contents, references that follow", "Full text as a document: headings, contents, chunks for AI", "The terminal of jbs, mirrored in the browser (Ctrl+`)", "Export options as one panel with presets and search", "Equal precision on every page: uneven chapters are reported", "Doubles are found and folded before the export", "Profiles for reading, research, archive and small files (Settings)", "Health card of the copy in the Check view and the report", "Moving or trashing a page can be undone",
+const NEWS = ["jbs Companion: the phone is remote control and library in one, pages turn with a swipe", "The day a book goes back, only a part of a book as the goal, and a button for everything that is still open", "Menus on the right mouse button everywhere, and a ring of tools around the pointer in the editor", "Tabs: several books open at once, side by side, in groups", "Several separate scans of one book under one tab", "Reflowed PDF: new pages, new contents, references that follow", "Full text as a document: headings, contents, chunks for AI", "The terminal of jbs, mirrored in the browser (Ctrl+`)", "Export options as one panel with presets and search", "Equal precision on every page: uneven chapters are reported", "Doubles are found and folded before the export", "Profiles for reading, research, archive and small files (Settings)", "Health card of the copy in the Check view and the report", "Moving or trashing a page can be undone",
   "Print your own calibration mat: jbs mat", "Report a problem with one click, without sending the book", "Import existing photos as pages (Scan > Import)", "Two-column pages are read in the right order", "Saved pages are announced with their quality and a request to turn the page",
   "Pages are recognised by content - paging back creates no duplicates"];
 // first steps: four things, ticked off by what the program can see; hidden for good with one click
@@ -100,12 +100,10 @@ async function viewProjects() {
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
   </div>
-  ${list.length ? `<div class="grid cols3" id="plist"></div>` : ""}
-  <div class="card" id="places" style="margin-top:14px"></div>`;
+  ${list.length ? `<div class="grid cols3" id="plist"></div>` : ""}`;
   const openNew = (on) => { $("#npBox", v).classList.toggle("hidden", !on); const b = $("#npToggle", v); if (b) b.setAttribute("aria-expanded", on); if (on) $("#npName", v).focus(); };
   if (list.length) $("#npToggle", v).onclick = () => openNew($("#npBox", v).classList.contains("hidden"));
   if (S.newProject) { S.newProject = false; openNew(true); }
-  paintPlaces($("#places", v));
   $("#npGuide", v).onclick = () => guidedStart();
   if (!list.length && !localStorage.getItem("guided")) guidedStart();
   const DOCS = ["bulk", "document"];                    // the materials whose documents are read for dates, totals and names: where are they from?
@@ -132,7 +130,7 @@ async function viewProjects() {
         let n = 0; for (const q of items) { try { await api(`projects/${encodeURIComponent(q.name)}/jobs`, "POST", { kind: "export" }); n++; } catch {} }
         return toast(t("{n} exports are queued - see the queue", { n }), "ok");
       }
-      if (a && a.dataset.a === "move") return moveBook(item.name, item.folder);
+      if (a && a.dataset.a === "move") return moveBook(item.name);
       if (a && a.dataset.a === "bin") { if (await binBook(item.name, item.title)) viewProjects(); return; }
       setProject(name); await refreshInfo(); go(a ? a.dataset.a : "scan");
     };

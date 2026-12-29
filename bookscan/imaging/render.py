@@ -17,6 +17,9 @@ def _above_head_band(g: np.ndarray, paper: float) -> np.ndarray:
     H, W = g.shape
     top = g[: int(0.1 * H)]
     grey = cv2.medianBlur(((top < 0.75 * paper) & (top > 0.2 * paper)).astype(np.uint8) * 255, 5) > 0
+    high = int(0.012 * H)
+    if (cv2.erode(grey.astype(np.uint8), np.ones((high, 1), np.uint8)) > 0).any(axis=0).mean() < 0.3:
+        return np.zeros(g.shape, bool)                           # no band on this page: the strokes of a first line are none
     need = max(12, int(0.0045 * H))
     out = np.zeros(g.shape, bool)
     cum = np.cumsum(np.vstack([np.zeros((1, W), np.int32), grey.astype(np.int32)]), axis=0)
@@ -217,6 +220,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         flat = remove_clamps(flat)
     elif pl.get("plate") and not q.get("keep_original"):
         flat = clear_around_plate(flat)
+    for x0, y0, x1, y1 in pl.get("redact") or []:   # blacked out: the cleaning above takes a black field for a clamp or a rest of the table
+        flat[max(0, int(y0 * flat.shape[0])): int(np.ceil(y1 * flat.shape[0])), max(0, int(x0 * flat.shape[1])): int(np.ceil(x1 * flat.shape[1]))] = 0
     if pl.get("corners"):                          # said by hand: where the four corners of the page are (shares of the straightened picture)
         flat = warp_corners(flat, pl["corners"])
     if pl.get("tilt"):                             # said by hand: turned by a few degrees
@@ -309,6 +314,9 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
         mcan[ya:yb, xa:xb][m[ya:yb, xa:xb] > 0] = 0
     for z in pl.get("recolor") or []:                               # said by hand: this area in another colour
         recolor_area(canvas_img, area(z["rect"]), z.get("mode", "ink"), z.get("color", "#c0392b"), paper, z.get("from", "#000000"), float(z.get("tol", 70)))
+    if pl.get("redact"):                                          # stays evenly black, whatever is done to the tones and the paper
+        solid = cv2.morphologyEx((canvas_img.max(axis=2) < 14).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+        q = {**q, "solid": solid}
     return enhance_and_save(canvas_img, mcan, out_base, black, q)
 
 
@@ -335,14 +343,24 @@ def paper_level(color: np.ndarray, imgmask: np.ndarray | None = None) -> float:
     return level if 228.0 <= level <= 252.0 else 245.0
 
 
+PALE_PRINT = 0.76       # share of the paper white: print that came out pale (out of focus, a fine line) still has a darker core than this, the other side of the sheet never has
+
+
 def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None) -> np.ndarray:
     """The print of the other side of the sheet shows through as faint, thin grey strokes in the margins and between the lines. After the
     tones are stretched they sit a little below the paper white; a text recognition reads them as words. Thin, faintly dark marks that are
-    far from real ink go back to paper. Kept: everything near dark print (its soft edges), large faint areas (shading of a table, a tint)
+    far from real ink go back to paper. Kept: everything near print, dark or pale (its soft edges), large faint areas (shading of a table, a tint)
     and picture areas. `f` is the toned float image (paper about 252)."""
     gray = f.mean(axis=2) if f.ndim == 3 else f
-    ink = cv2.dilate((gray < 0.55 * 252).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
-    faint = ((gray < 0.965 * 252) & (gray > 0.62 * 252) & (ink == 0)).astype(np.uint8)
+    dark, ink = gray < 0.55 * 252, gray < PALE_PRINT * 252
+    x = np.nonzero(dark[dark.mean(axis=1) < 0.4])[1]     # (a dark band at the head runs to the cut and says nothing about the column)
+    if len(x):                                     # beside the column of print a pale line is the cut of the sheet, not print
+        a, b = np.percentile(x, (0.5, 99.5))
+        pad = 0.006 * gray.shape[1]
+        ink[:, : max(0, int(a - pad))] = dark[:, : max(0, int(a - pad))]
+        ink[:, int(b + pad):] = dark[:, int(b + pad):]
+    ink = cv2.dilate(ink.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    faint = ((gray < 0.965 * 252) & (ink == 0)).astype(np.uint8)
     if imgmask is not None and imgmask.any():
         faint[imgmask > 0] = 0
     if not faint.any():
@@ -393,8 +411,13 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     col_up = unsharp(col_up, 1.0 * up_c, q["sharpen"] * (0.4 if q.get("picture") else 1.0))
     if veil:                                          # after the sharpening: its light halos go, the veil is evened, the grain stays
         col_up = PCL.apply(col_up, veil, level)
+    def blacked(img):
+        if q.get("solid") is not None:
+            img[cv2.resize(q["solid"], img.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0] = 0
+        return img
+
     p_color = out_base + "_color.jpg"
-    cv2.imwrite(p_color, col_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    cv2.imwrite(p_color, blacked(col_up), [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     out["color"] = p_color
     # grayscale
     g = cv2.cvtColor(col, cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -405,7 +428,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     if veil:
         g_up = PCL.apply(g_up, veil, level)
     p_gray = out_base + "_gray.jpg"
-    cv2.imwrite(p_gray, g_up, [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    cv2.imwrite(p_gray, blacked(g_up), [cv2.IMWRITE_JPEG_QUALITY, q["jpeg"], cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     out["gray"] = p_gray
     if veil:
         g8 = PCL.apply(g8, veil, level)                   # the quieter background gives a cleaner threshold
@@ -428,7 +451,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
         dith = np.asarray(Image.fromarray(gd).convert("1"), dtype=np.uint8) * 255
         bw = np.where((mb > 0) & (gd < 235), dith, bw).astype(np.uint8)
     p_bw = out_base + "_bw.png"
-    Image.fromarray(bw).convert("1").save(p_bw, optimize=True)
+    Image.fromarray(blacked(bw)).convert("1").save(p_bw, optimize=True)
     out["bw"] = p_bw
     th = cv2.resize(g8, (cw // 6, ch // 6), interpolation=cv2.INTER_AREA)
     p_th = out_base + "_thumb.jpg"

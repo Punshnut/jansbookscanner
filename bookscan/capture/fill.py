@@ -78,11 +78,11 @@ def _waiting(infos: dict[int, dict]) -> set[int]:
     return {cid for cid, i in infos.items() if i.get("fill") == "waiting"}
 
 
-def gaps(p) -> list[dict]:
+def gaps(p, without: set[int] | None = None) -> list[dict]:
     """Stretches of missing pages: {numbers, after (page id), before (page id), after_key, before_key, after_number,
-    before_number}. Captures still waiting for their place do not count."""
+    before_number}. Captures still waiting for their place do not count, nor those in `without`."""
     infos = _infos(p)
-    waiting = _waiting(infos)
+    waiting = _waiting(infos) | (without or set())
     pages = [pg for pg in p.pages() if pg.capture_id not in waiting and not is_extra(pg)]          # a flap or a fold-out is no page of the count
     nums = _numbers(p, pages, infos)
     out, prev = [], None

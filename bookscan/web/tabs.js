@@ -10,24 +10,6 @@ const TABS = { list: [], active: null, seq: 0, ready: false, groups: [], gseq: 0
 const GCOLORS = ["var(--blue)", "var(--red)", "var(--green)", "var(--yellow)", "#8a4fc9", "#2a8fa8"]  // the four colour roles first then two extra hues;
 const tabKey = "tabs", splitKey = "split";
 
-/* ------------------------------------------------------------ context menu (right click) */
-function ctxMenu(items, x, y) {
-  closeCtx();
-  const m = el(`<div id="ctx" class="ctx" role="menu">${items.map((it, i) => it === "-" ? "<hr>" : `<button type="button" role="menuitem" data-i="${i}" ${it.off ? "disabled" : ""}>${esc(it.label)}${it.key ? `<kbd>${esc(it.key)}</kbd>` : ""}</button>`).join("")}</div>`);
-  document.body.append(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px"; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
-  m.onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; closeCtx(); items[Number(b.dataset.i)].run(); };
-  m.querySelector("button:not([disabled])")?.focus();
-  m.onkeydown = (e) => {
-    const bs = [...m.querySelectorAll("button:not([disabled])")], i = bs.indexOf(document.activeElement);
-    if (e.key === "ArrowDown") { e.preventDefault(); bs[(i + 1) % bs.length].focus(); } else if (e.key === "ArrowUp") { e.preventDefault(); bs[(i + bs.length - 1) % bs.length].focus(); } else if (e.key === "Escape") closeCtx();
-  };
-  setTimeout(() => { document.addEventListener("pointerdown", ctxAway, true); document.addEventListener("scroll", closeCtx, true); }, 0);
-}
-const ctxAway = (e) => { const m = $("#ctx"); if (m && !m.contains(e.target)) closeCtx(); };
-function closeCtx() { const m = $("#ctx"); if (m) m.remove(); document.removeEventListener("pointerdown", ctxAway, true); document.removeEventListener("scroll", closeCtx, true); }
-
 /* ------------------------------------------------------------ tabs */
 function tabNow() { return TABS.list.find((x) => x.id === TABS.active); }
 function tabSave() { if (!EMBED) sessionStorage.setItem(tabKey, JSON.stringify({ list: TABS.list, active: TABS.active, seq: TABS.seq, groups: TABS.groups, gseq: TABS.gseq })); }
@@ -194,18 +176,7 @@ function paneClose(id) {
 function panesSave() { if (PANE.list.length) sessionStorage.setItem(splitKey, JSON.stringify(PANE.list.map(paneState))); else sessionStorage.removeItem(splitKey); }
 setInterval(() => { if (!PANE.list.length) return; PANE.list = PANE.list.map(paneState); panesSave(); PANE.list.forEach((p) => { const tt = document.querySelector(`#panes .pane[data-id="${p.id}"] .ptitle`); if (tt) tt.textContent = paneTitle(p); }); }, 2000);
 
-/* ------------------------------------------------------------ right-click menus */
-function bookMenu(name, x, y) {
-  const view = BOOKVIEWS.includes(S.view) ? S.view : "pages";
-  ctxMenu([
-    { label: t("Open"), run: async () => { setProject(name); await refreshInfo(); go(view === "pages" && S.view === "scan" ? "scan" : view); } },
-    { label: t("Open in a new tab"), run: () => tabOpenBook(name, view) },
-    { label: t("Open to the right"), run: () => paneOpen(name, view) },
-    { label: t("Open in a new window"), run: () => window.open(location.pathname + "#" + new URLSearchParams({ project: name, view }), "_blank", "noopener") },
-    { label: t("Add another scan"), run: () => addScan("scan", name) },
-    "-", { label: t("Put into the bin"), run: async () => { if (await binBook(name, bookTitle(name))) { if (S.view === "projects") viewProjects(); if (S.view === "library") viewLibrary(); } } },
-  ], x, y);
-}
+/* ------------------------------------------------------------ what the menus of tabs and groups offer */
 function groupTidy() {                                                    // the tabs of a group stand next to each other; empty groups go
   const out = [], done = new Set();
   for (const tb of TABS.list) { if (done.has(tb.id)) continue; out.push(tb); done.add(tb.id); if (tb.gid) TABS.list.filter((q) => q.gid === tb.gid && !done.has(q.id)).forEach((q) => { out.push(q); done.add(q.id); }); }
@@ -216,19 +187,20 @@ function groupNew(tb) {
   const g = { id: ++TABS.gseq, name: name.trim() || t("Group {n}", { n: TABS.gseq }), color: GCOLORS[TABS.groups.length % GCOLORS.length] };
   TABS.groups.push(g); tb.gid = g.id; groupTidy(); tabSave(); tabPaint();
 }
-function groupMenu(gid, x, y) {
-  const g = TABS.groups.find((q) => q.id === gid); if (!g) return;
-  ctxMenu([
+function groupMenu(gid, x, y) { ctxMenu(groupItems(gid), x, y); }
+function groupItems(gid) {
+  const g = TABS.groups.find((q) => q.id === gid); if (!g) return [];
+  return [
     { label: t("Rename group …"), run: () => { const n = prompt(t("Name of the group"), g.name); if (n && n.trim()) { g.name = n.trim(); tabSave(); tabPaint(); } } },
     { label: g.collapsed ? t("Unfold group") : t("Fold group"), run: () => { g.collapsed = !g.collapsed; tabSave(); tabPaint(); } },
     { label: t("Next colour"), run: () => { g.color = GCOLORS[(GCOLORS.indexOf(g.color) + 1) % GCOLORS.length]; tabSave(); tabPaint(); } },
     { label: t("Ungroup"), run: () => { TABS.list.forEach((q) => { if (q.gid === gid) delete q.gid; }); groupTidy(); tabSave(); tabPaint(); } },
     "-", { label: t("Close group"), off: TABS.list.every((q) => q.gid === gid), run: () => { const ids = TABS.list.filter((q) => q.gid === gid).map((q) => q.id); ids.forEach((i) => tabClose(i)); } },
-  ], x, y);
+  ];
 }
-function tabContext(id, x, y) {
-  const tb = TABS.list.find((q) => q.id === id); if (!tb) return;
-  ctxMenu([
+function tabItems(id) {
+  const tb = TABS.list.find((q) => q.id === id); if (!tb) return [];
+  return [
     { label: t("Open to the right"), run: () => { tabStore(); paneOpen(tb.project, tb.view); } },
     { label: t("Open in a new window"), run: () => { tabStore(); window.open(location.pathname + "#" + new URLSearchParams({ ...(tb.project ? { project: tb.project } : {}), view: tb.view }), "_blank", "noopener"); } },
     { label: t("Duplicate tab"), run: () => { tabStore(); const c = tabNew(tb.project, tb.view); c.at = tb.at; c.page = tb.page; tabOpen(c.id); } },
@@ -237,27 +209,9 @@ function tabContext(id, x, y) {
     ...(tb.gid ? [{ label: t("Remove from group"), run: () => { delete tb.gid; groupTidy(); tabSave(); tabPaint(); } }] : []),
     "-", { label: t("Close tab"), off: TABS.list.length < 2, run: () => tabClose(id) },
     { label: t("Close other tabs"), off: TABS.list.length < 2, run: () => { TABS.list = TABS.list.filter((q) => q.id === id); tabOpen(id); } },
-  ], x, y);
-}
-function pageMenu(pos, x, y) {
-  const book = S.project, link = () => `${location.origin}${location.pathname}#${new URLSearchParams({ project: book, view: "pages", page: pos })}`;
-  ctxMenu([
-    { label: t("Open page"), run: () => { const pgs = S.pages[pos - 1]; if (pgs) pageDetail(pgs); } },
-    { label: t("Open in a new tab"), run: () => { if (EMBED) return window.open(link(), "_blank", "noopener"); tabStore(); const tb = tabNew(book, "pages"); tb.page = pos; tabOpen(tb.id); } },
-    { label: t("Open to the right"), run: () => (EMBED ? parent.postMessage({ jbs: "pane", project: book, view: "pages", page: pos }, location.origin) : paneOpen(book, "pages", pos)) },
-    { label: t("Open in a new window"), run: () => window.open(link(), "_blank", "noopener") },
-    "-", { label: t("Copy link to this page"), run: () => navigator.clipboard.writeText(link()).then(() => toast(t("Copied"), "ok")) },
-  ], x, y);
+  ];
 }
 window.addEventListener("message", (e) => { if (!EMBED && e.origin === location.origin && e.data && e.data.jbs === "pane") paneOpen(e.data.project, e.data.view, e.data.page); });
-document.addEventListener("contextmenu", (e) => {
-  if (EMBED && !e.target.closest("[data-proj], .pg[data-pos], .sheet[data-key]")) return;
-  const tab = e.target.closest(".tab"); if (tab && !EMBED) { e.preventDefault(); return tabContext(Number(tab.dataset.id), e.clientX, e.clientY); }
-  const pg = e.target.closest(".pg[data-pos]"); if (pg && S.project) { e.preventDefault(); return pageMenu(Number(pg.dataset.pos), e.clientX, e.clientY); }
-  const sheet = e.target.closest(".sheet[data-key]");
-  if (sheet && S.project && typeof READ !== "undefined") { const pg = READ.pages.find((q) => q.key === sheet.dataset.key); if (pg) { e.preventDefault(); return pageMenu(pg.pos, e.clientX, e.clientY); } }
-  const card = e.target.closest("[data-proj]"); if (card && card.dataset.proj && !e.target.closest("input,textarea,select")) { e.preventDefault(); bookMenu(card.dataset.proj, e.clientX, e.clientY); }
-});
 
 /* ------------------------------------------------------------ start and keeping the tab up to date */
 function tabInit() {

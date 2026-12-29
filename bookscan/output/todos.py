@@ -7,6 +7,8 @@ import json
 from ..capture import fill as FILL
 from ..core.project import EXTRA, OUTSIDE, Project
 from . import stale
+from ..core import finished as FIN
+from ..core import goal as GOAL
 
 
 def _loose(p: Project, pages: list) -> int:
@@ -29,13 +31,25 @@ def _checked(p: Project) -> tuple[float, dict[int, set]]:
         return 0.0, {}
 
 
+def _gaps(p: Project) -> list[dict]:
+    """The missing pages that are part of what is meant to be scanned."""
+    return GOAL.only(p, FILL.gaps(p), FILL.wanted_pages(p))
+
+
+def _short(p: Project, pages: list) -> tuple[bool, int, int]:
+    """(whether the end is not there yet, last printed number, the number to reach)"""
+    to, slack = GOAL.last(p)
+    last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
+    return bool(to and last < to - slack), last, to
+
+
 def findings(p: Project, limit: int = 8) -> list[dict]:
     """The serious findings one by one, each with its picture and place, so that they can be settled from the list."""
     place: dict[int, tuple[int, str | None]] = {}
     for i, page in enumerate(p.pages(), 1):
         place.setdefault(page.capture_id, (i, page.label))
     out, seen = [], set()
-    missing = {n for g in FILL.gaps(p) for n in g["numbers"]}
+    missing = {n for g in _gaps(p) for n in g["numbers"]}
     when, still = _checked(p)
     for r in p.db.execute("SELECT id, capture_id, code, message, action, params, created FROM advice WHERE dismissed=0 AND severity='error' ORDER BY capture_id"):
         cid = r["capture_id"]
@@ -57,14 +71,16 @@ def findings(p: Project, limit: int = 8) -> list[dict]:
 
 
 def of_project(p: Project) -> list[dict]:
+    from ..core import rawgone
+    if rawgone.gone(p.root):                             # a closed book: nothing can be added or renewed
+        return []
     pages = p.pages()
     out = []
-    missing = [n for g in FILL.gaps(p) for n in g["numbers"]]
+    missing = [n for g in _gaps(p) for n in g["numbers"]]
     if missing:
         out.append({"kind": "missing", "level": "bad", "numbers": missing})
-    expected = int(p.setting("expected_pages") or 0)
-    last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
-    if expected and last and last < expected - 4:        # the end of the book is not there yet
+    short, last, expected = _short(p, pages)
+    if short and last:                                   # the end of the book is not there yet
         out.append({"kind": "unfinished", "level": "warn", "last": last, "of": expected})
     loose = _loose(p, pages)
     if loose:
@@ -89,17 +105,17 @@ def handover(p: Project) -> list[dict]:
 
     def add(key, ok, must=True, **extra):
         out.append({"key": key, "ok": bool(ok), "must": must, **extra})
-    found = FILL.gaps(p)
+    found = _gaps(p)
     binned = sorted(n for v in FILL.in_bin(p, found).values() for n in v["numbers"])
     missing = [n for g in found for n in g["numbers"] if n not in binned]
     add("complete", not missing and not binned, numbers=missing, binned=binned)
-    expected = int(p.setting("expected_pages") or 0)
-    last = max((int(x.label) for x in pages if x.label and x.label.isdigit()), default=0)
-    add("end", not expected or last >= expected - 4, last=last, of=expected)
+    short, last, expected = _short(p, pages)
+    whole = not GOAL.ranges(p)                           # only a part of the book is wanted: its covers are nice to have
+    add("end", not short, last=last, of=expected)
     covers = [x for x in pages if (x.overrides or {}).get("mode") == "cover"]
-    add("front_cover", covers)
-    add("back_cover", len({x.capture_id for x in covers}) >= 2)
-    add("spine", any((x.overrides or {}).get("mode") == "spine" for x in pages))
+    add("front_cover", covers, must=whole)
+    add("back_cover", len({x.capture_id for x in covers}) >= 2, must=whole)
+    add("spine", any((x.overrides or {}).get("mode") == "spine" for x in pages), must=whole)
     add("imprint", _has_imprint(p, pages), must=False)
     loose = _loose(p, pages)
     add("placed", not loose, count=loose)
@@ -107,7 +123,7 @@ def handover(p: Project) -> list[dict]:
     add("retakes", not retake, count=retake)
     heavy = [f for f in findings(p, 1000) if f["code"] != "page_missing"]          # (missing pages have their own line)
     add("findings", not heavy, count=len(heavy), findings=heavy)
-    add("exported", list((p.root / "pdf").glob("*.pdf")) and not stale.changes(p), must=False)
+    add("exported", list(FIN.folder(p.root).glob("*.pdf")) and not stale.changes(p), must=False)
     return sorted(out, key=lambda x: (x["ok"], not x["must"]))
 
 
@@ -134,10 +150,10 @@ def everything() -> list[dict]:
         try:
             items = of_project(p)
             if items:
-                out.append({"project": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "items": items})
+                out.append({"project": p.name, "return_by": p.setting("return_by"), "title": p.get_meta("title") or p.name.replace("_", " "), "items": items})
         except Exception:  # noqa: BLE001
             continue                                     # one damaged book must not hide the others
         finally:
             p.db.close()
     rank = {"bad": 0, "warn": 1, "info": 2}
-    return sorted(out, key=lambda b: min(rank[i["level"]] for i in b["items"]))
+    return sorted(out, key=lambda b: (b["return_by"] or "9999", min(rank[i["level"]] for i in b["items"])))

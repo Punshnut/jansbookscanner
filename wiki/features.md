@@ -25,7 +25,8 @@ jansbookscanner is meant for both: someone who scans **one book or one huge docu
 | **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
 | **Clickable contents** | The table of contents is found and linked, with or without page numbers. | [Export](export.md#table-of-contents) |
 | **Full text and EPUB** | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
-| **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness, contrast, tilt and corners per page; correct words, set words into the picture in the look of the book, recolour text, pictures or one colour over the whole book; drawn as they will look, with a one-page preview and approve-and-next. | [Web UI](web-ui.md#the-page-editor) |
+| **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness, contrast, tilt and corners per page; correct words, set words into the picture in the look of the book, recolour text, pictures or one colour over the whole book; drawn as they will look, with a one-page preview and approve-and-next. Hold the right mouse button and the tools stand around the pointer. | [Web UI](web-ui.md#the-page-editor) |
+| **Menus where you are** | A right click (or a long press) on almost everything offers what fits: run an export again differently, copy finished files to another disk, change several pages at once. | [Web UI](web-ui.md#menus-on-the-right-mouse-button) |
 | **Nothing thrown away** | Pictures the automatic mode did not take are kept and looked at again on every export. | [Scanning](scanning.md#which-page-is-this) |
 | **Self-check** | Findings for crooked, covered, missing, duplicate, swapped and badly lit pages, each with a suggestion and a one-click rescan. | [Checks](checks.md) |
 | **Built for long books** | Scan in sessions over days. The computer stays awake, the disk is watched, the database is backed up, finished work is kept between exports. | [Practical tips](tips.md#long-books-and-several-sessions) |
@@ -68,7 +69,7 @@ sheets has not been measured yet.
 ### Scanning
 - **Auto mode**: turn the page, hold still for a second, done. The program waits for a calm picture and says so when a
   hand is in view. **Manual mode**: space bar, button or USB pedal.
-- **Light assistant**: traffic light and lamp advice, a warning when the light changes between captures.
+- **Light assistant**: a lamp sign (all right, look at it, act) with advice, a warning when the light changes between captures.
 - **Voice and sound**: page numbers or short instructions aloud, only serious findings announced, one switch silences
   everything. A full-screen **Monitor** shows a big counter you can read from a distance.
 - **Insert, replace, continue**: add pages after any position, retake one page, pick up a book days later. The start of
@@ -76,7 +77,7 @@ sheets has not been measured yet.
 - **Early hints**: the book creeps across the table, something covers a page number, the light changed. You hear it before
   you have turned ten more pages.
 - **Hands are welcome**: a hand that holds the book at its edge or lies on the mat does not stop the capture; only a hand that covers text does. For covers and spines a holding hand is always fine.
-- **Live overlay in three styles** (calm, HUD, minimal): book outline, gutter line and detected objects, switchable above the live view.
+- **Live overlay in three styles** (coloured, HUD, minimal): book outline, gutter line and detected objects, switchable above the live view. The outline follows the curved edges and rounded corners of the pages; a hand or a sleeve over the edge is bridged and does not pull it along.
 - **Session timeline**: the Check view lists what the scan did, including every refusal with its reason.
 - **Camera choice**: any scanner or camera that shows up as a webcam. See [Settings](settings.md).
 
@@ -90,20 +91,28 @@ sheets has not been measured yet.
   **double-page pictures**. See [Page modes](page-modes.md).
 
 ### Text and structure
-- OCR with Tesseract (German and English), a second attempt for uncertain pages, corrections from the vocabulary of the book.
+- OCR with Tesseract (German and English unless you set another language), a second attempt for uncertain pages, corrections from the vocabulary of the book.
 - Page labels in the PDF, bookmarks for chapters, clickable table of contents, ISBN suggestion, EPUB.
 
 ### Checks and control
 - **Check and repair** (a button in the page overview and the export view, `jbs repair`): doubles, page numbers that are no numbers or count on from a wrong one, stitches to pages that are gone, covers and spines judged by an old rule, and a wrong order are listed with what would change. What is sure is ticked; the rest waits for you; with the setting `repair_mode` = `ask` nothing happens without a tick. Every run can be taken back.
 - The printed page number sits as a **badge** on each picture of the page overview (blue = read, blue ring = by hand, yellow = counted from the neighbours, yellow with ? = a guess, grey = none); the place in the book stays in the bar below. Pages where a hand at the edge was removed say so. The overview comes in three sizes (S, M, L).
 - The scan counter shows the captures big and the pages found and read quietly beside it.
+- **jbs Companion:** the phone is the remote control while you scan, and beside it a library to read in: swipe to turn, zoom, search, text in your size. The books stay on the computer ([how](companion.md#reading-on-the-phone)).
+- **Before the book goes back:** the day, the part of the book you need, and a list of what is still open with a button for each line.
 - Findings with suggestions, grouped by chapter in long books, with a filter and search in the web interface.
 - Page grid with drag and drop, compare raw image and result, change page types and modes, edit page numbers.
 
 ### Power, speed and storage
 - An export is **two groups that can be renewed on their own**: the PDFs and the text files (full text, contents, EPUB, tables ...). After a picture setting only the PDFs are behind; `jbs export --only pdf|text|stale` and buttons in the web interface renew just that. The job says how many PDF blocks it made again and how many it kept.
-- The **Queue** tab and `jbs export-all`: several books one after another, with options, estimates per book and the time left for all of them added up; waiting tasks can be moved, paused and cancelled, and what was unfinished at the last end is offered again (*Continue*).
+- The bar of a whole export is divided into the kinds of work (straightening, drawing, reading, tables and numbers, PDFs, extras), each with room of its own; the time left comes from
+  what the steps really have to do in this book, at the pace of this computer, also when a step runs a second time for some pages.
+- The **Queue** tab and `jbs export-all`: several books one after another, with options, estimates per book and the time left for all of them added up; waiting tasks can be moved, paused, changed and cancelled, a finished one can run again with one thing changed, and what was unfinished at the last end is offered again (*Continue*).
 - Times left are shown the same in the browser and the terminal (step k of n, how far, time left, time of day it should be done).
+- **Several disks**: books, work files and finished files can lie on different disks, for all books or for each one, a book or its files move to another disk with one click, checked file by file (`jbs places`). **Optimise performance** measures the disks and shares books, work files and finished files out among them ([how](settings.md#optimise-performance)).
+- **Copies**: finished files can be copied to any folder or disk, after an export or later, without a new export.
+- **Backups**: to a stick, another disk or any folder, for all books or for each one. When the drive is connected again the backup is brought up to date by itself; as many states as you like stay to go back to ([Backups](settings.md#backups)).
+- **Free up space**: choose what goes and out of which books, across all disks, and see the room it gives and the time it costs before anything is deleted (`jbs clean --what`). Raw pictures of finished books can be deleted too, after two questions of their own.
 - **Storage** (tab under *Settings*, `jbs storage`): space per book split into kept / can be made again / rest, openable down to folders and files, work files can be cleared piece by piece. Sizes show on the book cards.
 - **Bin** for books (tab under *Start*, `jbs bin`): a book put there drops out of all lists, its folder stays where it is; take it out again, delete it for good (after a question), empty the whole bin (the question lists every book with what it frees), or let it empty itself after a number of days (setting `bin_days`, off by default).
 - Work during scanning, so the export at the end only has to put things together. A **power saving mode** uses fewer
@@ -117,7 +126,7 @@ sheets has not been measured yet.
 |---|---|
 | **Scanners** | Tested with the CZUR ET13S; any camera that shows up as a webcam (experimental); other scanners and scanner apps via import - see [feedback](feedback.md) |
 | **Systems** | macOS (tested), Linux and Windows (experimental, reports welcome) |
-| **Languages** | Interface in English, Deutsch, Español and Irish; OCR in German and English |
+| **Languages** | Interface in 20 languages (all but English and German in beta); text recognition in every language Tesseract has data for: [Languages](languages.md) |
 | **Browsers** | Firefox or Zen recommended; others should work |
 
 ## Where to go next

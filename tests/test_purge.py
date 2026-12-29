@@ -53,5 +53,8 @@ class P:
 check("a word under the black is noticed", redact.leaks([P()], {"k": H()}) == ["k"])
 P.overrides = {"redact": [[0.8, 0.8, 0.9, 0.9]]}
 check("a word beside it is not", redact.leaks([P()], {"k": H()}) == [])
+from bookscan.text import figures_text  # noqa: E402
+check("the black is no picture of the book", figures_text._blacked_out((0.05, 0.36, 0.3, 0.53), [[0.053, 0.367, 0.294, 0.524]]))
+check("a picture with a small black spot stays one", not figures_text._blacked_out((0.1, 0.1, 0.9, 0.9), [[0.4, 0.4, 0.6, 0.5]]))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

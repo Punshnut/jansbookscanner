@@ -701,8 +701,8 @@ def correct_labels(raw: list[tuple[str | None, float, str | None]], idx: list[in
         num = idx[i] + off
         if man:
             out.append((man, 1.0))
-        elif lab and not str(lab).isdigit():
-            out.append((lab, c))                               # roman numbers of the front matter
+        elif lab and not str(lab).isdigit() and not (any(support[j] and path[j][0] == off for j in range(max(0, i - 40), i)) and any(support[j] and path[j][0] == off for j in range(i + 1, min(n, i + 41)))):
+            out.append((lab, c))                               # roman numbers of the front matter; not in the middle of a count that runs on past the page (a stray "x" read on page 454)
         elif left_out or num <= 0:
             out.append((None, 0.0))
         elif support[i]:

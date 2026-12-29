@@ -76,7 +76,12 @@ def head_strip(flat: np.ndarray) -> np.ndarray:
     under = np.percentile(g[H // 8: H // 4], 85, axis=0).astype(np.float32)
     under = cv2.blur(under.reshape(1, -1), (max(3, W // 8) | 1, 1))[0]
     top = cv2.medianBlur(g[: H // 8], 5).astype(np.float32) / np.maximum(under, 60.0)[None, :]
-    band = ((top < 0.87) & (top > 0.3)).astype(np.uint8)                          # darker than paper, lighter than the mat
+    limit = 0.87                                                                  # darker than paper ...
+    first = top[: max(3, H // 40)]
+    grey = first[(first < limit) & (first > 0.3)]
+    if grey.size >= 0.5 * first.size:                                             # a band runs along the head: halfway between its own tone and the paper, or the
+        limit = min(limit, 0.5 * (float(np.median(grey)) + 0.97))                 # other side of the leaf showing through joins it to the text below, and both are taken for a picture
+    band = ((top < limit) & (top > 0.3)).astype(np.uint8)                         # ... and lighter than the mat
     raw = band
     band = cv2.morphologyEx(band, cv2.MORPH_CLOSE, np.ones((max(3, H // 90), max(3, W // 20)), np.uint8))   # the letters in it
     band = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((max(3, H // 160), max(3, W // 8)), np.uint8))
@@ -106,6 +111,51 @@ def printed_band(strip: np.ndarray) -> np.ndarray:
         part = lab[:, x: x + w] == i
         wide[i] = np.median(part.argmax(axis=0)[part.any(axis=0)]) <= 0.068 * H
     return wide[lab]
+
+
+def printed_head(flat: np.ndarray) -> np.ndarray:
+    """The printed band along the head and what hangs from it: the box with the number of the chapter. True where it is printed.
+
+    `head_strip` ends at an eighth of the page and looks for something long and flat: of a box it takes stripes, and the lines of the title beside it with
+    them. So the band ends where it ends in most columns, and the box is looked for by itself: solid, with straight sides, grown to the band.
+    """
+    H, W = flat.shape[:2]
+    band = printed_band(head_strip(flat))
+    if not band.any():
+        return band
+    cols = band.any(axis=0)
+    run, best, low = np.zeros(W, int), np.zeros(W, int), np.zeros(W, int)
+    for y in range(H // 8 + 1):                                   # the longest stretch of each column: lines of the mat above the page are thin, a title below it is not high
+        run = np.where(band[y], run + 1, 0)
+        low = np.where(run > best, y + 1, low)
+        best = np.maximum(best, run)
+    deep = int(np.median(low[cols]))                              # the band's lower edge: a box or a title below it is in few columns
+    near = np.abs(low - deep) <= 0.012 * H
+    line = np.where(near, low, deep)
+    rows = np.arange(H)[:, None]
+    band &= rows < line[None, :]
+    g = cv2.medianBlur(cv2.cvtColor(flat[: H // 4], cv2.COLOR_BGR2GRAY), 5).astype(np.float32)
+    tone = float(np.median(g[band[: H // 4]]))
+    paper = float(np.percentile(cv2.cvtColor(flat[H // 8: H // 3, W // 5: W * 4 // 5], cv2.COLOR_BGR2GRAY), 80))
+    solid = ((g < 0.5 * (tone + paper)) & (g > 0.45 * tone)).astype(np.uint8)
+    solid[: max(0, deep - int(0.004 * H))] = 0
+    solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((max(3, H // 200),) * 2, np.uint8))      # (what is left of letters does not hang together)
+    cs, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    for c in cs:
+        x, y, w, h = cv2.boundingRect(c)
+        if y > deep + 0.01 * H or h < 0.025 * H or y + h >= H // 4 - 1 or not 0.06 * W <= w <= 0.4 * W:
+            continue                                              # does not hang from the band, is only its rough edge, or goes on down: a picture
+        full = np.nonzero(solid[y + int(0.8 * h): y + h, x: x + w].any(axis=0))[0]        # a rest of the band beside it does not reach down
+        x, w = x + int(full[0]), int(full[-1] - full[0]) + 1
+        m = solid[y: y + h, x: x + w] > 0
+        k = max(2, int(0.012 * W))
+        sides = (m[:, :k].any(axis=1).mean(), m[:, -k:].any(axis=1).mean(), m[-k:].any(axis=0).mean())
+        if min(sides) > 0.85 and m.mean() > 0.4:                  # closed on the three sides that show; inside stands the white number
+            box = np.zeros(solid.shape, np.uint8)
+            cv2.fillConvexPoly(box, cv2.convexHull(c[(c[:, 0, 0] >= x) & (c[:, 0, 0] < x + w)]), 1)
+            band[: H // 4] |= box > 0
+            band[: y + 2, x: x + w] |= np.cumsum(band[: y + 2, x: x + w], axis=0) > 0      # a tall number reaches up into the band
+    return band
 
 
 def _fill_holes_poly(bg: np.ndarray, hole: np.ndarray, deg: int = 4) -> np.ndarray:

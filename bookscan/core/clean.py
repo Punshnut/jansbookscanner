@@ -4,6 +4,7 @@ Three levels: light (diagnostics and temporary files, nothing slow to remake), m
 renders again), all (also straightened pages, geometry and text recognition: the next export starts almost from scratch)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -61,11 +62,47 @@ def summary(root: Path) -> dict:
     return {lv: round(sum(i["mb"] for i in by_level(items, lv)), 1) for lv in LEVELS} | {"items": items}
 
 
+def spared(root: Path) -> None:
+    """A book without raw pictures: what else is made again is all that is left of its pages here. Taking off the mark (the lock) allows it."""
+    if (Path(root) / "raw_gone.json").exists() and (Path(root) / ".keep-work").exists():
+        raise ValueError("The work files of this book are kept on purpose")
+
+
+SIZES = "flat_sizes.json"
+
+
+def note_sizes(root: Path) -> None:
+    """Before the straightened pages go: how large each one was. The finished pages stay, and hits in the reader or something to erase
+    can only be placed on them when that is known."""
+    from PIL import Image
+    cache = Path(root) / "cache"
+    sizes = flat_sizes(root)
+    for f in (cache / "processed").glob("*_flat.jpg"):
+        try:
+            with Image.open(f) as im:                                 # (reads the head of the file only)
+                sizes[f.name[:-9]] = list(im.size)
+        except OSError:
+            continue
+    if sizes:
+        (cache / SIZES).write_text(json.dumps(sizes), encoding="utf-8")
+
+
+def flat_sizes(root: Path) -> dict[str, list[int]]:
+    """{page: [width, height]} of straightened pages that were cleaned up."""
+    try:
+        return json.loads((Path(root) / "cache" / SIZES).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def run(root: Path, level: str = "light") -> float:
     """Removes what belongs to `level` (and the levels below); returns the megabytes freed."""
     if level not in LEVELS:
         raise ValueError(f"level must be one of {', '.join(LEVELS)}")
+    spared(root)
     freed = 0.0
+    if level == "all":
+        note_sizes(root)
     for i in by_level(plan(root), level):
         for d in i["dirs"]:
             p = Path(root) / d
@@ -104,7 +141,7 @@ def auto_after_export(root: Path, parts_gb_limit: float = 2.0, low_disk_gb: floa
                     shutil.rmtree(Path(root) / d, ignore_errors=True)
                 freed += i["mb"]
     parts = next((i for i in plan(root) if i["key"] == "pdfparts"), None)
-    if parts and (free_gb(root) < low_disk_gb or parts["mb"] > parts_gb_limit * 1024):
+    if parts and not (Path(root) / ".keep-work").exists() and (free_gb(Path(root) / "cache") < low_disk_gb or parts["mb"] > parts_gb_limit * 1024):
         for d in parts["dirs"]:
             shutil.rmtree(Path(root) / d, ignore_errors=True)
         freed += parts["mb"]
@@ -122,7 +159,7 @@ def monthly_sweep(base: Path | None = None, days: int = 30, idle_days: int = 14)
         return 0.0
     freed = 0.0
     for p in all_projects(None if base == SCANS_ROOT.expanduser() else base):
-        if now - p["last"] > idle_days * 86400:
+        if now - p["last"] > idle_days * 86400 and not (Path(p["path"]) / ".keep-work").exists():
             freed += run(Path(p["path"]), "light")
     marker.write_text(time.strftime("%Y-%m-%d"))
     return round(freed, 1)

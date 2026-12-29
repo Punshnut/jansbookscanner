@@ -98,6 +98,12 @@ def mount_point(path: Path) -> Path | None:
     return None
 
 
+def disk_name(path: Path) -> str:
+    """The name of the drive a folder lies on, "" for the inside disk."""
+    mp = mount_point(path)
+    return mp.name if mp else ""
+
+
 def require_connected(path: Path) -> None:
     """An unplugged drive must never get a folder of its own at its place (a mount point made on the inside disk hides the real drive later)."""
     mp = mount_point(path)
@@ -145,8 +151,9 @@ def remove(folder: str):
     """Takes a folder off the list. Nothing on it is touched."""
     d = _read()
     d["folders"] = [x for x in d.get("folders", []) if x != folder]
-    if d.get("default") == folder:
-        d.pop("default")
+    for use in ("default", "finished", "work"):
+        if d.get(use) == folder:
+            d.pop(use)
     _write(d)
 
 
@@ -164,7 +171,7 @@ def set_default(folder: str):
 def table() -> list[dict]:
     default = _read().get("default") or str(main())
     every = projects()
-    return [{"path": str(f), "main": f == main(), "default": str(f) == default, "projects": sum(1 for p in every if p.parent == f), **(check(f) if f != main() or f.is_dir() else {"ok": True, "free_gb": None, "warn": ""})}
+    return [{"path": str(f), "main": f == main(), "default": str(f) == default, "finished": str(f) == finished(), "work": str(f) == work(), "name": disk_name(f), "projects": sum(1 for p in every if p.parent == f), **(check(f) if f != main() or f.is_dir() else {"ok": True, "free_gb": None, "warn": ""})}
             for f in folders()]
 
 
@@ -199,6 +206,113 @@ def volumes(book: Path | None = None, extra: dict[str, str] | None = None) -> li
     return list(rows.values())
 
 
+def finished() -> str:
+    """The folder for the finished files of all books that have no place of their own ("" = with the book)."""
+    return _read().get("finished") or ""
+
+
+def work() -> str:
+    """The same for the work files (core/workplace.py)."""
+    return _read().get("work") or ""
+
+
+def _set(use: str, folder: str):
+    d = _read()
+    if not folder:
+        d.pop(use, None)
+    elif Path(folder).expanduser() in folders():
+        d[use] = str(Path(folder).expanduser())
+    else:
+        raise ValueError(f"Folder not found: {folder}")
+    _write(d)
+
+
+def set_finished(folder: str):
+    _set("finished", folder)
+
+
+def set_work(folder: str):
+    _set("work", folder)
+
+
+def suggest(typed: str = "", used: list[str] | None = None) -> list[dict]:
+    """Folders to choose from: those of the list, connected drives, folders other settings use, and, once a path is typed, the folders that begin like it.
+    [{path, name, free_gb, ok, why: list | drive | used | folder}]. Looks only."""
+    out = [{"path": f["path"], "name": f["name"], "free_gb": f["free_gb"], "ok": f["ok"], "why": "list"} for f in table()]
+    out += [{"path": f["path"], "name": f["name"], "free_gb": f["free_gb"], "ok": True, "why": "drive"} for f in found()]
+    for u in used or []:
+        p = Path(u).expanduser()
+        out.append({"path": str(p), "name": disk_name(p), "free_gb": None, "ok": p.is_dir(), "why": "used"})
+    typed = typed.strip()
+    if typed.startswith(("/", "~")) or (sys.platform == "win32" and typed[1:2] == ":"):
+        p = Path(typed).expanduser()
+        base, start = (p, "") if typed.endswith(("/", "\\")) or typed == "~" else (p.parent, p.name)
+        try:
+            inside = sorted(d for d in base.iterdir() if not d.name.startswith((".", "_")) and d.name.casefold().startswith(start.casefold()) and d.is_dir())
+        except OSError:
+            inside = []
+        out += [{"path": str(d), "name": disk_name(d), "free_gb": None, "ok": True, "why": "folder"} for d in ([p] if p.is_dir() else []) + inside[:20]]
+    seen: set = set()
+    return [f for f in out if not (f["path"] in seen or seen.add(f["path"]))]
+
+
+def _drives() -> list[Path]:
+    """The drives that are connected beside the inside disk."""
+    if sys.platform == "win32":
+        own = Path(os.environ.get("SystemDrive", "C:") + "\\")
+        return [Path(d) for d in getattr(os, "listdrives", lambda: [])() if Path(d) != own]
+    out = []
+    for base in MOUNT_BASES:
+        fixed = Path("/", *[b for b in base if b != "*"])
+        try:
+            parents = [x for x in fixed.iterdir() if x.is_dir()] if base[-1] == "*" else [fixed]
+        except OSError:
+            continue
+        for parent in parents:
+            try:
+                out += [x for x in parent.iterdir() if not x.name.startswith(".") and not x.is_symlink() and os.path.ismount(x)]
+            except OSError:
+                continue
+    return sorted(set(out))
+
+
+def found() -> list[dict]:
+    """Drives that could take books: every connected drive one can write to that no folder of the list lies on, with its folder "Scans" (or "scans",
+    however it is written). A drive without one gets it when it is chosen. Backup drives and drives of the system do not count. Writes nothing."""
+    known = set()
+    for f in folders():
+        try:
+            known.add(f.stat().st_dev)
+        except OSError:
+            continue
+    out = []
+    for drive in _drives():
+        try:
+            names = os.listdir(drive)
+            if drive.stat().st_dev in known or not os.access(drive, os.W_OK) or any(n == "Backups.backupdb" or n.endswith((".backupbundle", ".sparsebundle", ".inProgress")) for n in names):
+                continue
+            own = next((n for n in ("Scans", "scans", *sorted(names)) if n in names and n.casefold() == "scans" and (drive / n).is_dir()), None)
+            space = shutil.disk_usage(drive)
+        except OSError:                                          # a backup drive of the system may not be looked into
+            continue
+        out.append({"path": str(drive / (own or "Scans")), "name": drive.name or str(drive), "exists": own is not None,
+                    "free_gb": round(space.free / 1e9, 1), "total_gb": round(space.total / 1e9)})
+    return sorted(out, key=lambda x: (not x["exists"], -x["free_gb"]))
+
+
+def adopt(folder: str) -> Path:
+    """A folder to move something to: one of the list, or one `found` offers. That one is made, if need be, and put on the list."""
+    path = Path(folder or "").expanduser()
+    if path in folders():
+        if not check(path)["ok"]:
+            raise ValueError(f"The folder is not connected: {folder}")
+        return path
+    if not folder or str(path) not in {x["path"] for x in found()}:
+        raise ValueError(f"Folder not found: {folder}")
+    path.mkdir(exist_ok=True)
+    return add(str(path))
+
+
 def _sha(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -207,9 +321,83 @@ def _sha(path: Path) -> str:
     return h.hexdigest()
 
 
+NOT_COPIED = (".lock", "project.db-shm")
+
+
+def copy_tree(source: Path, dest: Path) -> None:
+    """Copies a folder to a new place and compares every file by checksum; `dest` appears only when all of it is there. Several names for one file (the
+    pages in book order) stay one file. What changes while it is copied is copied again. Anything that goes wrong (also Cancel) leaves nothing behind."""
+    def look() -> dict[Path, os.stat_result]:
+        out = {}
+        for f in source.rglob("*"):
+            try:
+                if f.name not in NOT_COPIED and f.is_file():
+                    s = f.stat()
+                    if s.st_size or f.name != "project.db-wal":      # (the empty log of the database comes and goes with every look at the book)
+                        out[f.relative_to(source)] = s
+            except FileNotFoundError:
+                continue
+        return out
+    part = dest.with_name(f".{dest.name}.moving")
+    make_dirs(dest.parent)
+    shutil.rmtree(part, ignore_errors=True)
+    files = look()
+    size = sum({(s.st_dev, s.st_ino): s.st_size for s in files.values()}.values())
+    if shutil.disk_usage(dest.parent).free < size * 1.05:
+        raise ValueError(f"Not enough disk space: {size / 1e9:.1f} GB needed")
+    done: dict[Path, tuple] = {}
+    try:
+        make_dirs(part)
+        for d in source.rglob("*"):
+            if d.is_dir():
+                (part / d.relative_to(source)).mkdir(parents=True, exist_ok=True)
+        for _ in range(4):
+            todo = [r for r, s in files.items() if done.get(r) != (s.st_mtime_ns, s.st_size)]
+            gone = [r for r in done if r not in files]
+            if not todo and not gone:
+                break
+            for r in gone:
+                (part / r).unlink(missing_ok=True)
+                done.pop(r)
+            links: dict[tuple, Path] = {}
+            whole, sofar = sum(files[r].st_size for r in todo), 0
+            for r in todo:
+                s, out = files[r], part / r
+                make_dirs(out.parent)
+                out.unlink(missing_ok=True)
+                first = links.get((s.st_dev, s.st_ino)) if s.st_nlink > 1 else None
+                try:
+                    if first is None:
+                        raise OSError
+                    os.link(first, out)
+                except OSError:                                  # the first name of the file, or a disk that knows no second names
+                    try:
+                        shutil.copy2(source / r, out)
+                    except FileNotFoundError:
+                        if (source / r).exists():
+                            raise
+                        continue                                 # gone meanwhile: the next look no longer finds it
+                    if _sha(out) != _sha(source / r) and (source / r).stat().st_mtime_ns == s.st_mtime_ns:
+                        raise ValueError(f"The copy differs from the original: {r.name}")
+                    links[(s.st_dev, s.st_ino)] = out
+                done[r] = (s.st_mtime_ns, s.st_size)
+                sofar += s.st_size
+                PG.report("Copying", sofar >> 20, max(1, whole >> 20))
+            files = look()
+        else:
+            raise ValueError("The book is being changed: move it when nothing else works on it")
+        if dest.is_dir():
+            dest.rmdir()                                         # an empty folder gives way, a filled one is an error
+        os.replace(part, dest)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
+
+
 def move(name: str, target: str) -> Path:
     """Moves a book to another folder of the list: copy, compare every file by checksum, only then delete the original.
     Anything that goes wrong (also Cancel) removes the half copy and leaves the book where it was."""
+    from . import finished as FIN, workplace
     from .project import Project
     source = find(name)
     dest_root = Path(target).expanduser()
@@ -217,34 +405,27 @@ def move(name: str, target: str) -> Path:
         raise ValueError(f"No project found: {name}")
     if dest_root not in folders() or not check(dest_root)["ok"]:
         raise ValueError(f"Folder not found: {target}")
-    dest, part = dest_root / name, dest_root / f".{name}.moving"
+    dest = dest_root / name
     if dest == source:
         return source
     if dest.exists():
         raise ValueError(f"A folder with this name is already there: {dest}")
+    linked = workplace._link(source)
+    if linked is not None and not workplace.can_link(dest_root):
+        raise ValueError("The disk of this book knows no links: its work files have to stay with it")
     p = Project(source)
-    p.check_lock()
-    p.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    p.db.close()
-    files = [f for f in source.rglob("*") if f.is_file() and f.name != ".lock"]
-    size = sum(f.stat().st_size for f in files)
-    if shutil.disk_usage(dest_root).free < size * 1.05:
-        raise ValueError(f"Not enough disk space: {size / 1e9:.1f} GB needed")
-    shutil.rmtree(part, ignore_errors=True)
     try:
-        for i, f in enumerate(files):
-            out = part / f.relative_to(source)
-            make_dirs(out.parent)
-            shutil.copy2(f, out)
-            if _sha(out) != _sha(f):
-                raise ValueError(f"The copy differs from the original: {f.name}")
-            PG.report("Copying", i + 1, len(files))
-        make_dirs(part)
-        os.replace(part, dest)
-    except BaseException:
-        shutil.rmtree(part, ignore_errors=True)
-        raise
-    shutil.rmtree(source)
+        p.check_lock()
+        p.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        p.db.close()
+    copy_tree(source, dest)
+    old = source.with_name(f".{name}.moved")                     # from here on there is one book of this name, the new one
+    shutil.rmtree(old, ignore_errors=True)
+    os.replace(source, old)
+    FIN.moved(dest)
+    workplace.moved(dest, linked)
+    shutil.rmtree(old, ignore_errors=True)
     return dest
 
 

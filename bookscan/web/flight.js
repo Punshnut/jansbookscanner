@@ -21,9 +21,10 @@
   function watch(what, from, to, t0) {
     const mine = ++turn, box = document.querySelector("#v-" + to), n0 = way.asked; way.slow = ["", 0];
     let first = 0, last = 0;
-    const mo = new MutationObserver(() => { last = now(); first = first || last; }); if (box) mo.observe(box, { childList: true, subtree: true });
-    const done = (left) => { mo.disconnect(); clearInterval(tick); send(what, { ...(mine === 1 ? { page_ms: r0(last) } : {}), from: from || "", to, first_ms: r0((first || now()) - t0), ready_ms: r0(Math.max(last || t0, t0) - t0), answers: way.asked - n0, slowest: way.slow[0], slowest_ms: r0(way.slow[1]), nodes: box ? box.querySelectorAll("*").length : 0, pictures: box ? box.querySelectorAll("img").length : 0, left: left ? 1 : 0 }); };
-    const tick = setInterval(() => { const t = now(); if (mine !== turn) return done(true); if (t - t0 > 20000 || (first && !way.n && t - last > 400 && t - way.last > 400)) done(false); }, 100);
+    let used = 0; const use = () => { used = used || now(); }; ["pointerdown", "keydown"].forEach((n) => addEventListener(n, use, true));      // from the first click or key on, what changes is the person's doing
+    const mo = new MutationObserver(() => { if (used) return; last = now(); first = first || last; }); if (box) mo.observe(box, { childList: true, subtree: true });
+    const done = (left) => { mo.disconnect(); ["pointerdown", "keydown"].forEach((n) => removeEventListener(n, use, true)); clearInterval(tick); send(what, { ...(mine === 1 ? { page_ms: r0(last) } : {}), from: from || "", to, first_ms: r0((first || now()) - t0), ready_ms: r0(Math.max(last || t0, t0) - t0), answers: way.asked - n0, slowest: way.slow[0], slowest_ms: r0(way.slow[1]), nodes: box ? box.querySelectorAll("*").length : 0, pictures: box ? box.querySelectorAll("img").length : 0, left: left ? 1 : 0 }); };
+    const tick = setInterval(() => { const t = now(); if (mine !== turn) return done(true); if (used) return done(false); if (t - t0 > 20000 || (first && !way.n && t - last > 400 && t - way.last > 400)) done(false); }, 100);
   }
   const go0 = window.go;
   window.go = function (v) { const from = S.view, t0 = now(); watch("view", from, v, t0); const out = go0.apply(this, arguments); const ms = now() - t0; if (ms > 60) send("blocked", { by: "go " + v, ms: r0(ms) }); return out; };

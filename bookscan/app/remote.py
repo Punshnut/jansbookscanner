@@ -1,6 +1,6 @@
-"""The phone as a remote control (beta): one big, simple page for the phone in the same network. It shows how the scan is going
-and has a few large buttons (next page, undo, pause, retake). Nothing else of the program is reachable from it: no files, no
-books, no settings, no pictures.
+"""The jbs Companion, the page for the phone (beta), as a remote control: one big, simple page for the phone in the same network. It shows how the scan is going
+and has a few large buttons (next page, undo, pause, retake). Beside it lies a library (pocket.py): the phone can open a book by itself and
+read it, page by page from this computer; it only reads and keeps nothing. No settings, no files, nothing that changes a book.
 
 It is off until it is switched on, on purpose, in the settings or with `jbs --remote`. It listens on the local network (the
 normal page never does), asks for a six-digit code that is made anew at every start, allows a few wrong tries and then waits,
@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..core import qr
 from ..core.log import swallowed
@@ -121,7 +122,8 @@ def lan_addresses() -> list[str]:
 
 
 class Remote:
-    def __init__(self, engine, main_port: int):
+    def __init__(self, engine, main_port: int, shelf=None):
+        self.shelf = shelf                         # the books to read on the phone (pocket.Shelf); None: there is only the remote
         self.engine = engine                      # a function: the running scan engine or None
         self.port = main_port + PORT_OFFSET
         self.server: ThreadingHTTPServer | None = None
@@ -322,7 +324,7 @@ class Remote:
         fresh = time.time() - self.ctx_t <= CTX_FRESH_S
         ctx = self.context if fresh else {}
         base.update({"layout": mode, "lang": ctx.get("lang", ""), "view": ctx.get("view", ""), "reader": ctx.get("reader"), "job": ctx.get("job"),
-                     "computer": fresh, "closing": self.closing})
+                     "computer": fresh, "closing": self.closing, "book": ctx.get("project", "") if mode == "read" else ""})
         calm = ctx.get("calm")
         if calm and base.get("running") and base.get("motion") is not None:
             calm = {**calm, "m": base["motion"]}
@@ -417,7 +419,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -451,6 +453,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.owner.last_seen = time.time()
             self.owner.touch(self._token())
             return self._json(self.owner.state())
+        if path.startswith("/lib/"):
+            if not self.owner.allowed(self._token()):
+                return self._json({"error": "code"}, 401)
+            self.owner.last_seen = time.time()
+            self.owner.touch(self._token())
+            return self._library(lambda shelf: shelf.get(unquote(path[5:]), parse_qs(urlsplit(self.path).query)))
         if path == "/last.jpg":
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
@@ -461,6 +469,21 @@ class _Handler(BaseHTTPRequestHandler):
                 jpg = None
             return self._send(200, jpg, "image/jpeg") if jpg else self._json({"error": "no picture"}, 404)
         self._json({"error": "not found"}, 404)
+
+    def _library(self, question):
+        """An answer of the shelf: a picture (type, bytes) or something to send as JSON."""
+        if self.owner.shelf is None:
+            return self._json({"error": "not found"}, 404)
+        try:
+            got = question(self.owner.shelf)
+        except (KeyError, StopIteration):
+            return self._json({"error": "not found"}, 404)
+        except (ValueError, TypeError) as e:
+            return self._json({"error": str(e)}, 400)
+        except Exception:  # noqa: BLE001
+            swallowed("remote.library")
+            return self._json({"error": "failed"}, 500)
+        return self._send(200, got[1], got[0]) if isinstance(got, tuple) else self._json(got)
 
     def do_POST(self):
         path = self.path.split("?")[0]
@@ -474,6 +497,11 @@ class _Handler(BaseHTTPRequestHandler):
             if not token:
                 return self._json({"error": "Wrong code"}, 401)
             return self._json({"ok": True}, cookie=f"jbs_remote={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_S}")
+        if path == "/lib/place":                                    # where the reader stopped: the only thing the library writes
+            if not self.owner.allowed(self._token()):
+                return self._json({"error": "code"}, 401)
+            body = self._body()
+            return self._library(lambda shelf: shelf.place(body))
         if path == "/do":
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
@@ -934,12 +962,22 @@ STRINGS.update({
  },
 })
 
+from .phone_texts import TEXTS  # noqa: E402 - the words of the library, beside those of the remote
+
+for _code, _words in TEXTS.items():
+    STRINGS[_code].update(_words)
+
+
+def _part(name: str) -> str:
+    return (Path(__file__).resolve().parent.parent / "web" / "phone" / name).read_text(encoding="utf-8")
+
+
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>jbs remote</title><style>
+<title>jbs Companion</title><style>
 :root{color-scheme:dark light;--bg:#111;--fg:#eee;--dim:#999;--b:#2a2a2a;--ok:#2e8b57;--warn:#c28a00;--bad:#b03030;--pri:#2563eb;--calm:#1fa89a;--mid:#a064c8;--hot:#e0654f}
 @media(prefers-color-scheme:light){:root{--bg:#f4f4f2;--fg:#111;--dim:#666;--b:#ddd}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:18px system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
-header{display:flex;align-items:baseline;gap:8px;padding:12px 2px}.wm{height:26px;aspect-ratio:1.3865;fill:currentColor;color:var(--fg);display:block;align-self:center}header small{color:var(--dim)}.sp{flex:1}
+header{display:flex;align-items:baseline;gap:8px;padding:12px 2px}.wm{height:26px;aspect-ratio:1.3865;fill:currentColor;color:var(--fg);display:block;align-self:center}header small{color:var(--dim)}.sp{flex:1}#main:not(.hide){flex:1;display:flex;flex-direction:column}
 #st{padding:14px;border-radius:14px;background:var(--b);margin-bottom:12px}#st .big{font-size:28px;font-weight:700}#st .s{color:var(--dim);margin-top:4px;min-height:1.3em}
 #st.ok{border-left:8px solid var(--ok)}#st.warn{border-left:8px solid var(--warn)}#st.bad{border-left:8px solid var(--bad)}
 #calm{position:relative;height:12px;border-radius:6px;margin:0 0 12px;background:linear-gradient(90deg,var(--calm) 0 var(--a),var(--mid) var(--a) var(--bb),var(--hot) var(--bb));opacity:.9}
@@ -953,6 +991,7 @@ button.tall{min-height:190px;font-size:26px}button:disabled{opacity:.4}.ghost bu
 #login button{margin-top:14px;width:100%;background:var(--pri);color:#fff;min-height:64px}#err{color:var(--bad);min-height:1.5em;margin-top:8px}.hide{display:none!important}
 #bye{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:10}
 #bye .wm{position:absolute;top:calc(14px + env(safe-area-inset-top));left:18px;height:30px}#bye h1{font-size:30px;margin:0 0 10px}#bye p{color:var(--dim);max-width:24em;margin:6px 0}#bye small{margin-top:18px;color:var(--dim)}
+__LIBCSS__
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">__WM__</svg>
 <header><svg class="wm" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg><small id="beta"></small><span class="sp"></span><small id="proj"></small></header>
@@ -966,17 +1005,22 @@ button.tall{min-height:190px;font-size:26px}button:disabled{opacity:.4}.ghost bu
 <button id="page_prev10"></button><button id="page_next10"></button><button id="page_first"></button><button id="page_last"></button><button id="loupe"></button><button id="single"></button></div>
 <div class="grid hide" id="lay-pages"><button class="tall" id="scroll_up"></button><button class="tall pri" id="scroll_down"></button>
 <button id="scroll_top"></button><button id="scroll_end"></button><button id="raw_toggle"></button><button id="size_cycle"></button></div></main>
+<main id="lib" class="hide"><input id="lq" type="search" autocomplete="off" enterkeyhint="search"><div id="shelf"></div></main>
+<nav id="nav"><button id="tRemote"></button><button id="tLib"></button></nav>
+<div id="rd" class="hide"><div id="stage"></div>
+<div id="top"><button class="ib" id="rBack"></button><b id="rTitle"></b><button class="ib" id="rFind"></button><button class="ib" id="rList"></button><button class="ib" id="rText">Aa</button><button class="ib" id="rNight"></button></div>
+<div id="bot"><div id="hitbar" class="hide"></div><div id="sizes" class="hide"><button class="ib" id="sMinus">A-</button><button class="ib" id="sPlus">A+</button></div><div id="where" aria-live="polite"></div><input id="slide" type="range" min="0" value="0"></div>
+<div id="bub" class="hide"><img id="bubI" alt=""><span id="bubT"></span></div><div id="sheet" class="hide" role="dialog"></div></div>
 <div id="bye" class="hide" role="alert"><svg class="wm" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg><h1 id="byeT"></h1><p id="byeP"></p><small id="byeS"></small></div>
 <script>
 const L=__STRINGS__;const $=i=>document.getElementById(i);let T=L.en,curLang="",S={},lastCaps=-1,wake=null,shown=null;
 function setLang(code){const c=(code||navigator.language||"en").slice(0,2);if(c===curLang)return;curLang=c;T=L[c]||L.en;labels()}
-function labels(){$("beta").textContent=T.beta;$("lc").textContent=T.code;$("go").textContent=T.go;$("calm").setAttribute("aria-label",T.calm);
+function labels(){$("beta").textContent="Companion · "+T.beta;$("lc").textContent=T.code;$("go").textContent=T.go;$("calm").setAttribute("aria-label",T.calm);
  const m={trigger:"next",undo:"undo",retake:"retake",newdoc:"newdoc",shift:"shift",page_prev:"prev",page_next:"next_r",page_prev10:"prev10",page_next10:"next10",page_first:"first",page_last:"last",loupe:"loupe",scroll_up:"up",scroll_down:"down",scroll_top:"top",scroll_end:"end",raw_toggle:"raw",size_cycle:"size"};
  for(const k in m)$(k).textContent=(k==="page_prev"?"‹ ":k==="page_next"?"› ":k==="scroll_up"?"▲ ":k==="scroll_down"?"▼ ":"")+T[m[k]];
- if(S&&S.layout)paint(S)}
-setLang("");
+ libLabels();if(S&&S.layout)paint(S)}
 async function post(path,body){const r=await fetch(path,{method:"POST",headers:{"X-JBS":"1","Content-Type":"application/json"},body:JSON.stringify(body||{})});return[r.status,await r.json().catch(()=>({}))]}
-function show(login){$("login").classList.toggle("hide",!login);$("main").classList.toggle("hide",login)}
+function show(login){document.body.classList.toggle("locked",login);$("login").classList.toggle("hide",!login);$("main").classList.toggle("hide",login||LIB.tab!=="remote");$("lib").classList.toggle("hide",login||LIB.tab!=="lib")}
 const SCAN_BTNS=["trigger","undo","retake","pause","mode","newdoc","shift"];
 function paint(s){S=s;show(false);setLang(s.lang);const mode=s.layout||(s.running?"scan":"other"),run=!!s.running;$("proj").textContent=run?s.project:(s.view&&T.views[s.view]||"");
  $("lay-scan").classList.toggle("hide",mode==="read"||mode==="pages");$("lay-read").classList.toggle("hide",mode!=="read");$("lay-pages").classList.toggle("hide",mode!=="pages");
@@ -1000,7 +1044,7 @@ function paint(s){S=s;show(false);setLang(s.lang);const mode=s.layout||(s.runnin
  if(c){const pos=m=>Math.min(1,Math.log1p(Math.max(0,m))/Math.log1p(c.on*2.2));cb.style.setProperty("--a",(100*pos(c.off))+"%");cb.style.setProperty("--bb",(100*pos(c.on))+"%");cb.style.setProperty("--p",(100*pos(c.m))+"%")}
  const j=s.job,jb=$("job");jb.classList.toggle("hide",!j);if(j)jb.firstChild.style.setProperty("--w",j.pct+"%");
  if(run&&lastCaps>=0&&s.captures>lastCaps&&navigator.vibrate)navigator.vibrate(60);lastCaps=run?s.captures:-1;
- if(run&&s.last&&s.last!==shown){shown=s.last;const im=$("last");im.onload=()=>im.classList.remove("hide");im.onerror=()=>im.classList.add("hide");im.src="/last.jpg?"+s.last}if(!run)$("last").classList.add("hide")}
+ if(run&&s.last&&s.last!==shown){shown=s.last;const im=$("last");im.onload=()=>im.classList.remove("hide");im.onerror=()=>im.classList.add("hide");im.src="/last.jpg?"+s.last}if(!run)$("last").classList.add("hide");libState(s)}
 let fails=0;
 function bye(closing){$("byeT").textContent=closing?T.closing:T.bye;$("byeP").textContent=T.byehint;$("byeS").textContent=T.retry;$("bye").classList.remove("hide")}
 async function poll(){try{const r=await fetch("/state");fails=0;$("bye").classList.add("hide");if(r.status===401){show(true);return}const d=await r.json();if(d.closing){paint(d);bye(true);return}paint(d)}catch(e){fails++;$("sub").textContent="...";if(fails>=3)bye(false)}}
@@ -1012,6 +1056,7 @@ $("go").onclick=async()=>{const[c,d]=await post("/login",{pin:$("pin").value});i
 $("pin").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
 async function keepAwake(){try{if("wakeLock" in navigator)wake=await navigator.wakeLock.request("screen")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){keepAwake();poll()}});
-keepAwake();poll();setInterval(poll,800);
+__LIBJS__
+setLang("");keepAwake();poll();let beat=0;setInterval(()=>{if(LIB.tab==="remote"||++beat%3===0)poll()},800);
 </script></body></html>
-""".replace("__STRINGS__", json.dumps(STRINGS, ensure_ascii=False)).replace("__WM__", _wordmark())
+""".replace("__STRINGS__", json.dumps(STRINGS, ensure_ascii=False)).replace("__WM__", _wordmark()).replace("__LIBCSS__", _part("phone.css")).replace("__LIBJS__", _part("phone.js"))

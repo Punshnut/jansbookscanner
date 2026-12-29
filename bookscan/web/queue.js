@@ -16,23 +16,23 @@ function queueLeft(jobs = S.jobs || []) {
 /** "3 tasks · about 25 min left · done around 14:35" */
 function queueSummary(jobs) {
   const q = queueLeft(jobs); if (!q.count) return "";
-  const at = new Date(Date.now() + q.seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const at = clockAt(Date.now() + q.seconds * 1000);
   return t("{n} in the line", { n: q.count }) + (q.seconds ? " · " + t("about {m} left", { m: mins(q.seconds) }) + " · " + t("done around {c}", { c: at }) : "") + (q.unknown ? " · " + t("{n} without an estimate", { n: q.unknown }) : "");
 }
 
 /** The row of one task; waiting ones can be moved up, down or to the front. */
 function queueRow(j, waiting) {
-  const state = QSTATE()[j.state] || j.state, say = j.state === "running" || j.state === "queued" ? jobSay(j) : j.state === "error" ? tsrv(j.error || "") : "";
+  const bars = justDone(j) ? asFull(j) : j;
+  const auto = j.state === "queued" && (j.params || {}).auto, state = QSTATE()[j.state] || j.state, say = (j.state === "running" && !j.paused) || auto || j.cancel ? jobSay(j, false) : j.state === "error" ? tsrv(j.error || "") : "";
   const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0;
-  const auto = j.state === "queued" && (j.params || {}).auto;
   const move = auto ? `<button class="b" data-qmove="${j.id}" data-to="first">${esc(t("Start now"))}</button>` : j.state === "queued" ? `<button class="b" data-qmove="${j.id}" data-to="first" title="${esc(t("Run next"))}" aria-label="${esc(t("Run next"))}">⇈</button><button class="b" data-qmove="${j.id}" data-to="up" aria-label="${esc(t("Move up"))}">↑</button><button class="b" data-qmove="${j.id}" data-to="down" aria-label="${esc(t("Move down"))}">↓</button>` : "";
   const act = auto ? `<button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
-  const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
-  const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : j.state === "running" && j.left_s ? t("{m} left", { m: mins(j.left_s) }) : "";
-  return `<div class="qrow ${j.state}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? "▶" : ""}</span>
-    <span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${auto ? "" : esc(state)}${say && !auto ? " · " + esc(say) : esc(auto ? say : "")}${eta ? " · " + esc(eta) : ""}</small></span>
-    <span class="qa">${move}${act}</span>
-    ${j.state === "running" && j.total ? `<div class="qbars">${stepBar(j, pct)}${overallBar(j)}</div>` : ""}</div>`;
+  const p = j.params || {}, opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.trial ? t("Trial: 10 pages") : "", p.copy_to || j.kind === "copy" ? "→ " + folderName(p.copy_to || p.to || "") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
+  const eta = j.state === "queued" && j.est_s != null ? `≈ ${mins(j.est_s)}` : jobWhen(j);      // (the time is said once: how long, and until when)
+  return `<div class="qrow ${bars.finished ? "running" : j.state}" data-job-id="${esc(j.id)}"><span class="qn">${j.state === "queued" ? waiting : j.state === "running" ? (j.paused ? ico("pause") : "▶") : bars.finished ? ico("check") : ""}</span>
+    <span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${auto ? "" : esc(j.paused ? t("Paused") : state)}${say && !auto ? " · " + esc(say) : esc(auto ? say : "")}${eta ? " · " + esc(eta) : ""}</small></span>
+    <span class="qa">${move}${act}${j.state === "interrupted" ? `<button class="b pri" data-resume="1" data-one="${j.id}">${esc(t("Continue"))}</button><button class="b" data-dismiss="1" data-one="${j.id}">${esc(t("Forget"))}</button>` : ""}${moreButton()}</span>
+    ${bars.state === "running" && bars.total ? `<div class="qbars">${stepBar(bars, bars.finished ? 100 : pct)}${overallBar(bars)}</div>` : ""}</div>`;
 }
 
 /** The work in the background (reading and rendering of new captures) is part of the line too, below the tasks. */
@@ -46,10 +46,10 @@ function bgRow() {
 function paintQueue() {
   const box = $("#queueLine"); if (!box) return;
   const rank = { running: 0, queued: 1, interrupted: 2 };
-  const jobs = (S.jobs || []).filter((j) => ["running", "queued", "interrupted"].includes(j.state) || (j.ended && Date.now() / 1000 - j.ended < 60))
-    .sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3) || (a.order ?? 0) - (b.order ?? 0) || a.started - b.started);
+  const jobs = (S.jobs || []).filter((j) => ["running", "queued"].includes(j.state) || leftOver().includes(j) || (j.ended && Date.now() / 1000 - j.ended < 60))
+    .sort((a, b) => (justDone(a) ? -1 : rank[a.state] ?? 3) - (justDone(b) ? -1 : rank[b.state] ?? 3) || (a.order ?? 0) - (b.order ?? 0) || a.started - b.started);
   let waiting = 0;
-  const left = jobs.some((j) => j.state === "interrupted");
+  const left = jobs.filter((j) => j.state === "interrupted").length > 1;          // a single one has its buttons in its own line
   setHtml(box, `<div class="row qhead"><span class="hint">${esc(queueSummary(jobs) || (bgRow() ? "" : t("Nothing is waiting")))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}${bgRow()}`);
 }
 
@@ -80,9 +80,17 @@ function paintQueueHead() {
 /** The last few finished tasks below the line (the whole list: Queue > Done). */
 async function paintQueueRecent() {
   const box = $("#qRecent"); if (!box) return;
-  const rows = (await api("jobs/history").catch(() => [])).slice(0, 4);
+  LASTJOBS.rows = await api("jobs/history").catch(() => []);
+  const rows = LASTJOBS.rows.slice(0, 4);
   setHtml(box, rows.length ? `<div class="row" style="align-items:center;margin-bottom:6px"><b>${esc(t("Done"))}</b><span class="sp"></span><button class="b sm" data-go="history">${esc(t("All finished"))}</button></div><div class="card qhist">${rows.map(historyRow).join("")}</div>` : "");
-  box.onclick = (e) => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); };
+  box.onclick = historyClick;
+}
+/** The buttons of the finished tasks, on the queue page and in the whole list. */
+async function historyClick(e) {
+  const g = e.target.closest("[data-go]"), again = e.target.closest("[data-again]"), open = e.target.closest("[data-open]");
+  if (g) return go(g.dataset.go);
+  if (again) { const j = LASTJOBS.rows.find((x) => x.id === again.dataset.again); if (j) { again.disabled = true; await jobAgain(j, {}, !!again.dataset.first); again.disabled = false; } }
+  if (open) { setProject(open.dataset.open); await refreshInfo(); go(open.dataset.to); }
 }
 /** One finished task: what, which book, how it ended, how long it took. */
 function historyRow(j) {
@@ -90,31 +98,18 @@ function historyRow(j) {
   const at = j.ended ? new Date(j.ended * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const m = j.summary, p = j.params || {};
   const res = j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" ? t("cancelled") : m ? t("{pages} pages, {files} files ({mb} MB)", { pages: m.pages, files: m.files, mb: m.mb }) + (m.problems ? " · " + t("{n} problems found when the files were opened again", { n: m.problems }) : "") : "";
-  const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
+  const opts = [p.force ? t("recompute everything") : "", p.redo_ocr ? t("read the text again") : "", p.check && j.kind === "export" ? t("with check") : "", p.trial ? t("Trial: 10 pages") : "", p.copy_to || j.kind === "copy" ? "→ " + folderName(p.copy_to || p.to || "") : "", p.only ? p.only.map((g) => (g === "pdf" ? "PDF" : t("text"))).join(" + ") : ""].filter(Boolean).join(" · ");
   const kind = j.state === "error" || (m && m.problems) ? "bad" : j.state === "cancelled" ? "warn" : "ok";
-  return `<div class="qrow done ${kind}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, secs ? took : "", res].filter(Boolean).join(" · "))}</small></span>
-    <span class="qa"><button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-again="${esc(j.id)}" data-first="1" title="${esc(t("Put it first in the line"))}">${esc(t("Run next"))}</button><button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "export" ? "export" : "issues"}">${esc(t("Show"))}</button></span></div>`;
+  return `<div class="qrow done ${kind}" data-job-id="${esc(j.id)}"><span class="qn"><i class="nicon" aria-hidden="true"></i></span><span class="qt"><span class="qh"><b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}${opts ? ` <em>${esc(opts)}</em>` : ""}</span><small>${esc([at, secs ? took : "", res].filter(Boolean).join(" · "))}</small></span>
+    <span class="qa">${canAgain(j.kind) ? `<button class="b" data-again="${esc(j.id)}">${esc(t("Run again"))}</button><button class="b" data-again="${esc(j.id)}" data-first="1" title="${esc(t("Put it first in the line"))}">${esc(t("Run next"))}</button>` : ""}<button class="b" data-open="${esc(j.project)}" data-to="${j.kind === "check" ? "issues" : ["export", "copy"].includes(j.kind) ? "export" : "pages"}">${esc(t("Show"))}</button>${moreButton()}</span></div>`;
 }
 /** Queue > Done: everything that ran since jbs started, newest first, with a way to run it again. */
 async function viewHistory() {
   const v = $("#v-history");
   if (!v.dataset.html) v.innerHTML = `<div class="card"><span class="spin"></span></div>`;
-  const rows = await api("jobs/history").catch(() => []);
+  const rows = LASTJOBS.rows = await api("jobs/history").catch(() => []);
   setHtml(v, `<h2>${esc(t("Done"))}</h2>` + (rows.length ? `<div class="card qhist">${rows.map(historyRow).join("")}</div><p class="hint">${esc(t("The list starts again when jbs is restarted."))}</p>` : `<div class="card empty">${esc(t("Nothing finished yet"))}</div>`));
-  v.onclick = async (e) => {
-    const again = e.target.closest("[data-again]");
-    if (again) {
-      const j = rows.find((x) => x.id === again.dataset.again); if (!j) return;
-      const body = { kind: j.kind }; for (const k of ["variants", "ocr", "redo_ocr", "vitrine", "only"]) if (j.params && j.params[k] != null) body[k] = j.params[k];
-      try {
-        const r = await api(`projects/${encodeURIComponent(j.project)}/jobs`, "POST", body);
-        if (again.dataset.first && r && r.id && r.state === "queued") await api(`jobs/${r.id}/move`, "POST", { to: "first" }).catch(() => {});      // a job that was stopped before it was done comes back at the front
-        toast(t("Started"), "ok"); go("queue");
-      } catch (err) { toast(tsrv(err.message), "bad"); }
-      return;
-    }
-    const open = e.target.closest("[data-open]"); if (open) { setProject(open.dataset.open); await refreshInfo(); go(open.dataset.to); }
-  };
+  v.onclick = historyClick;
 }
 /** Queue > Batch: choose books and what to do with them, then put them into the line. */
 async function viewBatch() {

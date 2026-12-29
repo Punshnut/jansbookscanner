@@ -23,7 +23,7 @@ The server listens on `127.0.0.1` only: nothing outside your computer can reach 
 
 ## Blacking out
 
-An area that is blacked out leaves the files at once: the straightened page is painted over, and renderings, recognised text, previews, earlier exports (also the copies in your export folder) are removed. Before new files are written, the program checks that no recognised word lies under a black area. The raw pictures stay in your project; so do `.jbs` archives and backups, which contain them, and any file you copied or sent elsewhere yourself. Delete those yourself if the content must be gone for good.
+An area that is blacked out leaves the files at once: the straightened page is painted over, and renderings, recognised text, previews, earlier exports are removed, together with the copies jbs itself put into other folders. A copy on a disk that is not connected is remembered and removed after the first export once the disk is back. Before new files are written, the program checks that no recognised word lies under a black area. The raw pictures stay in your project; so do `.jbs` archives and backups, which contain them, and any file you copied or sent elsewhere yourself. Delete those yourself if the content must be gone for good.
 
 The page editor can look for the same words, stamps or stickers in the rest of the book and offers them beside the original (see [the web interface](web-ui.md)). What is looked for is kept in the memory of the program only, for an hour at most, and never written to a file. A search finds what the text recognition has read and what looks alike; handwriting and badly read places can be missed, so look through the pages before you pass a book on.
 
@@ -34,6 +34,7 @@ The ordinary blacking out keeps the raw picture, so it can be taken back. **Blac
 It takes two steps. First the camera pictures are shown with what will be painted; drag over a picture to black out more. Then tick that every picture was checked and type the confirmation word. Look closely: the place on the camera picture is found by matching the letters around it.
 
 What the program cannot reach: Time Machine and other backups, disk snapshots, synced folders, files you passed on. On an SSD old blocks can stay behind.
+The backups of jbs itself ([Backups](settings.md#backups)) lose their older states with the next backup; a drive that is not connected keeps them until then.
 
 
 

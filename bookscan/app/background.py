@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..capture import fill as FILL
-from ..core import progress as PG
+from ..core import progress as PG, rawgone, workplace
 from ..core.project import Project
 from ..core.system import on_battery
 from ..core.system import worker_init
@@ -28,6 +28,7 @@ from ..output import covers
 from ..output import verify as V
 from ..text import ocr as O
 from ..core.log import swallowed
+from ..core import goal as GOAL
 
 PRIO = {"geo": 1, "ocr": 2, "render": 3}
 RENDER_CHUNK_SCAN, RENDER_CHUNK = 10, 40     # pages of one background rendering pass while the camera runs / otherwise
@@ -148,6 +149,8 @@ class Background:
         except Exception:  # noqa: BLE001
             return False
         try:
+            if workplace.away(p.root) or rawgone.gone(p.root):
+                return False
             s = p.settings()
             self.stat["mode"] = s.get("background", "check")
             if s.get("background", "check") == "off":
@@ -751,7 +754,10 @@ class Background:
         for i, (pg, (lab, c)) in enumerate(zip(pages, labels), 1):
             if lab:
                 guess[pg.capture_id] = lab
+        spans = GOAL.ranges(p)
         for pos, sev, code, params in V.label_issues(pages, labels):
+            if code == "page_missing" and spans and not GOAL.between(spans, params["a"], params["b"]):
+                continue                                         # not part of what is meant to be scanned
             pg = pages[pos - 1]
             msg, act = V.describe(code, params)
             per.setdefault(pg.capture_id, []).append({"part": pg.part, "code": code, "severity": "error" if code in HEAVY else sev,

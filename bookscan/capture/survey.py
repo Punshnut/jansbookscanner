@@ -34,6 +34,7 @@ HALF_INLIERS = 30        # matches that must agree on each of the two pages
 ALIKE = 0.6              # share of the words two readings have in common where both pages lie over each other too: a page in the air reads badly (0.76), other pages stay under 0.3
 FILLED = 0.85            # share of the hand area that other shots must show free for the mend to count
 COVER_SAME = 0.35        # covers share colours and a design: only a clear likeness makes two cover shots one
+AGREES = 0.7             # print_agrees from which two shots without surer proof are calculated together. Measured 2026-12-29: the same page 0.75 to 1.0, other pages with the same windows up to 0.59
 MIN_INLIERS = 40         # matches that must agree before two shots are laid over each other
 
 
@@ -168,6 +169,33 @@ def _align(a: np.ndarray, b: np.ndarray):
     return None
 
 
+def print_agrees(a: np.ndarray, b: np.ndarray) -> float:
+    """How well the print of `b`, laid over `a`, agrees with it: the middle correlation (-1..1) over all small blocks where one of the two has print and
+    neither a hand. Two shots of a page agree nearly everywhere, two pages with the same window only inside that window. 0 where there is too little to tell."""
+    from ..imaging.geometry import paper_mask
+    H = _align(a, b)
+    if H is None:
+        return 0.0
+    size, small = (a.shape[1], a.shape[0]), (1200, round(a.shape[0] * 1200 / a.shape[1]))
+    over = lambda x: cv2.warpPerspective(x, H, size)  # noqa: E731
+    clear = (over(np.full(b.shape[:2], 255, np.uint8)) > 250) & ~_hand_mask(a) & ~(over(_hand_mask(b).astype(np.uint8) * 255) > 0) & (paper_mask(a) > 0)
+    clear = cv2.resize(clear.astype(np.uint8) * 255, small, interpolation=cv2.INTER_AREA) > 250
+
+    def ink(x):
+        g = cv2.cvtColor(cv2.resize(x, small, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        return cv2.GaussianBlur(cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, np.ones((25, 25), np.uint8)).astype(np.float32), (0, 0), 5)
+
+    ia, ib, n, got = ink(a), ink(over(b)), 60, []
+    for y in range(0, small[1] - n + 1, n):
+        for x in range(0, small[0] - n + 1, n):
+            at = np.s_[y:y + n, x:x + n]
+            sa, sb = float(ia[at].std()), float(ib[at].std())
+            if clear[at].mean() < 0.8 or max(sa, sb) < 4:
+                continue
+            got.append(float(np.corrcoef(ia[at].ravel(), ib[at].ravel())[0, 1]) if min(sa, sb) > 0.3 else 0.0)
+    return float(np.median(got)) if len(got) >= 10 else 0.0
+
+
 def _refine(base: np.ndarray, wd: np.ndarray, reliable: np.ndarray) -> np.ndarray:
     """`wd` (the other shot, laid over `base` by one homography) bent a little further: a cover is never quite flat, and a patch cut from a
     shot that sits a few pixels off shows doubled letters. The flow between the two is smoothed hard (over a few lines of print) so it follows
@@ -236,7 +264,10 @@ def _soft_zones(a: np.ndarray, b: np.ndarray, ok: np.ndarray) -> tuple[np.ndarra
     if okk.sum() < 2000:
         return np.zeros(a.shape[:2], np.float32), 0.0
     floor = 0.25 * float(np.percentile(eb[okk], 90))
-    soft = okk & (eb > floor) & (eb > 1.6 * (ea + 0.5))
+    # only where the base has print of its own: on blank paper the only edges are the shadow and the rim of a hand in the other shot
+    ink = (cv2.morphologyEx(ga, cv2.MORPH_BLACKHAT, np.ones((15, 15), np.uint8)) > 0.12 * float(np.median(ga[okk]))).astype(np.uint8)
+    ink = cv2.dilate(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)), np.ones((21, 21), np.uint8)) > 0
+    soft = okk & ink & (eb > floor) & (eb > 1.6 * (ea + 0.5))
     w = cv2.GaussianBlur(cv2.dilate(soft.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(np.float32), (0, 0), 3.0)
     w = cv2.resize(np.clip(w * 1.3, 0, 1), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR)
     return w, float(soft.sum()) / float(okk.sum())
@@ -293,7 +324,8 @@ def mend(base: np.ndarray, donors: list[np.ndarray], soft: bool = True) -> tuple
             sw, share = _soft_zones(np.clip(out, 0, 255).astype(np.uint8), np.clip(donor, 0, 255).astype(np.uint8), ok & ~elsewhere)
             if share >= 0.02:
                 w = (sw * (seen & ~elsewhere & ~need))[..., None]
-                out = out * (1 - w) + donor * w
+                tone = lambda x: cv2.GaussianBlur(x, (0, 0), base.shape[1] / 100)  # noqa: E731
+                out = out * (1 - w) + np.clip(donor * (tone(out) / np.maximum(tone(donor), 1.0)), 0, 255) * w      # the sharper print in the light of the base: no shadow of the other shot comes along
                 sharpened += share
                 used += 1
         if glare0 > 0:                                                  # a reflection on the base: what the other shot shows there, tone carried in smoothly
@@ -313,7 +345,7 @@ def mend(base: np.ndarray, donors: list[np.ndarray], soft: bool = True) -> tuple
     return np.clip(out, 0, 255).astype(np.uint8), filled, min(1.0, sharpened), deglared
 
 
-MEND_VERSION = 3         # 2: parts of the other shot that do not look like the page (a cat on the book) are never taken over
+MEND_VERSION = 4         # 4: only shots whose print agrees are calculated together, and only print is sharpened; 2: parts of the other shot that do not look like the page (a cat on the book) are never taken over
 MAX_SHOTS = 5             # shots of one page that are calculated into one (the base and the best four; the rest only count as duplicates)
 GLARE_MIN = 0.0008        # share of the picture blown out by a reflection from which another shot is asked to fill it
 GLARE_FIXED = 0.5         # share of the reflection that must be gone for the calculation to count
@@ -459,8 +491,8 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
            "keep": base["id"], "mended": None, "restored": False, "set_aside": []}
     free = [s for s in ranked if not s["covered"]]
     keep = free[0] if (base["covered"] and free) else base
-    # shots are put aside or taken out of the bin only where they are surely the same page; a weaker likeness may still be calculated together
-    # (the alignment itself proves it), but nothing is removed
+    # shots are put aside or taken out of the bin only where they are surely the same page. After a weaker likeness they may still be calculated together, but only
+    # those whose print agrees all over: that two pictures can be laid over each other is no proof, a manual shows the same window on page after page
     drop = drop and sure
     sharp = lambda s: s["sharp"] or s["score"] or 0.0  # noqa: E731
     if sure and base["covered"] and free and sharp(free[0]) >= AS_SHARP * sharp(base):
@@ -479,8 +511,10 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
             made = None
         else:
             base_img = cv2.imread(str(project.root / base["file"]))
-            donors = [cv2.imread(str(project.root / s["file"])) for s in others[:MAX_SHOTS - 1]]
-            made = mend(base_img, [d for d in donors if d is not None]) if base_img is not None else None
+            donors = [d for s in others[:MAX_SHOTS - 1] if (d := cv2.imread(str(project.root / s["file"]))) is not None] if base_img is not None else []
+            if not sure and not any(s.get("kind") for s in group):          # (a cover has little print; its likeness is asked for more strictly above)
+                donors = [d for d in donors if print_agrees(base_img, d) >= AGREES]
+            made = mend(base_img, donors) if donors else None
             worthless = (not made) or not ((made[1] is None or made[1] >= FILLED) and (made[1] is not None if base["covered"] else (made[2] >= SOFT_MIN or made[3] >= GLARE_FIXED)))
             if worthless and act:
                 _memo_write(project, memo, files)
@@ -501,7 +535,7 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
     res["before"] = _snapshot(project, ids)
     kept = next(s for s in group if s["id"] == res["keep"])
     if not sure:
-        return res                                           # a calculated picture may stand, but nothing is moved, taken out or put aside
+        return res                                           # nothing is calculated, moved, taken out or put aside
     if kept["status"] != "ok":
         project.restore_capture(kept["id"])
         res["restored"] = True
@@ -620,12 +654,23 @@ def run(project, act: bool = True) -> dict:
             if act and (r["restored"] or r["set_aside"]):         # shots changed their place: the way back is kept at once, whatever happens to the rest
                 moved, done = True, {x["key"] for x in out["groups"]}
                 _save(project, {**out, "groups": out["groups"] + [g_ for k, g_ in prev.items() if k not in done]})
+        if act:
+            _clear_old(project, out["groups"], locked)
         if act and (out["restored"] or out["set_aside"]):
             project.rebuild_pages_dir()
         _save(project, out)
     except Exception:  # noqa: BLE001 - the survey helps, it never stops a run
         swallowed("survey.run")
     return out
+
+
+def _clear_old(project, found: list[dict], locked: set[str]) -> None:
+    """Calculated pictures nobody stands behind any more (their shots are no longer taken for one page) go, else the page would be made from them for ever."""
+    stay = {g["keep"] for g in found if g["mended"]} | {int(x) for k in locked for x in k.split("-")}
+    for meta in MD.dir_of(project.root).glob("s*.json"):
+        if meta.name.count(".") == 1 and int(meta.stem[1:]) not in stay:
+            meta.with_suffix(".jpg").unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
 
 
 def undo(project, key: str) -> dict:

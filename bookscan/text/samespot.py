@@ -10,6 +10,7 @@ really looks the same there counts. Coordinates are shares of the straightened p
 """
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -23,6 +24,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from ..core import clean
 from ..core.log import swallowed
 from . import ocr as O
 
@@ -251,7 +253,7 @@ class Search:
         self.hits, self.done, self.state, self.stopped = [], 0, "running", False
         self.pictures = pictures                              # False: text at once, the picture (many times slower) when it is asked for
         self.looked, self.own = False, None                   # whether the picture was looked for; the marked page as it was
-        self.added: list[tuple] = []                          # (key, rect) of what was blacked out from this list
+        self.added: list[tuple] = []                          # (key, rect, "redact" or "erase") of what was done from this list
         if rect:
             self._take_area()
         for part in re.split(r"[\n;]+", text or ""):          # several names or addresses at once
@@ -262,7 +264,24 @@ class Search:
             raise ValueError("Nothing to look for here: mark a text or a picture, or type at least four letters")
 
     def _flat(self, key: str) -> np.ndarray | None:
-        return cv2.imread(str(self.root / "cache" / "processed" / f"{key}_flat.jpg"))
+        img = cv2.imread(str(self.root / "cache" / "processed" / f"{key}_flat.jpg"))
+        return img if img is not None else self._from_finished(key)
+
+    def _from_finished(self, key: str) -> np.ndarray | None:
+        """The straightened page was cleaned up: the same view cut out of the finished one, so that nobody has to choose without seeing it."""
+        size = clean.flat_sizes(self.root).get(key)
+        img = cv2.imread(str(self.root / "cache" / "render" / f"{key}_color.jpg")) if size else None
+        try:
+            lay = json.loads((self.root / "cache" / "layout.json").read_text(encoding="utf-8"))
+            pl = lay["place"][key]
+            w, h = pl.get("canvas") or lay["canvas"]
+        except (OSError, ValueError, KeyError):
+            return None
+        if img is None or not w or not h:
+            return None
+        kx, ky, sc = img.shape[1] / w, img.shape[0] / h, pl.get("scale", 1.0)
+        back = np.float32([[sc * kx, 0, pl.get("dx", 0.0) * kx], [0, pl.get("scale_y", sc) * ky, pl.get("dy", 0.0) * ky]])
+        return cv2.warpAffine(img, back, tuple(size), flags=cv2.INTER_AREA | cv2.WARP_INVERSE_MAP, borderValue=(255, 255, 255))
 
     def _hocr(self, key: str):
         f = self.root / "cache" / "ocr" / f"{key}.hocr"
@@ -396,8 +415,7 @@ class Search:
             pale = cv2.resize(pale, (640, max(1, round(pale.shape[0] * 640 / pale.shape[1]))), interpolation=cv2.INTER_AREA)
         return cv2.imencode(".jpg", pale, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
 
-    def black_out(self, project, numbers: list[int], purge) -> dict:
-        """The chosen places become black areas of their pages; `purge(page, areas)` takes them off every file at once."""
+    def _chosen(self, numbers: list[int]) -> dict[str, list]:
         if self.state == "running":
             raise ValueError("Still looking: wait until the search is done")
         chosen: dict[str, list] = {}
@@ -406,6 +424,38 @@ class Search:
                 raise ValueError("Not an area")
             if not self.hits[n].get("black"):
                 chosen.setdefault(self.hits[n]["key"], []).append(self.hits[n])
+        return chosen
+
+    def rub_out(self, project, numbers: list[int], place: dict) -> dict:
+        """The chosen places are erased on the finished pages. `place`: per page [sx, sy, ox, oy], where the finished page shows a place of the straightened
+        one; a page without it was never finished and is left alone (`left` counts those places)."""
+        pages, places, on, left = {p.key: p for p in project.pages()}, 0, 0, 0
+        for key, hits in self._chosen(numbers).items():
+            pg = pages.get(key)
+            if pg is None:
+                continue
+            if key not in place:
+                left += len(hits)
+                continue
+            sx, sy, ox, oy = place[key]
+            rects = [[round(min(1.0, max(0.0, v)), 5) for v in (ox + sx * a, oy + sy * b, ox + sx * c, oy + sy * d)] for h in hits for a, b, c, d in h["rects"]]
+            ov = dict(pg.overrides)
+            old = ov.get("erase") or []
+            rects = [r for r in rects if r[2] > r[0] and r[3] > r[1] and not any(_overlap(r, o) > 0.9 for o in old)]
+            if rects:
+                ov["erase"] = old + rects
+                project.update_page(pg.id, overrides=ov)
+                self.added += [(key, r, "erase") for r in rects]
+            for h in hits:
+                h["black"] = True
+            places, on = places + len(hits), on + 1
+        if left and not places:
+            raise ValueError("These pages have to be finished once before something can be erased on them")
+        return {"places": places, "pages": on, "left": left}
+
+    def black_out(self, project, numbers: list[int], purge) -> dict:
+        """The chosen places become black areas of their pages; `purge(page, areas)` takes them off every file at once."""
+        chosen = self._chosen(numbers)
         pages, places = {p.key: p for p in project.pages()}, 0
         for key, hits in chosen.items():
             pg = pages.get(key)
@@ -417,7 +467,7 @@ class Search:
             ov["redact"] = (ov.get("redact") or []) + rects
             project.update_page(pg.id, overrides=ov)
             purge(pg, ov["redact"])
-            self.added += [(key, r) for r in rects]
+            self.added += [(key, r, "redact") for r in rects]
             for h in hits:
                 h["black"] = True
             places += len(hits)
@@ -426,17 +476,18 @@ class Search:
     def take_back(self, project) -> dict:
         """Removes the areas this list added, and only those (never one that was blacked out for good)."""
         pages, gone = {p.key: p for p in project.pages()}, 0
-        for key in dict.fromkeys(k for k, _ in self.added):
+        for key in dict.fromkeys(k for k, _, _ in self.added):
             pg = pages.get(key)
             if pg is None:
                 continue
             ov, final = dict(pg.overrides), (pg.overrides or {}).get("burned") or []
-            left = list(ov.get("redact") or [])
-            for k, r in self.added:
-                if k == key and r in left and r not in final:
-                    left.remove(r)
-                    gone += 1
-            ov.__setitem__("redact", left) if left else ov.pop("redact", None)
+            for field in ("redact", "erase"):
+                left = list(ov.get(field) or [])
+                for k, r, what in self.added:
+                    if k == key and what == field and r in left and (field == "erase" or r not in final):
+                        left.remove(r)
+                        gone += 1
+                ov.__setitem__(field, left) if left else ov.pop(field, None)
             project.update_page(pg.id, overrides=ov)
         self.added = []
         for h in self.hits:

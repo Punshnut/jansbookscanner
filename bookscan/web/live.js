@@ -5,7 +5,7 @@
  * Subscribe to the server event stream; this is the single source of live updates for the whole UI.
  */
 function connect() {
-  const es = new EventSource("/api/events");
+  const es = new EventSource("/api/events?look=" + SKIN.choice);
   const first = !S.timersOn; S.timersOn = true;         // the stream is made anew whenever it falls silent; the timers and listeners of the page are set up once (a night without a server left thousands of them, 1400 questions a second)
   window.liveEvents = es; S.eventAt = Date.now();
   es.addEventListener("state", (e) => {
@@ -63,7 +63,7 @@ function connect() {
     if (mine && mine !== e.data && !S.staleShown) { S.staleShown = true; banner(`<b>${esc(t("jbs was updated. Reload the page to use the new version."))}</b> <span class="sp"></span><button class="b pri" onclick="location.reload()">${esc(t("Reload"))}</button><button class="b" onclick="banner('')">OK</button>`); }
   });
   function takeJobs(list) {
-    S.jobs = list; if (typeof paintRenew === "function") paintRenew();
+    S.jobs = list; S.jobsAt = Date.now(); if (typeof paintRenew === "function") paintRenew();
     announceJobs(S.jobs);                               // first: a view that fails to paint must not swallow the message that a job finished
     for (const f of [paintJobs, paintWork, () => typeof paintQueueBadge === "function" && paintQueueBadge()]) { try { f(); } catch (err) { console.error(err); } }
   }
@@ -99,7 +99,7 @@ function connect() {
   const alive = () => { try { localStorage.setItem("jbsAliveAt", String(Date.now() / 1000)); } catch { /* no storage */ } };
   alive(); if (first) { setInterval(alive, 15000); addEventListener("pagehide", alive); }
   // the stream is the fast way; if one report never arrives (a sleeping tab, a stalled connection) the list is asked for as well, so a finished job never stays "running"
-  if (first) poll(async () => { if (document.hidden || !S.jobs.some((j) => j.state === "running" || j.state === "queued")) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
+  if (first) poll(async () => { if (document.hidden || (Date.now() - (S.jobsAt || 0) < 8000 && !S.jobs.some((j) => j.state === "running" || j.state === "queued"))) return; try { takeJobs(await api("jobs/live")); } catch { /* the stream or the next round */ } }, 4000);
   // what is open on the screen follows the work behind it: findings that the check no longer finds go away, the badges and the list of tasks follow, without a click
   let lastIssues = null;
   if (first) poll(async () => {

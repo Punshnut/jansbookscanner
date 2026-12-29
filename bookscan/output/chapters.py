@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 from . import stamp as STAMP
+from ..core import finished as FIN
 
 MIN_CONFIDENCE = 0.5
 
@@ -55,7 +56,7 @@ def extract(project, first: int, last: int, variant: str = "gray", title: str | 
     Copies page objects with pikepdf, so images and text layer stay byte for byte and nothing is recompressed.
     """
     import pikepdf
-    src = project.root / "pdf" / f"{project.name}_{variant}.pdf"
+    src = FIN.need(project.root) / f"{project.name}_{variant}.pdf"
     if not src.exists():
         raise FileNotFoundError(f"The {variant} PDF does not exist yet - create the PDFs first")
     with pikepdf.open(src) as book:
@@ -66,7 +67,7 @@ def extract(project, first: int, last: int, variant: str = "gray", title: str | 
         for i in range(first - 1, last):
             out.pages.append(book.pages[i])
         name = (f"{number:02d}_" if number else "") + slug(title or f"pages_{first}-{last}")
-        dest = project.root / "pdf" / "chapters" / f"{name}_{variant}.pdf"
+        dest = FIN.folder(project.root) / "chapters" / f"{name}_{variant}.pdf"
         dest.parent.mkdir(parents=True, exist_ok=True)
         with out.open_metadata(set_pikepdf_as_editor=False) as meta:
             meta["dc:title"] = title or f"{project.get_meta('title', project.name)}, pages {first}-{last}"

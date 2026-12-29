@@ -36,7 +36,7 @@ t0 = time.monotonic()
 PG.report("OCR", 5, 10)
 check("a paused job waits between two units", time.monotonic() - t0 > 0.5)
 check("waiting does not count as work", PG.meter.rate("OCR", {}) < 0.3, PG.meter.rate("OCR", {}))
-left, pct = PG.estimate("OCR", 5, 10, {"OCR": 10, "PDF gray": 10}, {"PDF gray": 1.0})
+pct, left = PG.Track({"OCR": 10, "PDF gray": 10}, {"PDF gray": 1.0}).see("OCR", 5, 10)
 check("time left: the rest of this stage and the later ones", 10 < left < 13 and 0 < pct < 100, (left, pct))
 state["stop"] = True
 try:

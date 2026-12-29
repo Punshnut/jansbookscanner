@@ -13,8 +13,8 @@
 ./jbs doctor      # everything ready?   (Windows: .\jbs.cmd)
 ./jbs             # open http://127.0.0.1:8765
 ```
-You can also double-click `bookscan/scripts/start-macos.command` (macOS) or `.bat` (Windows). **EN/DE** at the top right
-switches the language of the interface.
+You can also double-click `bookscan/scripts/start-macos.command` (macOS) or `.bat` (Windows). The button with the
+language code (EN, DE ...) at the top right switches the language of the interface.
 
 ## Closing and starting again
 
@@ -30,11 +30,11 @@ then open http://127.0.0.1:8765. When a jbs answers at that address again, the c
 under *Export → Metadata*.
 
 ## 3. Scan
-1. Put the book under the scanner. The light indicator should be green.
+1. Put the book under the scanner. The lamp sign next to the page count should be calm (a circle).
 2. **▶ Start scan**.
 3. **Auto:** turn the page and hold still. **Manual:** space bar or button.
 4. Handle the book gently, see [Handling books with care](care-of-books.md). A finger at the outer edge may be in the picture; it is removed later.
-5. **Book cover:** switch to . **Shiny page:** switch to . If there are reflections, move the book when asked,
+5. **Book cover:** choose *Book cover* in the menu **Kind** under the picture. **Shiny page:** choose *Glossy page* there. If there are reflections, move the book when asked,
    until the scanner says it has enough.
 6. **Map or poster:** when asked, shift the book by about a third and capture again, or press *Skip*.
 7. **■ Stop**. A check runs automatically.

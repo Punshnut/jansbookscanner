@@ -178,7 +178,7 @@ def _paper_mask(small: np.ndarray, use_sat: bool) -> np.ndarray:
 def head_band(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
     """A printed grey band along the head of the page (running head and page number on it) is darker than the paper, so the
     paper mask ends below it. What lies directly above the paper, is clearly lighter than the mat and wide enough belongs
-    to the page. Kept apart from the paper mask: the page shape is measured on the white paper, only the cut is moved."""
+    to the page. Kept apart from the paper mask: the lines are looked for on the white paper, the upper edge on both together."""
     none = np.zeros_like(paper)
     if not paper.any() or paper.all():
         return none
@@ -192,12 +192,30 @@ def head_band(small: np.ndarray, paper: np.ndarray) -> np.ndarray:
     band = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((k * 2, k * 2), np.uint8))     # grid lines of the mat go
     reach = max(3, int(0.045 * paper.shape[1]))
     above = cv2.dilate(paper, np.ones((reach, 1), np.uint8), anchor=(0, 0))             # grows upwards only
-    n, lab, st, _ = cv2.connectedComponentsWithStats(band & above & ~paper)
+    H, W = paper.shape
     ys = np.nonzero(paper.any(axis=1))[0]
-    head, height = ys[0] + 0.1 * (ys[-1] - ys[0]), ys[-1] - ys[0]                       # not a sleeve beside the book
-    wide = [i for i in range(1, n) if st[i, cv2.CC_STAT_WIDTH] >= 0.12 * paper.shape[1]
-            and st[i, cv2.CC_STAT_TOP] + st[i, cv2.CC_STAT_HEIGHT] < head + 0.1 * height]
-    return np.isin(lab, wide).astype(np.uint8) * 255 if wide else none
+    height = ys[-1] - ys[0]
+    grey = band & ~paper
+    grey[int(ys[0] + 0.2 * height):] = 0                                                # not a sleeve beside the book
+    strip = cv2.morphologyEx(grey & above, cv2.MORPH_OPEN, np.ones((1, int(0.03 * W)), np.uint8))      # nor the narrow cut edge of the other pages at the side
+    n, lab, st, _ = cv2.connectedComponentsWithStats(strip)
+    wide = [i for i in range(1, n) if st[i, cv2.CC_STAT_WIDTH] >= 0.12 * W]
+    if not wide:
+        return none
+    out = np.isin(lab, wide).astype(np.uint8) * 255
+    # the box with the number of the chapter hangs from the band, deeper than `reach`: between two stretches of the band, or beside one, what is grey
+    # below the line of its upper edge belongs to it as well, and so does the white number inside
+    cols = np.nonzero(out.any(axis=0))[0]
+    line = np.interp(np.arange(W), cols, out.argmax(axis=0)[cols])
+    line = cv2.medianBlur(line.astype(np.float32).reshape(1, -1), 5).ravel()
+    reach_x = int(0.1 * W)
+    zone = (np.arange(H)[:, None] >= line[None, :] - 0.01 * W) & (np.arange(W) >= cols[0] - reach_x)[None, :] & (np.arange(W) <= cols[-1] + reach_x)[None, :]
+    whole = cv2.morphologyEx(((paper > 0) | (out > 0) | ((grey > 0) & zone)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    cs, _ = cv2.findContours(whole, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(whole, [max(cs, key=cv2.contourArea)], -1, 1, -1)
+    more = (whole > 0) & (paper == 0) & zone
+    more[int(ys[0] + 0.2 * height):] = False
+    return (more | (out > 0)).astype(np.uint8) * 255
 
 
 def notch_spine(mask: np.ndarray) -> tuple[float, float, float] | None:
@@ -648,7 +666,31 @@ def _track_lines(text: np.ndarray, ch: float) -> list[np.ndarray]:
     return out
 
 
-def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None = None) -> dict:
+BREAK = 0.3             # slope (against the middle of the edge) from which on it is no page edge any more, but a sleeve or a hand lying against it
+
+
+def _until_it_breaks(P: np.ndarray, outer: float | None) -> np.ndarray:
+    """The points of a page edge from the fold outwards, up to where it breaks away. A page edge bends gently; where a light sleeve lies against the corner the
+    outline of the "paper" goes on down the sleeve at a steep slope, and a page fitted to that comes out bent though it lies flat in the picture. `outer`: the x
+    of the outer side of the page (None: a single sheet, both ends are looked at). Towards the fold a page may dive steeply: nothing is cut there."""
+    mid = 0.5 * (P[0, 0] + P[-1, 0])
+    inner = np.abs(P[:, 0] - mid) < 0.3 * (P[-1, 0] - P[0, 0])
+    if inner.sum() < 4:
+        return P
+    level = float(np.median(np.diff(P[inner, 1]) / np.diff(P[inner, 0])))
+    keep = np.ones(len(P), bool)
+    for side in (-1, 1):
+        if outer is not None and (outer - mid) * side < 0:
+            continue
+        way = [i for i in (range(len(P)) if side > 0 else range(len(P) - 1, -1, -1)) if (P[i, 0] - mid) * side >= 0]
+        for a, b in zip(way, way[2:]):                      # over two steps: a single uneven point is no break
+            if abs((P[b, 1] - P[a, 1]) / (P[b, 0] - P[a, 0]) - level) > BREAK:
+                keep &= (P[:, 0] - P[a, 0]) * side <= 0
+                break
+    return P[keep]
+
+
+def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None = None, outer: float | None = None) -> dict:
     """Top/bottom page edge as point sequences over [xa, xb]. Edges at the image border count as invalid."""
     H, W = mask.shape
     out = {}
@@ -672,7 +714,9 @@ def edge_curves(mask: np.ndarray, xa: float, xb: float, obj: np.ndarray | None =
     for name, pts in (("top", tops), ("bottom", bots)):
         if len(pts) < 12:
             continue
-        P = np.array(pts, float)
+        P = _until_it_breaks(np.array(pts, float), outer)
+        if len(P) < 12:
+            continue
         if name == "top" and np.median(P[:, 1]) < 4:
             continue
         if name == "bottom" and np.median(P[:, 1]) > H - 5:
@@ -879,7 +923,16 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
         else:
             x_spine, x_outer = x_l, x_r
         rot_obj = cv2.warpAffine(objmask, cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST) if objmask.any() else None
-        edges = edge_curves(rot_region, x_l, x_r, rot_obj)
+        # the upper edge of the page is the edge of the printed band where there is one: the white paper begins below it, or half in it
+        own = band.copy()
+        if layout == "double":
+            own[~sel] = 0
+        banded = np.count_nonzero(own[:, xs_.min():xs_.max() + 1].any(axis=0)) >= 0.25 * (xs_.max() - xs_.min() + 1)
+        rot_page = rot_region
+        if banded:
+            rot_page = cv2.warpAffine(np.maximum(region, own), cv2.getRotationMatrix2D(c, theta, 1.0), (W, H), flags=cv2.INTER_NEAREST)
+            ys2 = np.nonzero(rot_page)[0]
+        edges = edge_curves(rot_page, x_l, x_r, rot_obj, outer=x_outer if part in ("L", "R") else None)
         # page edges as lines x(y) (the page can look trapezoidal: perspective/tilt)
         sides = {}
         ylo, yhi = np.percentile(ys2, 5), np.percentile(ys2, 95)
@@ -938,9 +991,6 @@ def analyze_capture(img: np.ndarray, layout: str, focal_factor: float = 0.85,
             model.y_top = top_m
         if model.y_bottom < bot_m - slack and not ("bottom" in y0e and _edge_fits(model, edges["bottom"], y0e["bottom"], dth, slack)):
             model.y_bottom = bot_m
-        columns = np.count_nonzero(band[:, xs_.min():xs_.max() + 1], axis=0)
-        if np.count_nonzero(columns) >= 0.25 * columns.size:          # the grey head band belongs to the page
-            model.y_top -= float(np.percentile(columns[columns > 0], 80))
         # flat x extent: image position -> flat position
         for nm in ("x_spine", "x_outer"):
             xv = getattr(model, nm)

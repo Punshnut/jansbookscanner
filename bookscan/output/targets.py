@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..core.config import SCANS_ROOT
 from ..core.system import tool
+from ..core import finished as FIN
 
 KINDS = ("folder", "paperless", "calibre")
 BEST = ("color", "gray", "compact", "bw")             # which PDF counts as "the" PDF of the book
@@ -161,7 +162,7 @@ def _send_calibre(t: dict, outputs: dict, meta: dict, name: str) -> list[str]:
 
 def outputs_from_disk(project) -> dict:
     """What an earlier export left in pdf/, in the shape export() returns."""
-    d, n = Path(project.root) / "pdf", project.name
+    d, n = FIN.folder(project.root), project.name
     out = {}
     for v in ("color", "gray", "bw", "compact"):
         if (d / f"{n}_{v}.pdf").is_file():

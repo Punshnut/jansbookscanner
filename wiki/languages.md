@@ -12,8 +12,8 @@ jbs has three kinds of language support. They are independent: a book in any lan
 
 | Language | Status |
 |---|---|
-| English, Deutsch, Español, Irish | ready |
-| Français, Italiano, Nederlands, Português (Portugal), Polski, Čeština, Svenska, Dansk, Suomi, Magyar, Română, Türkçe, Русский, Українська, Ελληνικά, Български | beta (complete, not yet read through by a native speaker) |
+| English, Deutsch | ready |
+| Español, Irish, Français, Italiano, Nederlands, Português (Portugal), Polski, Čeština, Svenska, Dansk, Suomi, Magyar, Română, Türkçe, Русский, Українська, Ελληνικά, Български | beta (complete, not yet read through by a native speaker) |
 | Português (Brasil), Español (México) | beta, only the texts that differ from Português (Portugal) and Español; the rest comes from there |
 
 Marked **beta** in the language menu means: complete or nearly, but not read through by a native speaker yet. Missing texts fall back to English.
@@ -26,7 +26,7 @@ The interface fetches only the language you choose (and its base), never all of 
 
 ## Order of the next languages
 
-Latin-script languages of Europe first (Polish, Czech, Swedish, Danish, then Finnish, Hungarian, Romanian, Turkish, and so on), then Cyrillic and Greek, right-to-left scripts, East Asia, South Asia and Africa. Every language needs the interface file, the Tesseract pack, the heading words and a check by someone who reads it.
+More Latin-script languages of Europe first, then right-to-left scripts, East Asia, South Asia and Africa. Every language needs the interface file, the Tesseract pack, the heading words and a check by someone who reads it.
 
 ## Text recognition
 
