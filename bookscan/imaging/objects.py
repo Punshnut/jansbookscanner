@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from ..core.log import swallowed
 
 
 def _text_touches(gray: np.ndarray, comp: np.ndarray, bbox) -> int:
@@ -515,42 +514,7 @@ def fill_objects(img: np.ndarray, mask: np.ndarray, paper_value: int = 245, text
     mf = np.maximum(mf, cv2.GaussianBlur(m2.astype(np.float32), (0, 0), 1.5) * (dist > 0))
     mf = mf[..., None]
     res = out * (1 - mf) + np.clip(fill, 0, 255) * mf
-    res = np.clip(res, 0, 255).astype(np.uint8)
-    # Poisson blending: adapt brightness/colour of the fill smoothly to the surroundings (no glow, no edges)
-    try:
-        pad = 24
-        P = cv2.copyMakeBorder(res, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
-        Pm = cv2.copyMakeBorder((m2 * 255).astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
-        nn, labm, stm, _ = cv2.connectedComponentsWithStats(Pm)
-        for i in range(1, nn):
-            x, y, w, h, a = stm[i]
-            if a < 200:
-                continue
-            x0, y0, x1, y1 = max(1, x - 6), max(1, y - 6), min(P.shape[1] - 1, x + w + 6), min(P.shape[0] - 1, y + h + 6)
-            msk = ((labm[y0:y1, x0:x1] == i) * 255).astype(np.uint8)
-            src = np.clip(base_fill_pad(fill, pad, P.shape), 0, 255).astype(np.uint8)[y0:y1, x0:x1]
-            if msk.shape[0] < 8 or msk.shape[1] < 8:
-                continue
-            cloned = cv2.seamlessClone(src, P[:y1, :x1] if False else P, msk_full(msk, P.shape, x0, y0), cen_full(x0, y0, x1, y1), cv2.NORMAL_CLONE)
-            P = cloned
-        res = P[pad:-pad, pad:-pad]
-    except Exception:
-        swallowed("objects.fill_objects")
-    return res
-
-
-def base_fill_pad(fill: np.ndarray, pad: int, shape) -> np.ndarray:
-    return cv2.copyMakeBorder(np.clip(fill, 0, 255).astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_REPLICATE)
-
-
-def msk_full(msk, shape, x0, y0):
-    full = np.zeros(shape[:2], np.uint8)
-    full[y0:y0 + msk.shape[0], x0:x0 + msk.shape[1]] = msk
-    return full
-
-
-def cen_full(x0, y0, x1, y1):
-    return ((x0 + x1) // 2, (y0 + y1) // 2)
+    return np.clip(res, 0, 255).astype(np.uint8)
 
 
 def mat_grid_period(small: np.ndarray, paper: np.ndarray) -> float | None:

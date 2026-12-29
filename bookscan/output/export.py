@@ -864,7 +864,7 @@ def _shots_state(project: Project) -> str:
             for r in project.db.execute("SELECT capture_id, part, status, sort_key, overrides FROM pages ORDER BY id")]
     kept = sorted([f.name, f.stat().st_size] for f in refused.folder(root).glob("*") if f.is_file()) if refused.folder(root).is_dir() else []
     text = sorted([f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in (root / "cache" / "ocr").glob("*.hocr"))
-    code = [CV.version(here / f) for f in ("capture/survey.py", "core/refused.py", "core/repair.py")]
+    code = [CV.version(here / f) for f in ("capture/survey.py", "capture/recall.py", "core/refused.py", "core/repair.py")]
     return stable_hash(caps, rows, kept, text, code, MEASURE_VERSION, project.settings())
 
 
@@ -889,6 +889,10 @@ def _sort_shots(project: Project) -> None:
     if sv["groups"]:
         console.print(f"[dim]Survey of the shots: {len(sv['groups'])} pages photographed more than once, {sv['restored']} taken out of the bin, "
                       f"{sv['set_aside']} put aside, {sv['mended']} calculated from several shots[/]")
+    from ..capture import recall
+    back = recall.run(project)                            # what the book lacks and the bin has: the printed numbers and the halves of the double pages say so
+    if back:
+        console.print(f"[green]{len(back)} shots taken out of the bin, they show pages the book did not have (scans {', '.join(str(b['scan']) for b in back)})")
     aside = refused.set_aside_covered(project)             # of two shots of a page, the one with the hand over it leaves
     if aside:
         console.print(f"[yellow]{len(aside)} shots with a hand over the print set aside, a free shot of the same page is in the book "
@@ -917,7 +921,9 @@ def _prepare(project: Project, page_range) -> "P.ProcessResult":
         _note_shots(project)
     project.stood = stale.standing(project)
     res = P.run(project)
-    if covers.arrange(project)["changed"]:                # covers are told apart once their pictures are straightened
+    from ..capture import recall
+    unfold = recall.fold_outs(project, res)
+    if covers.arrange(project)["changed"] or unfold:      # covers and sheets that fold out are told apart once their pictures are straightened
         project.stood = stale.standing(project)
         res = P.run(project)
     project.stood = stale.settled(project, project.stood)
@@ -1209,6 +1215,8 @@ def _finish(run, outputs: dict) -> dict:
     if do_text:
         outputs.update(_write_companions(project, pages, hocrs, labels, ocr_out, meta))
     PG.report("Full text and extras", at(5), steps)
+    from ..core import flight
+    flight.pages(project, pages, hocrs, labels)               # FLIGHT
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     try:
         from . import summary as _SUM

@@ -46,3 +46,5 @@ The packages carry the Tesseract language data of the interface languages; other
 ## Where jbs writes
 
 jbs writes only inside the Scans folder you gave it (also when that folder is on an external drive), and to folders you name yourself (a copy target, a backup folder, `--out`). It does not change other files. Short-lived work files of the text recognition and the PDF tools live in the system's temporary folder and are removed again. If the drive of the Scans folder is not plugged in, jbs says so and creates nothing at its place. The third-party library for formulas (onnxruntime) may touch a marker file of its own in the user's library folder; it is not part of jbs.
+
+Two logs are kept in the Scans folder, and neither leaves your computer. `_log/jbs.log` is small and plain: start and end of the program, every job with its duration, warnings and errors (with the names of your books, not their text). `_flight/` is the detailed record of the test phase: what was clicked, how long everything took, a few reduced camera pictures that were refused, and how many words each page has; it is thinned out after 14 days, and `JBS_FLIGHT=0` before the start switches it off.

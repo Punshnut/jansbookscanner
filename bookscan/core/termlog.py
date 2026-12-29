@@ -2,7 +2,7 @@
 
 `install()` puts a thin copy in front of stdout and stderr: everything still goes to the terminal as before (colour and
 progress bars included, because the copy answers isatty() like the real stream), and a ring of the latest text is kept
-here. The browser asks for what came after the last number it saw. Nothing is written to disk and nothing leaves the
+here. The browser asks for what came after the last number it saw. Nothing leaves the
 computer; the page is served on localhost only.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 
+from . import journal
 from .term import paint
 
 LIMIT = 4_000_000          # characters kept; the oldest chunks go first
@@ -23,6 +24,7 @@ class Ring:
     def __init__(self, limit: int = LIMIT):
         self.limit, self.chunks, self.size, self.seq = limit, [], 0, 0
         self.lock = threading.Lock()
+        self.sink = None                       # FLIGHT: a second reader of the text
 
     def add(self, text: str) -> None:
         if not text:
@@ -33,6 +35,8 @@ class Ring:
             self.size += len(text)
             while self.size > self.limit and len(self.chunks) > 1:
                 self.size -= len(self.chunks.pop(0)[1])
+        if self.sink:
+            self.sink(text)
 
     def since(self, seq: int) -> dict:
         """The text after number `seq`. If that is older than the ring still holds, the whole ring comes with reset=True."""
@@ -100,6 +104,8 @@ KINDS = {"info": "36", "job": "1;34", "ok": "1;32", "warn": "1;33", "bad": "1;31
 
 def say(kind: str, what: str, text: str = "", detail: str = "") -> None:
     """One friendly line: dim time, a coloured word for what it is, the thing, then the text.   12:03:41  export  Book  done in 3 min"""
+    if what:                                    # not the single stages of a job
+        journal.write(what, text, detail)
     try:
         stamp = time.strftime("%H:%M:%S")
         line = f"{paint(stamp, '2')}  {paint(f'{what:<8}', KINDS.get(kind, '0'))} {paint(text, '1') if text else ''}{(' ' + paint(detail, '2')) if detail else ''}"

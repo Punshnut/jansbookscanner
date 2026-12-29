@@ -2,7 +2,9 @@
 
 While it is on, the web UI writes what happens to ~/Scans/_flight/: every request with its duration and errors, what was
 clicked and what went wrong in the browser, a sample of the scan engine every few seconds, swallowed exceptions and the
-pictures the engine refused. Everything stays on this computer. JBS_FLIGHT=0 switches it off.
+pictures the engine refused. An export writes its stages with their times, its result and one row per page (words, how sure,
+where the print stands), so that two exports can be compared page by page; workers.log has what went wrong in the workers,
+terminal.log what the terminal showed. Everything stays on this computer. JBS_FLIGHT=0 switches it off.
 It is read by the maintainers' own analysis scripts.
 """
 from __future__ import annotations
@@ -11,6 +13,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import threading
 import time
@@ -22,6 +25,8 @@ from .log import log, swallowed
 from .system import free_gb
 from .utils import available_gb
 
+HANDED = "JBS_FLIGHT_DIR"                              # tells the workers where to write
+COLOUR = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LIMIT_MB = 500           # total size of the folder; beyond it only the text log goes on
 _lock = threading.Lock()
 _dir: Path | None = None
@@ -63,7 +68,63 @@ def start() -> None:
         hook(args)
 
     threading.excepthook = crashed
-    note("start", argv=sys.argv, python=sys.version.split()[0], platform=sys.platform, free_gb=round(free_gb(_dir), 1))
+    os.environ[HANDED] = str(_dir)                       # the worker processes write into the same folder
+    from .termlog import RING
+    shown = logging.handlers.RotatingFileHandler(_dir / "terminal.log", maxBytes=3_000_000, backupCount=1, encoding="utf-8")
+    shown.terminator = ""
+    RING.sink = lambda text: None if "\r" in text else shown.emit(logging.LogRecord("jbs", logging.INFO, "", 0, "%s", (COLOUR.sub("", text),), None))
+    note("start", code=_commit(), argv=sys.argv, python=sys.version.split()[0], platform=sys.platform, free_gb=round(free_gb(_dir), 1))
+
+
+def _commit() -> str | None:
+    """The state of the program (short commit), read without starting git; None for an installed copy."""
+    try:
+        git = Path(__file__).resolve().parents[2] / ".git"
+        head = (git / "HEAD").read_text().strip()
+        return ((git / head[5:]).read_text().strip() if head.startswith("ref: ") else head)[:9]
+    except OSError:
+        return None
+
+
+def worker() -> None:
+    """In a worker process of a recorded program: its swallowed exceptions go to workers.log, which was silent before."""
+    global _dir
+    folder = os.environ.get(HANDED)
+    if not folder or _dir is not None or os.environ.get("JBS_FLIGHT") == "0" or not Path(folder).is_dir():
+        return
+    _dir = Path(folder)
+    try:
+        f = _dir / "workers.log"
+        if f.exists() and f.stat().st_size > 5_000_000:
+            f.replace(_dir / "workers.log.1")
+        handler = logging.FileHandler(f, encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(process)d %(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+    except OSError:
+        pass
+
+
+def pages(project, kept: list, hocrs: dict, labels: list) -> None:
+    """One row per page of an export: key, printed number, words, mean confidence, and the box of the words in thousandths of the page.
+    A page that lost print between two exports shows as fewer words or a narrower box."""
+    if _dir is None:
+        return
+    try:
+        rows = []
+        for i, p in enumerate(kept):
+            h = hocrs.get(p.key)
+            words = [w for w in h.words if str(w[0]).strip()] if h else []
+            row = [p.key, labels[i][0] if i < len(labels) else None, len(words)]
+            if words:
+                w, ht = max(1, h.page[2]), max(1, h.page[3])
+                row += [round(sum(float(x[1]) for x in words) / len(words)),
+                        [round(1000 * min(x[2] for x in words) / w), round(1000 * min(x[3] for x in words) / ht),
+                         round(1000 * max(x[4] for x in words) / w), round(1000 * max(x[5] for x in words) / ht)]]
+            rows.append(row)
+        note("export_pages", project=project.name, pages=rows)
+    except Exception:  # noqa: BLE001
+        swallowed("flight.pages")
 
 
 def stacks(reason: str) -> None:

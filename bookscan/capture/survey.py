@@ -3,6 +3,7 @@ replaced ones - and the shots of the same page are put together into a group. Th
 
 - one shot is free (no hand over the print) and about as sharp: the sharpest free shot stays as it was taken (never a calculated picture in its place), the others leave (they go to the bin, which can be undone);
   a shot that lay in the bin comes back if it is the one that stays;
+- a page photographed while it was being turned (its outer edge in the air) counts like one with a hand over it;
 - no shot is free, or the sharp one has a hand over it: the shots are calculated into one (`mend`), the hand area of the sharpest shot
   is taken from the others where they show the print free; the result is kept beside the raw pictures (core/mended.py).
 
@@ -28,6 +29,9 @@ from .presence import _skin_from_outside, hand_blocks
 NEAR = 10                # shots this close in the order of capture are compared (a retake comes right after)
 HAND_FAR = 0.05          # share of the frame a hand covers from which a shot counts as covered (a thumb at the edge is 1 %)
 AS_SHARP = 0.75          # a free shot at least this sharp, beside the sharpest one with a hand over it, is taken whole; only a clearly softer one just lends the hand area
+LIFTED = 1.15            # a page whose outer edge is this much larger than in another shot of it, measured against its inner edge, was in the air (being turned). Measured 2026-12-29: turned pages 1.25 to 1.28, lying ones 0.94 to 1.03
+HALF_INLIERS = 30        # matches that must agree on each of the two pages
+ALIKE = 0.6              # share of the words two readings have in common where both pages lie over each other too: a page in the air reads badly (0.76), other pages stay under 0.3
 FILLED = 0.85            # share of the hand area that other shots must show free for the mend to count
 COVER_SAME = 0.35        # covers share colours and a design: only a clear likeness makes two cover shots one
 MIN_INLIERS = 40         # matches that must agree before two shots are laid over each other
@@ -102,7 +106,7 @@ def groups(project, near: int = NEAR) -> list[list[dict]]:
             m = match(cover_fp[s["id"]], cover_fp[o["id"]]) if covers else store.pair(s["id"], o["id"], store.get(s["id"]), store.get(o["id"]))
             if m >= (COVER_SAME if (kind.get(s["id"]) or kind.get(o["id"])) else SAME):   # other pages stay under 0.03: a half soft shot still reaches this
                 parent[root_of(s["id"])] = root_of(o["id"])
-                s["link"] = max(s.get("link", 0.0), m)        # how surely this shot is the page of an earlier one
+                s.setdefault("links", {})[o["id"]] = m        # how surely this shot is the page of an earlier one
     store.flush()
     by: dict[int, list[dict]] = {}
     for s in shots:
@@ -359,11 +363,94 @@ def _memo_write(project, memo: Path, files: list[str]) -> None:
         pass
 
 
+def _halves_over(project, a: dict, b: dict) -> list:
+    """For the left and the right page of two shots of a double page: how much larger the outer edge of the page is in `b` than in `a`, measured against
+    the inner edge (above 1: there the page rose towards the camera), or None where the two cannot be laid over each other. Remembered by file."""
+    memo = project.root / "cache" / "lifted.json"
+    try:
+        known = json.loads(memo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    key, back = f"{a['file']}|{b['file']}", f"{b['file']}|{a['file']}"
+    if key in known:
+        return known[key]
+    if back in known:
+        return [None if v is None else round(1 / v, 3) for v in known[back]]
+    out = [None, None]
+    imgs = [cv2.imread(str(project.root / x["file"])) for x in (a, b)]
+    if all(x is not None for x in imgs):
+        out = _outer_growth(*imgs)
+    known[key] = out
+    memo.parent.mkdir(parents=True, exist_ok=True)
+    memo.write_text(json.dumps(known), encoding="utf-8")
+    return out
+
+
+def _outer_growth(a: np.ndarray, b: np.ndarray) -> list:
+    from ..imaging.geometry import paper_mask
+    small = [cv2.resize(x, (1600, round(x.shape[0] * 1600 / x.shape[1])), interpolation=cv2.INTER_AREA) for x in (a, b)]
+    sift = cv2.SIFT_create(5000)
+    (ka, da), (kb, db) = (sift.detectAndCompute(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), cv2.erode(paper_mask(x), np.ones((15, 15), np.uint8))) for x in small)
+    if da is None or db is None or len(db) < 2:
+        return [None, None]
+    pairs = [m for m, n in (p for p in cv2.BFMatcher().knnMatch(da, db, k=2) if len(p) == 2) if m.distance < 0.75 * n.distance]
+    if len(pairs) < 2 * HALF_INLIERS:
+        return [None, None]
+    pa, pb = np.float32([ka[m.queryIdx].pt for m in pairs]), np.float32([kb[m.trainIdx].pt for m in pairs])
+    x0, x1 = np.percentile(pa[:, 0], [1, 99])
+    mid, out = (x0 + x1) / 2, []
+    for outer, inner in ((x0, mid), (x1, mid)):
+        on = (pa[:, 0] >= min(outer, inner)) & (pa[:, 0] <= max(outer, inner))
+        H, agree = cv2.findHomography(pa[on], pb[on], cv2.RANSAC, 6.0) if on.sum() >= HALF_INLIERS else (None, None)
+        if H is None or int(agree.sum()) < HALF_INLIERS:
+            out.append(None)
+            continue
+        y = float(np.median(pa[on][:, 1]))
+
+        def tall(x):                                            # how tall 20 px of `a` are in `b` at this place
+            p = cv2.perspectiveTransform(np.float32([[[x, y - 10]], [[x, y + 10]]]), H)[:, 0]
+            return float(np.linalg.norm(p[1] - p[0]))
+
+        edge, fold = tall(outer + 0.1 * (inner - outer)), tall(inner + 0.1 * (outer - inner))
+        out.append(round(edge / fold, 3) if fold > 1 and edge > 1 else None)
+    return out
+
+
+def _surely_same(project, a: dict, b: dict) -> bool:
+    """Two shots that may trade places: the pictures say so, or the text does, or both pages lie over each other and most words agree."""
+    link = max(a.get("links", {}).get(b["id"], 0.0), b.get("links", {}).get(a["id"], 0.0))
+    if link >= SURE or _same_text(project, a["id"], b["id"]):
+        return True
+    if link < SAME or a.get("kind") or b.get("kind"):
+        return False
+    wa, wb = _words_of(project, a["id"]), _words_of(project, b["id"])
+    return min(len(wa), len(wb)) >= 40 and len(wa & wb) >= ALIKE * min(len(wa), len(wb)) and None not in _halves_over(project, a, b)
+
+
+def _sure_part(project, group: list[dict]) -> list[dict]:
+    """The shots of the group that are surely the page of the shot in the book (one leads to the next)."""
+    start = next((s for s in group if s["status"] == "ok"), group[0])
+    part, rest, grew = [start], [s for s in group if s is not start], True
+    while grew and rest:
+        more = [s for s in rest if any(_surely_same(project, s, o) for o in part)]
+        part, rest, grew = part + more, [s for s in rest if s not in more], bool(more)
+    return sorted(part, key=lambda s: s["id"])
+
+
 def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> dict:
     """One group: look at every shot, decide, and (when `act`) do it. Returns what was found and done."""
+    part = _sure_part(project, group)
+    sure = len(part) == len(group)
+    if not sure and len(part) > 1:                                          # one doubtful shot does not keep the others from being settled: it is left as it is
+        group, sure = part, True
     for s in group:
         img = cv2.imread(str(project.root / s["file"]))
         s["covered"], s["hand"] = hand_of(img) if img is not None else (False, 0.0)
+    if sure and not any(s.get("kind") for s in group):                       # a page that was still in the air counts like one with a hand over it: any shot of it lying flat is better
+        for s in group:
+            s["lifted"] = any((v or 0) >= LIFTED for o in group if o is not s and not s["covered"] for v in _halves_over(project, o, s))
+        for s in group:
+            s["covered"] = s["covered"] or s["lifted"]
     ids = [s["id"] for s in group]
     # the shot that is in the book keeps its seat unless another is clearly sharper (a few percent is no reason to shuffle)
     ranked = sorted(group, key=lambda s: -(s["sharp"] or s["score"]) * (1.15 if s["status"] == "ok" else 1.0))
@@ -374,7 +461,6 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
     keep = free[0] if (base["covered"] and free) else base
     # shots are put aside or taken out of the bin only where they are surely the same page; a weaker likeness may still be calculated together
     # (the alignment itself proves it), but nothing is removed
-    sure = all(s.get("link", 1.0) >= SURE or _same_text(project, group[0]["id"], s["id"]) for s in group if s is not group[0])
     drop = drop and sure
     sharp = lambda s: s["sharp"] or s["score"] or 0.0  # noqa: E731
     if sure and base["covered"] and free and sharp(free[0]) >= AS_SHARP * sharp(base):

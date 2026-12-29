@@ -47,6 +47,7 @@ from ..output.cite import bibtex, citation
 from ..core import archive as ARCH
 from ..core import termlog as TL
 from ..core import flight as FL
+from ..core import journal
 from ..core import governor as GV
 from ..core import timeline as TLN
 from ..core import refused as REF
@@ -446,6 +447,7 @@ class Jobs:
             job["state"], job["stage"] = "running", "Sorting the shots" if job["kind"] in ("check", "export") else "starting …"
             job.update(waits_for=None, starts_at=None)
             TL.say("job", job["kind"], job["project"], "started")
+            FL.note("job", what="start", id=job["id"], job=job["kind"], project=job["project"], params=job.get("params"), free_gb=round(free_gb(SCANS_ROOT), 1))      # FLIGHT
             seen_stage = [None]
 
             def watch():                              # a job that stops reporting for two minutes: say where it is (the log has the stacks)
@@ -468,6 +470,7 @@ class Jobs:
                     raise PG.Cancelled()
                 if stage != seen_stage[0]:
                     seen_stage[0] = stage
+                    FL.note("job", what="stage", id=job["id"], stage=stage, total=total, s=round(time.time() - job["started"], 1), free_gb=round(free_gb(SCANS_ROOT), 1))      # FLIGHT
                     TL.say("info", "", f"  {stage}", f"{total}" if total else "")
                 if not plan_box:
                     return
@@ -601,6 +604,8 @@ class Jobs:
             except Exception as e:  # noqa: BLE001
                 job["state"], job["error"] = "error", f"{e}"
                 traceback.print_exc()
+                journal.error(f"{job['kind']} {job['project']}", e)
+                FL.note("job", what="trace", id=job["id"], trace=traceback.format_exc())                            # FLIGHT
             finally:
                 PG.callback, PG.stopped, PG.paused = PG_IDLE                    # the stop of this job is for this job alone: left standing it ended the work in the background for good
                 if tline:
@@ -623,6 +628,8 @@ class Jobs:
                 said = {"done": f"done in {span}", "error": f"failed: {job.get('error')}", "cancelled": "cancelled"}
                 if not again:
                     TL.say({"done": "ok", "error": "bad"}.get(job["state"], "warn"), job["kind"], job["project"], said.get(job["state"], job["state"]))
+                FL.note("job", what="again" if again else job["state"], id=job["id"], job=job["kind"], project=job["project"], s=round(took, 1), error=job.get("error"),
+                        result=job.get("result"), free_gb=round(free_gb(SCANS_ROOT), 1))                             # FLIGHT
                 STORAGE.forget()
                 self._persist()
         return again
@@ -913,6 +920,7 @@ def session_timeline(p: Project, limit: int = 300) -> list[dict]:
 def check_book(p: Project, force: bool = False, export_follows: bool = False) -> dict:
     """The check of the whole book: shots of the same page settled, every page straightened, doubles and covers put in order, sure faults repaired, text and page
     numbers read, findings collected (cache/issues.json)."""
+    from ..capture import recall as RECALL
     from ..capture import survey as SURVEY
     if export_follows:                  # settled the way the export does it, and noted: it does not do it again
         from ..output import export as EX
@@ -921,13 +929,17 @@ def check_book(p: Project, force: bool = False, export_follows: bool = False) ->
             EX._note_shots(p)
     else:
         SURVEY.run(p)                   # first the shots of the same page are settled
+        RECALL.run(p)                   # and what the book lacks comes out of the bin
     res = pipeline.run(p, only_new=not force, progress=False, upto="layout")      # the finished pictures are the business of the export: a check reads and judges the straightened pages
     doubles = FILL.settle_doubles(p)
     moved = COVERS.arrange(p)
-    if doubles or moved["changed"] or moved["superseded"]:
+    if doubles or moved["changed"] or moved["superseded"] or RECALL.fold_outs(p, res):
         res = pipeline.run(p, only_new=True, progress=False, upto="layout")
     fixed = REPAIR.auto_apply(p)                 # what is sure is repaired by itself ("auto" mode); the rest waits for a question
     hocrs, labels = read_text_for_check(p, res)    # the text and the page numbers as the export reads them (kept for it): number gaps and repeats are found now
+    if hocrs and RECALL.run(p):                  # the numbers are read only now: a gap they show may lie in the bin
+        res = pipeline.run(p, only_new=True, progress=False, upto="layout")
+        hocrs, labels = read_text_for_check(p, res)
     issues = V.collect(p, res, hocrs, labels) if hocrs else V.collect(p, res)
     return {"issues": len(issues), "findings": sum(i.severity in ("error", "warn") for i in issues), "doubles": len(doubles), "repaired": len(fixed["applied"])}
 
@@ -1204,6 +1216,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             tb = traceback.format_exc()
             traceback.print_exc()
+            journal.error(self.path.partition("?")[0], e)
             FR.note("server_error", path=self.path, trace=tb)                              # FLIGHT
             try:
                 SCANS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -3029,6 +3042,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
             print(f"Phone remote (beta) on: open {info['urls'][0] if info['urls'] else 'http://<this computer>:%d/' % info['port']}  code {info['pin']}")
         except OSError as e:
             print(f"The phone remote could not start: {e}")
+    journal.start(__version__)
     FR.start()                                                                      # FLIGHT
     BG.start()
     JOBS.take_up()
@@ -3096,4 +3110,5 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
         unregister()
         srv.server_close()
         left = end_left_running(str(SCANS_ROOT))
+        journal.write("end", "jbs is closed", f"({left} leftover processes ended)" if left else "")
         print(paint(f"{left} process(es) of jbs were still there and were ended" if left else "Nothing of jbs is left running", "2"))

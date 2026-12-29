@@ -261,6 +261,8 @@ def worker_init(nice: int = 0) -> None:
         threading.Thread(target=watch, name="parent-watch", daemon=True).start()
     if nice and hasattr(os, "nice"):
         os.nice(nice)
+    from . import flight
+    flight.worker()                                     # FLIGHT
 
 
 def exit_cleanly_on_signals() -> None:
