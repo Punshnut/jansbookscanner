@@ -55,15 +55,17 @@ async function followHash() {
 window.addEventListener("hashchange", () => { followHash().catch(() => {}); });
 (async function init() {
   // each step may fail on its own (server still warming up, project gone): the start must reach the view anyway
+  const health = api("health").then((h) => { HEALTH = h; }).catch(() => {});       // asked beside each other: every step that waits for the one before is time in front of an empty page
   try { await initLanguages(); } catch {}
   try { languagePicker(applyLanguage); applyStaticI18n(); } catch {}
-  try { HEALTH = await api("health"); paintSys(); paintBuild(); } catch {}
+  await health; try { paintSys(); paintBuild(); } catch {}
   paintUpdate(false);
   const startHash = location.hash;                  // setProject writes the hash (view "home"): keep the address that was opened
   const hp = new URLSearchParams(startHash.slice(1)); if (hp.get("project")) S.project = hp.get("project");
   paintChip(); if (!EMBED) connect();
-  try { await fillProjSel(); } catch {}
-  if (S.project) { try { setProject(S.project); await refreshInfo(); } catch {} }
+  if (S.project) {                                  // (setProject asks for the titles of the books itself)
+    try { setProject(S.project); const info = refreshInfo().catch(() => {}); if ((hp.get("view") || "home") !== "home") await info; } catch {}
+  } else fillProjSel().catch(() => {});
   history.replaceState(null, "", startHash || location.pathname + location.search);
   await followHash();
 })();

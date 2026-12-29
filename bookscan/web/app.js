@@ -18,7 +18,16 @@ let askedAt = 0;                                         // the last click or ke
 for (const what of ["click", "keydown"]) document.addEventListener(what, () => (askedAt = Date.now()), true);
 let pressed = null;                                      // the button whose click is being handled right now
 document.addEventListener("click", (e) => { pressed = e.target.closest ? e.target.closest("button") : null; setTimeout(() => (pressed = null), 0); }, true);
-async function api(path, method = "GET", body) {
+/** The same question asked again while its answer is still on the way is asked only once (at the start several parts of the page want the list of books);
+ * after a change nothing that was on the way counts any more. Everybody gets a copy of their own. */
+const ASKING = new Map();
+function api(path, method = "GET", body) {
+  if (method !== "GET") { ASKING.clear(); return apiAsk(path, method, body).finally(() => ASKING.clear()); }
+  let a = ASKING.get(path);
+  if (!a) { a = { n: 0, answer: apiAsk(path, method) }; ASKING.set(path, a); const gone = () => { if (ASKING.get(path) === a) ASKING.delete(path); }; a.answer.then(gone, gone); }
+  return a.n++ ? a.answer.then((j) => structuredClone(j)) : a.answer;
+}
+async function apiAsk(path, method, body) {
   const button = method === "GET" ? null : pressed;
   if (button) button.classList.add("loading");
   let r;

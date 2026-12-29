@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -110,6 +111,25 @@ def tree(root: Path) -> dict:
     kept = sum(x["mb"] for x in parts if x["kind"] == "keep")
     rebuilt = sum(x["mb"] for x in parts if x["kind"] == "rebuild") + sum(c["mb"] for x in parts if x["kind"] == "mixed" for c in x.get("children", []) if c["kind"] == "rebuild")
     return {"total_mb": round(total, 1), "kept_mb": round(kept, 1), "rebuild_mb": round(rebuilt, 1), "other_mb": round(max(0.0, total - kept - rebuilt), 1), "parts": parts}
+
+
+_measuring: set[str] = set()
+
+
+def total_soon(root: Path, ttl: float = 120.0) -> float | None:
+    """The size as it was last measured, without waiting: a book of tens of thousands of files is measured beside the answer (None: not known yet)."""
+    key = str(root)
+    hit = _TOTALS.get(key)
+    if (not hit or time.time() - hit[0] >= ttl) and key not in _measuring:
+        _measuring.add(key)
+
+        def measure():
+            try:
+                total_mb(root, 0)
+            finally:
+                _measuring.discard(key)
+        threading.Thread(target=measure, daemon=True, name="size").start()
+    return hit[1] if hit else None
 
 
 def total_mb(root: Path, ttl: float = 120.0) -> float:

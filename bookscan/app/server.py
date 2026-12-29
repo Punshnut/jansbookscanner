@@ -86,6 +86,7 @@ from ..output.export import RUNNING, export, read_for_check as read_text_for_che
 from ..output.library import cite_hits, hit_picture, one_per_book, search
 from ..text import corrections as CO
 from ..text import ocr as O
+from ..text import samespot as SAMESPOT
 from ..text import second as SC
 from ..core import progress as PG
 from ..imaging.geometry import ANALYSIS_W, capture_spine_candidates, paper_mask
@@ -716,7 +717,7 @@ def project_info(p: Project) -> dict:
     s["files"] = pdfs
     s["stale"] = STALE.changes(p)
     s["stale_by"] = STALE.by_group(p)
-    s["size_mb"] = STORAGE.total_mb(p.root)
+    s["size_mb"] = STORAGE.total_soon(p.root)
     s["todo"] = TODO.of_project(p)
     s["locked"] = (p.root / ".lock").exists()
     busy = job_busy(p.name)
@@ -1247,9 +1248,11 @@ class Handler(BaseHTTPRequestHandler):
             cache0 = {"ETag": tag, "Cache-Control": "no-cache"}
             if self.headers.get("If-None-Match") == tag:
                 return self._send(304, b"", ctype, cache0)
-            html = f.read_bytes().decode("utf-8").replace("</head>", f'<meta name="jbs-web" content="{web_stamp()}"></head>', 1)
+            html = re.sub(r'(<script src="[\w-]+\.js|<link rel="stylesheet" href="[\w-]+\.css)"', rf'\1?v={web_stamp()}"', f.read_bytes().decode("utf-8"))
+            html = html.replace("</head>", f'<meta name="jbs-web" content="{web_stamp()}"></head>', 1)
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", cache0)
-        cache = {"ETag": tag, "Cache-Control": "no-cache"}
+        marked = parse_qs(urlparse(self.path).query).get("v") == [web_stamp()]        # asked for with the mark of these files: it stays good until the mark changes
+        cache = {"ETag": tag, "Cache-Control": "private, max-age=31536000, immutable" if marked else "no-cache"}
         if self.headers.get("If-None-Match") == tag:
             return self._send(304, b"", ctype, cache)
         self._send(200, f.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype.endswith("javascript") else ""), cache)
@@ -1278,7 +1281,7 @@ class Handler(BaseHTTPRequestHandler):
     def _g_flight(self, method: str, seg: list[str], q: dict):       # FLIGHT
         if method == "POST":
             b = self._body()
-            FR.note("ui", **{str(k)[:20]: str(v)[:2000] for k, v in b.items() if k not in ("t", "kind")})
+            FR.note("ui", **{str(k)[:20]: v if isinstance(v, (int, float)) else str(v)[:2000] for k, v in b.items() if k not in ("t", "kind")})
         return self._json({"ok": True})
 
     def _g_news(self, method: str, seg: list[str], q: dict):
@@ -1539,7 +1542,7 @@ class Handler(BaseHTTPRequestHandler):
                 for path in Project.list_all():
                     p = Project(path)
                     try:
-                        out.append({**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_mb(p.root)})
+                        out.append({**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_soon(p.root)})
                     finally:
                         p.db.close()
                 return self._json(out)
@@ -1727,7 +1730,7 @@ class Handler(BaseHTTPRequestHandler):
            "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "renew": "_p_renew",
            "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
-                "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
+                "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "same": "_p_same", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
                 "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables", "formulas": "_p_formulas",
                 "bibliography": "_p_bibliography",
@@ -1810,6 +1813,40 @@ class Handler(BaseHTTPRequestHandler):
             done = BURN.apply(p, pos, held[1], b.get("extra") or {})
         BURNS.clear()
         return self._json(done)
+
+    def _p_same(self, p: Project, method: str, seg: list[str], q: dict):
+        """The same thing elsewhere in the book: POST {key, rect} or {text} starts a look, GET same/<id> tells what was found, same/<id>/picture?n= shows a
+        place (without n: what was marked), POST same/<id>/look also looks for the picture, same/<id>/apply {n: [...]} blacks out, same/<id>/undo takes it back."""
+        if len(seg) == 1 and method == "POST":
+            b = self._body()
+            rect, key, text = b.get("rect"), str(b.get("key") or ""), str(b.get("text") or "")[:4000]
+            if rect is not None:
+                rect = [min(1.0, max(0.0, float(v))) for v in rect]
+                if len(rect) != 4 or rect[2] <= rect[0] or rect[3] <= rect[1] or not any(pg.key == key for pg in p.pages()):
+                    raise ValueError("Not an area")
+            return self._json(SAMESPOT.begin(p, key=key, rect=rect, text=text, pictures=bool(b.get("pictures"))).report())
+        if len(seg) == 1 and method == "DELETE":
+            SAMESPOT.forget(p)
+            return self._json({"ok": True})
+        if len(seg) < 2:
+            raise KeyError("Unknown endpoint")
+        s, act = SAMESPOT.get(p, seg[1]), seg[2] if len(seg) > 2 else ""
+        if method == "GET":
+            if act == "picture":
+                n = (q.get("n") or [""])[0]
+                return self._send(200, s.picture(int(n) if n else None), "image/jpeg")
+            return self._json(s.report())
+        if act == "look":
+            s.look_for_picture()
+            return self._json(s.report())
+        if act not in ("apply", "undo"):
+            raise KeyError("Unknown endpoint")
+        numbers = [int(n) for n in self._body().get("n") or []] if act == "apply" else []
+        with BG.step_aside("The project is busy (scanning or a job is running) - black out when it is finished"):
+            if act == "undo":
+                return self._json(s.take_back(p))
+            out = str(p.setting("export_dir") or "")
+            return self._json(s.black_out(p, numbers, lambda pg, areas: CLEARED.purge(p.root, p.name, pg.key, areas, pg.file, out)))
 
     def _p_repair(self, p: Project, method: str, seg: list[str], q: dict):
         """Check and repair: GET plan (changes nothing), POST apply {ids | "sure"}, POST undo, POST auto (what is sure, unless "ask")."""

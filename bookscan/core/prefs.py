@@ -2,6 +2,7 @@
 the built-in defaults. So a setting can be changed for one book or for all, and taken back at either level."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -16,10 +17,26 @@ def _path():
     return places.main() / "settings.json"
 
 
+_seen: tuple = (None, {})          # (which file in which state, what it says): asked for thousands of times, changed a few times a year
+
+
 def load() -> dict:
     """What is set for all books; a value that no longer passes the check (older version, edited file) is left out."""
+    global _seen
+    f = _path()
     try:
-        raw = json.loads(_path().read_text(encoding="utf-8"))
+        st = f.stat()
+    except OSError:
+        return {}
+    state = (str(f), st.st_mtime_ns, st.st_size, st.st_ino)
+    if _seen[0] != state:
+        _seen = (state, _read(f))
+    return copy.deepcopy(_seen[1])
+
+
+def _read(f) -> dict:
+    try:
+        raw = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     out = {}

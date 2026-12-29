@@ -2,6 +2,8 @@
 One place for the web UI (queue, time left) and the terminal."""
 from __future__ import annotations
 
+import os
+
 from . import progress as PG
 from ..core.config import VARIANTS
 
@@ -39,7 +41,8 @@ def expected_units(p, kind: str, params: dict | None, units: dict[str, int]) -> 
         return {}
     pages = p.pages()
     n = len(pages)
-    missing = sum(1 for pg in pages if not (p.root / "cache" / "ocr" / f"{pg.key}.hocr").is_file())
+    read = names(p.root / "cache" / "ocr")
+    missing = sum(1 for pg in pages if f"{pg.key}.hocr" not in read)
     last = last_run(p.root)
     same = bool(last and (last["fp"] in (fingerprint(), _first_fingerprint()) or (not last["fp"] and missing == 0 and not last["stages"].get("OCR"))))      # (runs from before the fingerprint: trusted when they read nothing)
     if same:                                    # the pictures come out as before, so the text read before is found in the cache: only pages without text are read
@@ -49,15 +52,24 @@ def expected_units(p, kind: str, params: dict | None, units: dict[str, int]) -> 
     return {"OCR": missing} if (missing < n and not params.get("force")) else {"OCR": n}
 
 
+def names(folder) -> set[str]:
+    """What lies in a folder, in one look (asking for every page by itself takes many times as long in a book of hundreds)."""
+    try:
+        return set(os.listdir(folder))
+    except OSError:
+        return set()
+
+
 def units_for(p, kind: str, params: dict | None = None) -> dict[str, int]:
     """{stage: units it will have to do}: captures not yet straightened, pages not yet rendered or read, PDF blocks that are out of date."""
     params = params or {}
     pages = p.pages()
     n, root, force = len(pages), p.root, bool(params.get("force"))
     cids = {pg.capture_id for pg in pages}
-    geo = len(cids) if force else sum(1 for c in cids if not (root / "cache" / "geometry" / f"s{c:06d}.json").is_file())
-    render = n if force else sum(1 for pg in pages if not (root / "cache" / "render" / f"{pg.key}_color.jpg").is_file())
-    ocr_n = n if (force or params.get("redo_ocr")) else sum(1 for pg in pages if not (root / "cache" / "ocr" / f"{pg.key}.hocr").is_file())
+    flat, made, read = (names(root / "cache" / d) for d in ("geometry", "render", "ocr"))
+    geo = len(cids) if force else sum(1 for c in cids if f"s{c:06d}.json" not in flat)
+    render = n if force else sum(1 for pg in pages if f"{pg.key}_color.jpg" not in made)
+    ocr_n = n if (force or params.get("redo_ocr")) else sum(1 for pg in pages if f"{pg.key}.hocr" not in read)
     if kind == "export":
         ocr_n = expected_units(p, kind, params, {}).get("OCR", ocr_n)
     units = {"Dewarping pages": geo, "Rendering pages (3 variants)": render}

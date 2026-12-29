@@ -2,10 +2,12 @@
 the web UI compares that with today and says which changes on which pages are not in the files yet."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from functools import lru_cache
 
+from ..core import prefs
 from ..core.utils import stable_hash
 from . import cleared
 
@@ -115,6 +117,7 @@ def _unread(project, then: dict) -> bool:
 def _diff(project, then: dict, group: str) -> dict[str, list[int]]:
     now = snapshot(project, group)
     place = {k: i for i, k in enumerate(now["order"], 1)}
+    looks = group == "text" and "protocol" not in (project.setting("variants") or [])          # (asked once, not for every page)
     out: dict[str, list[int]] = {}
     for key, settings in now["pages"].items():
         if key not in then["pages"]:
@@ -122,7 +125,7 @@ def _diff(project, then: dict, group: str) -> dict[str, list[int]]:
             continue
         old = then["pages"][key]
         for name in ZONES:
-            if group == "text" and name in LOOK and settings.get("mode") != "cover" and "protocol" not in (project.setting("variants") or []):
+            if looks and name in LOOK and settings.get("mode") != "cover":
                 continue
             if settings.get(name) != old.get(name):
                 out.setdefault(name, []).append(place[key])
@@ -145,8 +148,37 @@ def _diff(project, then: dict, group: str) -> dict[str, list[int]]:
     return out
 
 
+_told: dict[str, tuple] = {}
+
+
+def _state(project) -> tuple:
+    """Everything the answer of by_group hangs on, told from the state of the files: the database, the notes of the last export, the hand edits, the
+    finished files, the raw pictures and the settings for all books. A few looks at the disk instead of one for every page."""
+    root = project.root
+    seen = []
+    for f in (*(root / f"project.db{end}" for end in ("", "-wal")), root / "cache" / FILE, root / "cache" / cleared.WAITING, root / "raw", root / "pdf",
+              *(root / f for f in ("corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json"))):
+        try:
+            st = f.stat()
+            seen.append((st.st_mtime_ns, st.st_size) if st.st_size else None)          # (an empty log of the database is made by every look at the book)
+        except OSError:
+            seen.append(None)
+    return (*seen, stable_hash(prefs.load()))
+
+
 def by_group(project) -> dict[str, list[dict]]:
     """{group: [{kind, positions}]} - what the PDFs lack, what the text files lack. Empty when nothing was exported."""
+    state, name = _state(project), str(project.root)
+    known = _told.get(name)
+    if known is None or known[0] != state or project.db.in_transaction:
+        found = _by_group(project)
+        if len(_told) > 200:
+            _told.clear()
+        known = _told[name] = (state, found)          # (the state from before the look: what changes meanwhile is looked at again)
+    return copy.deepcopy(known[1])
+
+
+def _by_group(project) -> dict[str, list[dict]]:
     pdfs = list((project.root / "pdf").glob("*.pdf"))
     saved = _saved(project)
     if not pdfs:

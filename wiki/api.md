@@ -39,6 +39,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
 | `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
 | `GET /api/projects/{p}/renew` | what the files lack (`stale`, `stale_by`), the pages concerned, about how long renewing takes (`est_s`), whether blacking out removed the files (`cleared`) and what the last look into the new files found (`redact_check`) |
+| `POST /api/projects/{p}/same` | looks for the same thing in the whole book: `{key, rect}` (an area of the straightened page, as shares) or `{text}` (several, one per line); `pictures: true` also looks for the picture. `GET .../same/{id}` tells progress and places (`hits`: page, areas, `score`, `sure`), `.../same/{id}/picture?n=` shows one, `POST .../look` looks for the picture afterwards, `.../apply {n: [...]}` blacks the chosen places out, `.../undo` takes them back |
 | `GET /api/projects/{p}/repair` | check and repair: the plan (findings with `id`, `certain`, `text`, `why`), the mode, what is out of date (`stale_by`) |
 | `POST /api/projects/{p}/repair/apply` `{ids: [...] \| "sure"}` · `/undo` · `/auto` | apply chosen findings (the journal keeps the last 20 runs) · take the last run back · what is sure unless the mode is `ask` |
 | `POST /api/projects/{p}/jobs` also takes `only: ["pdf"\|"text"]`, `redo_ocr` | renew only one group of the export |

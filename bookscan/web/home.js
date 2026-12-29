@@ -87,7 +87,10 @@ function homeRow(b) {
 }
 async function viewHome() {
   const v = $("#v-home");
-  const [all, cands] = await Promise.all([api("projects").catch(() => []), api("jobs/candidates").catch(() => [])]);
+  const lacks = api("jobs/candidates").catch(() => []);               // what the files of every book lack: may take a moment, the shelf does not wait for it
+  const all = await api("projects").catch(() => []);
+  let cands = await Promise.race([lacks, new Promise((r) => setTimeout(() => r(null), 120))]);
+  const early = !cands; if (early) cands = HOME.cands || [];
   const cand = Object.fromEntries(cands.map((c) => [c.name, c])), jobs = S.jobs || [];
   const books = groupBooks(all).map((items) => {
     const p = items[0], b = { ...p, _items: items };
@@ -130,4 +133,15 @@ async function viewHome() {
   $("#hProj").onclick = (e) => { e.preventDefault(); go("projects"); };
   $("#hLib").onclick = (e) => { e.preventDefault(); go("library"); };
   draw();
+  const here = $("#hRows");                                             // what comes later is put in place, as long as this shelf is still the one on the screen
+  lacks.then((list) => {
+    HOME.cands = list; if (!early || !here.isConnected) return;
+    const by = Object.fromEntries(list.map((c) => [c.name, c]));
+    books.forEach((b) => (b._st = homeState(b._items, by, S.jobs || []))); draw();
+  });
+  if (all.some((q) => q.size_mb == null)) setTimeout(async () => {
+    const now = await api("projects").catch(() => []); if (!here.isConnected) return;
+    const mb = Object.fromEntries(now.map((q) => [q.name, q.size_mb || 0]));
+    books.forEach((b) => (b._size = b._items.reduce((n, q) => n + (mb[q.name] || 0), 0))); draw();
+  }, 1500);
 }

@@ -75,6 +75,7 @@ async function openEditor(p) {
           <div class="ed-frb"><input id="edFind" placeholder="${esc(t("Find in this book"))}"><input id="edRepl" placeholder="${esc(t("Replace with"))}">
             <label><input type="checkbox" id="edWhole" checked> ${esc(t("whole words only"))}</label><span class="hint" id="edFrN"></span>
             <button class="b" id="edFrGo" disabled>${esc(t("Replace in the whole book"))}</button></div></details>
+        ${smBox()}
         <div class="hint" id="edHint"></div>
         <div class="ed-sl">${[["bright", t("Brightness"), -2, 2, 1], ["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
         <div id="edNoteBox" class="hidden"><textarea id="edText" rows="3" placeholder="${esc(t("Your note"))}"></textarea><button class="b pri" id="edNoteOk">${esc(t("Add note"))}</button></div>
@@ -149,6 +150,7 @@ async function openEditor(p) {
   $("#edBack").onclick = () => { ED.preview = 0; edPaint(); };
   $("#edOk").onclick = edApprove;
   edDrag(); edWheel(); edOthers();
+  smWire();
   $("#edBurn").onclick = () => finalBurn(ED.p.pos);
   ED.notes = (await api(P("notes")).catch(() => [])).filter((n) => n.key === p.key);
   edTool(ED.tool);
@@ -194,6 +196,7 @@ function edPaint() {
   $("#edRc").classList.toggle("hidden", ED.tool !== "recolor");
   $("#edTx").classList.toggle("hidden", ED.tool !== "text");
   $("#edFr").classList.toggle("hidden", ED.tool !== "text");
+  $("#edSm").classList.toggle("hidden", ED.tool !== "redact" || !!ED.preview);
   document.querySelectorAll("#edTx [data-txm]").forEach((b) => b.classList.toggle("on", b.dataset.txm === ED.tx));
   { const f = $("#edRcF"); f.hidden = !ED.rc.from || ED.rc.mode !== "swap"; if (ED.rc.from) f.style.background = ED.rc.from; $("#edRcC").value = ED.rc.color; $("#edRcAll").classList.toggle("hidden", !(ED.rc.mode === "swap" && ED.rc.from)); $("#edRcP").classList.toggle("hidden", !window.EyeDropper); }
   document.querySelectorAll("#edRc [data-rcm]").forEach((b) => b.classList.toggle("on", b.dataset.rcm === ED.rc.mode));
@@ -305,6 +308,7 @@ function edDrag() {
         else if (ED.tool === "mark") await edNote(rect, "");
         else {
           const kind = ED.tool, before = kind === "crop" ? ED.p.overrides.crop || null : null;
+          if (kind === "redact") await smArea(rect);             // read first, then black: the same elsewhere in the book is offered beside the page
           await edZone(kind, kind === "recolor" ? { rect, mode: ED.rc.mode, color: ED.rc.color, from: ED.rc.from } : { rect });
           ED.undo.push(kind === "crop" ? () => edZone(kind, { rect: before }) : () => edZone(kind, { remove: zones(kind).length - 1 }));
         }
