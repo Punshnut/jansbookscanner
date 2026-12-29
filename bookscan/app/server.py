@@ -71,7 +71,7 @@ from ..core import profiles as PR
 from ..core import report as RP
 from ..core import sample as SM
 from ..core import update as UP
-from ..core.system import end_orphaned_workers, exit_cleanly_on_signals, free_gb
+from ..core.system import end_left_running, end_orphaned_workers, exit_cleanly_on_signals, free_gb
 from ..imaging import pipeline
 from ..output import chapters as CH
 from ..output import covers as COVERS
@@ -189,6 +189,9 @@ def current_toc(p: Project, cached: dict) -> dict:
         pass
     hocrs = []
     for pg in ordered:
+        if (pg.overrides or {}).get("mode") in ("cover", "spine"):      # a back cover often lists the chapters as well
+            hocrs.append(None)
+            continue
         f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
         try:
             hocrs.append(_parsed_hocr(f))
@@ -3092,3 +3095,5 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
             time.sleep(1.5)
         unregister()
         srv.server_close()
+        left = end_left_running(str(SCANS_ROOT))
+        print(paint(f"{left} process(es) of jbs were still there and were ended" if left else "Nothing of jbs is left running", "2"))

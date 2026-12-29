@@ -246,7 +246,7 @@ async function paintCheck() {
   if (!d || !d.checked || !files || $("#chk")) return;
   const bad = d.problems.some((x) => x.level === "bad"), used = Object.keys(d.validators || {}).filter((k) => d.validators[k]);
   const verdict = d.problems.length ? t("{n} problems found when the files were opened again", { n: d.problems.length }) : t("all {n} files checked, no problems", { n: d.checked });
-  const list = d.problems.map((x) => `<li class="${esc(x.level)}"><b>${esc(x.file)}</b>: ${esc(x.text)}</li>`).join("");
+  const list = d.problems.concat(d.notes || []).map((x) => `<li class="${esc(x.level)}"><b>${esc(x.file)}</b>: ${esc(x.text)}</li>`).join("");
   const note = used.length ? t("Independent validators used: {v}", { v: used.join(", ") }) : t("No independent validator is installed (epubcheck for EPUB, veraPDF for PDF/A)");
   const box = el(`<div id="chkW"><h3 id="chkH">${esc(t("Check of the written files"))}</h3><div class="card" id="chk"><span class="chip hl ${bad ? "bad" : d.problems.length ? "warn" : "ok"}">${esc(verdict)}</span>${list ? `<ul class="steps" style="margin-top:8px">${list}</ul>` : ""}<div class="hint" style="margin-top:6px">${esc(note)}</div><div class="row" style="margin-top:8px"><button class="b" id="chkPrint">${esc(t("Print this report"))}</button></div></div></div>`);
   files.after(box);

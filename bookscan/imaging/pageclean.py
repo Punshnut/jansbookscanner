@@ -9,6 +9,51 @@ from .figures import print_mask
 from .layout import measure_page  # noqa: F401  (re-exported for callers)
 
 
+def _with_sparse_print(img: np.ndarray, near: list, box: list) -> list:
+    """`near`, the box of the dense columns of print, widened again (within `box`) to print that stands thinly beside them: the page numbers of a contents
+    page, the last columns of a table, the end of a title. Print goes on in the lines of the page: most of its marks stand level with marks of the same size
+    inside the box. A remnant in the margin (the ruler of the mat, the cut edge of the book) does not."""
+    H, W = img.shape[:2]
+    if near[0] - box[0] < 0.01 * W and box[2] - near[2] < 0.01 * W:
+        return near
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    bw = cv2.adaptiveThreshold(cv2.GaussianBlur(g, (3, 3), 0), 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 51, 18)
+    n, _, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    x, y, w, h, area = st[1:].T
+    glyph = (h >= 0.005 * H) & (h <= 0.04 * H) & (w <= 0.08 * W) & (w >= 0.1 * h) & (area >= 0.12 * w * h) & (y > 0.02 * H) & (y + h < 0.98 * H)
+    x, y, w, h = x[glyph], y[glyph], w[glyph], h[glyph]
+    mid = y + h / 2
+    word = np.zeros(len(x), bool)                             # marks that stand close together in a row make a word, whatever it stands level with (a caption beside a table, also one set sideways)
+    for across in (True, False):
+        rows = np.zeros((H, W), np.uint8)
+        for a, b, c, d in zip(x, y, w, h):
+            r = int(0.35 * max(c, d))
+            cv2.rectangle(rows, (int(a) - (r if across else 0), int(b) - (0 if across else r)), (int(a + c) + (r if across else 0), int(b + d) + (0 if across else r)), 255, -1)
+        lab = cv2.connectedComponents(rows, connectivity=4)[1][(y + h // 2), (x + w // 2)]
+        long = np.zeros(len(x), bool)
+        for i in np.unique(lab):
+            own = lab == i
+            if own.sum() >= 5:
+                size, depth = (h[own], np.ptp(mid[own])) if across else (w[own], np.ptp(x[own] + w[own] / 2))
+                long |= own & (depth < 1.2 * np.median(size))
+        word |= long
+    out = list(near)
+    for side in (0, 1):
+        beyond = (x + w / 2 < near[0]) & (x >= box[0] - 3) if side == 0 else (x + w / 2 > near[2]) & (x + w <= box[2] + 3)
+        if not beyond.any():
+            continue
+        within = (x + w > near[0]) & (x < near[2])
+        level = np.array([bool(((np.abs(mid[within] - mid[i]) < 0.35 * h[i]) & (h[within] > 0.6 * h[i]) & (h[within] < 1.7 * h[i])).any()) for i in np.flatnonzero(beyond)])
+        if level.sum() < 3 or level.mean() < 0.6:
+            level[:] = False
+        level |= word[beyond]
+        if not level.any():
+            continue
+        marks = np.flatnonzero(beyond)[level]
+        out[2 * side] = int(x[marks].min()) if side == 0 else int((x + w)[marks].max())
+    return out
+
+
 def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     """Clean the outer edge: page edge of the book block (grey stripes), table remnants, edge shadow beyond the text box.
 
@@ -22,7 +67,8 @@ def clean_outer_edge(img: np.ndarray, meas: dict, part: str) -> np.ndarray:
     # the text box can take a remnant in the margin for print: where lines of print really stand is what counts
     columns = np.nonzero((print_mask(img) > 0).mean(axis=0) > 0.03)[0]
     if len(columns):
-        tb = [max(tb[0], int(columns[0])), tb[1], min(tb[2], int(columns[-1])), tb[3]]
+        near = [max(tb[0], int(columns[0])), tb[1], min(tb[2], int(columns[-1])), tb[3]]
+        tb = _with_sparse_print(img, near, tb)
     if part == "R":
         edge = tb[2] + 0.30 * (W - tb[2])
         ramp = np.clip((np.arange(W) - edge) / max(8.0, 0.06 * W), 0, 1)

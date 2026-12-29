@@ -509,7 +509,7 @@ def _resolve_contents(project: Project, toc, vocab: set, pages: list, hocrs: dic
             e.title = " ".join(O.fix_token(w, 60, vocab) for w in e.title.split())
         if edits is not None:
             TE.apply(toc, edits)
-        T.resolve_targets(toc.entries, [l for l, _ in labels], [hocrs.get(p.key) for p in pages], set(toc.pages))
+        T.resolve_targets(toc.entries, [l for l, _ in labels], [None if outside_role(p) else hocrs.get(p.key) for p in pages], set(toc.pages))      # (a back cover often lists the chapters as well)
         if T.refine_titles(toc.entries, [hocrs.get(p.key) for p in pages]):
             console.print("[dim]Contents: titles taken from the pages they point to where those read better[/]")
         toc.entries = [e for e in toc.entries if e.title]
@@ -1296,7 +1296,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     # bookmarks: chapter starts
     outline = []
     for i, p in enumerate(pages):
-        if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs:
+        if res.feats[p.key]["measure"]["ptype"] == "chapter" and p.key in hocrs and outside_role(p) is None:       # (the list of chapters on a back cover starts none)
             t = O.first_line(hocrs[p.key])
             if t:
                 outline.append((t, i))

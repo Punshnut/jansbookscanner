@@ -257,8 +257,8 @@ body.calm header,body.calm #links,body.calm #banner{display:none}body.calm main{
 #menuPop .seg button.on{background:var(--acc);color:var(--accfg)}
 /* missing pages */
 .gaps{display:flex;flex-wrap:wrap;gap:10px 18px;margin:10px 0}.gap{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px}
-.edges{display:flex;align-items:center;gap:4px}.edges img,.shot>img{width:34px;height:46px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.edges i{color:var(--dim)}
-.shot{display:flex;gap:10px;align-items:flex-start;margin-top:10px}.shot .row{margin-top:6px;gap:6px}.shot .row .b{padding:3px 9px;font-size:12.5px}.okc{color:var(--ok)}
+.edges{display:flex;align-items:center;gap:4px}.edges img,.capshot>img{width:34px;height:46px;object-fit:cover;border-radius:var(--r);background:#1a1a1a}.edges i{color:var(--dim)}
+.capshot{display:flex;gap:10px;align-items:flex-start;margin-top:10px}.capshot .row{margin-top:6px;gap:6px}.capshot .row .b{padding:3px 9px;font-size:12.5px}.okc{color:var(--ok)}
 /* settings */
 .set label{position:relative}.set label.changed{border-inline-start:3px solid var(--acc);padding-inline-start:8px}
 .set .reset{display:none;position:absolute;right:0;top:0;background:none;border:0;color:var(--acc);cursor:pointer;padding:0 4px}.set label.changed .reset{display:block}
@@ -359,7 +359,7 @@ html{scrollbar-gutter:stable}
 /* ---- what is happening ---- */
 button.loading{position:relative;pointer-events:none;color:transparent!important}
 button.loading::after{content:"";position:absolute;left:calc(50% - 8px);top:calc(50% - 8px);width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--acc);animation:turn .8s linear infinite}
-.pg img,.edges img,.shot>img,.adv img,.pcard img{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/300% 100%;animation:shimmer 1.6s linear infinite}
+.pg img,.edges img,.capshot>img,.adv img,.pcard img{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/300% 100%;animation:shimmer 1.6s linear infinite}
 @keyframes shimmer{to{background-position:-300% 0}}
 img.loaded{animation:none!important;background:#1a1a1a!important}
 .act{gap:7px;min-width:172px;max-width:250px;overflow:hidden;white-space:nowrap}.act i{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--line);box-sizing:border-box}

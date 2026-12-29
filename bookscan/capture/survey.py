@@ -1,7 +1,7 @@
 """The survey: before anything is checked or exported, every shot of the book is looked at - the active ones, the ones in the bin and the
 replaced ones - and the shots of the same page are put together into a group. Then each group is settled on its own:
 
-- one shot is free (no hand over the print): the sharpest free shot stays, the others leave (they go to the bin, which can be undone);
+- one shot is free (no hand over the print) and about as sharp: the sharpest free shot stays as it was taken (never a calculated picture in its place), the others leave (they go to the bin, which can be undone);
   a shot that lay in the bin comes back if it is the one that stays;
 - no shot is free, or the sharp one has a hand over it: the shots are calculated into one (`mend`), the hand area of the sharpest shot
   is taken from the others where they show the print free; the result is kept beside the raw pictures (core/mended.py).
@@ -27,6 +27,7 @@ from .presence import _skin_from_outside, hand_blocks
 
 NEAR = 10                # shots this close in the order of capture are compared (a retake comes right after)
 HAND_FAR = 0.05          # share of the frame a hand covers from which a shot counts as covered (a thumb at the edge is 1 %)
+AS_SHARP = 0.75          # a free shot at least this sharp, beside the sharpest one with a hand over it, is taken whole; only a clearly softer one just lends the hand area
 FILLED = 0.85            # share of the hand area that other shots must show free for the mend to count
 COVER_SAME = 0.35        # covers share colours and a design: only a clear likeness makes two cover shots one
 MIN_INLIERS = 40         # matches that must agree before two shots are laid over each other
@@ -375,6 +376,10 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
     # (the alignment itself proves it), but nothing is removed
     sure = all(s.get("link", 1.0) >= SURE or _same_text(project, group[0]["id"], s["id"]) for s in group if s is not group[0])
     drop = drop and sure
+    sharp = lambda s: s["sharp"] or s["score"] or 0.0  # noqa: E731
+    if sure and base["covered"] and free and sharp(free[0]) >= AS_SHARP * sharp(base):
+        base = keep                                          # nothing to calculate: this page was photographed properly once
+        res["keep"] = keep["id"]
     done = MD.path_for(project.root, base["id"], project.root / base["file"])
     meta = json.loads(done.with_suffix(".json").read_text(encoding="utf-8")) if done else {}
     fresh = bool(done and meta.get("shots") == ids and meta.get("v") == MEND_VERSION)

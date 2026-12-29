@@ -185,15 +185,16 @@ def _cbz(path: Path, pages: int | None) -> list[dict]:
 
 
 def _refs(path: Path) -> list[dict]:
-    """The list of references of the reflowed PDF: the ones that were not followed to a new page ("see page 47" may point elsewhere now)."""
+    """The references to a page that the reflowed PDF could not follow ("see page 47" may point elsewhere now). The numbers of figures, tables and
+    sections stay as printed on purpose, and so do the pages of other works. A note for the reader of the list, nothing is wrong with the files."""
     try:
         rows = [ln.split("|")[1:-1] for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("| ") and not ln.startswith(("| ---", "| Was"))]
     except OSError:
         return []
-    open_ = [r for r in rows if len(r) >= 4 and not r[3].strip().startswith("done")]
+    open_ = [r for r in rows if len(r) >= 4 and not r[3].strip().startswith(("done", "skip"))]
     if not open_:
         return []
-    return [_problem(path.name, "warn", f"{len(open_)} of {len(rows)} references in the reflowed PDF were not followed to a new page; check them (first: {open_[0][0].strip()})")]
+    return [_problem(path.name, "note", f"{len(open_)} page references in the reflowed PDF keep their printed number, because the page they mean was not found (first: {open_[0][0].strip()})")]
 
 
 def check(outputs: dict, pages: int | None, ocr: bool = True) -> dict:
@@ -228,7 +229,8 @@ def check(outputs: dict, pages: int | None, ocr: bool = True) -> dict:
             swallowed("selfcheck.check")
     if marks and max(marks.values()) and min(marks.values()) == 0:      # the same book must carry the same bookmarks in every PDF
         problems.append(_problem(", ".join(k for k, v in marks.items() if not v), "warn", "no bookmarks, while other PDFs of this export have them"))
-    return {"checked": checked, "problems": problems, "validators": validators(), "bookmarks": marks}
+    notes = [p for p in problems if p["level"] == "note"]                # worth knowing, but no file is wrong because of it
+    return {"checked": checked, "problems": [p for p in problems if p["level"] != "note"], "notes": notes, "validators": validators(), "bookmarks": marks}
 
 
 def save(root: Path, result: dict) -> None:
@@ -245,12 +247,14 @@ def lines(result: dict) -> list[str]:
         return out + ["No files to check.", ""]
     if result.get("bookmarks"):
         out += [f"Bookmarks: " + ", ".join(f"{k} {v}" for k, v in result["bookmarks"].items()) + ".", ""]
+    hints = [f"- Note on {p['file']}: {p['text']}" for p in result.get("notes") or []]
+    hints = hints + [""] if hints else []
     if not result["problems"]:
         used = ", ".join(k for k, v in (result.get("validators") or {}).items() if v)
-        return out + [f"All {result['checked']} files were opened again and are fine (page count, metadata, text layer)." + (f" Independent validators used: {used}." if used else " No independent validator is installed (epubcheck for EPUB, veraPDF for PDF/A)."), ""]
+        return out + [f"All {result['checked']} files were opened again and are fine (page count, metadata, text layer)." + (f" Independent validators used: {used}." if used else " No independent validator is installed (epubcheck for EPUB, veraPDF for PDF/A)."), ""] + hints
     out += [f"{len(result['problems'])} problem(s) in {result['checked']} files:", ""]
     out += [f"- {p['file']}: {p['text']}" for p in result["problems"]]
-    return out + ["", "Independent validators used: " + (", ".join(k for k, v in (result.get("validators") or {}).items() if v) or "none installed (epubcheck for EPUB, veraPDF for PDF/A)"), ""]
+    return out + ["", "Independent validators used: " + (", ".join(k for k, v in (result.get("validators") or {}).items() if v) or "none installed (epubcheck for EPUB, veraPDF for PDF/A)"), ""] + hints
 
 
 def add_to_report(outputs: dict, result: dict) -> None:

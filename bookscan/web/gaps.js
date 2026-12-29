@@ -34,7 +34,7 @@ function paintGaps() {
   const run = !!S.scan.running, filling = run && S.place === "fill";
   const missing = gaps.reduce((n, g) => n + g.numbers.length, 0);
   const head = missing ? t("{n} pages are missing", { n: missing }) : captures.length ? t("All gaps are filled") : t("No gaps in the page numbers");
-  const rows = gaps.map((g) => `<div class="gap">${gapEdges(g)}<b>${esc(t("Page {n}", { n: gapName(g.numbers) }))}</b></div>` + (g.bin ? `<div class="shot"><img src="/api/${P("images/thumb/" + g.bin.scan)}" alt=""><div><b>${esc(t("Page {n} lies in the bin", { n: gapName(g.bin.numbers) }))}</b>
+  const rows = gaps.map((g) => `<div class="gap">${gapEdges(g)}<b>${esc(t("Page {n}", { n: gapName(g.numbers) }))}</b></div>` + (g.bin ? `<div class="capshot"><img src="/api/${P("images/thumb/" + g.bin.scan)}" alt=""><div><b>${esc(t("Page {n} lies in the bin", { n: gapName(g.bin.numbers) }))}</b>
     <div class="row"><button class="b pri" data-out="${g.bin.scan}">${esc(t("Take out"))}</button></div></div></div>` : "")).join("");
   const state = (c) => c.state === "placed" ? `<b class="okc">✓ ${esc(t("Page {n}: put in its place", { n: gapName(c.numbers) }))}</b>`
     : c.state === "duplicate" ? `<b>${esc(t("Page {n} is already in the book", { n: gapName(c.numbers) }))}</b>`
@@ -42,7 +42,7 @@ function paintGaps() {
     : `<b>${esc(c.numbers.length ? t("Read page {n}, which is not missing. Where does it belong?", { n: gapName(c.numbers) }) : t("No page number found. Where does it belong?"))}</b>`;
   const choose = (c) => c.state === "placed" ? "" : `<div class="row">${gaps.map((g) => `<button class="b" data-cap="${c.capture}" data-after="${g.after}">${esc(gapName(g.numbers))}</button>`).join("")}<button class="b" data-cap="${c.capture}">${esc(t("Leave at the end"))}</button>${c.state === "duplicate" ? `<button class="b" data-drop="${c.pos}">${esc(t("Remove it"))}</button>` : ""}
     <input size="8" placeholder="${esc(t("page no."))}" aria-label="${esc(t("Printed page number"))}" data-num="${c.capture}"><button class="b" data-put="${c.capture}">${esc(t("Sort in"))}</button></div>`;
-  const shots = captures.slice(-6).reverse().map((c) => `<div class="shot"><img src="/api/${P("images/thumb/" + c.key)}" alt=""><div>${state(c)}${choose(c)}</div></div>`).join("");
+  const shots = captures.slice(-6).reverse().map((c) => `<div class="capshot"><img src="/api/${P("images/thumb/" + c.key)}" alt=""><div>${state(c)}${choose(c)}</div></div>`).join("");
   setHtml(box, `<b>${esc(head)}</b>
     ${missing ? `<div class="hint">${esc(filling ? t("Turn to any of these pages: each one finds its place by its page number.") : t("Scan them in any order, they are sorted in by their page numbers."))}</div>` : ""}
     <div class="gaps">${rows}</div>

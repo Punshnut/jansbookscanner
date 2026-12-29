@@ -306,6 +306,48 @@ def end_orphaned_workers() -> int:
     return ended
 
 
+HELPERS = ("tesseract", "caffeinate", "ffmpeg", "systemd-inhibit")      # programs jbs starts for itself; a viewer it opened or a hook of the user is not touched
+
+
+def left_running(scans="") -> list[int]:
+    """Processes jbs started for its own work that are still there: workers and helpers below this process, and helpers that
+    lost their worker while they read a picture of the folder `scans`."""
+    if WINDOWS:
+        return []
+    try:
+        listing = subprocess.run(["ps", "-Awwo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = [(int(p[0]), int(p[1]), p[2]) for p in (line.split(None, 2) for line in listing.splitlines()) if len(p) == 3]
+    below, grew = {os.getpid()}, True
+    while grew:
+        more = {pid for pid, parent, _ in rows if parent in below} - below
+        below |= more
+        grew = bool(more)
+    found = []
+    for pid, parent, command in rows:
+        helper = any(os.path.basename(word) in HELPERS for word in command.split()[:4])      # also behind "nice -n 5"
+        worker = command.startswith(sys.executable + " ") and "multiprocessing" in command and "resource_tracker" not in command     # the tracker of Python ends with jbs
+        if pid != os.getpid() and ((pid in below and (helper or worker)) or (parent == 1 and helper and scans and f"{scans}/" in command)):
+            found.append(pid)
+    return found
+
+
+def end_left_running(scans="", patience: float = 2.0) -> int:
+    """The last look before jbs is gone: what does not end by itself within `patience` seconds is ended. Returns how many."""
+    end = time.time() + patience
+    left = left_running(scans)
+    while left and time.time() < end:
+        time.sleep(0.2)
+        left = left_running(scans)
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass                                        # ended in the meantime
+    return len(left)
+
+
 _POWER: list = [0.0, False]
 
 

@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as d:
     refs = d / "b_reflow_refs.md"
     refs.write_text("| Was | Now | Kind | State |\n| --- | --- | --- | --- |\n| 47 | 52 | page | done (found) |\n| 99 | - | page | open (no such page) |\n", encoding="utf-8")
     r = SC.check({"reflow_refs": refs}, None)
-    check("references that were not followed are a problem to look at", len(r["problems"]) == 1 and "1 of 2 references" in r["problems"][0]["text"])
+    check("a page reference that was not found is a note, no problem", not r["problems"] and len(r["notes"]) == 1 and "1 page references" in r["notes"][0]["text"])
     refs.write_text("| Was | Now | Kind | State |\n| --- | --- | --- | --- |\n| 47 | 52 | page | done (found) |\n", encoding="utf-8")
     check("all followed: nothing to say", SC.check({"reflow_refs": refs}, None)["problems"] == [])
 print("Result:", "all ok" if ok else "FAILED")

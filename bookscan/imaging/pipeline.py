@@ -232,6 +232,8 @@ def cover_page(img: np.ndarray, out: Path, key: str, flat_already: bool = False,
 
 
 LOPSIDED = 0.5            # imbalance of the two halves from which the first gutter candidate is doubted
+UNEVEN, EVEN = 0.33, 0.2  # two pages of print whose widths differ by more than the first: another fold is looked for that brings them below the second
+PRINTED = 5               # lines of text that make a page one of print (a flap, a fold-out map or a blank page is as wide as it likes)
 EXT = 0.06                # overlap beyond the gutter (share of the page width), then cut in the gutter margin
 
 
@@ -297,6 +299,7 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
 
     The first candidate is the fold found in the picture. Another one only replaces it if it splits clearly less text:
     unequal halves alone are no reason, a fold-out map makes them unequal and a line through the map would "even" them.
+    Two pages of print are as wide as each other, though: there an even fold that cuts no print is the right one.
 
     Returns (best run = (score, models, debug picture, masks, stage per page), what was tried).
     """
@@ -306,17 +309,26 @@ def _fit_gutter(img: np.ndarray, keys: list[str], layout: str, settings: dict, p
             cands = [(a, b, st, nm) for a, b, st, nm in G.capture_spine_candidates(img)]
         except Exception:  # noqa: BLE001
             cands = [None]
-    attempts, runs, doubt = [], [], False
+    attempts, runs, doubt, uneven = [], [], False, False
     for ci, cand in enumerate(cands[:5]):
         score, models, dbg, objmask, stage, att = _try_gutter(img, keys, layout, settings, priors, cand)
         attempts.append(att)
         runs.append((score, models, dbg, objmask, stage, att["cut"]))
         if ci == 0:
             doubt = att["imbalance"] >= LOPSIDED and _sideways(stage)          # sideways tables and rules fool the search for the fold
-        if att["cut"] < 0.25 and stage and all(stage) and (not doubt or att["imbalance"] < 0.25):
+            uneven = (layout == "double" and att["imbalance"] >= UNEVEN and att["cut"] < 0.25 and len(models) == 2 and all(stage)
+                      and all(m.n_lines >= PRINTED for m in models))
+        if uneven and ci:
+            if all(stage) and att["imbalance"] < EVEN and att["imbalance"] < attempts[0]["imbalance"] - 0.2 and att["cut"] <= max(0.02, attempts[0]["cut"]):
+                return runs[-1][:5], attempts
+            if not doubt:
+                continue
+        if att["cut"] < 0.25 and stage and all(stage) and not uneven and (not doubt or att["imbalance"] < 0.25):
             break          # good enough: the first candidate wins as long as it splits no text and both pages came out
         if ci >= 3 and not doubt:
             break
+    if uneven and not doubt:
+        return runs[0][:5], attempts[:1]       # nothing better was found: the fold seen in the picture stays (and nothing was corrected)
     # still suspicious -> shift the gutter line systematically (fine search around the best candidate)
     if layout == "double" and min(r[5] for r in runs) >= 0.25 and cands and cands[0] is not None and cands[0][3] != "fold":
         base = min(zip([r[0] for r in runs], cands[:len(runs)]), key=lambda t: t[0])[1]

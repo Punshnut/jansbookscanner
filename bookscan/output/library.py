@@ -224,7 +224,8 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
     def link(n: int, caption: str) -> str:
         return f'<li><a href="{where.get(f"p{n}", "text.xhtml")}#p{n}">{html.escape(caption)}</a></li>'
 
-    contents = [(t, n) for t, n in (chapters or []) if 1 <= n <= len(pages)] + list(nav_items or [])
+    contents = [(t, n) for t, n in (chapters or []) if 1 <= n <= len(pages)] + [(t, n) for t, n in nav_items or [] if t not in {c for c, _ in chapters or []}]
+    contents = sorted(dict.fromkeys((t, n) for t, n in contents), key=lambda c: c[1])         # in the order of the book, each place once
     nav = document("Navigation", f'<nav epub:type="toc"><ol><li><a href="text.xhtml">{html.escape(title)}</a></li>'
                    + "".join(link(n, t) for t, n in contents) + '</ol></nav>'
                    + f'<nav epub:type="page-list" hidden="hidden"><ol>{"".join(link(n, label) for n, (label, _) in enumerate(pages, 1))}</ol></nav>')
