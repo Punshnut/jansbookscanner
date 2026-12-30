@@ -10,7 +10,7 @@ today and how to get the best result. (Features that are still being built are n
 - **Bookmarks and a clickable table of contents**, also for contents lists without page numbers (linked through the titles).
 - **Full text and EPUB** in paragraphs, hyphenation resolved, joined across pages. The text layer of the PDF is searchable
   and copyable. `jbs search "<text>"` searches all your books.
-- **Metadata** (author, title, year, publisher, ISBN) in all PDFs; an ISBN found in the text is suggested.
+- **Metadata** (title, people with their roles, edition, year, publisher, ISBN and more) in all PDFs; an ISBN found in the text is suggested.
 
 ## How to scan for research
 - Scan at the highest quality the camera offers (`out_dpi` 400 and `bw_dpi` 600 are the defaults; keep the original resolution).

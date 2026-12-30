@@ -32,6 +32,7 @@ from ..science import analyse as SCI, formulas as FORMULAS
 from ..science.blocks import Block, table_csv
 from ..imaging import redact
 from ..core import components as COMP, redo as REDO
+from ..core import persons as PE
 from ..output import bibinfo as BIB
 from .. import __version__
 from ..capture import importer
@@ -101,10 +102,10 @@ from .news import News, Watch
 from ..core.term import paint
 from .shutdown import Shutdown
 from ..capture.overlay_draw import STYLES, Smooth, draw as draw_overlay
-from ..core.config import DEFAULTS, META_KEYS, MOTTO, SCANS_ROOT, VARIANTS, validate_setting
+from ..core.config import DEFAULTS, META_KEYS, MOTTO, PEOPLE, SCANS_ROOT, VARIANTS, validate_setting
 from ..core.system import have, tool
 from ..capture.engine import DISK_STOP_GB, CameraHub, ScanEngine
-from ..core.project import Project
+from ..core.project import Project, slugify
 from ..core import buildinfo as BUILD
 from ..core.log import swallowed
 from ..capture.shrink import preview_size, shrink
@@ -872,6 +873,7 @@ def project_info(p: Project) -> dict:
     s = p.summary()
     s["folder"] = str(p.root.parent)
     s["metadata"] = p.metadata()
+    s["people"] = {role: PE.split(s["metadata"].get(role)) for role in PE.ROLES}
     s["settings"] = p.settings()
     s["defaults"] = DEFAULTS
     s["scans"] = BOOKSCANS.members(p)                       # the scans of this book (one entry for a book with a single scan)
@@ -1800,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
         for path in Project.list_all():
             p = Project(path)
             try:
-                books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "year", "isbn")}})
+                books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "editor", "year", "isbn")}})
             finally:
                 p.db.close()
         with tempfile.TemporaryDirectory() as tmp:
@@ -1824,7 +1826,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not name:
                     raise ValueError("Name missing")
                 layout = b.get("layout") if b.get("layout") in ("double", "single") else "double"
-                p = Project.create(name, None, layout=layout)      # the API always creates inside SCANS_ROOT
+                base = None                                        # without a wish: the folder for new books
+                if b.get("folder") and not PL.find(slugify(name)):
+                    base = PL.adopt(str(b["folder"]))              # only a folder of the list, and only one that is connected
+                p = Project.create(name, base, layout=layout)
                 if b.get("like"):                                                    # the next book like an earlier one
                     try:
                         model = open_project(str(b["like"]))
@@ -1847,9 +1852,11 @@ class Handler(BaseHTTPRequestHandler):
                     if ids:
                         p.set_setting("doc_regions", ids)
                         p.set_setting("ocr_langs", RG.ocr_langs(ids))
+                if b.get("profile") in ("bulk", "document") and not b.get("like"):
+                    p.set_meta("details", "document")
                 for k in META_KEYS:
                     if b.get(k):
-                        p.set_meta(k, b[k])
+                        p.set_meta(k, BIB.checked(k, str(b[k])[:500]))
                 p.write_json_mirror()
                 info = project_info(p)
                 p.db.close()
@@ -2054,7 +2061,7 @@ class Handler(BaseHTTPRequestHandler):
                     BOOKSCANS.rename_scan(p, str(label))
                 if any(k not in META_KEYS for k in meta):
                     raise ValueError(f"Unknown metadata field: {next(k for k in meta if k not in META_KEYS)}")
-                meta = {k: BIB.checked(k, str(v)[:500]) for k, v in meta.items()}       # all checked before any is stored
+                meta = {k: BIB.checked(k, str(v)[:2000 if k in PEOPLE or k == "note" else 500]) for k, v in meta.items()}       # all checked before any is stored
                 for k, v in meta.items():
                     p.set_meta(k, v)
                 BOOKSCANS.share_details(p, meta)                                              # title, author ... are the book's: its other scans get them too
@@ -2911,7 +2918,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-JBS") != "1":
                 return self._err(403, "This request has to come from the program's own page")
             return self._json({"source": BIBO.NAME, "found": BIBO.lookup(str(self._body().get("isbn", "")))})
-        return self._json({"found": BIB.detect(p), "taken": BIB.sources(p)})
+        return self._json({"found": BIB.detect(p), "taken": BIB.sources(p), "document": BIB.is_document(p)})
 
     def _p_perf(self, p: Project, method: str, seg: list[str], q: dict):
         """Time per stage of the last runs of this book, and this computer's averages."""

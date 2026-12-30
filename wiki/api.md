@@ -11,7 +11,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET/POST /api/projects/{name}/headings` | the corrections to the headings; POST `{"action": "level"\|"drop"\|"restore"\|"original"\|"add"\|"unadd"\|"reset", "text", "level"}` (`add`: this line of the text becomes a heading of that depth) |
 | `GET /api/projects/{name}/precision` | the equal-precision table of the last export (per chapter) |
 | `GET /api/health` | tools, OCR languages, free space |
-| `GET /api/projects` · `POST /api/projects` `{name, layout, title, …}` | list · create |
+| `GET /api/projects` · `POST /api/projects` `{name, layout, title, folder, …}` | list · create (`folder`: one of `/api/places` or a connected drive; without it the folder for new books) |
 | `GET /api/projects/{p}` · `PATCH` `{settings, metadata}` | details (`goal_pages`: pages wanted, with `scan_range` only that part) · change (validated as a whole) |
 | `GET /api/projects/{p}/pages` | page list |
 | `POST /api/projects/{p}/pages/{pos}/label\|type\|mode` `{label\|type\|mode}` | edit a page |
@@ -36,7 +36,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{name}/jobs` `{kind: "export", check: true}` | the check of the whole book first, then the files, as one job; a job that starts by itself carries `waits_for` (scan, quiet, switch) and `starts_at` |
 | `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
 | `GET /api/components`, `POST /api/components/{id}/install` | what is installed; install or update a listed Python package (header `X-JBS: 1`), see [Install](install.md) |
-| `GET /api/projects/{name}/bibliography` | ISBN, title, author, publisher, year as read off the book, with the scan each comes from |
+| `GET /api/projects/{name}/bibliography` | title, people, publisher, year, ISBN ... as read off the book (or sender, date, number of a document: `document: true`), with the scan each comes from. Several names in one field are separated by `;`; `GET /api/projects/{name}` lists them under `people` |
 | `POST /api/jobs/{id}/pause`, `/resume`; `GET /api/projects/{name}/perf` | see [Processing](processing.md#small-steps-pause-continue-redo-measure) |
 | `GET /api/projects/{name}/science` | tables and formulas of the last export; `/science/table/{n}.csv`, see [Science](science.md) |
 | `POST /api/projects/{name}/formulas/edit` | LaTeX typed by hand for a formula: `{page, share, latex}`; kept in `formula_edits.json` and put on the formula at that place at every export (an empty text forgets it) |

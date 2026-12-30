@@ -8,6 +8,9 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from ..core import persons as PE
+from ..core.config import META_KEYS
+
 PAGE = re.compile(r"^<!--\s*Page\s+(.*?)\s*-->$")
 HEAD = re.compile(r"^(#{2,6})\s+(.+)$")
 ANCHOR = re.compile(r'^<a id="([\w-]+)"></a>$')
@@ -15,7 +18,10 @@ ANCHOR = re.compile(r'^<a id="([\w-]+)"></a>$')
 
 def front_matter(meta: dict, n_pages: int, version: str = "") -> str:
     """YAML front matter that Obsidian, Pandoc, static site generators and most editors understand."""
-    rows = {k: meta.get(k) for k in ("title", "author", "year", "publisher", "isbn", "language", "series", "keywords", "rights") if meta.get(k)}
+    rows = {k: meta.get(k) for k in META_KEYS if meta.get(k) and k not in ("status", "details")}
+    for role in PE.ROLES:                                      # several people are a list, as Pandoc and Obsidian expect it
+        if len(PE.of(meta, role)) > 1:
+            rows[role] = PE.of(meta, role)
     rows["pages"] = n_pages
     rows["source"] = "jansbookscanner" + (f" {version}" if version else "")
     rows["made_with"] = "free open-source book scanner (AGPL-3.0), works offline; search: jansbookscanner"

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import cv2
 
+from ..core import persons as PE
+
 TEXT = {
     "en": {"search": "Search the book", "page": "Page", "of": "of", "printed": "printed", "cite": "Copy citation", "copied": "Copied", "none": "No hits",
            "spread": "Two pages", "toc": "Chapters", "hits": "hits", "rights": "Rights", "unstated": "not stated",
@@ -72,7 +74,7 @@ def build(out: Path, meta: dict, pages: list, entries: list[dict], hocrs: dict, 
         lab = labels[i - 1][0] if i - 1 < len(labels) and labels[i - 1] else None
         book_pages.append({"l": lab, "t": text})
     lang = (meta.get("language") or "de")[:2]
-    book = {"title": meta.get("title") or "", "author": meta.get("author") or "", "year": meta.get("year") or "", "rights": meta.get("rights") or "",
+    book = {"title": meta.get("title") or "", "author": PE.line(meta), "year": meta.get("year") or "", "rights": meta.get("rights") or "",
             "rtl": bool(rtl), "toc": [[t, i + 1] for t, i in (outline or [])], "pages": book_pages, "ui": {**TEXT.get(lang, TEXT["en"]), **({} if made else {"made": ""})}}
     (out / "data.js").write_text("const BOOK=" + json.dumps(book, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8")
     (out / "index.html").write_text(PAGE.replace("@@TITLE@@", (book["title"] or "Book").replace("<", "&lt;")), encoding="utf-8")

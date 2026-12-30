@@ -7,6 +7,8 @@ from pathlib import Path
 
 import cv2
 
+from ..core import persons as PE
+
 
 def manifest(base: str, meta: dict, pictures: list[Path], labels: list, lang: str = "de") -> dict:
     """Build a IIIF Presentation 3 manifest: one canvas per page picture, addressed below `base`."""
@@ -24,9 +26,11 @@ def manifest(base: str, meta: dict, pictures: list[Path], labels: list, lang: st
     m = {"@context": "http://iiif.io/api/presentation/3/context.json", "id": f"{base}manifest.json", "type": "Manifest",
          "label": {lang: [meta.get("title") or "Book"]}, "behavior": ["paged"], "items": canvases}
     md = []
-    for key, name in (("author", "Author"), ("year", "Year"), ("publisher", "Publisher"), ("isbn", "ISBN"), ("language", "Language")):
+    for key, name in (("subtitle", "Subtitle"), ("author", "Author"), ("editor", "Editor"), ("translator", "Translator"), ("illustrator", "Illustrator"), ("edition", "Edition"),
+                      ("year", "Year"), ("date", "Date"), ("publisher", "Publisher"), ("place", "Place"), ("series", "Series"), ("isbn", "ISBN"), ("doi", "DOI"),
+                      ("call_number", "Shelf mark"), ("sender", "Sender"), ("number", "Number"), ("language", "Language")):
         if meta.get(key):
-            md.append({"label": {"en": [name]}, "value": {"none": [str(meta[key])]}})
+            md.append({"label": {"en": [name]}, "value": {"none": PE.of(meta, key) if key in PE.ROLES else [str(meta[key])]}})
     if md:
         m["metadata"] = md
     if meta.get("rights"):

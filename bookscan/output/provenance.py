@@ -10,11 +10,12 @@ import time
 from pathlib import Path
 
 from .. import __version__
+from ..core.config import META_KEYS
 from ..core.fsck import _sha
 from . import targets
 from ..core import finished as FIN
 
-PRIVATE = {"title", "author", "isbn", "publisher", "year", "language", "keywords", "rights"}
+PRIVATE = set(META_KEYS) | {"sources"}
 NAME = "{}_provenance.json"
 
 

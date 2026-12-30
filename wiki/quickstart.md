@@ -26,7 +26,8 @@ Close jbs with **Q** (or the menu, or Ctrl+C in the terminal): a screen shows ho
 then open http://127.0.0.1:8765. When a jbs answers at that address again, the closing screen offers **Back to jbs**.
 
 ## 2. Create a project
-**Projects** → title, layout **double page** (each capture gives two pages) → **Create**. Add author, year etc. later
+**Projects** → title, layout **double page** (each capture gives two pages) → **Create**. **Where it is stored** picks the
+folder or disk for this one project. Add author, year etc. later
 under *Export → Metadata*.
 
 ## 3. Scan

@@ -7,6 +7,7 @@ import html
 import re
 from pathlib import Path
 from . import stamp as STAMP
+from ..core import persons as PE
 
 PAGE = re.compile(r"^<!--\s*Page\s+(.+?)\s*-->$")
 ANCHOR = re.compile(r'^<a id="([^"]+)"></a>$')
@@ -108,7 +109,7 @@ def convert(md: str, title: str = "") -> str:
             flush()
     flush()
     lang = {"deutsch": "de", "german": "de", "english": "en", "englisch": "en"}.get(meta.get("language", "").lower(), meta.get("language", "")[:2].lower())
-    by = " - ".join(x for x in (meta.get("author"), meta.get("year")) if x)
+    by = " - ".join(x for x in (", ".join(PE.of(meta) or PE.of(meta, "editor")), meta.get("year")) if x)
     head = f"<h1>{html.escape(title)}</h1>" + (f"<p><em>{html.escape(by)}</em></p>" if by else "")
     body = "\n".join(out)
     if body.startswith("<h1>"):                                      # the Markdown has its own title line

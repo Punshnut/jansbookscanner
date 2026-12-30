@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..core import codeversion as CV
 from ..core import fonts
+from ..core import persons as PE
 from ..text import refs as RF
 
 FORMATS = {"a4": (210, 297), "a5": (148, 210), "a6": (105, 148), "b5": (176, 250), "b6": (125, 176), "letter": (216, 279), "pocket": (110, 178), "screen": (120, 213)}
@@ -603,7 +604,7 @@ def render(L: Layout, o: Opts, out: Path, meta: dict | None = None) -> Path:
     if o.title or meta.get("title"):
         pdf.set_title(o.title or meta.get("title"))
     if o.author or meta.get("author"):
-        pdf.set_author(o.author or meta.get("author"))
+        pdf.set_author(o.author or "; ".join(PE.of(meta)))
     pdf.set_creator("jansbookscanner")
     pdf.set_lang(o.lang)
     names = F.names

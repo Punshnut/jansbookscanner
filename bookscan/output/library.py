@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..core import places
 from ..core import finished as FIN
+from ..core import persons as PE
 from ..core.config import SCANS_ROOT
 from . import stamp as STAMP
 
@@ -216,6 +217,30 @@ ACCESSIBILITY = (("accessMode", "textual"), ("accessModeSufficient", "textual"),
                  ("accessibilitySummary", "Text from optical character recognition, not proofread. Page numbers follow the printed edition."))
 
 
+def _opf_details(meta: dict) -> str:
+    """People with their role, publisher, date, series and subjects for the package file of an EPUB."""
+    out, n = [], 0
+    for role, code in PE.ROLES.items():
+        for name in PE.of(meta, role):
+            n += 1
+            p, tag = PE.parts(name), "creator" if role == "author" else "contributor"
+            out.append(f'<dc:{tag} id="p{n}">{html.escape(name)}</dc:{tag}><meta refines="#p{n}" property="role" scheme="marc:relators">{code}</meta>'
+                       f'<meta refines="#p{n}" property="file-as">{html.escape(", ".join(x for x in (p["family"], p["given"]) if x))}</meta>')
+    if meta.get("publisher"):
+        out.append(f'<dc:publisher>{html.escape(meta["publisher"])}</dc:publisher>')
+    if re.fullmatch(r"\d{4}(-\d\d-\d\d)?", str(meta.get("year") or meta.get("date") or "")):
+        out.append(f'<dc:date>{meta.get("year") or meta.get("date")}</dc:date>')
+    if meta.get("subtitle"):
+        out.append(f'<dc:description>{html.escape(meta["subtitle"])}</dc:description>')
+    out += [f"<dc:subject>{html.escape(w.strip())}</dc:subject>" for w in (meta.get("keywords") or "").split(",") if w.strip()]
+    if meta.get("rights"):
+        out.append(f'<dc:rights>{html.escape(meta["rights"])}</dc:rights>')
+    if meta.get("series"):
+        out.append(f'<meta property="belongs-to-collection" id="series">{html.escape(meta["series"])}</meta><meta refines="#series" property="collection-type">series</meta>'
+                   + (f'<meta refines="#series" property="group-position">{html.escape(meta["volume"])}</meta>' if re.fullmatch(r"\d+(\.\d+)*", meta.get("volume") or "") else ""))
+    return "".join(out)
+
+
 def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = None, cites: list | None = None, nav_items: list | None = None,
                 chapters: list | None = None, cover: Path | None = None, rtl: bool = False, book_id: str = "") -> Path:
     """Write a simple reflowable EPUB 3 from the full-text markdown, with the printed page numbers as page-list.
@@ -274,7 +299,7 @@ def export_epub(fulltext_md: Path, out: Path, meta: dict, blocks: dict | None = 
     opf = (f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
            f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">{uid}</dc:identifier>'
            f'<dc:title>{html.escape(title)}</dc:title><dc:language>{lang}</dc:language>'
-           + (f'<dc:creator>{html.escape(meta["author"])}</dc:creator>' if meta.get("author") else "")
+           + _opf_details(meta)
            + ('<meta name="cover" content="cover-image"/>' if has_cover else "")         # for readers that predate EPUB 3
            # the printed edition the page numbers come from, and what a reading system may rely on (EPUB Accessibility 1.1)
            + f'<dc:source id="src">{html.escape("urn:isbn:" + meta["isbn"] if meta.get("isbn") else title + " (print edition)")}</dc:source>'

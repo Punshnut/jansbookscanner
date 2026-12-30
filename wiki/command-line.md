@@ -32,7 +32,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `fsck <p> [--deep] [--seal]` | check a project; `--seal` records checksums of the raw pictures |
 | `mat [--size a3\|a4\|letter]` | printable calibration mat (10 mm grid, scale bar, step wedge) |
 | `probe-pedal [--seconds N]` | show which key a foot pedal sends (needs `pynput`) |
-| `new <name> [--layout double\|single] [--base DIR] [--title --author --year --publisher --isbn --language --keywords]` | create a project |
+| `new <name> [--layout double\|single] [--base DIR] [--title --author --editor --year --publisher --isbn --language ...]` | create a project |
 | `list` · `info <p>` · `pages <p>` | projects · summary · page list |
 | `scan <p> [--mode auto\|manual] [--after N] [--replace N] [--kind page\|glossy\|cover] [--no-preview]` | scan |
 | `process <p> [--force]` | process pages without creating PDFs |
@@ -43,7 +43,7 @@ command. Projects are addressed by folder name in `~/Scans`, or by path.
 | `export <p> [--variants color,gray] [--no-ocr] [--redo-ocr] [--vitrine] [--iiif-base URL] [--force] [--no-ask]` | PDFs, text, report; `--redo-ocr` reads the text of every page again (pictures stay), e.g. after changing the OCR languages; `--vitrine` also writes the folder to hand on |
 | `export-all [p ...]` | export several projects one after another |
 | `search "<text>" [--limit N]` | full-text search across all exported books |
-| `meta <p> --title …` · `set <p> <key> <value>` | metadata · [settings](settings.md) |
+| `meta <p> --title … --author "A B; C D"` (all fields: `jbs meta --help`) · `set <p> <key> <value>` | metadata · [settings](settings.md) |
 | `label <p> <pos> <number>` | set a printed page number (`auto` to reset) |
 | `type <p> <pos> text\|image\|blank\|chapter\|mixed\|toc\|auto` | force the page type |
 | `mode <p> <pos> auto\|normal\|fullbleed\|spread\|glossy\|cover` | [page mode](page-modes.md) |

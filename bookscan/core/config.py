@@ -133,7 +133,10 @@ DEFAULTS: dict = {
 VARIANTS = ("color", "gray", "bw")
 # compact: text as 1-bit mask over a small background; master: every capture untouched; alto, protocol, timelapse: see output/extras.py
 ALL_VARIANTS = VARIANTS + ("clean", "compact", "cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")
-META_KEYS = ("title", "author", "year", "publisher", "isbn", "language", "keywords", "rights", "series", "status")     # project metadata fields
+PEOPLE = ("author", "editor", "translator", "illustrator", "foreword", "lector", "contributor")                       # roles; several names in one are separated by ";"
+# project metadata fields. `details` says which set the page shows, "book" or "document" ("" = jbs tells by itself)
+META_KEYS = ("title", "subtitle", *PEOPLE, "year", "publisher", "place", "edition", "isbn", "language", "series", "volume", "original_title", "doi", "call_number",
+             "sender", "recipient", "date", "number", "kind", "keywords", "rights", "note", "status", "details")
 
 
 # Allowed ranges for numeric settings (inclusive); anything not listed only has to match the type of its default

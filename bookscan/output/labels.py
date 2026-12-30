@@ -10,6 +10,8 @@ import img2pdf
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from ..core import persons as PE
+
 COLS, ROWS = 2, 5
 DPI = 300
 A4 = (2480, 3508)
@@ -49,7 +51,7 @@ def sheet(books: list[dict], out: Path) -> Path:
             side = 380
             page.paste(Image.fromarray(_qr(link(b["name"]), side)), (x + 80, y + (h - side) // 2))
             tx, limit = x + 80 + side + 40, w - side - 200
-            lines = [(str(b.get("title") or b["name"]), 46), (", ".join(str(v) for v in (b.get("author"), b.get("year")) if v), 34),
+            lines = [(str(b.get("title") or b["name"]), 46), (", ".join(str(v) for v in (PE.line(b), b.get("year")) if v), 34),
                      (f"ISBN {b['isbn']}" if b.get("isbn") else "", 30)]
             ty = y + 120
             for text, size in lines:

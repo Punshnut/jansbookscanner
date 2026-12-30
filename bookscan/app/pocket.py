@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from ..core import config
+from ..core import persons as PE
 from ..core.log import swallowed
 from ..core.project import Project
 
@@ -76,7 +77,7 @@ class Shelf:
                 try:
                     pages = p.pages()
                     front = next((x.key for x in pages if x.overrides.get("mode") == "cover"), pages[0].key if pages else None)
-                    out.append({"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "author": p.get_meta("author") or "", "year": p.get_meta("year") or "",
+                    out.append({"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "author": PE.line(p.metadata()), "year": p.get_meta("year") or "",
                                 "pages": len(pages), "front": front, "place": kept["books"].get(p.name)})
                 finally:
                     p.db.close()

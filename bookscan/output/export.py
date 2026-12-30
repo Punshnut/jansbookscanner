@@ -26,6 +26,7 @@ from ..text import figures_text
 from ..science import analyse as science, blocks as sblocks
 from ..text import qrcodes as QR
 from ..text import toc_edit as TE
+from ..core import persons as PE
 from . import cleared, covers, stale
 from ..text import ocr as O
 from ..text import toc as T
@@ -111,7 +112,10 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     with pdf.open_metadata(set_pikepdf_as_editor=False) as xmp:
         xmp["dc:title"] = title
         if meta.get("author"):
-            xmp["dc:creator"] = [a.strip() for a in meta["author"].split(";")]
+            xmp["dc:creator"] = PE.of(meta)
+        others = [n for role in PE.ROLES if role != "author" for n in PE.of(meta, role)]
+        if others:
+            xmp["dc:contributor"] = set(others)
         if meta.get("language"):
             xmp["dc:language"] = [meta["language"]]
         if meta.get("keywords"):
@@ -125,7 +129,7 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
             xmp["dc:date"] = [str(meta["year"])]
         if meta.get("rights"):
             xmp["dc:rights"] = meta["rights"]                    # public domain, private copy, licence ...
-        desc = " · ".join(x for x in [meta.get("year"), meta.get("isbn") and f"ISBN {meta['isbn']}", meta.get("retouched") and f"areas filled in on pages {meta['retouched']}",
+        desc = " · ".join(x for x in [meta.get("subtitle"), meta.get("edition"), meta.get("year") or meta.get("date"), meta.get("isbn") and f"ISBN {meta['isbn']}", meta.get("retouched") and f"areas filled in on pages {meta['retouched']}",
                                       f"{n_pages} pages", f"variant: {variant}"] if x)
         xmp["dc:description"] = desc
         xmp["xmp:CreatorTool"] = STAMP.tool()
@@ -135,7 +139,7 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     pdf.Root.Lang = pikepdf.String(language_code(meta.get("language")))
     pdf.Root.ViewerPreferences = pikepdf.Dictionary(DisplayDocTitle=True)
     if meta.get("author"):
-        pdf.docinfo["/Author"] = meta["author"]
+        pdf.docinfo["/Author"] = "; ".join(PE.of(meta))
     if meta.get("keywords"):
         pdf.docinfo["/Keywords"] = meta["keywords"]
     if meta.get("rights"):
@@ -1053,7 +1057,7 @@ def _write_reflow(project: Project, s: dict, pages: list, entries: list, res, me
             continue
         o = RFL.Opts(mode=which, format=str(s.get("reflow_format", "a5")), margin=float(s.get("reflow_margin", 16)), size=float(s.get("reflow_size", 10.5)),
                      justify=bool(s.get("reflow_justify", True)), hyphenate=bool(s.get("reflow_hyphenate", True)), marks=bool(s.get("reflow_marks", True)), lang=lang,
-                     title=meta.get("title", ""), author=meta.get("author", ""))
+                     title=meta.get("title", ""), author="; ".join(PE.of(meta)))
         f = pdf_dir / (f"{name}_reflow.pdf" if which == "pages" else f"{name}_long.pdf")
         if preview:
             f = pdf_dir / f"{name}_{'reflow' if which == 'pages' else 'long'}_preview.pdf"          # never in place of the real file

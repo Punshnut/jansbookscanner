@@ -8,6 +8,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from ..core import finished as FIN
+from ..core import persons as PE
 
 TO_DO = ("page_missing", "page_gap", "number_gap", "text_lost_at_fold", "object_on_text", "cropped", "lines_tilted", "wavy_lines", "few_lines", "ocr_uncertain",
          "text_compressed", "gutter_tight", "glare", "double_capture")
@@ -37,7 +38,7 @@ def markdown(project) -> str:
     count = Counter(i["code"] for i in issues if i.get("severity") != "info")
     todo = [(c, n) for c, n in count.most_common() if c in TO_DO]
     lines = [f"# {title}", ""]
-    by = " · ".join(x for x in (meta.get("author"), meta.get("publisher"), meta.get("year"), f"ISBN {meta['isbn']}" if meta.get("isbn") else "") if x)
+    by = " · ".join(x for x in (PE.line(meta), meta.get("publisher"), meta.get("year"), f"ISBN {meta['isbn']}" if meta.get("isbn") else "") if x)
     if by:
         lines += [by, ""]
     lines += [f"Made {time.strftime('%Y-%m-%d %H:%M')} by jbs from {n_pages} pages.", "", "## State", ""]

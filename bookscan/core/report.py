@@ -13,10 +13,10 @@ from pathlib import Path
 
 from .. import __version__
 from . import system
-from .config import SCANS_ROOT
+from .config import META_KEYS, SCANS_ROOT
 from .project import Project
 
-PRIVATE_SETTINGS = {"title", "author", "isbn", "publisher", "year", "language"}
+PRIVATE_SETTINGS = set(META_KEYS)
 
 
 def _version(cmd: list[str]) -> str | None:

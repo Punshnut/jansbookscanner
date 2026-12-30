@@ -1750,3 +1750,8 @@ html:has(#modal:not(.hidden) .sm-foot) #renew{visibility:hidden}
 .handsay{margin:6px 0 2px;font-size:17px;font-weight:600}
 .handplan{gap:10px 14px;align-items:flex-end;margin:4px 0 10px}.handplan label{align-items:flex-start}.handplan .chip.due{align-self:flex-end;margin-bottom:9px}
 .modal .todo .b.sm{white-space:nowrap}
+/* details of a book or a document (details.js) */
+.dtl{display:inline-block}.dtl::first-letter{text-transform:uppercase}
+#mdBox .dtlead{grid-template-columns:minmax(0,1fr);margin:12px 0}.dtpeople{display:flex;flex-direction:column;gap:6px;margin:0 0 12px;color:var(--dim)}.dtpeople>.b{align-self:flex-start}
+.dtps{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}.dtp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px) auto;gap:6px;align-items:center}
+.dtp input,.dtp select{min-width:0;width:100%}.found .use small{color:var(--dim);margin-inline-start:6px}#npPlace{display:block;min-width:170px}#npPlace .plbtn{min-height:38px}.dtgo{margin-top:12px}

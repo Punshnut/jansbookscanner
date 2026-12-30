@@ -52,7 +52,7 @@ Once the book has a table of contents (export with OCR), Export > Chapters lists
 
 ## Metadata for reference managers
 
-Every PDF carries title, author, year, publisher, language, keywords and the **ISBN as `urn:isbn:` identifier** in its XMP data, so that Zotero and similar programs find the book from the file. The metadata field **rights** (for example "public domain", "private copy", a licence) goes into the PDF as well (`dc:rights`). Fill it before you share a copy: the programs only record what you tell them, they do not know the legal status of a book.
+Every PDF carries title, authors (each one by name), the other people as contributors, year, publisher, language, keywords and the **ISBN as `urn:isbn:` identifier** in its XMP data, so that Zotero and similar programs find the book from the file. BibTeX and CSL-JSON also hold subtitle, edition, place, editor, translator, series, volume, DOI, original title and shelf mark; the EPUB names every person with the role (author, editor, translator ...). The metadata field **rights** (for example "public domain", "private copy", a licence) goes into the PDF as well (`dc:rights`). Fill it before you share a copy: the programs only record what you tell them, they do not know the legal status of a book.
 
 ## Handing a book on
 
@@ -165,9 +165,15 @@ page with its values, as JSON), `timelapse` (the captures as a short video, need
 
 ## Details of the book
 
-Next to the fields **Metadata** in the Export view a button appears where the book itself says something: **ISBN** (from the barcode on the back cover or the imprint page), **title** and **author** (title page), **publisher** and **year** (imprint). One click takes the value over; the project notes from which scan it came. Nothing is filled in unasked, and nothing is looked up on the internet.
+The card **Metadata** in the Export view shows a few fields that nearly every book has: title, subtitle, people, publisher, year, edition, ISBN, language. Everything else appears only where it is filled, found in the book, or chosen under **Add a field**: place of publication, series, volume, original title, DOI, shelf mark, keywords, rights, a note and more.
 
-**Look up ISBN online** asks the German National Library for title, author, publisher and year of the ISBN in the field. It never happens on its own, only the ISBN is sent, and each answer is taken over with a click of its own.
+**People** stand one per row, each with a role: author, editor of the book, translator, illustrator, foreword, publisher's editor, contributor. A handbook with a dozen authors is a dozen rows; lists and covers show the first name and "et al.". On the command line and in files from other programs several names are separated by `;` (`--author "Eva Meier; Hans Schulz"`). Older projects with commas between the names are read correctly.
+
+Where the book itself says something, a button appears under the field: title, subtitle and people from the title page; publisher, year, edition, place, ISBN, DOI, original title, translator and publisher's editor from the imprint; the ISBN also from the barcode on the back cover. One click takes the value over, **Fill empty fields** takes all of them; the project notes from which scan each came. Nothing is filled in unasked, and nothing is looked up on the internet. There is one suggestion per field, a second one only where two places in the book differ. A title is offered only with a second witness (people, publisher or edition on the same page, the same words on another page, or the name of the project), and year and publisher come from the imprint alone, never from a bibliography or an advertisement.
+
+**Letters, contracts and other documents** have a set of their own (the switch **Book / Document** at the top of the card; projects made with the material "Document" or "Many documents" start with it): title, sender, date, kind, number, language, keywords; recipient, shelf mark and the rest under **Add a field**. Sender, date, kind and number are read off the first page. In a project with many documents each document keeps its own name and fields in the list of documents.
+
+**Look up ISBN online** asks the German National Library for the record of the ISBN in the field: title, subtitle, people with their roles, edition, publisher, place, year, series, subjects. It never happens on its own, only the ISBN is sent, and the answers are offered like the findings from the book.
 
 An ISBN is only offered, and only accepted when typed, if its check digit is right; it is stored with its hyphens as printed in the book (or as you typed them), without spaces. Title and names are cleaned of stray signs, but the text recognition can still misread a letter: look before you click. The findings need the text of those pages, which is there after an export (or from the work during scanning).
 

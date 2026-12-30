@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 from . import stamp as STAMP
+from ..core import persons as PE
 from ..core import finished as FIN
 
 MIN_CONFIDENCE = 0.5
@@ -71,7 +72,7 @@ def extract(project, first: int, last: int, variant: str = "gray", title: str | 
         dest.parent.mkdir(parents=True, exist_ok=True)
         with out.open_metadata(set_pikepdf_as_editor=False) as meta:
             meta["dc:title"] = title or f"{project.get_meta('title', project.name)}, pages {first}-{last}"
-            meta["dc:creator"] = [project.get_meta("author") or ""]
+            meta["dc:creator"] = PE.of(project.metadata()) or [""]
             meta["xmp:CreatorTool"] = STAMP.tool()
             meta["pdf:Producer"] = STAMP.producer("pikepdf")
         out.docinfo["/Creator"] = STAMP.tool()

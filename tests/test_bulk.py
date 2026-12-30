@@ -186,5 +186,6 @@ new_ids = [v.add_capture(x, None, "auto", "single", {})[0] for x in (ji, ji, she
 got = bulk.after_import(v, new_ids)
 check("separator sheets from files end documents, and each document gets a name", got["separators"] == 1 and got["documents"] == 2 and got["named"] == 2, got)
 check("the names are by the template", all("Rechnung" in d["name"] for d in bulk.documents(v)), bulk.documents(v))
+check("a word is no document number", bulk.fields("Finanzamt X\nNothing to pay\nBescheid")["number"] == "", bulk.fields("Nothing to pay")["number"])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

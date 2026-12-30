@@ -22,7 +22,7 @@ const HOME_GROUPS = () => [["none", t("No grouping")], ["series", t("Series")], 
 
 function homeMatch(b, f) {
   const q = HOME.q.trim().toLowerCase();
-  if (q && ![b.title, b.name, b.author, b.series, b.keywords, b.year].join(" ").toLowerCase().includes(q)) return false;
+  if (q && ![b.title, b.subtitle, b.name, b.author, b.series, b.keywords, b.year].join(" ").toLowerCase().includes(q)) return false;
   if (f === "all") return true;
   if (f === "open") return b._st.state === "empty" || b._st.state === "never" || b._st.running;
   if (f === "unread" || f === "reading") return b.status === f;
@@ -57,7 +57,7 @@ function homeCard(b, save) {
   const c = el(`<article class="hbook" data-proj="${esc(b.name)}">
     <button class="hcover" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 520) || '<span class="nocover"></span>'}<span class="hbadge ${badge[0]}">${esc(badge[1])}</span></button>
     <div class="hbody"><b class="htitle">${esc(b.title || niceName(b.name))}</b>${dueLine(b)}
-      <span class="hint">${esc([b.author, b.year].filter(Boolean).join(", ") || "\u00a0")}${b.series ? ` · ${esc(b.series)}` : ""}</span>
+      <span class="hint">${esc([b.by, b.year].filter(Boolean).join(", ") || "\u00a0")}${b.series ? ` · ${esc(b.series)}` : ""}</span>
       <span class="hint hmeta">${esc(t("{n} pages", { n: b._pages }))}${b._size ? ` · <span class="sz">${fmtMB(b._size)}</span>` : ""}${b._last ? ` · ${esc(b._last)}` : ""}</span>
       ${many ? `<span class="chips" role="group" aria-label="${esc(t("Scans of this book"))}">${b._items.map((q) => `<button class="b sm" data-open="${esc(q.name)}" title="${esc(t("{n} pages", { n: q.pages }))}">${esc(q._label)}</button>`).join("")}</span>` : ""}
       <span class="hacts"><button class="b sm pri" data-a="scan">${esc(many ? t("Add another scan") : st.state === "empty" ? t("Scan") : t("Continue scanning"))}</button><button class="b sm" data-a="pages">${esc(t("Pages"))}</button><button class="b sm" data-a="read">${esc(t("Read"))}</button><button class="b sm" data-a="export">${esc(t("Export"))}</button>
@@ -89,7 +89,7 @@ function homeRow(b) {
   const st = b._st;
   const badge = st.running ? st.phrase : st.state === "empty" ? t("Nothing scanned yet") : st.state === "never" ? t("Not exported yet") : st.state === "behind" ? t("Export is behind") : t("Up to date");
   const c = el(`<div class="hrow" data-proj="${esc(b.name)}"><button class="hthumb" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 120)}</button>
-    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.author, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${dueOf(b) ? dueChip(dueOf(b)) : esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
+    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.by, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${dueOf(b) ? dueChip(dueOf(b)) : esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
     <span class="hacts"><button class="b sm" data-a="scan">${esc(t("Scan"))}</button><button class="b sm" data-a="pages">${esc(t("Pages"))}</button><button class="b sm" data-a="read">${esc(t("Read"))}</button><button class="b sm" data-a="export">${esc(t("Export"))}</button></span></div>`);
   c.onclick = async (e) => { if (e.target.closest("[data-due]")) return showHandover((b._items.find((q) => q.return_by) || b).name); const a = e.target.closest("[data-a]"); const k = a ? a.dataset.a : "pages"; if (k === "scan" && b._items.length > 1) return addScan("scan", b.name); setProject(b.name); await refreshInfo(); go(k); };
   return c;

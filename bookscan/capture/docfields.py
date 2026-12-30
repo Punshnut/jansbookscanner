@@ -139,7 +139,7 @@ def x_number(c: Ctx) -> str:
     keys = "|".join(re.escape(k) for k in sorted(c.region.get("number_keys", []), key=len, reverse=True))
     if not keys:
         return ""
-    m = re.search(rf"(?<![\wÀ-ÿ])(?:{keys})\.?\s*[:#]?\s*([A-Z0-9][A-Z0-9\-/]{{3,}})", c.text[:4000], re.I)
+    m = re.search(rf"(?<![\wÀ-ÿ])(?:{keys})\.?\s*[:#]?\s*(?=[A-Z\-/]*\d)([A-Z0-9][A-Z0-9\-/]{{3,}})", c.text[:4000], re.I)
     return m.group(1) if m else ""
 
 

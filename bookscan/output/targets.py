@@ -16,6 +16,7 @@ from pathlib import Path
 from ..core.config import SCANS_ROOT
 from ..core.system import tool
 from ..core import finished as FIN
+from ..core import persons as PE
 
 KINDS = ("folder", "paperless", "calibre")
 BEST = ("color", "gray", "compact", "bw")             # which PDF counts as "the" PDF of the book
@@ -149,7 +150,7 @@ def _send_calibre(t: dict, outputs: dict, meta: dict, name: str) -> list[str]:
         if meta.get("title"):
             cmd += ["--title", meta["title"]]
         if meta.get("author"):
-            cmd += ["--authors", meta["author"].replace(";", " & ")]
+            cmd += ["--authors", " & ".join(PE.of(meta))]
         if meta.get("isbn"):
             cmd += ["--isbn", meta["isbn"]]
         try:

@@ -98,6 +98,7 @@ async function viewProjects() {
     ${list.length ? `<label title="${esc(t("The settings of an earlier book (light, layout, languages, output) are taken over; title, author and year are not."))}">${esc(t("Settings like"))}<select id="npLike"><option value="">${esc(t("(from the material above)"))}</option>${list.map((x) => `<option value="${esc(x.name)}">${esc(x.title || x.name)}</option>`).join("")}</select></label>` : ""}
     <div id="npRegions" class="hidden" style="flex-basis:100%"></div>
     <label>${esc(t("Author"))}<input id="npAuthor" size="18"></label><label>${esc(t("Year"))}<input id="npYear" size="6"></label>
+    <label>${esc(t("Where it is stored"))}<span id="npPlace"></span></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
   </div>
   ${list.length ? `<div class="grid cols3" id="plist"></div>` : ""}`;
@@ -137,10 +138,18 @@ async function viewProjects() {
     if (items.some((q) => q.name === S.project)) c.style.borderColor = "var(--acc)";
     pl.append(c);
   });
+  // the folder or disk this book goes to: the one for new books, or another one just for this project
+  let where = "", places = [];
+  const paintWhere = () => { const x = places.find((f) => f.path === where) || { path: where }; $("#npPlace", v).innerHTML = placeButton("new", t("Where it is stored"), { place: where, away: x.ok === false }, places); };
+  askQuiet("places").then((r) => { places = r || []; where = (places.find((f) => f.default) || places[0] || { path: "" }).path; if ($("#npPlace", v)) paintWhere(); });
+  $("#npPlace", v).onclick = async (e) => {
+    e.preventDefault(); const path = await pickPlace({ title: t("Where it is stored"), now: where }); if (!path || !(await knowPlace(path))) return;
+    places = (await askQuiet("places")) || places; where = path; paintWhere();
+  };
   $("#npName", v).onkeydown = (e) => { if (e.key === "Enter") $("#npGo", v).click(); };
   $("#npGo", v).onclick = async () => {
     const name = $("#npName", v).value.trim(); if (!name) return toast(t("Please enter a name"), "bad");
-    const r = await api("projects", "POST", { name, profile: $("#npProf", v).value, like: $("#npLike", v) ? $("#npLike", v).value : "", author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name, regions: [...v.querySelectorAll("#npRegions [data-rg]:checked")].map((x) => x.dataset.rg) });
+    const r = await api("projects", "POST", { name, folder: where || undefined, profile: $("#npProf", v).value, like: $("#npLike", v) ? $("#npLike", v).value : "", author: $("#npAuthor", v).value, year: $("#npYear", v).value, title: name, regions: [...v.querySelectorAll("#npRegions [data-rg]:checked")].map((x) => x.dataset.rg) });
     setProject(r.name); await refreshInfo(); toast(t("Project created - put the book under the scanner and start"), "ok"); go("scan");
   };
 }

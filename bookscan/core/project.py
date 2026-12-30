@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .system import pid_alive
+from . import persons as PE
 from . import places, prefs, workplace
 from .config import SCANS_ROOT
 from . import finished as FIN
@@ -235,7 +236,7 @@ class Project:
         return d
 
     PER_BOOK = ("expected_pages", "scan_range", "return_by")                 # what belongs to one book alone and is not handed on to the next
-    PER_BOOK_META = ("language", "rights")         # of the details of a book these hold for a series or a shelf
+    PER_BOOK_META = ("language", "rights", "details")         # of the details of a book these hold for a series or a shelf
 
     def copy_setup_from(self, other: "Project") -> list[str]:
         """The next book like the one before: its own settings (light, layout, languages, output ...) and the language and rights note
@@ -756,7 +757,7 @@ class Project:
             "last_scan": last["id"] if last else None,
             "layout": self.setting("layout"), "title": self.get_meta("title"),
             "group": self.get_meta("group") or self.name, "scan_label": self.get_meta("scan_label") or "", "multi_scan": bool(self.setting("multi_scan")), "created": self.get_meta("created") or "",
-            **{k: self.get_meta(k) or "" for k in ("author", "year", "series", "keywords", "status")},
+            **{k: self.get_meta(k) or "" for k in ("author", "subtitle", "year", "series", "keywords", "status")}, "by": PE.line(self.metadata()),
             "front": next((q.capture_id for q in pages if q.overrides.get("mode") == "cover"), pages[0].capture_id if pages else None),
             "front_key": next((q.key for q in pages if q.overrides.get("mode") == "cover"), pages[0].key if pages else None),   # the straightened cover for thumbnails
             "exported": FIN.exported(self.root), "return_by": self.setting("return_by"), "scan_range": self.setting("scan_range"),

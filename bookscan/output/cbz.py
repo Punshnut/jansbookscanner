@@ -5,13 +5,14 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
+from ..core import persons as PE
 from . import stamp as STAMP
 
 
 def comic_info(meta: dict, n_pages: int, rtl: bool = False) -> str:
     """ComicInfo.xml (the de-facto schema of Anansi Project, v2.0)."""
-    rows = [("Title", meta.get("title")), ("Writer", (meta.get("author") or "").replace(";", ",")), ("Year", meta.get("year")),
-            ("Publisher", meta.get("publisher")), ("LanguageISO", (meta.get("language") or "")[:2]), ("PageCount", n_pages),
+    rows = [("Title", meta.get("title")), ("Writer", ", ".join(PE.of(meta))), ("Year", meta.get("year")),
+            ("Translator", ", ".join(PE.of(meta, "translator"))), ("Editor", ", ".join(PE.of(meta, "editor"))), ("Series", meta.get("series")), ("Publisher", meta.get("publisher")), ("LanguageISO", (meta.get("language") or "")[:2]), ("PageCount", n_pages),
             ("Tags", meta.get("keywords")), ("Notes", " | ".join(x for x in (meta.get("rights") and f"Rights: {meta['rights']}", STAMP.line()) if x))]
     body = "".join(f"  <{k}>{escape(str(v))}</{k}>\n" for k, v in rows if v not in (None, ""))
     manga = "YesAndRightToLeft" if rtl else "No"

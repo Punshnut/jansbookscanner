@@ -3,11 +3,14 @@ import sys
 
 from bookscan.output import bibonline
 
-XML = b"""<?xml version="1.0"?><searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><records><record><recordData>
-<dc xmlns="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:title>Example book : with a subtitle / Erika Mustermann</dc:title><dc:creator>Mustermann, Erika [Verfasser]</dc:creator>
-<dc:creator>Someone, Else [\xc3\x9cbersetzer]</dc:creator><dc:publisher>Berlin : Example Press</dc:publisher><dc:date>2019</dc:date></dc>
-</recordData></record></records></searchRetrieveResponse>"""
+XML = """<?xml version="1.0"?><searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><records><record><recordData>
+<record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+<datafield tag="041"><subfield code="a">ger</subfield></datafield><datafield tag="100"><subfield code="a">Mustermann, Erika</subfield><subfield code="4">aut</subfield></datafield>
+<datafield tag="245"><subfield code="a">\u0098Das\u009c Beispiel</subfield><subfield code="b">mit Untertitel</subfield></datafield><datafield tag="250"><subfield code="a">2. Auflage</subfield></datafield>
+<datafield tag="264"><subfield code="a">[Berlin]</subfield><subfield code="a">Wien</subfield><subfield code="b">Example Press</subfield><subfield code="c">[2019]</subfield></datafield>
+<datafield tag="490"><subfield code="a">Reihe</subfield><subfield code="v">7</subfield></datafield><datafield tag="650"><subfield code="a">Beispiel</subfield></datafield>
+<datafield tag="700"><subfield code="a">Someone, Else</subfield><subfield code="4">trl</subfield></datafield><datafield tag="700"><subfield code="a">Zweite, Zoe</subfield><subfield code="4">aut</subfield></datafield>
+</record></recordData></record></records></searchRetrieveResponse>""".encode()
 ok = True
 
 
@@ -18,7 +21,10 @@ def check(name, cond, info=""):
 
 
 got = bibonline.parse(XML)
-check("title, author, publisher, year", got == {"title": "Example book: with a subtitle", "author": "Erika Mustermann", "publisher": "Example Press", "year": "2019"}, got)
+check("title, people with their role, edition, publisher, series", got == {"title": "Das Beispiel", "subtitle": "mit Untertitel", "edition": "2. Auflage", "publisher": "Example Press", "place": "Berlin",
+      "series": "Reihe", "volume": "7", "year": "2019", "language": "de", "keywords": "Beispiel", "author": "Erika Mustermann; Zoe Zweite", "translator": "Else Someone"}, got)
+old = bibonline.parse(XML.replace(b">aut<", b">ctb<"))
+check("older records call the authors contributors", old["author"] == "Erika Mustermann; Zoe Zweite" and "contributor" not in old, old)
 check("an unknown number gives nothing", bibonline.parse(b'<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"/>') == {})
 try:
     bibonline.lookup("9783000000000")

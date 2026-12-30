@@ -86,9 +86,15 @@ def cmd_new(a):
         except KeyError as e:
             console.print(f"[red]{str(e).strip(chr(39))}[/red]")
             return 1
+    from ..output import bibinfo
+    if a.profile in ("bulk", "document"):
+        p.set_meta("details", "document")
     for k in META_KEYS:
         if getattr(a, k, None):
-            p.set_meta(k, getattr(a, k))
+            try:
+                p.set_meta(k, bibinfo.checked(k, getattr(a, k)))
+            except ValueError as e:
+                console.print(f"[red]{k}: {e}[/red] (left empty)")
     p.write_json_mirror()
     console.print(f"[green]Project created:[/] {p.root}  (layout: {p.setting('layout')})")
 
@@ -222,7 +228,7 @@ def cmd_labels(a):
     books = []
     for path in Project.list_all():
         p = Project(path)
-        books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "year", "isbn")}})
+        books.append({"name": p.name, **{k: p.get_meta(k) for k in ("title", "author", "editor", "year", "isbn")}})
         p.db.close()
     console.print(f"Saved: {labels.sheet(books, Path(a.out).expanduser())} ({len(books)} labels)")
     return 0
@@ -1588,12 +1594,12 @@ def cmd_components(a):
 
 
 def cmd_bib(a):
-    """ISBN, title, author, publisher and year as read off the book; --take fills the empty fields."""
+    """Title, people, publisher, year, ISBN ... as read off the book, or sender, date and number of a document; --take fills the empty fields."""
     from ..output import bibinfo
     p = _open(a.project)
     found = bibinfo.detect(p)
     t = Table("Field", "Found", "Scan", "From", "In the project")
-    for field in bibinfo.FIELDS:
+    for field in found:
         for i, h in enumerate(found.get(field) or []):
             t.add_row(field if not i else "", h["value"], str(h["scan"]), h["how"], (p.get_meta(field) or "") if not i else "")
     console.print(t)
@@ -1907,8 +1913,14 @@ def cmd_menu(_a=None):
         elif act == "pages":
             cmd_pages(argparse.Namespace(project=str(p.root)))
         elif act == "meta":
-            for k in META_KEYS:
-                p.set_meta(k, Prompt.ask(k, default=p.get_meta(k, "") or ""))
+            from ..output import bibinfo
+            asked = bibinfo.MAIN_DOC if bibinfo.is_document(p) else bibinfo.MAIN
+            console.print("Several people: separated by ;   (more fields: jbs meta --help)")
+            for k in asked:
+                try:
+                    p.set_meta(k, bibinfo.checked(k, Prompt.ask(k, default=p.get_meta(k, "") or "")))
+                except ValueError as e:
+                    console.print(f"[red]{e}[/red]")
             if Confirm.ask("Save?", default=True):
                 p.write_json_mirror()
 
@@ -1947,7 +1959,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("doctor", cmd_doctor, "system check (tools, camera, light)", ("--no-camera", {"action": "store_true"}))
     cmd("probe-pedal", cmd_probe, "show what the foot pedal sends", ("--seconds", {"type": int, "default": 30}))
     cmd("new", cmd_new, "create a project", ("name", {}), ("--like", {"help": "take the settings (and language, rights) of this book: the next book of a series"}), ("--layout", {"choices": ["double", "single"], "default": None}),
-        ("--profile", {"help": "start with a profile, e.g. magazine, notebook, sheet, album, comic (`jbs profile --list`)"}), ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k}", {}) for k in META_KEYS])
+        ("--profile", {"help": "start with a profile, e.g. magazine, notebook, sheet, album, comic (`jbs profile --list`)"}), ("--base", {"help": f"base folder (default {SCANS_ROOT})"}), *[(f"--{k.replace('_', '-')}", {}) for k in META_KEYS])
     cmd("list", cmd_list, "list projects")
     cmd("info", cmd_info, "project information", project)
     cmd("scan", cmd_scan, "scan (preview window, auto/manual, pedal)", project,
@@ -2079,7 +2091,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--fields", {"default": "mode,type", "help": "any of mode, type, areas, turn, tone, separated by commas"}), ("--positions", {"help": "with --scope selection: e.g. 4,5,9"}))
     cmd("pdfa", cmd_pdfa, "check the PDFs for PDF/A-2b (archive PDF) and, with --convert, write PDF/A copies with Ghostscript", project, ("--convert", {"action": "store_true"}))
     cmd("pages", cmd_pages, "list pages", project)
-    cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k}", {}) for k in META_KEYS])
+    cmd("meta", cmd_meta, "set metadata", project, *[(f"--{k.replace('_', '-')}", {}) for k in META_KEYS])
     cmd("set", cmd_set, "change a setting (JSON value); --all for all books, --reset to take it back", project, ("key", {}), ("value", {"nargs": "?"}),
         ("--all", {"action": "store_true", "dest": "everywhere"}), ("--reset", {"action": "store_true"}))
     cmd("label", cmd_label, "set the printed page number of a position (auto = automatic)", project, pos, ("label", {}))
