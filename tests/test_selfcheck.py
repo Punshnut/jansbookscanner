@@ -26,6 +26,17 @@ with tempfile.TemporaryDirectory() as d:
     check("a wrong page count is found", any("expected 4" in p["text"] for p in r["problems"]))
     r = SC.check({"color": d / "a.pdf"}, 3, ocr=True)
     check("a missing text layer is found", any("text layer" in p["text"] for p in r["problems"]))
+    with zipfile.ZipFile(d / "b.epub", "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", "<container/>")
+        z.writestr("book.opf", "<package/>")
+        z.writestr("good.xhtml", "<html><p><b>a</b></p></html>")
+        z.writestr("bad.xhtml", "<html><p><b>a<i>b</b>c</i></p></html>")
+    found = [x["text"] for x in SC._epub(d / "b.epub") if x["level"] == "bad"]
+    check("a chapter that no reader can open is found", len(found) == 1 and "bad.xhtml" in found[0])
+    from bookscan.output.library import nested
+    check("runs that overlap are put one inside the other", nested("<b>x<i>y</b>z</i> <a href='#k'>w</a></i>") == "<b>x<i>y</i></b><i>z</i> <a href='#k'>w</a>")
+    check("what is in order stays", nested("<b><i>x</i></b> a<br/>b") == "<b><i>x</i></b> a<br/>b")
     (d / "e.md").write_text("")
     check("an empty file is found", SC.check({"fulltext": d / "e.md"}, 3)["problems"][0]["text"] == "the file is empty")
     with zipfile.ZipFile(d / "b.epub", "w") as z:

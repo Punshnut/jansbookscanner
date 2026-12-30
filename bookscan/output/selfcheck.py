@@ -7,11 +7,13 @@ and in the quality report. Nothing is changed here, the check only reads."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import zipfile
 from pathlib import Path
+from xml.parsers import expat
 
 from ..core.log import swallowed
 
@@ -97,6 +99,14 @@ def _pdf(path: Path, pages: int | None, text: bool, marks: dict | None = None) -
     return found
 
 
+def _well_formed(data: bytes) -> bool:
+    try:
+        expat.ParserCreate().Parse(data, True)
+        return True
+    except expat.ExpatError:
+        return False
+
+
 def _epub(path: Path) -> list[dict]:
     name, found = path.name, []
     try:
@@ -119,6 +129,9 @@ def _epub(path: Path) -> list[dict]:
                     found.append(_problem(name, "warn", "no title in the package file"))
             if not any(n.endswith((".xhtml", ".html")) for n in names):
                 found.append(_problem(name, "bad", "no content pages"))
+            broken = [n for n in names if n.endswith((".xhtml", ".opf", ".ncx")) and not _well_formed(z.read(n))]
+            if broken:
+                found.append(_problem(name, "bad", f"{len(broken)} chapter(s) are not well-formed and may stay empty in a reader, first: {broken[0]}"))
     except (zipfile.BadZipFile, OSError) as e:
         found.append(_problem(name, "bad", f"does not open: {str(e)[:120]}"))
     return found
@@ -134,7 +147,8 @@ def _epubcheck(path: Path) -> list[dict]:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "result.json"
         try:                                               # the result as JSON: the text of the program follows the language of the computer, the numbers do not
-            r = subprocess.run([exe, str(path), "--json", str(out)], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([exe, str(path), "--json", str(out)], capture_output=True, text=True, timeout=300,
+                               env={**os.environ, "JAVA_TOOL_OPTIONS": f"{os.environ.get('JAVA_TOOL_OPTIONS', '')} -Duser.language=en".strip()})      # its messages in the language of the report
         except (OSError, subprocess.SubprocessError) as e:
             return [_problem(path.name, "warn", f"epubcheck did not run: {str(e)[:80]}")]
         try:

@@ -19,7 +19,9 @@ from .presence import HAND_ON_PAGE, HAND_ON_TEXT, SAME_PAGE, UNJUDGED, hand_bloc
 import os
 
 from ..imaging import foldout as FO
-from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine, stitch_spine
+from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine
+from ..imaging.spinejoin import stitch as stitch_spine
+from ..imaging.closed import judge
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
 from ..core import fatigue as FT
@@ -834,6 +836,8 @@ class ScanEngine:
         if special and not (Q.analyze(img, full_sharpness=False).touches
                             or max(glare_share(img, self.layout).values(), default=0.0) >= GLARE_WORTH_IT):
             return                      # the whole picture is there and clear: one capture is enough
+        if special and self.layout == "double" and judge(img, False, False)[0]:
+            return                      # a closed book, not a map: further shots of it find together on their own
         if special:
             part = max(special, key=special.get)
             self.shift_pending = {"scan": cid, "part": part, "pos": self._page_pos(cid, part), "reason": "coloured page (map/poster/graphic)"}

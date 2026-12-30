@@ -15,6 +15,9 @@ import numpy as np
 
 from ..core.log import swallowed
 from ..imaging.closed import lend
+from ..imaging.covershot import cut_out
+from ..imaging.spine import flatten_spine
+from ..imaging.spinejoin import fits
 
 SAME_COVER = 30          # consistent feature matches from which two pictures show the same cover
 
@@ -28,12 +31,18 @@ def _info(project, cid: int) -> dict:
 
 
 def _picture(project, page) -> np.ndarray | None:
-    """The straightened cover if it has been made, else the camera picture."""
-    for f in (project.root / "cache" / "processed" / f"{page.key}_flat.jpg", project.root / page.file):
-        img = cv2.imread(str(f), cv2.IMREAD_REDUCED_GRAYSCALE_2) if f.is_file() else None
-        if img is not None:
-            return img
-    return None
+    """The straightened cover if it has been made, else the book cut out of the camera picture: with the table around it, front and back
+    would look alike by the grid of the mat they lie on."""
+    flat = project.root / "cache" / "processed" / f"{page.key}_flat.jpg"
+    img = cv2.imread(str(flat), cv2.IMREAD_REDUCED_GRAYSCALE_2) if flat.is_file() else None
+    if img is not None:
+        return img
+    raw = project.root / page.file
+    img = cv2.imread(str(raw), cv2.IMREAD_REDUCED_COLOR_2) if raw.is_file() else None
+    if img is None:
+        return None
+    img = flatten_spine(img) if (page.overrides or {}).get("mode") == "spine" else cut_out(img, (page.overrides or {}).get("cover_ratio"), quick=True)[0]
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
 
 def same_cover(a: np.ndarray, b: np.ndarray) -> bool:
@@ -53,6 +62,10 @@ def same_cover(a: np.ndarray, b: np.ndarray) -> bool:
     dst = np.float32([kb[m.trainIdx].pt for m in pairs])
     _, inliers = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
     return inliers is not None and int(inliers.sum()) >= SAME_COVER
+
+
+def _same(side: str, a: np.ndarray | None, b: np.ndarray | None) -> bool:
+    return a is not None and b is not None and (same_cover(a, b) or side == "spine" and fits(a, b))
 
 
 def _has_title(project, page, title: str) -> bool:
@@ -87,10 +100,10 @@ def _quality(project, cid: int) -> tuple[float, int]:
     return float((_info(project, cid).get("report") or {}).get("score") or 0.0), cid
 
 
-def sides(project, outer: list) -> dict[int, str]:
+def sides(project, outer: list, pictures: dict | None = None) -> dict[int, str]:
     """capture id -> "front" | "back" | "spine" for the outer captures, oldest first."""
     title = str(project.metadata().get("title") or "")
-    pictures = {p.capture_id: _picture(project, p) for p in outer}
+    pictures = pictures or {p.capture_id: _picture(project, p) for p in outer}
     out: dict[int, str] = {}
     open_ = []
     ours = {p.capture_id for p in outer}
@@ -152,7 +165,8 @@ def arrange(project) -> dict:
     if not outer and not flaps:
         return result
     try:
-        side = sides(project, outer)
+        pictures = {p.capture_id: _picture(project, p) for p in outer}
+        side = sides(project, outer, pictures)
         by_cid = {p.capture_id: p for p in outer}
         chosen: dict[str, list] = {"front": [], "spine": [], "back": []}
         for name in chosen:
@@ -162,19 +176,16 @@ def arrange(project) -> dict:
             by_hand = [p for p in group if (p.overrides or {}).get("cover_side_by") == "hand"]
             best = max(by_hand or group, key=lambda p: _quality(project, p.capture_id))
             chosen[name].append(best)
-            for p in group:
-                if p is best:
-                    continue
-                a, b = _picture(project, best), _picture(project, p)
-                if a is not None and b is not None and same_cover(a, b):
-                    if name == "spine":
-                        project.trash_capture(p.capture_id)      # an earlier or weaker picture of the same thing
-                    else:
-                        lend(project, best, p)                   # its picture still helps where the lamp stood in the better one
+            known, rest = [best], [p for p in group if p is not best]
+            for a in known:                                      # grows: a shot of the lower end of the spine may be alike only to one of its middle
+                for p in list(rest):
+                    if _same(name, pictures[a.capture_id], pictures[p.capture_id]):
+                        lend(project, best, p)                   # its picture still helps: where the lamp stood in the better one, or with the other end of the spine
                         result["changed"] = True
-                    result["superseded"].append(p.capture_id)
-                else:
-                    chosen[name].append(p)                       # something else: kept beside it, somebody decides
+                        result["superseded"].append(p.capture_id)
+                        known.append(p)
+                        rest.remove(p)
+            chosen[name] += rest                                 # something else: kept beside it, somebody decides
         for name, group in chosen.items():
             for p in group:
                 ov = dict(p.overrides or {})

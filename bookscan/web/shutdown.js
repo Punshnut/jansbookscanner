@@ -43,7 +43,17 @@ async function shutDown(fromTerminal = false) {
   closingShown = true;
   closeModal(); stopPreview();
   const cover = closingCover(t("Shutting down"), 6, "");
-  const show = (pct, text) => { $("#sdBar").style.width = pct + "%"; $("#sdStep").textContent = text; };
+  let at = -1;
+  /** The bar glides: at once to what is done, then on slowly towards the end of the step that runs, so that it never stands still and never jumps. */
+  const show = (pct, text, next = pct) => {
+    if (pct !== at) {
+      at = pct;
+      const bar = $("#sdBar"), slow = next > pct;
+      bar.style.setProperty("--glide", slow ? "4s" : ".6s");
+      bar.style.width = (slow ? pct + 0.85 * (next - pct) : pct) + "%";
+    }
+    $("#sdStep").textContent = text;
+  };
   const done = () => {
     endExtras(cover.querySelector(".card"));
     show(100, t("You can close the browser now. The terminal may need a few more seconds."));
@@ -53,7 +63,8 @@ async function shutDown(fromTerminal = false) {
   let state = fromTerminal === true ? await fetch("/api/shutdown").then((r) => r.json()).catch(() => null) : await api("shutdown", "POST", {}).catch(() => null);
   if (!state) { closingShown = false; return cover.remove(); }
   while (state) {
-    show(Math.max(6, Math.round((100 * state.done) / Math.max(1, state.total))), (CLOSE_STEP()[state.step] || state.step) + " …");
+    const part = 100 / Math.max(1, state.total);
+    show(Math.max(6, Math.round(part * state.done)), (CLOSE_STEP()[state.step] || state.step) + " …", Math.min(96, part * (state.done + 1)));
     if (state.done >= state.total) break;
     await new Promise((r) => setTimeout(r, 300));
     state = await fetch("/api/shutdown").then((r) => r.json()).catch(() => null);      // gone: closed

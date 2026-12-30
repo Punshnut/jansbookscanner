@@ -102,6 +102,9 @@ shots it already has give together and stops asking as soon as that is enough. I
 front flap, pages, back flap, spine, back cover.
 
 ## Book covers and reflections
+Take as many pictures of the covers and the spine as you like, in any order: every shot of one side becomes one picture (the clearest gives the colours, the one that shows all of the
+book the outline), a spine is joined from its parts, and the shots that are used up go to the bin, from where they can be taken back.
+
 - **Cover:** closed book, straightened to its outline, colours kept. The mode switches back after one capture. The live
   picture shows the outline beforehand, with reflections that hide print and a note when the book reaches out of the picture.
 - **Glossy:** no light or object correction.

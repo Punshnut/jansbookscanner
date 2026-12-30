@@ -132,9 +132,67 @@ def _open_again(project) -> None:
             project.db.execute("UPDATE pages SET status='ok' WHERE capture_id=? AND part='R'", (row["id"],))
 
 
+def _joined_by_itself(project) -> set[tuple[int, int]]:
+    """Pairs of captures the scan joined on its own, because it took the first for a map (events.jsonl); pages joined by hand are not among them."""
+    out, asked, last = set(), None, None
+    try:
+        with open(project.root / "events.jsonl", encoding="utf-8") as fh:
+            for line in fh:
+                if '"saved"' not in line and '"shift_' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                kind = ev.get("kind")
+                if kind == "saved":
+                    last = ev.get("scan")
+                elif kind == "shift_needed":
+                    asked = ev.get("scan") if ev.get("part") else None
+                elif kind == "shift_done" and ev.get("positions") and asked and last:
+                    out.add((asked, last))
+                    asked = None
+    except OSError:
+        pass
+    return out
+
+
+def undo_joins(project) -> int:
+    """Closed books that the scan took for a map and joined to the next picture: each is a picture of its own again, and is then told apart like any other."""
+    rows = project.db.execute("SELECT p.id, p.capture_id, p.overrides, c.file, c.info FROM pages p JOIN captures c ON c.id=p.capture_id "
+                              "WHERE p.status='ok' AND c.status='ok' AND c.layout='double' AND p.overrides LIKE '%\"stitch%'").fetchall()
+    rows = [r for r in rows if not json.loads(r["info"] or "{}").get("join_checked")]
+    if not rows:
+        return 0
+    pairs, n, seen = _joined_by_itself(project), 0, {}
+
+    def closed(row) -> bool:
+        cid = row["capture_id"]
+        if cid not in seen:
+            img = cv2.imread(str(project.root / row["file"]))
+            seen[cid] = img is not None and judge(img, False, False)[0] is not None
+        return seen[cid]
+
+    here = {r["capture_id"]: r for r in rows}
+    for row in rows:
+        ov, info = json.loads(row["overrides"]), json.loads(row["info"] or "{}")
+        info["join_checked"] = True
+        project.db.execute("UPDATE captures SET info=? WHERE id=?", (json.dumps(info), row["capture_id"]))
+        pair = next((x for x in pairs if row["capture_id"] in x), None)
+        if pair is None or set(ov) - {"mode", "stitch", "stitch_into", "glare_with"}:
+            continue
+        if not all(closed(here[c]) for c in pair if c in here):       # (the other one may have found its place as a cover already)
+            continue
+        ov = {"glare_with": ov["glare_with"]} if ov.get("glare_with") else None
+        project.db.execute("UPDATE pages SET overrides=? WHERE id=?", (json.dumps(ov) if ov else None, row["id"]))
+        n += 1
+    return n
+
+
 def mark_covers(project) -> list[int]:
     """Looks once at every new double-page capture with little paper in it; returns the captures turned into covers."""
     _open_again(project)
+    undo_joins(project)
     rows = project.db.execute("SELECT id, file, info FROM captures WHERE status='ok' AND layout='double' ORDER BY id").fetchall()
     found, sides = [], []
     _thick_spines(project)

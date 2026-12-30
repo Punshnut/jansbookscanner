@@ -149,6 +149,26 @@ def _note_hits(root: Path, rx: re.Pattern, limit: int) -> list[dict]:
     return hits
 
 
+def nested(text: str) -> str:
+    """Marks that overlap put one inside the other: stars that were read as text (addresses hidden as "*:*:9E") can open a bold run within an italic one
+    and close it outside, and a reader of electronic books refuses the whole chapter then."""
+    out, at, opened = [], 0, []
+    for m in re.finditer(r"<(/?)(b|i|a)\b[^>]*>", text):
+        out.append(text[at:m.start()])
+        at = m.end()
+        if not m.group(1):
+            opened.append((m.group(2), m.group(0)))
+            out.append(m.group(0))
+            continue
+        k = next((k for k in range(len(opened) - 1, -1, -1) if opened[k][0] == m.group(2)), None)
+        if k is None:
+            continue                                           # closes nothing
+        above = opened[k + 1:]
+        out += [f"</{t}>" for t, _ in reversed(above)] + [m.group(0)] + [tag for _, tag in above]
+        opened[k:] = above
+    return "".join([*out, text[at:], *(f"</{t}>" for t, _ in reversed(opened))])
+
+
 def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> list[str]:
     """XHTML of page `n` of the full text: the page break anchor and its paragraphs."""
     out = [f'<span epub:type="pagebreak" role="doc-pagebreak" id="p{n}" title="{html.escape(label)}" aria-label="{html.escape(label)}"></span>']
@@ -173,12 +193,12 @@ def _page_html(n: int, label: str, text: str, blocks: dict, cite_rx: list) -> li
             esc = esc.replace("  \n", "<br/>")                     # line under line (lists, contents, figure blocks)
             if para.startswith("&gt; ") or esc.startswith("&gt; "):   # a picture's place in the text
                 esc = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc).replace("<br/>&gt; ", "<br/>")[5:]
-                out.append(f'<aside class="figure"><p>{esc}</p></aside>')
+                out.append(f'<aside class="figure"><p>{nested(esc)}</p></aside>')
                 continue
             esc = re.sub(r"\*\*\*(\S|\S.*?\S)\*\*\*", r"<b><i>\1</i></b>", esc)           # the italic and bold runs of the full text
             esc = re.sub(r"\*\*(\S|\S.*?\S)\*\*", r"<b>\1</b>", esc)
             esc = re.sub(r"(?<![\w*])\*(\S|\S.*?\S)\*(?![\w*])", r"<i>\1</i>", esc)
-            out.append(f"<p>{esc}</p>")
+            out.append(f"<p>{nested(esc)}</p>")
     return out
 
 

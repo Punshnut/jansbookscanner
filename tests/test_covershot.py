@@ -79,5 +79,64 @@ check("covers go their own way, pages the usual one", P.work_of(args) is C.strai
 U_was, P.GEOMETRY_VERSION = P.GEOMETRY_VERSION, "other"
 check("and do not hang on the version of the pages", P.capture_job(p, p.settings(), p.pages(), None, None)[1] == h)
 P.GEOMETRY_VERSION = U_was
+
+# a cover without the lamp gives everything it shows, not only the spots that are blown out
+clear = shot(cover, -2.0)
+check("a clear shot clears the cover", float((C.glare_map(C.together([a, clear])) > 0).mean()) < 0.002)
+other = cv2.flip(cover, 1)
+check("another cover is never laid over it", C._over(C.cut_out(a)[0], C.cut_out(shot(other))[0]) is None)
+
+# the scan took a closed book for a map and joined two shots of it by itself: taken apart again; what was joined by hand stays
+from bookscan.output import covers  # noqa: E402
+
+
+def joined(name, log):
+    q = Project.create(name)
+    c = [q.add_capture(cv2.imencode(".jpg", x)[1].tobytes(), None, "manual", "double", {"report": {"score": 50.0, "coverage": 0.2}})[0] for x in (a, clear)]
+    q.set_stitch([1, 3])
+    if log:
+        rows = [{"kind": "saved", "scan": c[0]}, {"kind": "shift_needed", "scan": c[0], "part": "L"}, {"kind": "saved", "scan": c[1]}, {"kind": "shift_done", "positions": [1, 3]}]
+        (q.root / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+    closed.mark_covers(q)
+    covers.arrange(q)
+    out = [(x.part, sorted(x.overrides or {})) for x in q.pages()]
+    q.db.close()
+    return out
+
+
+one = joined("Joined", True)
+check("two shots of a cover joined as a map become one cover", len(one) == 1 and one[0][0] == "F" and "stitch" not in one[0][1] and "glare_with" in one[0][1], one)
+by_hand = joined("By hand", False)
+check("pages joined by hand stay joined", len(by_hand) == 4 and "stitch" in by_hand[0][1], by_hand)
+
+# a spine too long for one picture: every shot shows another part of it
+from bookscan.imaging import spinejoin as J  # noqa: E402
+rng = np.random.default_rng(5)
+long = np.full((3000, 240, 3), (40, 40, 200), np.uint8)
+for y in range(80, 2900, 90):
+    cv2.putText(long, "".join(chr(int(k)) for k in rng.integers(65, 90, 4)), (int(rng.integers(5, 60)), y), cv2.FONT_HERSHEY_SIMPLEX, 1.9, (240, 240, 240), 5)
+long[2700:] = (225, 225, 230)                                                             # a light label at the foot, as libraries put it there
+
+
+def standing(y0):
+    img = np.full((1500, 2000, 3), 28, np.uint8)
+    img[:, 880:1120] = long[y0:y0 + 1500]
+    return img
+
+
+parts = [standing(y) for y in (0, 750, 1500)]
+whole = J.stitch(parts)
+check("the spine is joined from all its parts", abs(whole.shape[0] / whole.shape[1] - 3000 / 240) < 0.6, whole.shape)
+flat = [x[:, 880:1120] for x in parts]
+check("neighbouring parts are known as one spine, another spine is not", J.fits(flat[0], flat[1]) and J.fits(flat[1], flat[2]) and not J.fits(flat[0], cv2.flip(flat[1], 1)))
+# front and back on the same mat, no straightened picture yet: the grid they lie on does not make them alike
+q = Project.create("Mat")
+for x in (cover, art()[::-1, ::-1].copy()):
+    q.add_capture(cv2.imencode(".jpg", shot(x))[1].tobytes(), None, "manual", "single", {"report": {"score": 50.0}})
+for x in q.pages():
+    q.update_page(x.id, overrides={"mode": "cover"})
+pics = [covers._picture(q, x) for x in q.pages()]
+check("only the book is compared, not the mat", all(abs(x.shape[1] / x.shape[0] - 900 / 1300) < 0.03 for x in pics), [x.shape for x in pics])
+q.db.close()
 print("Result:", "all ok" if not bad else f"{bad} wrong")
 sys.exit(1 if bad else 0)
