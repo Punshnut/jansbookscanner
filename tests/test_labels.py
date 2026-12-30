@@ -2,6 +2,21 @@
 from bookscan.text import ocr as O
 
 
+def plates():
+    """A PDF does not count on over plates without a number."""
+    import pikepdf
+
+    from bookscan.output.export import _labels_to_pdf
+    pdf = pikepdf.new()
+    want = ["i", "ii", "1", "2", None, None, None, "3", "4", "Foldout 1", "5"]
+    for _ in want:
+        pdf.add_blank_page()
+    _labels_to_pdf(pdf, want)
+    got = [str(p.label) for p in pdf.pages]
+    assert got == [w or "" for w in want], got
+    print("plates have no number ok")
+
+
 def main():
     n = 90
     raw = []
@@ -99,6 +114,7 @@ if __name__ == "__main__":
     no_roman_inside()
     leaves_turned_at_once()
     main()
+    plates()
     stray_number_in_a_line()
     running_heads()
     plates_with_a_spread()

@@ -135,6 +135,7 @@ class Issue:
     params: dict = field(default_factory=dict)
 
 
+BLANK_SHARE = 0.0025       # share of dark marks below which a blank page is really blank (four books: blank pages up to 0.002, the emptiest page of text 0.0028)
 PRINT_LOST = 0.01          # share of the print that may vanish in processing before it is reported (healthy pages: 0)
 SIDES = {"L": {"left": "outer", "top": "top", "bottom": "bottom"}, "R": {"right": "outer", "top": "top", "bottom": "bottom"}}
 
@@ -187,7 +188,8 @@ def page_issues(f: dict, raw: dict | None, size_ref: tuple[float, float] | None,
     slope = f.get("measure", {}).get("margin_slope", 0.0)
     if slope > 0.035 and f.get("measure", {}).get("mode") == "normal":
         out.append(("warn", "crooked", {}))
-    if (li.get("print_lost") or 0.0) > PRINT_LOST:
+    # (a blank page has no print to lose: the few dark specks on it are the cut, the mat or a finger nail; the share is measured before anything is filled)
+    if (li.get("print_lost") or 0.0) > PRINT_LOST and not (me["ptype"] == "blank" and (li.get("print_share") or 0.0) < BLANK_SHARE):
         out.append(("error", "print_removed", {"pct": li["print_lost"] * 100}))
     core = li.get("occluded_core", 0.0)
     if li.get("kept_back"):                      # hand or picture mistaken for an object: nothing was deleted

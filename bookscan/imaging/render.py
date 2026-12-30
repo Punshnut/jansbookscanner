@@ -346,11 +346,27 @@ def paper_level(color: np.ndarray, imgmask: np.ndarray | None = None) -> float:
 PALE_PRINT = 0.76       # share of the paper white: print that came out pale (out of focus, a fine line) still has a darker core than this, the other side of the sheet never has
 
 
-def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None) -> np.ndarray:
+def dark_ground(img: np.ndarray, imgmask: np.ndarray, black: float) -> float | np.ndarray:
+    """The black point, pixel by pixel where a picture has a large ground that is darker than the book's black (a plot or a screen, white on black): there it is the
+    level of that ground, else its fine pale lines, only a little lighter than the ground, would go down with it. One number where there is no such picture."""
+    if not imgmask.any():
+        return black
+    h, w = img.shape[:2]
+    small = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (max(1, w // 8), max(1, h // 8)), interpolation=cv2.INTER_AREA)
+    inside = cv2.resize(imgmask, small.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    ground = cv2.medianBlur(small, 31).astype(np.float32) + 3.0                # (31 of these pixels are about an inch; the grain stays below it)
+    ground[~inside] = black
+    if float((ground < black - 4).mean()) < 0.004:
+        return black
+    ground = cv2.GaussianBlur(np.minimum(ground, black), (0, 0), 3)
+    return cv2.resize(ground, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+
+
+def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None, printed: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
     """The print of the other side of the sheet shows through as faint, thin grey strokes in the margins and between the lines. After the
     tones are stretched they sit a little below the paper white; a text recognition reads them as words. Thin, faintly dark marks that are
-    far from real ink go back to paper. Kept: everything near print, dark or pale (its soft edges), large faint areas (shading of a table, a tint)
-    and picture areas. `f` is the toned float image (paper about 252)."""
+    far from real ink go back to paper. Kept: everything near print, dark or pale (its soft edges), tinted areas and long printed lines, also pale ones
+    (`paperclean.design`), and picture areas. `f` is the toned float image (paper about 252)."""
     gray = f.mean(axis=2) if f.ndim == 3 else f
     dark, ink = gray < 0.55 * 252, gray < PALE_PRINT * 252
     x = np.nonzero(dark[dark.mean(axis=1) < 0.4])[1]     # (a dark band at the head runs to the cut and says nothing about the column)
@@ -359,14 +375,14 @@ def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None) -> np
         pad = 0.006 * gray.shape[1]
         ink[:, : max(0, int(a - pad))] = dark[:, : max(0, int(a - pad))]
         ink[:, int(b + pad):] = dark[:, int(b + pad):]
-    ink = cv2.dilate(ink.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    tint, rule = (cv2.resize(m, gray.shape[1::-1], interpolation=cv2.INTER_NEAREST) for m in (printed or PCL.design(np.clip(f, 0, 255).astype(np.uint8), imgmask)))
+    ink = cv2.dilate((ink | (rule > 0)).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
     faint = ((gray < 0.965 * 252) & (ink == 0)).astype(np.uint8)
     if imgmask is not None and imgmask.any():
         faint[imgmask > 0] = 0
     if not faint.any():
         return f
-    area = cv2.morphologyEx(faint, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31)))     # a field, not a stroke: shading stays
-    lift = faint & (cv2.dilate(area, np.ones((9, 9), np.uint8)) == 0)
+    lift = faint & (cv2.dilate(tint, np.ones((9, 9), np.uint8)) == 0)
     w = cv2.GaussianBlur(cv2.dilate(lift, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2.0)
     w = np.minimum(1.0, w * 1.5) * (1.0 - np.clip(cv2.GaussianBlur(ink.astype(np.float32), (0, 0), 3.0) * 1.0, 0, 1))
     paper = np.array([252.0, 252.0, 252.0], np.float32)
@@ -392,11 +408,13 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     # denoise (camera noise, mostly from brightened shadow areas)
     den = cv2.fastNlMeansDenoisingColored(color, None, q["denoise"], q["denoise"], 5, 15) if q["denoise"] > 0 else color
     # tones: book-wide black point -> 12, paper -> 252
-    f = den.astype(np.float32)
+    f, printed = den.astype(np.float32), None
     if not q.get("picture"):                        # covers, maps, posters keep their own tones
         white = paper_level(den, imgmask)
-        f = np.clip((f - black) / (white - black), 0, 1.1) * 240.0 + 12.0
-        f = suppress_showthrough(f, imgmask)
+        low = dark_ground(den, imgmask, black)
+        f = np.clip((f - low) / (white - low), 0, 1.1) * 240.0 + 12.0
+        printed = PCL.design(np.clip(f, 0, 255).astype(np.uint8), imgmask)       # tinted boxes and lines: they are no veil
+        f = suppress_showthrough(f, imgmask, printed)
     # picture areas: a little more colour
     if imgmask.any():
         hsv = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -405,7 +423,7 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
         f = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
     col = np.clip(f, 0, 255).astype(np.uint8)
     level = q.get("paper_clean") if not q.get("picture") else None          # covers, maps and posters keep their own surface
-    veil = PCL.prepare(col, imgmask, level) if level else None             # the veil of the page: light, tint, stains (imaging/paperclean.py)
+    veil = PCL.prepare(col, imgmask, level, printed=printed) if level else None             # the veil of the page: light, tint, stains (imaging/paperclean.py)
     W2, H2 = int(round(cw * up_c)), int(round(ch * up_c))
     col_up = cv2.resize(col, (W2, H2), interpolation=cv2.INTER_LANCZOS4) if up_c != 1 else col
     col_up = unsharp(col_up, 1.0 * up_c, q["sharpen"] * (0.4 if q.get("picture") else 1.0))

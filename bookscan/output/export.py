@@ -58,7 +58,8 @@ RUNNING = "export.running"      # file in cache/ while an export is under way
 
 
 def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
-    """PDF page labels: roman (r) / arabic (D), continued consecutively."""
+    """PDF page labels: roman (r) / arabic (D), continued consecutively. A page without a number (a plate) has none here either: without an entry of its own
+    the reader would go on counting over it, and the numbers behind the plates would come twice."""
     nums = []
     prev_style, prev_val, prev_i = None, None, 0
     for i, lab in enumerate(labels):
@@ -75,6 +76,9 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
                     prev_style = None
                     continue
         if style is None:
+            if prev_style is not None:
+                nums += [i, pikepdf.Dictionary()]
+                prev_style = None
             continue
         if style != prev_style or prev_val is None or val != prev_val + (i - prev_i):
             nums += [i, pikepdf.Dictionary(S=pikepdf.Name("/" + style), St=val)]
