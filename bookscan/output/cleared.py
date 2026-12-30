@@ -15,7 +15,7 @@ import numpy as np
 
 from ..core.log import swallowed
 from ..core.memo import Memo
-from ..imaging.redact import blacken
+from ..imaging.redact import blacken, remember
 from ..core import copies as COPIES
 from ..core import finished as FIN
 
@@ -81,6 +81,7 @@ def purge(root: Path, name: str, key: str, rects: list, raw: str = "", export_di
     for flat in (cache / "processed" / f"{key}_flat.jpg", cache / "processed" / "prior" / f"{key}_flat.jpg"):
         if flat.is_file():
             blacken(flat, rects)
+    remember(root, key, cache / "processed" / f"{key}_flat.jpg")            # the areas are found again by it if the page comes out differently one day
     old = [f for d in ("ocr", "render", "preview", "emphasis", "reflow", "thumbs") for f in (cache / d).glob(f"{key}[._]*")]
     old += [cache / f"{n}.json" for n in ("science", "toc", "figures", "outline", "qr")]        # lists with words of all pages: made again by the next check or export
     old += [root / "debug" / n for n in ("overlay.jpg", "flipbook.mp4", "flipbook.txt")]
@@ -144,9 +145,9 @@ def _look(page, box: tuple) -> tuple[bool, bool]:
     return bool(part.size == 0 or float(np.mean(part)) <= DARK), len(words) < 2
 
 
-def verify(project, pages: list, entries: list, canvas, dpi: float, pdfs: dict[str, Path]) -> dict | None:
+def verify(project, pages: list, entries: list, canvas, dpi: float, pdfs: dict[str, Path], empty: set[int] = frozenset()) -> dict | None:
     """Opens every new PDF and looks at each blacked-out area. {areas, pages, files, doubt: [{pos, file, why}]}, kept as a record; None for a
-    book without such areas."""
+    book without such areas. empty: positions of the pages the files leave out."""
     marked = [(i, p) for i, p in enumerate(pages) if (p.overrides or {}).get("redact")]
     if not marked:
         (project.root / "cache" / RECORD).unlink(missing_ok=True)
@@ -159,11 +160,11 @@ def verify(project, pages: list, entries: list, canvas, dpi: float, pdfs: dict[s
             doc = pdfium.PdfDocument(str(f))
             files.append(Path(f).name)
             for i, p in marked:
-                page = doc[i]
+                page = doc[i - sum(k < i for k in empty)]
                 for rect in p.overrides["redact"]:
-                    black, empty = _look(page, _rect_on_page(entries[i], rect, canvas, dpi))
-                    if not (black and empty):
-                        doubt.append({"pos": i + 1, "file": Path(f).name, "why": "text" if not empty else "picture"})
+                    black, clear = _look(page, _rect_on_page(entries[i], rect, canvas, dpi))
+                    if not (black and clear):
+                        doubt.append({"pos": i + 1, "file": Path(f).name, "why": "text" if not clear else "picture"})
                 page.close()
         except Exception:  # noqa: BLE001 - what could not be looked at is not confirmed
             swallowed("cleared.verify")

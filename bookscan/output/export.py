@@ -34,8 +34,10 @@ from ..core import progress as PG
 from . import extras, figures_out
 from . import pdfa, tagging
 from . import chapters as CH
+from . import emptypages as EMPTY
 from . import notes as NT
-from ..imaging import redact
+from ..imaging import printkept, redact
+from . import handwork
 from ..imaging import pipeline as P
 from ..imaging.render import unsharp
 from ..core import refused
@@ -91,10 +93,10 @@ def _labels_to_pdf(pdf: pikepdf.Pdf, labels: list[str | None]):
 
 
 def _retouched(res, pages: list) -> str:
-    """Positions of the pages on which objects were taken out and the paper filled in, e.g. "3, 7"; empty if none.
+    """Positions of the pages on which objects were taken out and the paper filled in, e.g. "3, 7-12"; empty if none.
     Written into the PDFs, so that a reader knows where the picture is not what the camera saw."""
-    hit = [str(i) for i, p in enumerate(pages, 1) if (res.feats.get(p.key, {}).get("light") or {}).get("occluded", 0) > 0.002 or (p.overrides or {}).get("retype")]
-    return ", ".join(hit)
+    hit = [i for i, p in enumerate(pages, 1) if (res.feats.get(p.key, {}).get("light") or {}).get("occluded", 0) > 0.002 or (p.overrides or {}).get("retype")]
+    return handwork.spans(hit)
 
 
 def language_code(name: str | None) -> str:
@@ -147,6 +149,10 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
     pdf.docinfo["/Subject"] = desc
     if meta.get("retouched"):
         pdf.docinfo["/Retouched"] = f"areas filled in on pages {meta['retouched']}"
+    if meta.get("edited"):
+        pdf.docinfo["/EditedByHand"] = f"pages - {meta['edited']}"
+    if meta.get("unaltered"):
+        pdf.docinfo["/ImageProcessing"] = meta["unaltered"]
     pdf.docinfo["/Creator"] = STAMP.tool()
     pdf.docinfo["/Producer"] = STAMP.producer("img2pdf, Tesseract, pikepdf")
 
@@ -154,6 +160,7 @@ def _set_metadata(pdf: pikepdf.Pdf, meta: dict, variant: str, n_pages: int):
 def _page_rect(e: dict, canvas, dpi: float) -> tuple[float, float, float, float]:
     """Rectangle (llx, lly, w, h) in PDF points where the flat page of entry `e` sits on its PDF page."""
     cw, ch = canvas
+    dpi = dpi * e.get("nearer", 1.0)
     pl = e["place"]
     fw, fh = e["flat_size"]
     ch_e = (pl.get("canvas") or [cw, ch])[1]
@@ -231,6 +238,8 @@ def _chunk_signature(entries: list[dict], variant: str, canvas, dpi: float) -> s
         h.update(json.dumps([e["key"], str(img), st.st_size, st.st_mtime_ns, e["renders"].get(f"dpi_{variant}"), e["place"],
                              e["flat_size"]], default=str).encode())
         h.update(str(e.get("textsig")).encode())
+        if "nearer" in e:
+            h.update(str(e["nearer"]).encode())
     return h.hexdigest()[:20]
 
 
@@ -553,6 +562,21 @@ def _pdf_entries(res, pages: list, hocrs: dict, ocr_out: dict, ocr_text_pdf: dic
                         "flat_size": (f["measure"]["W"], f["measure"]["H"]), "measure": f["measure"],
                         "textsig": stable_hash(hocrs[p.key].words, hocrs[p.key].page) if p.key in hocrs else None,
                         "textpdf": str(ocr_text_pdf.get(p.key) or (ocr_out[p.key].with_suffix(".pdf") if p.key in ocr_out else "")) or None})
+    return _true_height(entries, [outside_role(p) for p in pages], lay["canvas"][1])
+
+
+def _true_height(entries: list[dict], roles: list, page_height: float) -> list[dict]:
+    """A spine is held up to the camera and so comes out larger than the book lying below it. In the PDF it gets the height of the cover; the picture keeps every pixel.
+    Several spine pictures share one factor: a piece of a spine does not grow to the height of a whole one."""
+    heights = {role: [e["flat_size"][1] * e["place"].get("scale_y", e["place"]["scale"]) for e, x in zip(entries, roles) if x == role] for role in ("cover", "spine")}
+    if not heights["spine"]:
+        return entries
+    nearer = max(heights["spine"]) / (heights["cover"][0] if heights["cover"] else page_height)
+    if nearer <= 1.02:                                    # shorter than the cover: perhaps only a part of it is in the picture
+        return entries
+    for i, (e, role) in enumerate(zip(entries, roles)):
+        if role == "spine":
+            entries[i] = {**e, "nearer": round(nearer, 4), "renders": {k: v * nearer if k.startswith("dpi_") else v for k, v in e["renders"].items()}}
     return entries
 
 
@@ -605,17 +629,31 @@ def _watermark(s: dict, pages: list, entries: list, hocrs: dict, canvas, dpi: fl
         return {}
 
 
+def _save_giving_way(pdf, out: Path, stage: str, total: int) -> None:
+    """Writes the PDF so that the rest of the program goes on meanwhile. The library holds the interpreter while it writes, which with a big book on a slow disk
+    stopped every answer of the web interface for more than a minute; at every percent it calls back, and there the others get their turn (and a cancel its effect)."""
+    half = total // 2
+
+    def turn(percent: int) -> None:
+        time.sleep(0.002)
+        PG.report(stage, half + (total - half) * min(100, int(percent)) // 100, total)
+    try:
+        pdf.save(out, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, progress=turn)
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+
+
 def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels_pdf: list, outline: list, toc, reg_plan, pages: list,
-                hocrs: dict, canvas, dpi: float, meta: dict, suffix: str, heads: list | None = None) -> tuple[dict, set]:
+                hocrs: dict, canvas, dpi: float, meta: dict, suffix: str, heads: list | None = None, empty: set[int] = frozenset()) -> tuple[dict, set]:
     """Assemble one PDF per variant from cached blocks and add metadata, page labels, links, bookmarks and notes.
 
+    empty: positions of the pages that are left out of the files; everything is furnished with them in place, then they go, so that links and bookmarks fit.
     A `suffix` marks a page range: those PDFs get no links. Returns (outputs, names of the blocks in use).
     """
     name, root = project.name, project.root
     partial = bool(suffix)
-    tmp = root / "cache" / "pdfchunks"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
+    shutil.rmtree(root / "cache" / "pdfchunks", ignore_errors=True)      # (earlier versions joined the blocks there first)
     parts_dir = root / "cache" / "pdfparts"          # finished blocks stay: a later export only builds what changed
     parts_dir.mkdir(parents=True, exist_ok=True)
     keep_parts: set[str] = set()
@@ -642,22 +680,13 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                 held[out.name] = [e["key"] for e in block]
                 parts.append(out)
                 prog.advance(t, len(entries[ci:ci + chunk]))
-                PG.report(f"PDF {v}", ci + len(block), len(entries))
-        merged = tmp / f"{v}_merged.pdf"
-        if len(parts) == 1:
-            shutil.copy(parts[0], merged)
-        else:
-            sources = [pikepdf.open(part) for part in parts]       # must stay open until saved
-            with pikepdf.Pdf.new() as whole:
-                for src in sources:
-                    whole.pages.extend(src.pages)
-                whole.save(merged)
-            for src in sources:
-                src.close()
+                PG.report(f"PDF {v}", (ci + len(block)) // 2, len(entries))      # half of the work: the other half is writing the file
+        sources = [pikepdf.open(part) for part in parts]           # must stay open until the whole is saved
         final = FIN.folder(root) / f"{name}{suffix}_{v}.pdf"
-        with pikepdf.open(merged) as pdf:
-            _set_metadata(pdf, meta, v, len(entries))
-            _labels_to_pdf(pdf, labels_pdf)
+        with pikepdf.Pdf.new() as pdf:                             # joined and furnished in one go: a big book is written to a slow disk once, not twice
+            for src in sources:
+                pdf.pages.extend(src.pages)
+            _set_metadata(pdf, meta, v, len(entries) - len(empty))
             linked = any(e.target is not None for e in toc.entries) and not partial
             tree = bool(heads) and len(heads) >= 3 and not partial        # the bookmarks are the headings of the book, nested (the same as in the text)
             toc_name = "Inhaltsverzeichnis" if (meta.get("language") or "de").startswith("de") else "Contents"
@@ -679,9 +708,15 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
                                 lambda pi, bb: _toc_rect(entries[pi], hocrs[pages[pi].key], bb, canvas, dpi, pad=0.0))
             if s.get("notes_in_pdf", True):
                 NT.annotate(pdf, NT.exportable(project), [x["key"] for x in entries])
-            tagging.tag(pdf, [_descriptions(project, meta, x["key"]) for x in entries])
-            WM.draw(pdf, marked)
-            pdf.save(final.with_suffix(".tmp"), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+            EMPTY.take_out(pdf, empty)
+            stay = [i for i in range(len(entries)) if i not in empty]
+            kept_labels = [labels_pdf[i] for i in stay]
+            _labels_to_pdf(pdf, kept_labels)
+            tagging.tag(pdf, [_descriptions(project, meta, entries[i]["key"]) for i in stay])
+            WM.draw(pdf, {n: marked[i] for n, i in enumerate(stay) if i in marked})
+            _save_giving_way(pdf, final.with_suffix(".tmp"), f"PDF {v}", len(entries))
+        for src in sources:
+            src.close()
         os.replace(final.with_suffix(".tmp"), final)
         outputs[v] = final
         if s.get("pdfa") and not suffix:
@@ -693,7 +728,8 @@ def _write_pdfs(project: Project, s: dict, variants: list, entries: list, labels
         if per and not suffix:
             outputs.update({f"{v}_t{n}": f for n, f in enumerate(split_volumes(final, per), 1)})
     cleared.note_parts(parts_dir, held)
-    shutil.rmtree(tmp, ignore_errors=True)
+    if not partial:
+        EMPTY.note(root, [outputs[v].name for v in variants], [entries[i]["key"] for i in sorted(empty)])
     return outputs, keep_parts
 
 
@@ -772,7 +808,8 @@ def _write_text(project: Project, s: dict, pages: list, entries: list, hocrs: di
         outputs["toc"] = pdf_dir / f"{name}_toc.md"
     try:
         from .library import find_isbns
-        project.isbn_candidates = find_isbns(md)[:5]
+        ends = [p.key for p in pages[:12] + pages[max(12, len(pages) - 4):] if p.key in hocrs]      # the imprint and the covers: any other number belongs to a book that is cited
+        project.isbn_candidates = find_isbns("\n".join(" ".join(ln["words"]) for k in ends for ln in hocrs[k].lines))[:3]
     except Exception:  # noqa: BLE001
         project.isbn_candidates = []
     try:
@@ -1159,7 +1196,7 @@ def _optional_outputs(run, outputs: dict, want_master: bool, wanted: set, want_c
         try:
             from . import cbz
             outputs["cbz"] = cbz.build(pdf_dir / f"{name}.cbz", {**meta, "title": meta.get("title") or name},
-                                       [e["renders"]["color"] for e in entries], s.get("reading_direction") == "rtl")
+                                       [e["renders"]["color"] for i, e in enumerate(entries) if i not in run.empty], s.get("reading_direction") == "rtl")
         except Exception as e:  # noqa: BLE001
             console.print(f"[yellow]CBZ skipped: {e}")
     if reg_plan and do_text:
@@ -1242,6 +1279,7 @@ def _finish(run, outputs: dict) -> dict:
     PG.report("Full text and extras", at(5), steps)
     from ..core import flight
     flight.pages(project, pages, hocrs, labels)               # FLIGHT
+    project.empty_pages = [i + 1 for i in sorted(run.empty)]
     rep = _report(project, pages, res, labels, hocrs, outputs, time.time() - t0)
     try:
         from . import summary as _SUM
@@ -1249,8 +1287,10 @@ def _finish(run, outputs: dict) -> dict:
     except Exception:  # noqa: BLE001
         swallowed("export.summary")
     outputs["report"] = rep
-    outputs["page_count"] = str(len(entries))                  # what the PDFs hold: a double page shown as one picture takes two pages of the book but one page of the file
+    outputs["page_count"] = str(len(entries) - len(run.empty))                  # what the PDFs hold: a double page shown as one picture takes two pages of the book but one page of the file
     project.write_json_mirror()
+    if run.empty:
+        outputs["empty_pages"] = str(len(run.empty))
     if left_out:
         outputs["left_out"] = ", ".join(map(str, left_out))
     if not page_range:
@@ -1306,6 +1346,10 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
 
     ocr_dpi = max(dpi, float(s.get("out_dpi") or 400))
     ocr_out, hocrs = _recognise(root, s, res, pages, ocr, ocr_dpi)
+    if hocrs:                                             # words that were read and are gone from the finished page: drawn again without cleaning its margins
+        back = printkept.heal(project, res, hocrs, lambda: P.run(project))
+        if back:
+            console.print(f"[green]{len(back)} pages drawn again: cleaning their margins had taken print away[/]")
     exposed = redact.leaks(pages, hocrs)                  # rather no export than one that shows what must not be shown
     if exposed:
         marker.unlink(missing_ok=True)
@@ -1321,9 +1365,12 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     reg_plan = _interactive_lists(project, s, res, pages, hocrs, labels, bool(page_range))
     entries = _pdf_entries(res, pages, hocrs, ocr_out, ocr_text_pdf)
 
+    project.stood = stale.with_meta(project, getattr(project, "stood", None))
     meta = project.metadata()
     meta.setdefault("language", "de")
-    meta["retouched"] = _retouched(res, pages)
+    meta["retouched"] = "" if project.setting("unaltered") else _retouched(res, pages)
+    meta["edited"] = "" if project.setting("unaltered") else handwork.edited(pages)
+    meta["unaltered"] = handwork.statement(pages, res.feats) if project.setting("unaltered") else ""
     name = project.name
     pdf_dir = FIN.folder(root)
     # bookmarks: chapter starts
@@ -1354,6 +1401,8 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     want_cbz, want_proof, want_master = "cbz" in variants, "proof" in variants, "master" in variants
     wanted = set(variants) & {"alto", "protocol", "timelapse", "marks"}
     variants = [v for v in variants if v not in ("cbz", "proof", "master", "alto", "protocol", "timelapse", "marks")]
+    if project.setting("unaltered"):                     # these two make the paper anew behind the letters: the photograph instead
+        variants = list(dict.fromkeys("color" if v in ("compact", "clean") else v for v in variants))
     from . import documents
     bulk = bool(project.setting("bulk_documents"))
     docs = documents.ranges([bool((p.overrides or {}).get("doc_start")) for p in pages], documents.separators_of(root, pages, res.feats), force=bulk)
@@ -1363,10 +1412,16 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
         def text_of(key):
             return "\n".join(" ".join(ln["words"]) for ln in hocrs[key].lines) if key in hocrs else ""
         s = {**s, "watermark": "two" if WM.is_book(project.pages(), s, project.metadata(), text_of) else "off"}
+    empty: set[int] = set()
+    if s.get("skip_empty_pages", True) and not docs and not bulk:      # (the sheets of documents are counted: an empty back stays)
+        shown = pages[a - 1:b] if page_range else pages
+        empty = EMPTY.find(shown, entries, hocrs, {n["key"] for n in NT.exportable(project)})
+        if empty and do_pdf:
+            console.print(f"[dim]{len(empty)} empty pages left out of the PDFs (setting skip_empty_pages)[/]")
     if do_pdf:
-        outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix, heads)
+        outputs, keep_parts = _write_pdfs(project, s, variants, entries, labels_pdf, outline, toc, reg_plan, pages, hocrs, canvas, dpi, meta, suffix, heads, empty)
         if not page_range:                          # the proof: the files are opened again and every blacked-out area is looked at
-            project.redact_check = cleared.verify(project, pages, entries, canvas, dpi, {v: outputs[v] for v in variants if v in outputs})
+            project.redact_check = cleared.verify(project, pages, entries, canvas, dpi, {v: outputs[v] for v in variants if v in outputs}, empty)
             if project.redact_check:
                 rc = project.redact_check
                 console.print(f"[yellow]Blacked out: please look at position {', '.join(sorted({str(d['pos']) for d in rc['doubt']}))}, it could not be confirmed there" if rc["doubt"] else
@@ -1405,7 +1460,7 @@ def export(project: Project, variants=VARIANTS, ocr: bool = True, flipbook: bool
     run = types.SimpleNamespace(project=project, s=s, pages=pages, entries=entries, hocrs=hocrs, labels=labels, ocr_out=ocr_out, toc=toc,
                                 reg_plan=reg_plan, outline=outline, meta=meta, root=root, pdf_dir=pdf_dir, name=name, canvas=canvas, res=res,
                                 vitrine=vitrine, iiif_base=iiif_base, do_pdf=do_pdf, do_text=do_text, flipbook=flipbook, page_range=page_range,
-                                t0=t0, left_out=left_out, groups=groups, marker=marker)
+                                t0=t0, left_out=left_out, groups=groups, marker=marker, empty=empty)
     _optional_outputs(run, outputs, want_master, wanted, want_cbz, want_proof, keep_parts)
     return _finish(run, outputs)
 
@@ -1591,12 +1646,16 @@ def _report(project: Project, pages, res, labels, hocrs, outputs, dur) -> Path:
           "- Page types: " + ", ".join(f"{k}: {v}" for k, v in sorted(types.items())),
           f"- Text-box offset (jitter): median {lay.get('jitter_median_mm') or 0:.2f} mm, 95 % {lay.get('jitter_p95_mm') or 0:.2f} mm",
           f"- Check: **{n_err} errors, {n_warn} warnings**"]
+    if getattr(project, "empty_pages", None):
+        md.append(f"- Empty pages left out of the PDFs: {len(project.empty_pages)} (position {', '.join(map(str, project.empty_pages))} of the book, counted with them; the setting `skip_empty_pages` keeps them)")
     md += V.rescan_lines(issues, pages, labels)
     for line in getattr(project, "duplicates_set_aside", []):
         md.append(f"- Duplicate shot left out: {line}")
     md += _geometry_lines(pages, res)
     md += _retouch_lines(project, pages, res)
-    md += _hand_lines(pages)
+    md += handwork.report_lines(project, pages, res.feats)
+    if not project.setting("unaltered"):
+        md += _hand_lines(pages)
     try:
         from ..text import register as _RG
         if _RG.unverified_language(project.get_meta("language") or ""):

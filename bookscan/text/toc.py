@@ -18,11 +18,15 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 
+from . import sections
+
 MAX_TOC_PAGES = 16
+NEAR_HEADING = 4          # pages: a list without a heading belongs to the contents only this close to a page that has one
 HEADING_WORDS = {"inhalt", "inhaltsverzeichnis", "inhaltsübersicht", "inhaltsubersicht", "contents", "content", "table of contents",
                  "sommaire", "índice", "indice", "inhoud", "innehåll", "obsah", "spis treści", "tartalom"}
 ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.IGNORECASE | re.ASCII)
-MARKER = re.compile(r"^(?:\d+\.|[IVXLivxlrT|]{1,4}\.?)$")          # numbering token at the start of an entry (3. / IV / r. as an old-style 1.)
+MARKER = re.compile(r"^(?:\d+\.|\d{1,2}(?:\.\d{1,2}){1,3}\.?|[IVXLivxlrT|]{1,4}\.?)$")          # numbering token at the start of an entry (3. / IV / r. as an old-style 1.)
+SECTION = re.compile(rf"^{sections.DOTTED}\.?$")          # a dotted section number: whatever else is missing, an entry begins here
 LEADERS = re.compile(r"^[.·•…_\-\u2013\u2014\s]{2,}$")
 STOPWORDS = {"der", "die", "das", "und", "ein", "eine", "von", "vom", "zum", "zur", "mit", "für", "im", "in", "den", "dem", "des", "the", "and",
              "of", "a", "an", "to", "for", "bis", "ab", "vs", "vs."}
@@ -95,6 +99,11 @@ def _clean_title(words: list[str]) -> str:
     out = [w for w in out if w]
     t = " ".join(out)
     t = re.sub(r"\s*[.·•…]{2,}\s*$", "", t)
+    t = re.sub(r"^(\d{1,2}(?:\.\d{1,2})+)\.?\s+[|_]\s*(?=\w)|^(\d{1,2}(?:\.\d{1,2})+)\.?\s+_(?=\w)", lambda m: f"{m.group(1) or m.group(2)} ", t)      # a stroke between number and title
+    t = re.sub(r"^(\d{1,2}(?:\.\d{1,2})+)\.?_+\s", r"\1 ", t)
+    t = re.sub(r"\s+[|;:_]+$", "", t)
+    if t[:1] in "‘'“\"" and not re.search(r"[’'”\"]", t[1:]):               # a speck before the title: a quotation has an end
+        t = t[1:]
     return re.sub(r"\s+", " ", t).strip(" .·•…_-\u2013\u2014")
 
 
@@ -124,6 +133,12 @@ def _page_profile(h) -> dict:
     vals = [v for v in vals if v is not None]
     mono = (sum(1 for a, b in zip(vals, vals[1:]) if b >= a) / max(1, len(vals) - 1)) if len(vals) > 1 else 0.0
     return {"count": len(cands), "aligned": len(aligned), "mono": mono, "rows": len(rs), "heading": heading, "short": short}
+
+
+def _running_head(words: list) -> bool:
+    """"XII Contents", "Contents 7": the head of a contents page, read as if it were an entry."""
+    left = [w[0].lower().strip(":. ") for w in words if not re.fullmatch(r"[ivxl1|\d]{1,6}", w[0].lower())]
+    return " ".join(left) in HEADING_WORDS
 
 
 def _looks_like_toc(p: dict) -> bool:
@@ -165,8 +180,11 @@ def detect_pages(hocrs: list, forced: set[int] | None = None, excluded: set[int]
             cur = []
     if cur:
         runs.append(cur)
+    named = [i for run in runs for i in run if (profiles[i] and profiles[i]["heading"]) or i in forced]
     keep: list[int] = []
     for run in runs:
+        if named and min(abs(i - n) for i in run for n in named) > NEAR_HEADING:      # where the contents are named, a table of figures far from them is none
+            continue
         has_heading = any(profiles[i] and profiles[i]["heading"] for i in run) or any(i in forced for i in run)
         n_entries = sum(profiles[i]["aligned"] for i in run if profiles[i])
         if has_heading or n_entries >= 6:
@@ -415,22 +433,33 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
         right_ref = sorted(r["words"][-1][3] for r in rs if _is_number(r["words"][-1][0]) and r["words"][-1][1] > PW * 0.45)
         right_ref = right_ref[len(right_ref) // 2] if right_ref else PW * 0.9
         pending: list[dict] = []
+
+        def lost_number():
+            """The lines above belong to an entry whose page number was not read: still an entry, found by its title later."""
+            title = _clean_title([w[0] for ln in pending for w in ln["words"]])
+            if len(_words(title)) >= 1:
+                entries.append(Entry(title=title, number="", page_index=pi, bbox=(min(ln["bbox"][0] for ln in pending),
+                               pending[0]["bbox"][1], max(ln["bbox"][2] for ln in pending), pending[-1]["bbox"][3])))
+                firsts.append((len(entries) - 1, pending[0]["bbox"][0] / PW))
+        section = lambda: pending and SECTION.match(pending[0]["words"][0][0])      # noqa: B023, E731
         for r in rs:
-            txt = " ".join(w[0] for w in r["words"]).strip().lower().strip(":. ")
-            if txt in HEADING_WORDS:
+            if _running_head(r["words"]):
                 continue
             last = r["words"][-1]
             is_num_line = _is_number(last[0]) and last[1] > PW * 0.45 and abs(last[3] - right_ref) <= PW * 0.05
+            if is_num_line and len(last[0]) == 1 and last[0].isalpha() and any(e.number.isdigit() for e in entries):
+                r = {**r, "words": r["words"][:-1]}              # front matter comes first: a lone "i" behind arabic numbers is a scrap of the leader or of a number
+                is_num_line = False
+                if not r["words"]:
+                    continue
             if len(r["words"]) == 1 and is_num_line and r["bbox"][1] > PH * 0.88 and not pending:
                 continue                                        # a lone number at the bottom is the folio, not an entry
             if pending and r["bbox"][1] - pending[-1]["bbox"][3] > 2.4 * lh:
+                if section():
+                    lost_number()
                 pending = []                                    # too far apart: the lines above had no number (section heading)
             if pending and MARKER.match(r["words"][0][0]) and MARKER.match(pending[0]["words"][0][0]):
-                title = _clean_title([w[0] for ln in pending for w in ln["words"]])     # the lines above lost their number:
-                if len(_words(title)) >= 1:                     # still an entry, found by its title later
-                    entries.append(Entry(title=title, number="", page_index=pi, bbox=(min(ln["bbox"][0] for ln in pending),
-                                   pending[0]["bbox"][1], max(ln["bbox"][2] for ln in pending), pending[-1]["bbox"][3])))
-                    firsts.append((len(entries) - 1, pending[0]["bbox"][0] / PW))
+                lost_number()
                 pending = []
             if is_num_line:
                 body = [w for w in r["words"][:-1]]
@@ -447,6 +476,8 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
                 pending = []
             else:
                 pending.append({"bbox": r["bbox"], "words": r["words"]})
+        if section():
+            lost_number()
     # indentation levels: cluster the normalised x0 of the first line of every entry
     # recto/verso pages have mirrored margins: measure the indentation relative to the leftmost entry of pages on the same side
     base: dict[int, float] = {}
@@ -474,7 +505,7 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
         entries[ei].level = min(lvl, 3)
     for e in entries:
         e.title = _repair_numbering(e.title, e.level)
-    entries = in_reading_order(drop_misread_numbers(entries))
+    entries = mend_sections(in_reading_order(drop_misread_numbers(entries)))
     # the levels must start at 0 for the first entry of the list
     if entries and min(e.level for e in entries) > 0:
         base = min(e.level for e in entries)
@@ -483,12 +514,41 @@ def parse_entries(hocrs: list, toc: TocResult) -> list[Entry]:
     return entries
 
 
+def mend_sections(entries: list[Entry]) -> list[Entry]:
+    """A list with numbered sections: entries into which several lines ran are taken apart, and misread section numbers follow one another again (sections.py)."""
+    if not sections.numbered([e.title for e in entries]):
+        return entries
+    out: list[Entry] = []
+    for e in entries:
+        m = sections.LEAD.match(out[-1].title) if out else None
+        parts = sections.split(e.title, sections.value(m["num"]) if m else None)
+        if e.number.isdigit():                                        # the page number read twice, once as part of the title
+            parts[-1] = re.sub(rf"(?<=\D)\s+{e.number}$", "", parts[-1])
+        high = (e.bbox[3] - e.bbox[1]) / len(parts)
+        for k, title in enumerate(parts):                             # only the last line has kept its page number; the others are found by their titles
+            box = e.bbox if len(parts) == 1 else (e.bbox[0], int(e.bbox[1] + k * high), e.bbox[2], int(e.bbox[1] + (k + 1) * high))
+            out.append(Entry(title=title, number=e.number if k == len(parts) - 1 else "", level=e.level, page_index=e.page_index, bbox=box))
+    for e, title in zip(out, sections.mend([e.title for e in out])):
+        e.title = title
+    return out
+
+
 def drop_misread_numbers(entries: list) -> list:
     """One single letter "i", "l" or "v" among arabic page numbers is a misread digit ("9" read as "i"), not front matter:
-    without its number the entry is found by its title instead."""
+    without its number the entry is found by its title instead. The same goes for a number that breaks the rising order of all the others (74, 1, 77)."""
     single = [e for e in entries if len(e.number) == 1 and not e.number.isdigit()]
     if len(single) == 1 and sum(e.number.isdigit() for e in entries) >= 4:
         single[0].number = ""
+    arabic = [e for e in entries if e.number.isdigit()]
+    best: list[list[int]] = []                                    # the longest rising row of numbers, and what is not in it
+    for i, e in enumerate(arabic):
+        row = max((b for b in best if int(arabic[b[-1]].number) <= int(e.number)), key=len, default=[])
+        best.append([*row, i])
+    rising = set(max(best, key=len, default=[]))
+    if len(arabic) >= 8 and len(rising) >= 0.85 * len(arabic):
+        for i, e in enumerate(arabic):
+            if i not in rising:
+                e.number = ""
     return entries
 
 
@@ -527,15 +587,60 @@ def _title_score(entry_title: str, h) -> float:
     return len(tw & _words(_page_text(h))) / len(tw) if tw and h is not None else 0.0
 
 
+def _section_line(e: Entry, h, below_head: bool = False) -> str:
+    """The line of a page that opens with the section number of the entry (its heading there); "" if there is none. `below_head`: not in the head of the page,
+    where the number of a section stands on every page it covers."""
+    m = sections.LEAD.match(e.title)
+    if not m or "." not in m["num"].rstrip(".") or h is None:
+        return ""
+    num = m["num"].rstrip(".")
+    for ln in h.lines:
+        ws = [w for w in ln["words"] if w]
+        if below_head and ln["bbox"][3] < 0.1 * h.page[3]:
+            continue
+        if len(ws) > 2 and len(ws[0]) <= 3 and ws[0].rstrip(".") != num and ws[1].rstrip(".") == num:      # an ornament or a thumb mark before the number
+            ws = ws[1:]
+        if 2 <= len(ws) <= 16 and ws[0].rstrip(".") == num and re.match(r"[^\W\d_a-zß]", ws[1]):
+            return " ".join(ws)
+    return ""
+
+
+def _litter(tokens: list[str]) -> bool:
+    """What a row of dots and an ornament leave behind the title: scraps of up to three letters, or one endless word."""
+    return bool(tokens) and all(len(re.sub(r"\W", "", t)) <= 3 or len(t) >= 25 for t in tokens)
+
+
+def _without_litter(e: Entry, h) -> str:
+    """The heading of the target page where the title of the contents list is that heading with litter behind it, or mostly litter; "" where it is not."""
+    line = _section_line(e, h)
+    if not line:
+        return ""
+    line = re.sub(r"(?<=\D)\s+\d{1,3}$", "", line)
+    a, b = e.title.split(), line.split()
+    if len(a) > len(b) and [x.casefold() for x in a[1:len(b)]] == [x.casefold() for x in b[1:]] and _litter(a[len(b):]):
+        after = next((n["words"] for ln, n in zip(h.lines, h.lines[1:]) if ln["words"][:1] == b[:1] and " ".join(ln["words"]).startswith(line)), [])
+        return "" if [x.casefold() for x in after[:1]] == [a[len(b)].casefold()] else line      # (the heading itself goes on in the next line)
+    noise = sum(len(re.sub(r"\W", "", t)) <= 3 or bool(re.search(r"\w[.:]{2,}", t)) for t in a[1:])
+    return line if len(a) >= 5 and noise / (len(a) - 1) >= 0.7 else ""
+
+
 def refine_titles(entries: list[Entry], hocrs: list) -> int:
     """Where an entry points, the page itself shows the heading in a better reading than the small print of the contents page.
     The line among the first lines of the target page that resembles the entry most (and begins with the same section number, if it has one)
     becomes the title; an entry whose title is a long run of noise and matches nothing is cleared (the caller drops it). Returns the number changed."""
     import difflib
     import unicodedata
-    changed = 0
+    changed, before = 0, None
+    counted = sections.numbered([e.title for e in entries])
     for e in entries:
+        m = sections.LEAD.match(e.title)
+        now = sections.value(m["num"]) if m else None
+        follows, before = bool(counted and before and now and now in sections.after(before)), now or before
         h = hocrs[e.target] if e.target is not None and 0 <= e.target < len(hocrs) else None
+        clean = _without_litter(e, h)
+        if clean and clean != e.title:
+            e.title, changed = clean, changed + 1
+            continue
         lines = [" ".join(ln["words"]) for ln in (h.lines[:14] if h is not None else [])]
         num = re.match(r"\s*(\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)\b", e.title)
         best, ratio = "", 0.0
@@ -549,11 +654,14 @@ def refine_titles(entries: list[Entry], hocrs: list) -> int:
         plain = lambda x: "".join(c for c in unicodedata.normalize("NFD", x.casefold()) if not unicodedata.combining(c))  # noqa: E731
         first = lambda x: x.split()[0] if x.split() else ""  # noqa: E731
         # only a misread section number (A.] for A.1, "Ath ej" for 11.12) is mended: a title that is right but written differently stays as the book prints it
-        if (best and ratio >= 0.55 and first(best) != first(e.title) and re.fullmatch(r"\d+(?:\.\d+)+|[A-Z]\.\d+(?:\.\d+)*", first(best))
+        if (best and not follows and ratio >= 0.55 and first(best) != first(e.title) and re.fullmatch(r"\d+(?:\.\d+)+|[A-Z]\.\d+(?:\.\d+)*", first(best))
                 and plain(best) != plain(e.title) and len(best) >= 0.7 * len(e.title)):
             e.title, changed = best, changed + 1
         elif len(e.title) > 110 and ratio < 0.4:
-            e.title = ""
+            words = {plain(w) for w in re.findall(r"[^\W\d_]{4,}", e.title)}
+            there = {plain(w) for w in re.findall(r"[^\W\d_]{4,}", " ".join(lines))}
+            if len(words & there) < max(3, 0.3 * len(words)):         # (a title with its subtitle over four lines is long too: its words stand at the head of the chapter)
+                e.title = ""
     return changed
 
 
@@ -608,7 +716,18 @@ def resolve_targets(entries: list[Entry], labels: list[str | None], hocrs: list,
     for e in entries:
         if e.target is None or e.note == "found by title":
             continue
-        base = _title_score(e.title, hocrs[e.target] if 0 <= e.target < len(hocrs) else None)
+        here = hocrs[e.target] if 0 <= e.target < len(hocrs) else None
+        if _section_line(e, here):                            # the heading itself stands there, wherever on the page
+            e.confidence = 1.0
+            continue
+        base = _title_score(e.title, here)
+        whole = _words(" ".join(w[0] for w in here.words)) if here is not None else set()
+        if _words(e.title) and _words(e.title) <= whole:      # in the lower half of the page: a mention on the next one is no reason to go there
+            continue
+        opens = [j for j in (e.target + d for d in (1, -1, 2, -2)) if 0 <= j < min(n_pages, len(hocrs)) and j not in toc_pages and _section_line(e, hocrs[j], below_head=True)]
+        if len(opens) == 1:
+            e.target, e.note, e.confidence = opens[0], f"{e.note}, corrected by the section number", 0.8
+            continue
         best, best_s = e.target, base
         for d in (1, -1, 2, -2):
             j = e.target + d
@@ -619,6 +738,10 @@ def resolve_targets(entries: list[Entry], labels: list[str | None], hocrs: list,
         elif base >= 0.34:
             e.confidence = min(1.0, e.confidence + 0.1)
     _resolve_plain(entries, hocrs, toc_pages)
+    if any(e.number for e in entries):                        # a number that was not read: the page itself has it
+        for e in entries:
+            if not e.number and e.target is not None and labels[e.target]:
+                e.number = str(labels[e.target])
 
 
 def _page_words(h) -> set[str]:
@@ -645,7 +768,7 @@ def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> No
         return
     cache: dict[int, set[str]] = {}
     pos = max([i for i in toc_pages], default=-1)             # the chapters come after the contents pages
-    for e in entries:
+    for k, e in enumerate(entries):
         if e.number:                                          # a numbered neighbour says where to go on looking
             pos = max(pos, (e.target - 1) if e.target is not None else pos)
             continue
@@ -654,7 +777,15 @@ def _resolve_plain(entries: list[Entry], hocrs: list, toc_pages: set[int]) -> No
         if not words:
             e.note = "title too short to search for"
             continue
-        for i in range(pos + 1, len(hocrs)):
+        behind = next((x.target for x in entries[k + 1:] if x.number and x.target is not None and x.target > pos), None)
+        reach = range(pos + 1, len(hocrs) if behind is None else behind + 1)      # not beyond the next entry that has its number
+        exact = next((i for i in reach if i not in toc_pages and hocrs[i] is not None and _section_line(e, hocrs[i], below_head=True)), None)
+        if exact is None and behind is not None:
+            exact = next((i for i in reach if i not in toc_pages and hocrs[i] is not None and words <= _words(" ".join(w[0] for w in hocrs[i].words))), None)
+        if exact is not None:
+            e.target, e.confidence, e.note, pos = exact, 0.8, "found by its heading", exact - 1
+            continue
+        for i in reach:
             if i in toc_pages or hocrs[i] is None:
                 continue
             if i not in cache:
@@ -677,9 +808,16 @@ def refresh(cached: dict, hocrs: list, labels: list[str | None]) -> dict:
     stored: dict[int, list] = {}
     for e in cached["entries"]:
         stored.setdefault(e["page_index"], []).append(e)
+    def still_there(group: list) -> bool:
+        """Is the page this list was read from still a page of the contents? An index that was once taken for one is not."""
+        own = _words(" ".join(e["title"] for e in group))
+        return not own or max(len(words[i] & own) for i in fresh.pages) >= 0.4 * len(own)
+    stored = {old: group for old, group in stored.items() if still_there(group)}
+    if not stored:
+        return dict(cached, pages=fresh.pages, entries=[])
     moved = {old: max(words, key=lambda i: len(words[i] & _words(" ".join(e["title"] for e in group)))) for old, group in stored.items()}
     keys = ("title", "number", "level", "bbox")
-    entries = [Entry(**{k: e[k] for k in keys}, page_index=moved[e["page_index"]]) for e in in_reading_order(cached["entries"])]
+    entries = [Entry(**{k: e[k] for k in keys}, page_index=moved[e["page_index"]]) for e in in_reading_order(cached["entries"]) if e["page_index"] in moved]
     resolve_targets(drop_misread_numbers(entries), labels, hocrs, set(fresh.pages))
     return dict(cached, pages=fresh.pages, entries=[asdict(e) for e in entries])
 

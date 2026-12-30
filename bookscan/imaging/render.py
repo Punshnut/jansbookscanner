@@ -317,6 +317,8 @@ def render_page(flat_path: str, imask_path: str, canvas: tuple[int, int], pl: di
     if pl.get("redact"):                                          # stays evenly black, whatever is done to the tones and the paper
         solid = cv2.morphologyEx((canvas_img.max(axis=2) < 14).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
         q = {**q, "solid": solid}
+    if pl.get("pale"):                                            # its words were found eaten (imaging/printkept.py)
+        q = {**q, "pale": True}
     return enhance_and_save(canvas_img, mcan, out_base, black, q)
 
 
@@ -360,6 +362,28 @@ def dark_ground(img: np.ndarray, imgmask: np.ndarray, black: float) -> float | n
         return black
     ground = cv2.GaussianBlur(np.minimum(ground, black), (0, 0), 3)
     return cv2.resize(ground, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+
+
+PALE_SHEET = 0.90       # the same on a page whose own print is pale (a blurred shot, grey letters): what shows through there is paler still
+
+
+def pale_print(gray: np.ndarray) -> np.ndarray:
+    """The print of a page that came out pale (`gray`: toned, paper about 252): marks with a core that is a little darker than the paper, larger than grain."""
+    core = (cv2.GaussianBlur(gray, (0, 0), 1.0) < PALE_SHEET * 252).astype(np.uint8)
+    _n, lab, st, _ = cv2.connectedComponentsWithStats(core, connectivity=8)
+    big = st[:, cv2.CC_STAT_AREA] >= 20
+    big[0] = False
+    return big[lab]
+
+
+def deepen(g8: np.ndarray, dpi: float) -> np.ndarray:
+    """Pale print made as dark as any other, each place by its own darkest strokes: black and white knows no grey, half a letter is lost at the threshold."""
+    depth = np.maximum(252.0 - g8.astype(np.float32), 0)
+    k = max(5, int(0.08 * dpi)) | 1                       # about the height of a line
+    around = cv2.GaussianBlur(cv2.dilate(cv2.GaussianBlur(depth, (0, 0), 1.0), np.ones((k, k), np.uint8)), (0, 0), k / 3.0)
+    gain = np.where(around > 18, np.clip(170.0 / np.maximum(around, 1.0), 1.0, 4.0), 1.0)
+    own = cv2.GaussianBlur(cv2.dilate(pale_print(g8.astype(np.float32)).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32), (0, 0), 1.5)
+    return np.clip(252.0 - depth * (1.0 + (gain - 1.0) * own), 0, 255).astype(np.uint8)
 
 
 def suppress_showthrough(f: np.ndarray, imgmask: np.ndarray | None = None, printed: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
@@ -414,6 +438,9 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
         low = dark_ground(den, imgmask, black)
         f = np.clip((f - low) / (white - low), 0, 1.1) * 240.0 + 12.0
         printed = PCL.design(np.clip(f, 0, 255).astype(np.uint8), imgmask)       # tinted boxes and lines: they are no veil
+        if q.get("pale"):                           # its print is guarded like a printed line, from the show-through as from the veil
+            own = cv2.dilate(pale_print(f.mean(axis=2)).astype(np.uint8), np.ones((7, 7), np.uint8))
+            printed = (printed[0], printed[1] | (cv2.resize(own * 255, printed[1].shape[::-1], interpolation=cv2.INTER_AREA) > 40).astype(np.uint8))
         f = suppress_showthrough(f, imgmask, printed)
     # picture areas: a little more colour
     if imgmask.any():
@@ -450,6 +477,8 @@ def enhance_and_save(color: np.ndarray, imgmask: np.ndarray, out_base: str, blac
     out["gray"] = p_gray
     if veil:
         g8 = PCL.apply(g8, veil, level)                   # the quieter background gives a cleaner threshold
+    if q.get("pale"):
+        g8 = deepen(g8, q["dpi"])
     # black/white at high resolution
     W3, H3 = int(round(cw * up_b)), int(round(ch * up_b))
     gb = cv2.resize(g8, (W3, H3), interpolation=cv2.INTER_LANCZOS4)

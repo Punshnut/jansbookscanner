@@ -14,6 +14,8 @@ from .presence import _skin_from_outside
 
 WIDE = 640                # everything is measured at this width
 DIFFERS = 18.0            # distance from the colour of the mat (brightness counts a tenth: a lamp makes the mat lighter, not bluer)
+CLEARLY = 34.0            # the same for a second, stricter look: a warm lamp colours the mat itself up to about 25
+COLOURS = 0.12            # share of the outline the lamp adds at most this way: more is a dark part of the cover
 BRIGHT = 70               # brighter than the mat by this: white covers, without colour of their own,
 SHARP = 30                # as long as they end sharply (step at the rim, 0..255): the shine of the lamp on the mat fades out
 THICK = 25                # px: clamps, cables and fingers are thinner than that, a spine is not
@@ -21,6 +23,7 @@ SMALLEST_BOOK = 0.03      # share of the picture
 PIECE = 0.06              # share of the largest piece: a smaller one is no part of the book
 FILLED = 0.86             # share of the four sides' area that must differ from the mat
 GRID = 9                  # px: on the open mat a line of its grid is nowhere farther away than this
+ON_MAT = 0.02             # share of a strip that lies off the lines of the grid: on the open mat none does, on the darkest cover 0.07 and more
 STEP = 7.0                # difference in colour or brightness across the side of a book whose cover is about as dark as the mat
 SMALLEST = 0.0009         # share of the picture: anything smaller is not worth an outline
 CELL = 13                 # px: a window that finds a line of the grid nearly everywhere on the open mat, and none on the arm of a clamp
@@ -104,10 +107,15 @@ def _sharp(bright: np.ndarray, coloured: np.ndarray, light: np.ndarray) -> np.nd
     return sharp | ((bright > 0) & (hull > 0))
 
 
+def _off_grid(im: np.ndarray) -> np.ndarray:
+    """Where no line of the grid is near."""
+    ridge = cv2.morphologyEx(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8)) > 12
+    return (cv2.distanceTransform((~ridge).astype(np.uint8), cv2.DIST_L2, 3) > GRID).astype(np.uint8)
+
+
 def _without_grid(im: np.ndarray) -> np.ndarray:
     """Where the grid of the mat is interrupted by more than print."""
-    ridge = cv2.morphologyEx(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8)) > 12
-    away = (cv2.distanceTransform((~ridge).astype(np.uint8), cv2.DIST_L2, 3) > GRID).astype(np.uint8)
+    away = _off_grid(im)
     return _close(cv2.dilate(away, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * GRID + 1,) * 2)), THICK)
 
 
@@ -121,9 +129,37 @@ def _on_grid(im: np.ndarray, book: np.ndarray) -> np.ndarray:
     return cv2.dilate(weak, np.ones((CELL, CELL), np.uint8)) & (~book).astype(np.uint8)
 
 
-def _grow(quad: np.ndarray, lab: np.ndarray) -> np.ndarray:
-    """A cover may be dark at one end (a band, a black foot): the sides are followed on as long as inside and outside differ on both of them."""
+def _area(shape: tuple, quad: np.ndarray) -> np.ndarray:
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillConvexPoly(m, np.rint(quad).astype(np.int32), 1)
+    return m
+
+
+def _open_mat(area: np.ndarray, off: np.ndarray) -> bool:
+    """Whether an area (its rim left out) shows nothing but the lines of the grid. off: `_off_grid`."""
+    inner = cv2.erode(area, np.ones((5, 5), np.uint8)) > 0
+    return bool(inner.any()) and float(off[inner].mean()) < ON_MAT
+
+
+def _strict(quad: np.ndarray, body: np.ndarray, far: np.ndarray, white: np.ndarray, im: np.ndarray) -> np.ndarray:
+    """The outline without the mat that a warm lamp has coloured: looked at again more strictly, and what this leaves out has to be open mat."""
+    sure = _open(_close(_filled(((body > 0) & ((far > CLEARLY) | (white > 0))).astype(np.uint8)), 15), THICK)
+    n, blobs, st, _ = cv2.connectedComponentsWithStats(sure, 8)
+    if n < 2:
+        return quad
+    less = _sides((blobs == 1 + int(st[1:, 4].argmax())).astype(np.uint8))
+    if less is None or not np.isfinite(less).all():
+        return quad
+    whole, left = _area(im.shape, quad), _area(im.shape, less)
+    out = whole & (1 - left)
+    return less if out.sum() < COLOURS * whole.sum() and _open_mat(out, _off_grid(im)) else quad
+
+
+def _grow(quad: np.ndarray, lab: np.ndarray, im: np.ndarray) -> np.ndarray:
+    """A cover may be dark at one end (a band, a black foot): the sides are followed on as long as inside and outside differ on both of them.
+    Not over the open mat: the lamp colours it too, but the lines of its grid go on there."""
     H, W = lab.shape[:2]
+    away = None
     lab = cv2.blur(lab, (5, 5))
     for k in range(4):                                            # the side from corner k to k+1 moves outwards
         a, b, a0, b0 = quad[k], quad[(k + 1) % 4], quad[(k + 3) % 4], quad[(k + 2) % 4]
@@ -145,8 +181,12 @@ def _grow(quad: np.ndarray, lab: np.ndarray) -> np.ndarray:
         good = cv2.morphologyEx(good.astype(np.uint8)[:, None], cv2.MORPH_CLOSE, np.ones((9, 1), np.uint8))[:, 0] > 0
         far = len(good) if good.all() else int(good.argmin())
         if far >= 12:                                             # (less may be a shadow or the shine of the lamp)
+            a1, b1 = a + (a - a0) / la * t[far - 1], b + (b - b0) / lb * t[far - 1]
+            away = _off_grid(im) if away is None else away
+            if _open_mat(_area(im.shape, np.float32([a1, b1, b, a])), away):
+                continue
             quad = quad.copy()
-            quad[k], quad[(k + 1) % 4] = a + (a - a0) / la * t[far - 1], b + (b - b0) / lb * t[far - 1]
+            quad[k], quad[(k + 1) % 4] = a1, b1
     return quad
 
 
@@ -203,7 +243,8 @@ def closed_book(small: np.ndarray, sure: bool = False) -> dict | None:
     quad = _sides(body)
     if quad is None or not np.isfinite(quad).all():
         return None
-    grown = _grow(quad, lab)
+    quad = _strict(quad, body, far, white, im)
+    grown = _grow(quad, lab, im)
     dark = grown is not quad
     quad = grown
     book = np.zeros((H, W), np.uint8)
@@ -215,7 +256,8 @@ def closed_book(small: np.ndarray, sure: bool = False) -> dict | None:
     sides = [float(np.linalg.norm(quad[(k + 1) % 4] - quad[k])) for k in range(4)]
     aspect = (sides[0] + sides[2]) / max(1.0, sides[1] + sides[3])
     coloured = float(1 - white[on & (skin == 0)].mean()) if (on & (skin == 0)).any() else 0.0
-    out = {"quad": quad, "aspect": aspect, "filled": filled, "coloured": coloured, "kind": "spine" if aspect < SPINE else "cover", "tilt": _tilt(quad), "cut": bool((quad < 2).any() or (quad[:, 0] > W - 3).any() or (quad[:, 1] > H - 3).any()),
+    x, y, w, h = cv2.boundingRect(body)
+    out = {"quad": quad, "box": np.float32([[x, y], [x + w, y + h]]), "aspect": aspect, "filled": filled, "coloured": coloured, "kind": "spine" if aspect < SPINE else "cover", "tilt": _tilt(quad), "cut": bool((quad < 2).any() or (quad[:, 0] > W - 3).any() or (quad[:, 1] > H - 3).any()),
            "im": im, "on": on, "differs": far > DIFFERS, "skin": skin, "lab": lab, "light": lab[..., 0], "mat": float(mat[0])}
     if filled < (0.7 if sure else FILLED) or not (sure or (aspect < UPRIGHT and coloured > COLOURED)):
         return None

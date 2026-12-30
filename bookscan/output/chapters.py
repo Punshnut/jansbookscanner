@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from . import emptypages
 from . import stamp as STAMP
 from ..core import persons as PE
 from ..core import finished as FIN
@@ -60,13 +61,18 @@ def extract(project, first: int, last: int, variant: str = "gray", title: str | 
     src = FIN.need(project.root) / f"{project.name}_{variant}.pdf"
     if not src.exists():
         raise FileNotFoundError(f"The {variant} PDF does not exist yet - create the PDFs first")
+    gone = set(emptypages.missing(project, src.name))             # positions of the book the file leaves out
     with pikepdf.open(src) as book:
-        n = len(book.pages)
+        n = len(book.pages) + len(gone)
+        at = {i: k for k, i in enumerate(i for i in range(n) if i not in gone)}
         if not (1 <= first <= last <= n):
             raise ValueError(f"Pages {first}-{last} do not fit the book (1-{n})")
         out = pikepdf.new()
         for i in range(first - 1, last):
-            out.pages.append(book.pages[i])
+            if i in at:
+                out.pages.append(book.pages[at[i]])
+        if not len(out.pages):
+            raise ValueError(f"Pages {first}-{last} are empty and not in the PDF")
         name = (f"{number:02d}_" if number else "") + slug(title or f"pages_{first}-{last}")
         dest = FIN.folder(project.root) / "chapters" / f"{name}_{variant}.pdf"
         dest.parent.mkdir(parents=True, exist_ok=True)

@@ -73,5 +73,16 @@ covers.arrange(p)
 check("what is said by hand stays", next(x for x in p.pages() if x.capture_id == better).overrides["cover_side"], "back")
 check("the export follows the same order", book_order(p.pages())[0][-1].capture_id in (better, back), True)
 p.db.close()
+
+# bold lettering on the front looks striped to the search for barcodes: without a number that can be read it is no back cover
+p = Project.create("Stripes")
+code, covers._barcode = covers._barcode, lambda img: "seen"
+front = capture(art(1), "cover", 60)
+inner = capture(art(7), layout="double")
+back = capture(art(2), "cover", 60)
+covers.arrange(p)
+check("stripes before the first page make no back cover", [x for x in order() if x[0] != inner], [(front, "front"), (back, "back")])
+covers._barcode = code
+p.db.close()
 print("Result:", "all ok" if not bad else f"{bad} failures")
 sys.exit(1 if bad else 0)

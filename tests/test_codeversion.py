@@ -50,7 +50,7 @@ real = Path(__file__).resolve().parent.parent / "bookscan" / "imaging"
 CV._PKG = real.parent.resolve()
 CV._cache.clear(); CV._imp_cache.clear()
 geo = CV.version(real / "pipeline.py", ["process_capture"], skip=("layout", "render", "composite", "governor", "config", "term", "progress", "log", "system", "utils"))
-for name, ok in (("straightening: the version is the one in use", geo == U.GEOMETRY_VERSION), ("straightening and rendering are two versions", U.GEOMETRY_VERSION != U.RENDER_VERSION)):
+for name, ok in (("straightening: the version is the one in use", U.SAME_STRAIGHT.get(geo, geo) == U.GEOMETRY_VERSION), ("straightening and rendering are two versions", U.GEOMETRY_VERSION != U.RENDER_VERSION)):
     print("OK  " if ok else "FAIL", name)
     bad += not ok
 # in a copy of the program: what fills in fingers and objects belongs to the straightening, the later reading of the text does not

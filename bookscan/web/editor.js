@@ -55,9 +55,10 @@ async function openEditor(p) {
   const src0 = `/api/${P("images/" + (ED && ["redact", "text", "corners"].includes(ED.tool) ? "page" : "render") + "/" + p.key)}?w=1800`, img0 = new Image();
   img0.src = src0; await Promise.race([img0.decode().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   if (EDTO !== p || S.view !== "edit") return;
-  const strip0 = $("#edStrip"), strip1 = strip0 ? strip0.scrollTop : 0, side0 = $("#ed .ed-side")?.scrollTop || 0;
+  const strip0 = $("#edStrip"), strip1 = strip0 ? strip0.scrollTop : 0, side0 = $("#ed .ed-opt")?.scrollTop || 0;
   ED = { tx: (ED && ED.tx) || "glyphs", rc: (ED && ED.rc) || { mode: "ink", color: RC_COLOURS[0] }, p, tool: (ED && ED.tool) || "mark", colour: (ED && ED.colour) || "yellow", notes: [], preview: 0, redacted: false, undo: [], sel: null };
   setHash({ page: p.pos });
+  if (S.info?.settings?.unaltered && S.unalteredSaid !== S.project) { S.unalteredSaid = S.project; toast(t("This book is set to unaltered photo scans: apart from blacked-out areas, edits that change the content of a page do not show")); }
   $("#v-edit").innerHTML = `<div id="ed" class="ed">
     <div class="ed-head"><button class="b" id="edPrev">‹</button><button class="b" id="edNext">›</button>
       <h2>${esc(t("Page {n}", { n: p.pos }))}${p.outer ? " (" + esc(OUTER()[p.outer]) + ")" : p.label ? " " + esc(t("(printed {l})", { l: p.label })) : ""}</h2>
@@ -66,7 +67,7 @@ async function openEditor(p) {
     <div class="ed-body">
       <div class="ed-strip" id="edStrip" aria-label="${esc(t("Pages"))}"></div>
       <div class="ed-stage"><div class="ed-paper" id="edPaper"><img id="edImg" alt=""><img id="edCmp" class="hidden" alt=""><div id="edCut" class="hidden"><i></i></div><div id="edLayer"></div></div><div class="hint" id="edWhere"></div></div>
-      <div class="ed-side">
+      <div class="ed-side"><div class="ed-opt">
         <div class="ed-tools">${edToolsOrdered().map((x) => `<button class="b tl" data-tool="${x.id}" data-key="${x.key}" title="${esc(x.name)} (${x.key}) - ${esc(x.hint)}" aria-label="${esc(x.name)}">${edIcon(x.id)}</button>`).join("")}</div>
         <div class="ed-colours" id="edColours">${ED_COLOURS.map((c) => `<button type="button" class="sw ${c}" data-c="${c}" aria-label="${c}"></button>`).join("")}</div>
         <div class="ed-rc hidden" id="edRc"><span class="seg"><button class="b" data-rcm="ink" title="${esc(t("Text"))}">Aa</button><button class="b" data-rcm="hue" title="${esc(t("Picture area"))}">${edIcon("picture")}</button><button class="b" data-rcm="swap" title="${esc(t("Swap one colour for another"))}">⇄</button></span>${RC_COLOURS.map((c) => `<button type="button" class="sw" data-rc="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}<input type="color" id="edRcC" value="#c0392b" title="${esc(t("Custom colour"))}" aria-label="${esc(t("Custom colour"))}"><button class="b ic sm" id="edRcP" title="${esc(t("Pick a colour from the page (Alt+click)"))}" aria-label="${esc(t("Pick a colour from the page (Alt+click)"))}">${edIcon("pipette")}</button><i class="sw" id="edRcF" title="" hidden></i><button class="b hidden" id="edRcAll">${esc(t("Do this on every page of the book"))}</button></div>
@@ -78,11 +79,12 @@ async function openEditor(p) {
         ${smBox()}
         <div class="hint" id="edHint"></div>
         <button type="button" class="ed2nd" id="ed2nd" title="${esc(t("Hold the right button, or Alt"))}: ${esc(t("The tools around the pointer"))}"></button>
-        <div class="ed-sl">${[["bright", t("Brightness"), -2, 2, 1], ["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
         <div id="edNoteBox" class="hidden"><textarea id="edText" rows="3" placeholder="${esc(t("Your note"))}"></textarea><button class="b pri" id="edNoteOk">${esc(t("Add note"))}</button></div>
-        <div class="ed-list" id="edList"></div>
+        <div class="ed-sl">${[["bright", t("Brightness"), -2, 2, 1], ["tilt", t("Tilt"), -3, 3, 0.1], ["contrast", t("Contrast"), -2, 2, 1], ["blackpt", t("Black point"), 0, 60, 5]].map(([k, n, lo, hi, st]) => `<label><span>${esc(n)}</span><input type="range" data-sl="${k}" min="${lo}" max="${hi}" step="${st}" value="0"><b data-slv="${k}">0</b></label>`).join("")}</div>
         <button class="b bad hidden" id="edBurn">${esc(t("Black out for good …"))}</button>
         <div class="ed-others"><span>${esc(t("Erase, picture and crop areas to"))}</span><select id="edScope"><option value="following">${esc(t("this and all following pages"))}</option><option value="same_side">${esc(t("the same side from here on"))}</option><option value="every_other">${esc(t("every other page from here"))}</option><option value="all">${esc(t("all pages"))}</option></select><button class="b" id="edSpread">${esc(t("Apply to these"))}</button></div>
+        </div>
+        ${lyBox()}
         <div class="ed-acts"><button class="b pri ed-go" id="edMake">${esc(t("Make preview"))} <kbd>G</kbd></button>
         <button class="b ed-go hidden" id="edCmpBtn" title="${esc(t("Drag the line to see the page before and after your changes"))}">${esc(t("Before / after"))}</button>
         <button class="b ed-go" id="edBack">${esc(t("Back to editing"))}</button>
@@ -92,7 +94,7 @@ async function openEditor(p) {
   if (strip0 && strip0.childElementCount === S.pages.length) $("#edStrip").replaceWith(strip0);      // the small pictures stay, only the mark moves
   { const ed = $("#ed"), fit = () => { if (!ed.isConnected) return window.removeEventListener("resize", fit); if (matchMedia("(min-width:900px) and (min-height:560px)").matches) ed.style.height = Math.max(420, innerHeight - (ed.getBoundingClientRect().top + scrollY) - 34) + "px"; else ed.style.height = ""; };
     fit(); window.addEventListener("resize", fit); }
-  $("#edStrip").scrollTop = strip1; edStrip(); $("#ed .ed-side").scrollTop = side0;
+  $("#edStrip").scrollTop = strip1; edStrip(); $("#ed .ed-opt").scrollTop = side0;
   $("#edPrev").disabled = S.pages[0].key === p.key; $("#edNext").disabled = S.pages[S.pages.length - 1].key === p.key;
   $("#ed .ed-tools").onclick = (e) => { const b = e.target.closest("[data-tool]"); if (b) edTool(b.dataset.tool); };
   const frCheck = async (apply) => {
@@ -105,7 +107,7 @@ async function openEditor(p) {
   };
   let frTimer = 0; const frSoon = () => { clearTimeout(frTimer); frTimer = setTimeout(() => frCheck(false), 300); };
   ["#edFind", "#edRepl", "#edWhole"].forEach((q) => { $(q).oninput = frSoon; $(q).onchange = frSoon; $(q).onkeydown = (e) => e.stopPropagation(); });
-  $("#edFrGo").onclick = async () => { const r = await frCheck(true); if (r) { toast(t("Replaced {n} words", { n: r.n }), "ok"); ED.words = null; edPaint(); $("#edFrGo").disabled = true; } };
+  $("#edFrGo").onclick = async () => { const r = await frCheck(true); if (r) { toast(t("Replaced {n} words", { n: r.n }), "ok"); edWordsAgain(); edPaint(); $("#edFrGo").disabled = true; } };
   document.querySelectorAll("#ed [data-sl]").forEach((r) => {
     r.oninput = () => { document.querySelector(`[data-slv="${r.dataset.sl}"]`).textContent = r.value; };
     r.onchange = async () => {
@@ -150,7 +152,7 @@ async function openEditor(p) {
   edCompareDrag();
   $("#edBack").onclick = () => { ED.preview = 0; edPaint(); };
   $("#edOk").onclick = edApprove;
-  edDrag(); edWheel(); edOthers(); ringWire();
+  lyWire(); edDrag(); edWheel(); edOthers(); ringWire();
   smWire();
   $("#edBurn").onclick = () => finalBurn(ED.p.pos);
   ED.notes = (await api(P("notes")).catch(() => [])).filter((n) => n.key === p.key);
@@ -158,7 +160,7 @@ async function openEditor(p) {
 }
 function edTool(id) {
   if (ED.tool !== id) RING.last = ED.tool;
-  ED.sel = null; ED.tool = id; ED.preview = 0; ED.pending = null; edPaint();
+  ED.sel = null; ED.multi = null; LY.pick = new Set(); ED.tool = id; ED.preview = 0; ED.pending = null; edPaint();
 }
 // which picture the areas of the current tool refer to: blacking out happens on the straightened page, all else on the output
 const edSpace = () => (ED.preview ? "preview" : ED.tool === "redact" || ED.tool === "text" || ED.tool === "corners" ? "page" : "render");
@@ -166,7 +168,7 @@ function edAreas() {
   const ov = ED.p.overrides, out = [];
   (ov.redact || []).forEach((r, i) => {
     const final = (ov.burned || []).some((b) => b.join() === r.join());
-    out.push({ kind: "redact", space: "page", rect: r, i, final, name: final ? t("Blacked out for good") : t("Black out") });
+    out.push({ kind: "redact", space: "page", rect: r, i, final, still: final, name: final ? t("Blacked out for good") : t("Black out") });
   });
   (ov.erase || []).forEach((r, i) => out.push({ kind: "erase", space: "render", rect: r, i, name: t("Erase") }));
   (ov.picture || []).forEach((r, i) => out.push({ kind: "picture", space: "render", rect: r, i, name: t("Picture area") }));
@@ -218,17 +220,14 @@ function edPaint() {
   edLiveRecolour();
   if (ED.tool === "text" && !ED.preview) edWords();
   if (ED.tool === "corners" && !ED.preview) edCorners();
-  const list = all.filter((a) => !a.pending);
-  $("#edList").innerHTML = list.map((a, n) => `<div class="ed-item"><span class="dot ${a.kind} ${a.colour || ""}"></span><span>${esc(a.name)}</span><button class="b ic sm eye${(ED.hid || new Set()).has(edKey(a)) ? " off" : ""}" data-eye="${n}" aria-label="${esc(t("Show or hide"))}" title="${esc(t("Show or hide"))}">${edIcon("eye")}</button>${edOrderBtns(a, list)}${a.final ? "" : `<button class="b ic sm" data-del="${n}" aria-label="${esc(t("Delete"))}" title="${esc(t("Delete"))}">${ico("close")}</button>`}</div>`).join("") || `<div class="hint">${esc(t("Nothing marked on this page yet."))}</div>`;
-  $("#edList").querySelectorAll("[data-eye]").forEach((b) => (b.onclick = () => { ED.hid = ED.hid || new Set(); const k = edKey(list[+b.dataset.eye]); ED.hid.has(k) ? ED.hid.delete(k) : ED.hid.add(k); edPaint(); }));
-  $("#edList").querySelectorAll("[data-mv]").forEach((b) => (b.onclick = () => edMove(list[+b.dataset.mv.split(",")[0]], +b.dataset.mv.split(",")[1])));
-  $("#edList").querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => edDelete(list[+b.dataset.del])));
+  lyPaint();
   $("#edNoteOk").onclick = async () => { const text = $("#edText").value.trim(); if (!text) return toast(t("Write a note first"), "bad"); await edNote(ED.pending, text); $("#edText").value = ""; };
 }
 // Ctrl/Cmd + Z: every change to an area or note leaves behind how to take it back (for the page that is open)
 async function edUndo() {
   const back = ED.undo.pop();
   if (!back) return toast(t("Nothing to undo on this page"));
+  ED.sel = null; ED.multi = null; LY.pick = new Set();
   try { await back(); ED.preview = 0; edPaint(); } catch (e) { toast(tsrv(e.message), "bad"); }
 }
 const edNoteBody = (n) => ({ key: ED.p.key, text: n.text || "", rect: n.rect, color: n.color || "" });
@@ -248,27 +247,27 @@ async function edZone(kind, body) {
   if (kind === "redact") { ED.redacted = true; ED.rev = Date.now(); }       // gone from the files at once: show that
   edPaint();
 }
-/** Layer order: of the areas of one kind the later one lies on top (the renderer works in this order); two small arrows in the list move an area one step. */
+/** Layer order: of the areas of one kind the later one lies on top (the renderer works in this order); layers.js shows them. */
 const ED_ORDERED = ["erase", "picture", "recolor", "spots", "retype", "redact"];
-function edOrderBtns(a, list) {
-  if (!ED_ORDERED.includes(a.kind) || a.final) return "";
-  const same = list.filter((x) => x.kind === a.kind); if (same.length < 2) return "";
-  const n = list.indexOf(a), up = a.i < same.length - 1, down = a.i > 0;
-  return `<button class="b ic sm" data-mv="${n},1" ${up ? "" : "disabled"} aria-label="${esc(t("Bring forward"))}" title="${esc(t("Bring forward"))}">↑</button><button class="b ic sm" data-mv="${n},-1" ${down ? "" : "disabled"} aria-label="${esc(t("Send back"))}" title="${esc(t("Send back"))}">↓</button>`;
+/** Puts something anew at place `i` of its kind (a new one always lands on top). */
+async function edPut(kind, i, body) {
+  await edZone(kind, body); const last = zones(kind).length - 1;
+  if (ED_ORDERED.includes(kind) && i < last) await edZone("layer", { kind, i: last, to: i });
 }
-async function edMove(a, d) {
-  const i = a.i, to = i + d;
-  await edZone("layer", { kind: a.kind, i, to });
-  ED.undo.push(() => edZone("layer", { kind: a.kind, i: to, to: i }));
+/** Changes the area at place `i` without changing the order: the new one first, so nothing is lost (or uncovered) if a step fails. */
+async function edSwap(kind, i, body, was) {
+  const step = async (b) => { await edZone(kind, b); await edZone(kind, { remove: i }); const last = zones(kind).length - 1; if (ED_ORDERED.includes(kind) && i < last) await edZone("layer", { kind, i: last, to: i }); };
+  await step(body); ED.undo.push(() => step(was));
 }
 async function edDelete(a) {
+  LY.pick = new Set();
   if (a.id) {
     const old = edNoteBody(ED.notes.find((n) => n.id === a.id));
     await noteDrop(a.id); ED.undo.push(() => noteAdd(old));
     return edPaint();
   }
   await edZone(a.kind, a.kind === "crop" ? { rect: null } : a.kind === "corners" ? { points: null } : { remove: a.i });
-  ED.undo.push(() => edZone(a.kind, { rect: a.rect, ...rcExtra(a) }));
+  ED.undo.push(() => (["crop", "corners"].includes(a.kind) ? edZone(a.kind, { rect: a.rect, ...rcExtra(a) }) : edPut(a.kind, a.i, { rect: a.rect, ...rcExtra(a) })));
 }
 function edDrag() {
   const layer = $("#edPaper");
@@ -298,7 +297,7 @@ function edDrag() {
       ED.multi.has(k) ? ED.multi.delete(k) : ED.multi.add(k); return edPaint();
     }
     if (!hit && ED.multi) ED.multi = null;
-    ED.sel = hit ? +hit.dataset.n : null; layer.querySelectorAll(".z").forEach((z) => z.classList.toggle("sel", z === hit));
+    ED.sel = hit ? +hit.dataset.n : null; layer.querySelectorAll(".z").forEach((z) => z.classList.toggle("sel", z === hit)); LY.pick = new Set(); lyPaint();
     if (hit) return edShift(ED.shown[+hit.dataset.n], hit, e.target.tagName === "U", at, at(e));
     const from = at(e), box = el(`<i class="z ${ED.tool === "note" ? "note" : ED.tool} ${ED.colour}"></i>`); $("#edLayer").append(box);
     const span = (to) => [Math.min(from[0], to[0]), Math.min(from[1], to[1]), Math.max(from[0], to[0]), Math.max(from[1], to[1])];
@@ -347,8 +346,7 @@ async function edPlace(a, rect) {
         const was = edNoteBody(old); ED.undo.push(async () => { await noteAdd(was); await noteDrop(n.id); });
       } else if (a.kind === "crop") { await edZone("crop", { rect }); ED.undo.push(() => edZone("crop", { rect: a.rect })); }
       else {
-        await edZone(a.kind, { rect, ...rcExtra(a) }); await edZone(a.kind, { remove: a.i });
-        ED.undo.push(async () => { await edZone(a.kind, { rect: a.rect, ...rcExtra(a) }); await edZone(a.kind, { remove: zones(a.kind).length - 2 }); });
+        await edSwap(a.kind, a.i, { rect, ...rcExtra(a) }, { rect: a.rect, ...rcExtra(a) });
       }
       ED.sel = ED.shown.findIndex((x) => x.kind === a.kind && x.rect.every((v, i) => Math.abs(v - rect[i]) < 1e-4)); edPaint();
     } catch (err) { toast(tsrv(err.message), "bad"); edPaint(); }
@@ -548,15 +546,19 @@ function edClose() { go("pages"); }
 document.addEventListener("keydown", (e) => {
   if (!$("#ed") || S.view !== "edit" || !$("#modal").classList.contains("hidden")) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) { e.preventDefault(); e.stopImmediatePropagation(); return void edUndo(); }
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {      // the field gets its own keys first (Enter keeps, Escape gives up); nothing else hears them
+    const f = document.activeElement; if (e.key === "Escape" && !f.matches(".wi,.ly-in")) f.blur();
+    return void f.addEventListener("keydown", (k) => k.stopPropagation(), { once: true });
+  }
+  if (lyKeys(e)) return e.stopImmediatePropagation();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   e.stopImmediatePropagation();                                  // the keys belong to the editor while it is open
   if (ringKeys(e)) return;
-  if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) { if (e.key === "Escape") document.activeElement.blur(); return; }
   const tool = ED_TOOLS().find((x) => x.key === e.key.toUpperCase());
   if (tool) { e.preventDefault(); return edTool(tool.id); }
   if (e.code === "Space") { e.preventDefault(); ED.pan = true; $("#edPaper").classList.add("pan"); return; }
   if (((ED.sel !== null && ED.sel >= 0) || (ED.multi && ED.multi.size > 1)) && ["Delete", "Backspace", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) { e.preventDefault(); return void edSelKey(e.key, e.shiftKey); }
-  if (e.key === "Escape" && ED.sel !== null) { ED.sel = null; return edPaint(); }
+  if (e.key === "Escape" && (ED.sel !== null || LY.pick.size)) { ED.sel = null; ED.multi = null; LY.pick = new Set(); return edPaint(); }
   if (e.key === "?") { e.preventDefault(); return edKeys(); }
   if ($("#edKeyList")) { $("#edKeyList").remove(); if (e.key === "Escape") return; }
   if (e.key === "g" || e.key === "G") return void edPreview();
@@ -570,13 +572,10 @@ document.addEventListener("keyup", (e) => { if (e.code === "Space" && ED) { ED.p
 /** The Text tool: every recognised word of the straightened page is a box; a click opens it for correction, Tab jumps to the next unsure word. */
 async function edWords() {
   const p = ED.p;
-  if (!ED.words || ED.words.pos !== p.pos) {
-    const d = await api(P(`text/${p.pos}/words`)).catch(() => null);
-    ED.words = { pos: p.pos, list: d && d.ready ? d.words : [], pars: (d && d.pars) || [] };
-  }
-  const layer = $("#edLayer"); if (!layer || ED.tool !== "text") return;
+  await lyWords();
+  const layer = $("#edLayer"); if (!layer || ED.tool !== "text" || ED.p.key !== p.key || !ED.words) return;
   layer.querySelectorAll(".w").forEach((x) => x.remove());
-  layer.insertAdjacentHTML("beforeend", ED.words.list.filter((w) => w[1] !== "").map((w) => `<i class="w${w[7] ? " fixed" : w[2] < 80 ? " unsure" : ""}" data-i="${w[0]}" title="${esc(w[8])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""));
+  layer.insertAdjacentHTML("beforeend", ED.words.list.filter((w) => w[1] !== "").map((w) => `<i class="w${w[7] ? " fixed" : w[2] < 80 ? " unsure" : ""}${LY.pick.has("word:" + w[0]) ? " sel" : ""}" data-i="${w[0]}" title="${esc(w[8])}" style="left:${w[3] * 100}%;top:${w[4] * 100}%;width:${(w[5] - w[3]) * 100}%;height:${(w[6] - w[4]) * 100}%"></i>`).join(""));
   if (!ED.words.list.length) $("#edWhere").textContent = t("The text of this page has not been read yet - export the book first.");
 }
 function edWordEdit(box) {
@@ -602,8 +601,8 @@ function edWordEdit(box) {
     try {
       await api(P(`pages/${ED.p.pos}/retype`), "POST", { index: w[0], text, mode: ED.tx });
       const pages = await api(P("pages")); S.pages = pages; const now = pages.find((x) => x.key === ED.p.key); if (now) ED.p = now;
-      w[1] = text; w[7] = text !== w[8]; ED.words = null; ED.preview = 0; toast(t("Saved - takes effect on the next export"), "ok");
-      ED.undo.push(async () => { const z = (ED.p.overrides.retype || []).findIndex((x) => x.index === w[0]); if (z >= 0) await edZone("retype", { remove: z }); await api(P(`text/${ED.p.pos}/word`), "POST", { index: w[0], original: w[8], text: w[8] }); ED.words = null; edPaint(); });
+      w[1] = text; w[7] = text !== w[8]; edWordsAgain(); ED.preview = 0; toast(t("Saved - takes effect on the next export"), "ok");
+      ED.undo.push(async () => { const z = (ED.p.overrides.retype || []).findIndex((x) => x.index === w[0]); if (z >= 0) await edZone("retype", { remove: z }); await api(P(`text/${ED.p.pos}/word`), "POST", { index: w[0], original: w[8], text: w[8] }); edWordsAgain(); edPaint(); });
       await edPreview();
     } catch (e) { toast(tsrv(e.message), "bad"); }
   };
@@ -659,8 +658,8 @@ function edParEdit(box) {
     try {
       await api(P(`text/${ED.p.pos}/words`), "POST", { fixes, multi: true });
       const before = fixes.map((f) => ({ index: f.index, text: by.get(f.index)[1] })), orig = new Map(olds.map((w) => [w[0], w[8]]));
-      ED.undo.push(async () => { await api(P(`text/${ED.p.pos}/words`), "POST", { fixes: before.map((b) => ({ index: b.index, text: orig.get(b.index) === b.text ? orig.get(b.index) : b.text })), multi: true }); ED.words = null; edWords(); });
-      ED.words = null; toast(t("Saved - takes effect on the next export"), "ok");
+      ED.undo.push(async () => { await api(P(`text/${ED.p.pos}/words`), "POST", { fixes: before.map((b) => ({ index: b.index, text: orig.get(b.index) === b.text ? orig.get(b.index) : b.text })), multi: true }); edWordsAgain(); edWords(); });
+      edWordsAgain(); toast(t("Saved - takes effect on the next export"), "ok");
     } catch (err) { toast(tsrv(err.message), "bad"); }
     edWords();
   };

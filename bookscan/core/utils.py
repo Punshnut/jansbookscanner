@@ -17,6 +17,13 @@ def _version(files) -> str:
 PARAMS_VERSION = _version(_FILES)
 
 
+# A change to the render code that leaves every page as it was to the last bit (it only acts on pages that carry a new mark): the new version of the code -> the
+# version whose pictures it makes. Compared on pages of several books before it is entered; any further change gives a version of its own again.
+SAME_PICTURES = {"200a9f4c31": "e8eea12528"}         # pale pages (2026-12-30)
+# The same for the straightening: the search for a standing spine only got faster, its corners are the same to the last bit (20 pictures of seven books).
+SAME_STRAIGHT = {"5cf74ccb2a": "d6fb69046f"}
+
+
 def _code_versions() -> tuple[str, str, str, str]:
     """(GEOMETRY_VERSION, RENDER_VERSION, MEASURE_VERSION, COVER_VERSION), each made only from the code its results can depend on (core/codeversion.py), not from all of the image code: a change
     to the paper clean-up does not straighten the pages again, a change to the straightening does not depend on the files of the render. Worked out from the
@@ -37,6 +44,7 @@ def _code_versions() -> tuple[str, str, str, str]:
     ren = CV.version(root / "imaging" / "render.py", None, skip=infra)
     mea = CV.version(root / "imaging" / "layout.py", ["measure_page"], skip=infra)                 # (the placing of the pages in the same file does not measure anything)
     cov = CV.version(root / "imaging" / "covershot.py", ["straighten"], skip=("layout", "render", "composite") + infra)
+    ren, geo = SAME_PICTURES.get(ren, ren), SAME_STRAIGHT.get(geo, geo)
     try:
         cache.write_text(json.dumps({"stamp": stamp, "root": str(root), "geometry": geo, "render": ren, "measure": mea, "cover": cov}))
     except OSError:

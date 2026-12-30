@@ -52,6 +52,8 @@ def main():
     check("a scan that rests works on everything", len(bg._next(p, 99, True)) == 6 and bg.stat["later"] == 0)
     p.db.executemany("UPDATE captures SET ts=? WHERE id=?", [(min(t, time.time() - B.REST_S - 1), i) for i, t in was.items()])
     p.close()
+    heard, report = [], B.PG.report
+    B.PG.report = lambda *a: (report(*a), heard.append(bg.stat.get("pages")))
     for _ in range(60):
         busy = bg._tick()
         p = Project.open("BG")
@@ -70,6 +72,8 @@ def main():
     for pg in pages:
         caps.setdefault(pg.capture_id, []).append(pg)
     valid = [P.read_geometry(p, cid, P.capture_job(p, s, pl, None, lamp)[1]) is not None for cid, pl in caps.items()]
+    B.PG.report = report
+    check("rendering counts its pages, not one step for the whole book", (n := max((h[1] for h in heard if h), default=0)) >= 10 and [1, n] in heard and [n, n] in heard, heard[-3:])
     check("rendered in the background", len(list((p.root / "cache" / "render").glob("*_color.jpg"))) >= 10)
     check("layout fixed while scanning", (p.root / "cache" / "layout_frozen.json").exists())
     check("results are in the export's cache", all(valid), valid)

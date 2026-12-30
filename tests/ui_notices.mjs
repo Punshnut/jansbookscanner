@@ -60,6 +60,7 @@ async function main() {
   const told = "NOTES.filter((x) => x.srv && /Check finished/.test(x.msg)).length";
   for (let i = 0; i < 60 && !(await ev(told)); i++) await sleep(1000);
   check("a finished check rings the bell and names its book", (await ev(told)) === 1 && (await ev("document.querySelector('#bellBtn b').textContent")) === "1" && !!(await ev("NOTES.find((x) => x.srv).head")));
+  check("the ringing bell keeps its place beside the status", await ev("(()=>{const b=document.querySelector('#bellBtn');b.classList.add('ring');return getComputedStyle(b).position==='relative'&&b.offsetWidth>=34})()"));
   await send("Page.reload"); await sleep(3000);
   check("after a reload it still waits there, and does not float again", (await ev(told)) === 1 && (await ev("document.querySelector('#bellBtn b').textContent")) === "1" && (await ev("document.querySelectorAll('#toast .tcard').length")) === 0);
   await ev("useLang('de').then(applyLanguage)"); await sleep(1200);

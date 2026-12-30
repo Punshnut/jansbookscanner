@@ -3,20 +3,29 @@ database, the finished files, backups), what can be made again (caches, diagnost
 Used by the storage view; the clean-up itself is clean.py."""
 from __future__ import annotations
 
+import json
 import os
+import queue
 import shutil
 import threading
 import time
 from pathlib import Path
 
 from . import clean
+from .log import swallowed
 
 KEEP = {"raw", "pdf", "backup", "calibration", "project.db", "project.db-wal", "project.db-shm", "project.json", "finished.json", "work.json", "raw_gone.json", "burned.json", "events.jsonl",
-        "corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json", "fill_wanted.json", "notes", "metadata.json"}
+        "corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json", "reading.json", "redact", "edits.jsonl", "fill_wanted.json", "notes", "metadata.json"}
 ASIDE = {"duplicates", "alternates"}                     # shots that were set aside (a double, a second shot): listed, never removed by the program
 MAX_CHILDREN = 30
 
+CALM = 6 * 3600                     # a book nothing was done with is measured again after that many seconds
+START_CALM = 25.0                   # no measuring in the first seconds after the start: the pages and lists come first
 _TOTALS: dict[str, tuple[float, float]] = {}
+_forgotten: set[str] = set()        # books something was written to or removed from since they were measured
+_queue: queue.SimpleQueue = queue.SimpleQueue()
+_worker: list[threading.Thread] = []
+_began = time.time()
 
 
 def _walk(path: Path, seen: set) -> int:
@@ -126,27 +135,64 @@ def total_soon(root: Path, ttl: float = 120.0) -> float | None:
     """The size as it was last measured, without waiting: a book of tens of thousands of files is measured beside the answer (None: not known yet)."""
     key = str(root)
     hit = _TOTALS.get(key)
-    if (not hit or time.time() - hit[0] >= ttl) and key not in _measuring:
+    if not hit:                                                 # from the last time jbs ran: shown at once
+        hit = _kept(root)
+        if hit:
+            _TOTALS[key] = hit
+    if (not hit or key in _forgotten or time.time() - hit[0] >= (ttl if _touched(root, hit[0]) else CALM)) and key not in _measuring:
         _measuring.add(key)
-
-        def measure():
-            try:
-                total_mb(root, 0)
-            finally:
-                _measuring.discard(key)
-        threading.Thread(target=measure, daemon=True, name="size").start()
+        _queue.put(root)
+        if len(_worker) == 0:
+            _worker.append(threading.Thread(target=_measure_all, daemon=True, name="size"))
+            _worker[0].start()
     return hit[1] if hit else None
+
+
+def _touched(root: Path, since: float) -> bool:
+    try:
+        return (root / "project.db").stat().st_mtime > since
+    except OSError:
+        return False
+
+
+def _kept(root: Path) -> tuple[float, float] | None:
+    try:
+        d = json.loads(_size_file(root).read_text(encoding="utf-8"))
+        return float(d["at"]), float(d["mb"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _size_file(root: Path) -> Path:
+    from . import quick
+    return quick._file(str(root), "total")
+
+
+def _measure_all():
+    """One book after the other, and not in the first seconds: to walk through tens of thousands of files keeps an external disk from everything else."""
+    while True:
+        root = _queue.get()
+        time.sleep(max(0.0, _began + START_CALM - time.time()))
+        try:
+            total_mb(root, 0)
+        except Exception:  # noqa: BLE001 - a disk that was unplugged: the next look asks again
+            swallowed("storage.measure")
+        finally:
+            _measuring.discard(str(root))
 
 
 def total_mb(root: Path, ttl: float = 120.0) -> float:
     """The whole size of a project folder, remembered for a while (it is shown on every card)."""
     key, now = str(root), time.time()
     hit = _TOTALS.get(key)
-    if hit and now - hit[0] < ttl:
+    if hit and key not in _forgotten and now - hit[0] < ttl:
         return hit[1]
     seen: set = set()
     mb = round((_walk(Path(root), seen) + _work(Path(root), seen)) / 2**20, 1)
     _TOTALS[key] = (now, mb)
+    _forgotten.discard(key)
+    from . import quick
+    quick.write(_size_file(root), {"at": now, "mb": mb})
     return mb
 
 
@@ -157,9 +203,9 @@ def size_mb(folder: Path) -> float:
 def forget(root: Path | None = None):
     """After something was written or removed: the next look measures again."""
     if root is None:
-        _TOTALS.clear()
+        _forgotten.update(_TOTALS)
     else:
-        _TOTALS.pop(str(root), None)
+        _forgotten.add(str(root))
 
 
 def remove_parts(root: Path, keys: list[str]) -> float:

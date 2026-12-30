@@ -40,6 +40,8 @@ const PATTERNS = [
   ["saved_range_low", /^Saved positions (\d+)-(\d+) - quality is low, please check the light and retake if you can$/],
   ["saved_one_low", /^Saved position (\d+) - quality is low, please check the light and retake if you can$/],
   ["retake_other_page", /^This picture shows another page than the one to be replaced: both are kept, the new one stands behind position (\d+)$/],
+  ["already_saved_range", /^Pages (\d+)-(\d+) are already saved in good quality - please turn to a new page$/],
+  ["already_saved_place", /^This page \(position (\d+)\) is already saved in good quality - please turn to a new page$/],
   ["already_saved_pos", /^Page (\d+) is already saved in good quality - please turn to a new page$/],
   ["retake_page", /^Retake page (\d+): lay it as before and capture$/]
 ];

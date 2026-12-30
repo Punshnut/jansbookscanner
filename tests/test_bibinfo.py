@@ -56,6 +56,26 @@ check("the subtitle stands below the title", one["subtitle"] == ["Alles über Be
 check("two numbers on one line: the printed one", one["isbn"] == ["978-3-446-45468-2"], one["isbn"])
 check("nothing from the advertisements at the end; the year of this edition", (one["publisher"], one["year"], one["place"]) == (["Rheinwerk"], ["2026"], ["Bonn"]), one)
 check("the title of the original", one["original_title"] == ["The Big Book"], one["original_title"])
+got4 = B.from_pages([(3, 3, L(("ISBN: Print 978-3-86490-737-1 PDF 978-3-96088-990-8 ePub 978-3-96088-991-5", 40), ("Copyright 2020 dpunkt.verlag GmbH", 40),
+                              ("Authorized German translation of the English original 2012 by A. Writer, ISBN 978-1-59184-640-6.", 40)))])
+check("'Print' before the number; not the number of the book it was translated from", [h["value"] for h in got4["isbn"]] == ["978-3-86490-737-1"], got4["isbn"])
+split = B.from_pages([(3, 3, L(("Bibliografische Information der Nationalbibliothek, Copyright 2020 dpunkt.verlag GmbH", 40), ("Authorized German translation of the English original", 40),
+                               ("»Turn The Ship Around« 2012 by Louis David Marquet, ISBN 978-1-59184-640-6.", 40)))])
+check("also when the sentence runs over two lines", not split["isbn"], split["isbn"])
+ship = [(1, 1, L(("Eine wahre Geschichte vom Führen", 120), ("Aus dem Englischen von Ralf Lethmate und Urs Reupke", 85), ("dpunkt.verlag", 91))),
+        (4, 4, L(("Ralf Lethmate flog als Schüler", 70), ("und lernte das Rudern.", 70))),
+        (5, 5, L(("L. David Marquet", 77), ("Reiß das Ruder rum!", 170), ("Eine wahre Geschichte vom Führen", 99), ("von Ralt Lethwnate und Urs Reupke", 87)))]
+got5 = {k: [h["value"] for h in v] for k, v in B.from_pages(ship).items() if v}
+check("a title with an exclamation mark, the subtitle ends before the people", (got5["title"], got5["subtitle"]) == (["Reiß das Ruder rum!"], ["Eine wahre Geschichte vom Führen"]), got5)
+check("an author with an initial in front; 'von' beside the author's name translated it; spelled as most pages do",
+      (got5["author"], got5["translator"]) == (["L. David Marquet"], ["Ralf Lethmate; Urs Reupke"]), got5)
+alone = B.from_pages([(3, 3, L(("Das große Buch", 180), ("Alles über Beispiele", 90), ("von Eva Meier", 80)))])
+check("'von' below a title with nobody else on the page wrote it", [h["value"] for h in alone["author"]] == ["Eva Meier"] and not alone["translator"], alone["author"])
+listed = B.from_pages([(3, 3, L(("ISBN:", 40), ("Print 978-3-86490-737-1", 40), ("PDF 978-3-96088-990-8", 40), ("Copyright 2020 dpunkt.verlag GmbH", 40),
+                                ("Authorized German translation of the English original", 40), ("2012 by A. Writer, ISBN 978-1-59184-640-6.", 40)))])
+check("a list of numbers below the word ISBN", [h["value"] for h in listed["isbn"]] == ["978-3-86490-737-1"], listed["isbn"])
+below = B.from_pages([(3, 3, L(("Titel der englischen Originalausgabe: The Big Book", 40), ("ISBN 978-3-86490-737-1", 40), ("Copyright 2020 dpunkt.verlag GmbH", 40)))])
+check("the book's own number below the title of the original stays", [h["value"] for h in below["isbn"]] == ["978-3-86490-737-1"], below["isbn"])
 check("a number the picture cuts off is none", B._isbn_in("978-3-527-5099 ") == "" and B._isbn_in("978-3-527-50") == "")
 check("degrees and places of work go", B.person("Prof. Dr. rer. nat. Eva Meier, Hochschule X") == "Eva Meier" and B.person("Dipl.-Ing. (FH) Jo Kern") == "Jo Kern")
 print("Result:", "all ok" if ok else "FAILED")

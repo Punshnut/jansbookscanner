@@ -8,6 +8,7 @@ witness (people, publisher or edition on the same page, or the same words on ano
 Everything runs on this computer, from the text already recognised. An ISBN is offered only with a correct check digit."""
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import unicodedata
@@ -37,7 +38,12 @@ PUBLISHERS = {                      # a word on the page -> the publisher's name
     "brockhaus": "Brockhaus", "insel verlag": "Insel", "harpercollins": "HarperCollins", "macmillan": "Macmillan",
     "mcgraw": "McGraw Hill", "morgan kaufmann": "Morgan Kaufmann", "no starch": "No Starch Press", "packt": "Packt", "apress": "Apress",
     "penguin": "Penguin", "routledge": "Routledge", "addison-wesley": "Addison-Wesley", "pearson": "Pearson", "elsevier": "Elsevier"}
-ISBN_AFTER = re.compile(r"ISBN(?:[\s-]*1[03])?\s*[:.]?\s*([0-9OoIl][0-9OoIlXx\s\-\u2010-\u2015]{8,24})", re.I)
+PRINTED = r"(?:print(?:ausgabe|ed)?|buch|hardcover|softcover|paperback|hardback|gebunden|broschiert|broschur|relié|broché|rilegato|tapa dura)"
+ISBN_AFTER = re.compile(r"ISBN(?:[\s-]*1[03])?\s*[:.]?\s*(?:\(?" + PRINTED + r"\)?\s*[:.]?\s*)?([0-9OoIl][0-9OoIlXx\s\-\u2010-\u2015]{8,24})", re.I)
+PRINT_FIRST = re.compile(r"ISBN(?:[\s-]*1[03])?\s*[:.]?\s*\(?" + PRINTED + r"\b", re.I)          # "ISBN: Print 978-... PDF 978-... ePub 978-...": the first number is the printed book's
+# the number of the book this one was translated from is not the number of this book
+OF_ORIGINAL = re.compile(r"translation of|(?:english|american|french|german|italian|spanish|japanese|original)\s+(?:language\s+)?(?:original|edition|title)|original(?:ly)? published|"
+                         r"titel der (?:\w+ )?original|(?:englische|amerikanische|französische|italienische|spanische|\w+sprachige) original|titre original|título original|titolo originale", re.I)
 EBOOK = re.compile(r"e-?book|e-?pub|\bpdf\b|online", re.I)
 THIS_YEAR = r"((?:19|20)\d{2})"
 YEAR = re.compile(r"(?<![\d\-/.])" + THIS_YEAR + r"(?![\d\-/])")
@@ -50,7 +56,9 @@ SIGNS = ((r"ISBN", 3), (r"©|\(c\)|copyright", 2), (r"bibliogra(?:f|ph)i|catalog
          (r"lektorat|satz\b|druck|printed in|umschlag|einband|typeset", 1))
 DEGREE = re.compile(r"^(?:(?:Prof|Dr|Dipl|Ing|Mag|Priv|Doz|PD|MSc|BSc|PhD|Inform|Math|Phys|rer|nat|phil|med|jur|pol|habil|h|c|FH|TH|TU|em|Univ)\b[.\-)]*\s*|[(\-])+")
 WORD = r"[A-ZÀ-ÖØ-Þ][\w'’]*[a-zà-öø-ÿ][\w'’]*(?:-[A-ZÀ-ÖØ-Þ][\w'’]+)*"
-NAME = re.compile(rf"^({WORD}(?:\s+(?:[A-Z]\.|von|van|de|der|den|di|da|du|zu|la|{WORD})){{0,3}}\s+{WORD})$")
+NAME = re.compile(rf"^((?:[A-Z]\.\s?){{0,3}}{WORD}(?:\s+(?:[A-Z]\.|von|van|de|der|den|di|da|du|zu|la|{WORD})){{0,3}}\s+{WORD}|(?:[A-Z]\.\s?){{1,3}}{WORD})$")          # Eva Meier, L. David Marquet, J.R.R. Tolkien
+BY = re.compile(r"(?:von|by|par|por|di)\s+(?=[A-ZÀ-Þ])(.*)$")
+TRANSLATED = re.compile(r"aus dem (?:\w+ )?\w+(?:en|ischen)\b|[üu]bersetz|translat|tradu(?:it|cido|zione|cción|ction|ttore)", re.I)
 NOT_A_TITLE = re.compile(r"^(vorwort|inhalt|contents|table of|preface|foreword|impressum|imprint|autor|einleitung|einführung|index|widmung|anhang|appendix|auf einen blick|"
                          r"register|glossar|literatur|bibliogra|personenregister|ortsregister|danksagung|acknowledg|teil\b|part\b|kapitel|chapter|für\b|for\b|über d|about the)", re.I)
 NOT_A_NAME = re.compile(r"verlag|press\b|auflage|edition|\bband\b|bibliografi|information|universit|hochschule|isbn|mit \d|gmbh|\bco\b|\bkg\b|\bag\b|\binc\b|\bltd\b|copyright|rechte|"
@@ -58,7 +66,7 @@ NOT_A_NAME = re.compile(r"verlag|press\b|auflage|edition|\bband\b|bibliografi|in
 LABELS = {                          # role -> what stands before the names in an imprint or on a title page, at the start of a line
     "author": r"autor(?:in|en|innen|\*innen)?|authors?|verfasser(?:in)?|auteurs?|autore|autori|autores",
     "editor": r"herausgeber(?:in|innen)?|hrsg\.?|herausgegeben von|edited by|editors?|a cura di|editado por|sous la direction de",
-    "translator": r"(?:aus dem \w+(?: \w+)? )?(?:[üu]bersetzt )?von(?= [A-Z])|[üu]bersetzung(?: von)?|[üu]bersetzer(?:in)?|translated by|translat(?:ion|ors?)|traduction(?: de)?|traduit par|"
+    "translator": r"aus dem \w+(?: \w+)?(?: [üu]bersetzt| [üu]bertragen)? von|(?:[üu]bersetzt|[üu]bertragen) von|[üu]bersetzung(?: von)?|[üu]bersetzer(?:in)?|translated by|translat(?:ion|ors?)|traduction(?: de)?|traduit par|"
                   r"traducción(?: de)?|traduzione(?: di)?",
     "illustrator": r"illustrationen(?: von)?|illustration(?:s)?(?: by)?|illustrator(?:in)?|illustriert von|illustrated by|zeichnungen(?: von)?",
     "foreword": r"(?:mit (?:einem )?)?(?:vorwort|geleitwort) von|(?:with a )?foreword by|préface de",
@@ -140,7 +148,7 @@ def _lines(h) -> list[tuple[str, int, int]]:
 
 def _could_be_title(text: str) -> bool:
     letters = sum(c.isalpha() for c in text)
-    return (letters >= 0.6 * len(text.replace(" ", "")) and letters >= 4 and not text.rstrip().endswith("!")
+    return (letters >= 0.6 * len(text.replace(" ", "")) and letters >= 4
             and not any(re.search(r"(?<![\w])" + re.escape(k) + r"(?![\w])", text.lower()) for k in PUBLISHERS))
 
 
@@ -167,7 +175,14 @@ def _people(rest: str) -> list[str]:
 
 def labelled(lines: list) -> dict[str, list[str]]:
     """role -> the people an imprint or a title page names with their work ("Lektorat: ...", "Autoren ...", "Translated by ...")."""
-    texts, out = [t.strip() for t, _, _ in lines], {}
+    texts, out = [re.sub(r"^[^\w(©]+", "", t.strip()) for t, _, _ in lines], {}
+    for i, text in enumerate(texts):                                                # "von Eva Meier" below a title wrote the book, below "Aus dem Englischen" translated it
+        m = BY.match(text)
+        names = _people(m.group(1)) if m and len(texts) <= 16 else []
+        if names:
+            above = " ".join(texts[max(0, i - 2):i])
+            someone = any(person(t) for t in texts[:i])
+            out.setdefault("translator" if TRANSLATED.search(above) or someone else "author", []).extend(names)
     for role, words in LABELS.items():
         label = re.compile(rf"^(?:{words})(?=[\s:]|$)\s*:?\s*(.*)$", re.I)
         for i, text in enumerate(texts):
@@ -193,18 +208,34 @@ def labelled(lines: list) -> dict[str, list[str]]:
     return out
 
 
+def _headed(texts: list[str]) -> list[str]:
+    """"ISBN:" alone on a line, with "Print 978-...", "PDF 978-..." below it: every one of these lines gets the word in front."""
+    out, under = [], False
+    for t in texts:
+        below = under and re.match(r"\W*(?:[\w-]+\W+){0,2}97[89][\s\d-]", t)
+        out.append(f"ISBN: {t}" if below else t)
+        under = bool(below or re.fullmatch(r"\W*ISBN\W*", t, re.I))
+    return out
+
+
 def _isbns(texts: list[str]) -> list[tuple[str, bool]]:
     """(number, is it the e-book's) of every correct ISBN; "ISBN 978-... ISBN 978-... (eBook)" on one line are two."""
-    out = []
-    for text in texts:
+    out, texts = [], _headed(texts)
+    for n, text in enumerate(texts):
         at = [m.start() for m in re.finditer(r"(?:e-?book-?|print-?)?ISBN", text, re.I)]
         for i, start in enumerate(at):
             piece = text[0 if i == 0 else start:at[i + 1] if i + 1 < len(at) else len(text)]
             m = ISBN_AFTER.search(piece)
             number = _isbn_in(m.group(1)) if m else ""
-            if number:
-                out.append((number, bool(EBOOK.search(piece))))
+            if number and not (i == 0 and _of_original(piece[:m.start()], texts[n - 1] if n else "")):
+                out.append((number, not PRINT_FIRST.search(piece) and bool(EBOOK.search(piece))))
     return out
+
+
+def _of_original(before: str, line_before: str = "") -> bool:
+    """Whether the number after `before` belongs to the book this one was translated from: it stands inside that sentence, which may have begun on the
+    line before. A number at the start of a line is the book's own, also below "Titel der Originalausgabe: ..."."""
+    return len(re.findall(r"\w{2,}", before)) >= 2 and bool(OF_ORIGINAL.search(f"{line_before} {before}"))
 
 
 def _is_publisher(text: str) -> str:
@@ -266,11 +297,29 @@ def _subtitle(lines: list, head: list, names: list[str]) -> str:
     at = max((i for i, t in enumerate(texts) if t in head), default=len(texts))
     out: list[str] = []
     for text in texts[at + 1:at + 5]:
-        if _is_publisher(text) or EDITION.search(text) or person(text) or not _could_be_title(text) or RIGHTS.search(text) or (names and any(n in clean(text) for n in names)):
+        if _is_publisher(text) or EDITION.search(text) or person(text) or not _could_be_title(text) or RIGHTS.search(text) or TRANSLATED.search(text) or text.rstrip().endswith("!") \
+                or ((m := BY.match(text)) and _people(m.group(1))) or (names and any(n in clean(text) for n in names)):
             break
         out.append(text)
     got = clean(re.sub(r"(\w)-\s(?!(?:und|oder|and|or|et|y|e)\b)(?=[a-zäöü])", r"\1", " ".join(out)))
     return got if 6 <= len(got) <= 160 else ""
+
+
+def _spelled(name: str, pages: list) -> str:
+    """The name as most pages spell it: "Ralt Lethwnate" on the title page is the "Ralf Lethmate" the cover and the text about him name."""
+    size, seen = len(name.split()), {}
+    for _, _, lines in pages:
+        here = set()
+        for text, _, _ in lines:
+            words = re.findall(r"[\w'’.-]+", text)
+            for i in range(len(words) - size + 1):
+                part = " ".join(words[i:i + size]).strip(".-")
+                if part[:1].isupper() and (part == name or difflib.SequenceMatcher(None, part, name).ratio() >= 0.8):
+                    here.add(part)
+        for part in here:
+            seen[part] = seen.get(part, 0) + 1
+    best = max(seen, key=lambda k: (seen[k], k == name), default=name)
+    return best if seen.get(best, 0) > max(1, seen.get(name, 0)) and person(best) == best else name
 
 
 def _same(a: str, b: str) -> bool:
@@ -298,8 +347,9 @@ def _titles(pages: list, hint: str) -> list[dict]:
         if sum(len(w) < 3 for w in words) > 0.5 * len(words):                        # crumbs of a map or a picture
             continue
         names = [n for n in names if not _same(n, title)]
+        by = any((m := BY.match(t.strip())) and _people(m.group(1)) for t, _, _ in lines)
         found.append({"title": title, "head": head, "scan": scan, "page": pos, "lines": lines, "names": names, "tall": tall,
-                      "witness": bool(names) + any(_is_publisher(t) for t, _, _ in lines) + any(EDITION.search(t) for t, _, _ in lines)})
+                      "witness": bool(names or by) + any(_is_publisher(t) for t, _, _ in lines) + any(EDITION.search(t) for t, _, _ in lines)})
     known = re.sub(r"[_\-]+", " ", hint or "")
     for f in found:
         twice = sum(1 for g in found if g is not f and _same(f["title"], g["title"]))
@@ -338,7 +388,7 @@ def from_pages(pages: list[tuple[int, int, list]], hint: str = "") -> dict[str, 
         offer("original_title", clean(m.group(1)) if m else "", imprint, "imprint")
         near.append((imprint, "imprint"))
     if not out["isbn"]:                                                            # no imprint, or none with a number: the cover, but only where one number stands alone
-        others = {n: p for p in pages for t, _, _ in p[2] if (m := ISBN_AFTER.search(t)) and not EBOOK.search(t) and (n := _isbn_in(m.group(1)))}
+        others = {n: p for p in pages for n, digital in _isbns([t for t, _, _ in p[2]]) if not digital}
         if len(others) == 1:
             offer("isbn", *next(iter(others.items())), "page")
     if first:
@@ -367,7 +417,7 @@ def from_pages(pages: list[tuple[int, int, list]], hint: str = "") -> dict[str, 
             roles.setdefault("author", []).append((names, (f["scan"], f["page"]), "title page"))
     for role, hits in roles.items():
         names, page, how = max(hits, key=lambda h: len(h[0])) if role == "author" else hits[0]
-        offer(role, PE.join(names), page, how)
+        offer(role, PE.join([_spelled(n, pages) for n in names]), page, how)
     return out
 
 

@@ -235,5 +235,14 @@ check("the way back is kept at once", len(kept) == 1 and kept[0].get("before") a
 if kept:
     survey.undo(ps, kept[0]["key"])
     check("and works", len(ps.pages()) == n_before + 1, (n_before, len(ps.pages())))
+# a shot told to be a cover takes the place of one that was not: it stays a cover
+pc = Project.create("Told", Path(os.environ["JBS_HOME"]), layout="double")
+for _ in range(2):
+    pc.add_capture(cv2.imencode(".jpg", np.full((300, 400, 3), 200 + _, np.uint8))[1].tobytes(), None, "auto", "double", {})
+ids = [r[0] for r in pc.db.execute("SELECT id FROM captures ORDER BY id")]
+pc.db.execute("UPDATE pages SET part='F', overrides='{\"mode\": \"cover\", \"cover_side\": \"back\"}' WHERE capture_id=? AND part='L'", (ids[1],))
+survey._take_place(pc, {"id": ids[1]}, [{"id": ids[0]}])
+kept_ov = next(q.overrides for q in pc.pages() if q.capture_id == ids[1] and q.part == "F")
+check("the shot that stays a cover keeps its kind", kept_ov.get("mode") == "cover" and kept_ov.get("cover_side") == "back", kept_ov)
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

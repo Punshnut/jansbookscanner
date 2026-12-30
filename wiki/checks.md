@@ -8,6 +8,8 @@
 | `gutter_wrong`, `gutter_tight`, `gutter_corrected` | the cut at the fold is doubtful or was corrected |
 | `crooked` | the text margin is slanted |
 | `object_on_text` | a removed object covered text |
+| `words_removed` | words that were read are gone from the finished page, or eaten into |
+| `finger_left` | a finger is still in the picture, beside the text |
 | `large_removal` | a large area looked like an object and was left as photographed |
 | `strongly_rotated` | book rotated |
 | `cropped` | the page itself is cut by the picture border (clamps or a hand touching the border do not count) |
@@ -20,6 +22,13 @@
 | `stitched`, `stitch_failed` | combined captures |
 | `double_capture` | same text twice |
 | `page_missing`, `folio_duplicate`, `folio_jump`, `folio_backwards` | page number sequence |
+
+**No print is lost unnoticed.** Every word that was read is looked for on the finished page, stroke by stroke where the print is pale. A page that lost
+some is drawn once more by itself: without the cleaning of its margins, with its running head left alone, or as a page with pale print (a blurred
+shot, grey letters), where nothing that faint is taken for the other side of the sheet. Only what stays away after that becomes a finding.
+
+What the program can judge by measuring is not shown as a finding, only counted in the report: letters at the fold that turn out as wide as the others,
+or something taken away outside the type area.
 
 What to do: look at the analysis image, fix the mode or number, or rescan (`--replace`), then export again. Each
 finding has a stable `code` and `params`; the UI translates by code.

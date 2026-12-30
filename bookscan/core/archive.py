@@ -12,8 +12,18 @@ from pathlib import Path
 from . import finished as FIN
 
 SUMS = "SHA256SUMS"
-KEPT_FOLDERS = ("raw", "calibration")
-KEPT_FILES = ("project.json", "events.jsonl")
+LEFT_OUT = {"cache", "pages", "debug", "backup", "pdf", "finished.json", "work.json", "project.db", "project.db-wal", "project.db-shm"}      # made again, true only for the place the book lies at, or copied apart
+
+
+def contents(root: Path) -> list[Path]:
+    """The files of a book that cannot be made again: the pictures and everything that was corrected, marked or noted by hand. What is not known here goes in: a missing
+    file is noticed only when it is needed."""
+    out = []
+    for e in sorted(Path(root).iterdir()):
+        if e.name in LEFT_OUT or e.name.startswith(".") or e.suffix in (".tmp", ".part"):
+            continue
+        out += [f for f in sorted(e.rglob("*")) if f.is_file() and not f.name.startswith(".")] if e.is_dir() else [e]
+    return out
 
 
 def _sha(stream) -> str:
@@ -36,8 +46,7 @@ def pack(project, out: Path | None = None) -> Path:
         db = Path(tmp) / "project.db"
         with sqlite3.connect(db) as copy:                       # a consistent copy, even while the project is open
             project.db.backup(copy)
-        files = [(db, "project.db")] + [(root / n, n) for n in KEPT_FILES if (root / n).is_file()]
-        files += [(f, f.relative_to(root).as_posix()) for d in KEPT_FOLDERS for f in sorted((root / d).rglob("*")) if f.is_file()]
+        files = [(db, "project.db")] + [(f, f.relative_to(root).as_posix()) for f in contents(root)]
         for path, name in files:
             with open(path, "rb") as fh:
                 sums.append(f"{_sha(fh)}  {name}")

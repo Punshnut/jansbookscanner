@@ -85,5 +85,16 @@ with tempfile.TemporaryDirectory() as d:
     pt = 72 / 254
     a = [float(v) for op in pikepdf.parse_content_stream(out.pages[0]) if str(op.operator) == "cm" for v in op.operands]
     check("its frame is the frame of the page", np.allclose([a[0] * 300, a[3] * 400, a[4], a[5]], [1000 * pt, 1260 * pt, 10 * pt, (1500 - 20 - 1260) * pt], atol=0.01), a)
+
+# a spine held up to the camera gets the height of the cover, its text layer with it; the pages and the pixels stay
+def part(key, h):
+    return {"key": key, "flat_size": (300, h), "place": {"scale": 1.0, "dx": 0.0, "dy": 0.0, "canvas": [300, h]}, "renders": {"color": key, "dpi_color": 400.0}}
+
+
+roles = ["cover", None, "spine", "spine"]
+made = E._true_height([part("c", 2700), part("p", 2600), part("s", 5400), part("t", 1700)], roles, 2600)
+check("a spine is as high as its cover, a piece of it shrinks with it", [e["renders"]["dpi_color"] for e in made] == [400, 400, 800, 800], made)
+check("its text lies on the smaller page", np.allclose(E._page_rect(made[2], (300, 2600), 254.0), [0, 0, 300 * pt / 2, 2700 * pt]))
+check("half a spine is not stretched", "nearer" not in E._true_height([part("c", 2700), part("s", 1700)], ["cover", "spine"], 2600)[1])
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)

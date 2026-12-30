@@ -36,7 +36,10 @@ are rejected.
 | `pedal_keys` | page_down, … | keys treated as pedal |
 | `sound`, `speech` | on, off | feedback |
 | `auto_check_after_scan` | on | check when a scan ends |
+| `auto_export_after_scan` | off | after that check also create the files, once no page is missing, waits for its place or is marked for a retake |
+| `auto_renew_files` | off | renew finished files by themselves once nothing was edited for five minutes: only the pages and the kind of files that are out of date, never while scanning; a book without finished files is left alone |
 | `dpi`, `field_width_mm`, `focal_factor` | auto, 460, 0.85 | scale and dewarping |
+| `skip_empty_pages` | on | completely empty pages are left out of the finished PDFs and the CBZ; a stamp, a dedication or a half title keeps a page. The book in jbs and the printed page numbers stay as they are. The preset *Archive* switches it off, unaltered photographs and documents keep every page |
 | `volume_pages` | 0 | also write each PDF in parts of this many pages (`_t1`, `_t2` ...) beside the whole book |
 | `auto_turn` | on | a capture lying upside down (single sheets: also sideways) is turned the right way up before processing |
 | `pdfa` | off | also write PDF/A-2b copies of the exported PDFs (Ghostscript; the copies are not tagged) |
@@ -57,6 +60,7 @@ are rejected.
 | `bw_method` | adaptive | how the black-and-white PDF (and the compact PDF's text mask) decides what is ink: `adaptive` (local mean, the default), `sauvola` and `wolf` (local mean and spread: faint ink, uneven paper), `otsu` (one threshold, flat even pages) |
 | `denoise`, `sharpen`, `jpeg_out` | 3, 0.6, 90 | output quality |
 | `ocr_langs`, `pdf_chunk` | deu+eng, 25 | OCR and PDF blocks |
+| `unaltered` | false | [unaltered photo scan](export.md#unaltered-photo-scan): only straightened, cropped, light, contrast and sharpness adjusted; goes before paper clean-up, denoising, watermark and edits by hand |
 | `paper_clean` | light | paper clean-up: `off`, `light` (called *Gentle*), `normal`, `strong` ([Paper clean-up](paper-cleanup.md)) |
 | `reflow`, `reflow_format` | off, a5 | the text set anew as a PDF: `pages`, `long` or `both`, and its page format ([Export](export.md#the-reflowed-pdf-beta)) |
 | `reading_direction` | ltr | `rtl` for manga, Arabic or Hebrew books |

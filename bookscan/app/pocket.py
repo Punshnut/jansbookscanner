@@ -1,4 +1,4 @@
-"""The books on the phone: the library and the reader of the phone page (see remote.py). It only reads. The phone asks for one page at a time, everything goes out
+"""The books on the phone: the library and the reader of the phone page (see remote.py). It only reads, except for the bookmarks and marks of the reader. The phone asks for one page at a time, everything goes out
 with "no-store", so nothing of a book is kept on the phone; where somebody stopped reading and how they like to read is kept here, on the computer.
 
 What the main page can already do (the order of the book, finding words, the headings) is asked from the same functions, so both show the same."""
@@ -15,6 +15,7 @@ from ..core import config
 from ..core import persons as PE
 from ..core.log import swallowed
 from ..core.project import Project
+from ..text import reading as RE
 
 PLACES = "phone_reading.json"                        # in the Scans folder: {"books": {name: {key, at, t}}, "look": {...}}
 KEPT = 200                                           # places of this many books are remembered
@@ -42,12 +43,13 @@ def _ask(route: str, p: Project, seg: list[str], q: dict | None = None):
 class Shelf:
     def __init__(self):
         self.lock = threading.Lock()
+        self._last: tuple = (None, None, [], 0.0)    # the last capture: (book, scan), the folder, its pages [(key, label)], when they were looked up
 
     # ---- the questions of the phone: (content type, data) or a plain object
     def get(self, what: str, q: dict):
         """Only what is listed here can be asked for."""
         route = {"books": self.books, "search": self.search, "book": self.book, "page.jpg": self.page, "text": self.text, "contents": self.contents,
-                 "find": self.find, "boxes": self.boxes}.get(what)
+                 "find": self.find, "boxes": self.boxes, "words": self.words, "marks": self.marks, "look": lambda q: self._places()["look"]}.get(what)
         if route is None:
             raise KeyError("Unknown endpoint")
         return route(q)
@@ -158,6 +160,41 @@ class Shelf:
     def boxes(self, q: dict) -> dict:
         return self._with(q, lambda p: _ask("_p_find", p, ["hits"], {"q": [_one(q, "q")[:200]], "key": [self._page_of(p, q).key]}))
 
+    def words(self, q: dict) -> list[list]:
+        """The words of a page with their boxes in shares of the straightened page, for a finger that marks them: [[text, x0, y0, x1, y1]]."""
+        return self._with(q, lambda p: [[w[0], *w[2:]] for w in RE.words(p, self._page_of(p, q).key)])
+
+    def marks(self, q: dict) -> dict:
+        return self._with(q, lambda p: {"marks": self._marks(p)})
+
+    def mark(self, b: dict) -> dict:
+        """A bookmark or a marked passage: set, changed, taken away (text/reading.py). The same list the reader of the main page shows."""
+        return self._with({"b": [b.get("book")]}, lambda p: {**RE.change(p, b), "marks": self._marks(p)})
+
+    @staticmethod
+    def _marks(p: Project) -> list[dict]:
+        from .server import book_order
+        return RE.listed(p, book_order(p.pages())[0])
+
+    # ---- the last capture of the running scan
+    def shot(self, book: str, scan: int) -> dict:
+        """What belongs to a capture: its pages, and since when each is there straightened (0: not yet)."""
+        now, (what, root, pages, at) = time.time(), self._last
+        if what != (book, scan) or now - at > 5:                 # (labels and the split into pages may come later)
+            root, pages = self._with({"b": [book]}, lambda p: (p.root, [(pg.key, pg.label or "") for pg in p.pages() if pg.capture_id == scan]))
+            self._last = ((book, scan), root, pages, now)
+        out = []
+        for key, label in pages:
+            made = 0
+            for f in (root / "cache" / "render" / f"{key}_color.jpg", root / "cache" / "processed" / f"{key}_flat.jpg"):
+                try:
+                    made = int(f.stat().st_mtime)
+                    break
+                except OSError:
+                    continue
+            out.append({"key": key, "label": label, "made": made})
+        return {"id": scan, "pages": out}
+
     # ---- where somebody stopped, and how they like to read
     @staticmethod
     def _file() -> Path:
@@ -182,7 +219,8 @@ class Shelf:
                 d["books"] = dict(sorted(d["books"].items(), key=lambda kv: -kv[1].get("t", 0))[:KEPT])
             if isinstance(b.get("look"), dict):
                 k = b["look"]
-                d["look"] = {"text": bool(k.get("text")), "night": bool(k.get("night")), "size": min(34, max(13, int(k.get("size") or 19)))}
+                d["look"] = {"text": bool(k.get("text")), "night": bool(k.get("night")), "size": min(34, max(13, int(k.get("size") or 19))),
+                             **{n: bool(k.get(n)) for n in ("big_s", "big_l", "flat")}}       # large buttons on a phone, on a tablet; the last capture as its pages instead of the photo
             tmp = self._file().with_suffix(".tmp")
             tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self._file())

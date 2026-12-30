@@ -53,6 +53,24 @@ def hand_wait_test():
     check("or after the longest wait", late is False and len(said) >= 2)
 
 
+def edge_test():
+    """A book too close to the edge of the picture: said once and left standing, not shot again and again; when nobody moves it, it is taken as it lies."""
+    from types import SimpleNamespace as NS
+    import numpy as np
+    from bookscan.capture import engine as E
+    shots, sg = [], np.zeros((90, 160), np.uint8)
+    me = NS(paused=False, mode="auto", state="wait_turn", initial=False, status="fills the frame", motion=0.2, s={"motion_on": 6.0}, last_capture_small=sg,
+            _edge_since=time.time(), _burst=lambda cam, why: shots.append(why))
+    E.ScanEngine._auto_step(me, None, sg, 0)
+    check("the message stays while the book lies still", me.state == "wait_turn" and not shots and me.status == "fills the frame")
+    me._edge_since -= E.EDGE_WAIT_S + 1
+    E.ScanEngine._auto_step(me, None, sg, 0)
+    check("left lying there, it is taken", me.state == "burst" and len(shots) == 1)
+    me.state = "wait_turn"
+    E.ScanEngine._auto_step(me, None, sg + 200, 0)
+    check("moved: the turn is looked at as usual", me.state == "moving" and me._edge_since is None)
+
+
 def start_test():
     """When a scan starts the print decides whether the last page still lies there: neighbouring pages of text differ little as whole pictures."""
     from types import SimpleNamespace as NS
@@ -105,6 +123,26 @@ def main() -> int:
         check("auto start captures the page that lies under the camera (once)", n == 1, n)
         n, _ = run(9)
         check("resuming with an unchanged book does not capture it again", n == 1, n)
+        import cv2                                       # the same page so close that it leaves the picture on three sides
+        import numpy as np
+        from bookscan.capture import quality as Q
+        page = cv2.imread(str(FIX / "erster.jpg"))
+        near = next(c for k in range(1, 30) if len(Q.analyze(c := np.ascontiguousarray(page[page.shape[0] * k // 100: -page.shape[0] * k // 100, page.shape[1] * k // 100:])).touches) >= 3)
+        cv2.imwrite(str(cam / "page.jpg"), near)
+        Project.create("StartT2", layout="double").close()
+        p = Project.open("StartT2")
+        eng = ScanEngine(CameraHub(), p, mode="auto")
+        why = []
+        eng._why = lambda what, reason, **k: why.append(what)
+        eng.start()
+        end = time.time() + 25
+        while time.time() < end and "capture" not in why:
+            time.sleep(0.2)
+        eng.stop()
+        time.sleep(1)
+        check("too close: a few looks, then the page is taken all the same", "capture" in why and 1 <= why.count("refused") <= 3, why)
+        p.close()
+        shutil.copy(FIX / "erster.jpg", cam / "page.jpg")
         Project.create("StartM", layout="double").close()
         p = Project.open("StartM")
         eng = ScanEngine(CameraHub(), p, mode="manual")
@@ -131,6 +169,7 @@ def main() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     hand_wait_test()
+    edge_test()
     start_test()
     print("Result:", "all ok" if not BAD else f"{len(BAD)} failures")
     return 1 if BAD else 0

@@ -23,7 +23,7 @@ function queueSummary(jobs) {
 /** The row of one task; waiting ones can be moved up, down or to the front. */
 function queueRow(j, waiting) {
   const bars = justDone(j) ? asFull(j) : j;
-  const auto = j.state === "queued" && (j.params || {}).auto, state = QSTATE()[j.state] || j.state, say = (j.state === "running" && !j.paused) || auto || j.cancel ? jobSay(j, false) : j.state === "error" ? tsrv(j.error || "") : "";
+  const auto = j.state === "queued" && (j.params || {}).auto, state = QSTATE()[j.state] || j.state, say = (j.state === "running" && !j.paused) || auto || (j.cancel && j.state === "running") ? jobSay(j, false) : j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" && j.ended ? clockAt(j.ended * 1000) : "";
   const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0;
   const move = auto ? `<button class="b" data-qmove="${j.id}" data-to="first">${esc(t("Start now"))}</button>` : j.state === "queued" ? `<button class="b" data-qmove="${j.id}" data-to="first" title="${esc(t("Run next"))}" aria-label="${esc(t("Run next"))}">⇈</button><button class="b" data-qmove="${j.id}" data-to="up" aria-label="${esc(t("Move up"))}">↑</button><button class="b" data-qmove="${j.id}" data-to="down" aria-label="${esc(t("Move down"))}">↓</button>` : "";
   const act = auto ? `<button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : j.state === "running" || j.state === "queued" ? `<button class="b" data-pause="${j.id}" data-to="${j.paused ? "resume" : "pause"}">${esc(j.paused ? t("Continue") : t("Pause"))}</button><button class="b" data-defer="${j.id}" ${j.cancel ? "disabled" : ""} title="${esc(t("Stop this and put it behind the next task; what is finished is kept"))}">${esc(t("Later"))}</button><button class="b" data-cancel="${j.id}" ${j.cancel ? "disabled" : ""}>${esc(t("Cancel"))}</button>` : "";
@@ -37,8 +37,8 @@ function queueRow(j, waiting) {
 
 /** The work in the background (reading and rendering of new captures) is part of the line too, below the tasks. */
 function bgRow() {
-  const bg = typeof bgActive === "function" ? bgActive() : null; if (!bg) return "";
-  return `<div class="qrow running"><span class="qn"><span class="spin"></span></span><span class="qt"><span class="qh"><b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}</span><small>${bgSay(bg)}</small></span><span class="qa"></span>
+  const bg = typeof bgActive === "function" ? bgActive() || bgHeld() : null; if (!bg) return "";
+  return `<div class="qrow ${bg.user_paused ? "queued" : "running"}"><span class="qn">${bg.user_paused ? "" : '<span class="spin"></span>'}</span><span class="qt"><span class="qh"><b>${esc(t("Background"))}</b> ${esc(bookTitle(bg.project))}</span><small>${bgSay(bg)}</small></span><span class="qa">${bgSwitch(bg)}</span>
     <div class="qbars">${bgBar(bg)}</div></div>`;
 }
 
@@ -48,6 +48,7 @@ function paintQueue() {
   const rank = { running: 0, queued: 1, interrupted: 2 };
   const jobs = (S.jobs || []).filter((j) => ["running", "queued"].includes(j.state) || leftOver().includes(j) || (j.ended && Date.now() / 1000 - j.ended < 60))
     .sort((a, b) => (justDone(a) ? -1 : rank[a.state] ?? 3) - (justDone(b) ? -1 : rank[b.state] ?? 3) || (a.order ?? 0) - (b.order ?? 0) || a.started - b.started);
+  const bg = bgActive() || bgHeld(), then = bg && bgThenCheck(bg); if (then) jobs.splice(jobs.indexOf(then), 1);      // said in the line of the background
   let waiting = 0;
   const left = jobs.filter((j) => j.state === "interrupted").length > 1;          // a single one has its buttons in its own line
   setHtml(box, `<div class="row qhead"><span class="hint">${esc(queueSummary(jobs) || (bgRow() ? "" : t("Nothing is waiting")))}</span><span class="sp"></span>${left ? `<span class="hint">${esc(t("Unfinished from last time"))}</span><button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` : ""}</div>${jobs.map((j) => queueRow(j, j.state === "queued" ? ++waiting : 0)).join("")}${bgRow()}`);
@@ -94,7 +95,7 @@ async function historyClick(e) {
 }
 /** One finished task: what, which book, how it ended, how long it took. */
 function historyRow(j) {
-  const secs = j.ended && j.started ? Math.max(0, Math.round(j.ended - j.started)) : 0, took = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+  const secs = Math.round(j.worked || 0), took = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
   const at = j.ended ? new Date(j.ended * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const m = j.summary, p = j.params || {};
   const res = j.state === "error" ? tsrv(j.error || "") : j.state === "cancelled" ? t("cancelled") : m ? t("{pages} pages, {files} files ({mb} MB)", { pages: m.pages, files: m.files, mb: m.mb }) + (m.problems ? " · " + t("{n} problems found when the files were opened again", { n: m.problems }) : "") : "";
@@ -154,7 +155,7 @@ function paintQueueForm() {
   });
   panelBox.onchange = (e) => {                                   // what the panel does not know by name: the PDFs, the extra files, the two switches
     const x = e.target; if (x.dataset.k) return;
-    if (x.id === "qOcr") o.draft.ocr = x.checked; else if (x.id === "qOwn") o.draft.own_page_sizes = x.checked;
+    if (x.id === "qOcr") o.draft.ocr = x.checked; else if (x.id === "qOwn") o.draft.own_page_sizes = x.checked; else if (x.id === "qEmpty") o.draft.skip_empty_pages = x.checked;
     else if (x.type === "checkbox" && x.value) {
       const ids = [...panelBox.querySelectorAll("#qPdf input:checked, [data-slot=extras] input[value]:checked")].map((c) => c.value);
       if (ids.length) o.draft.variants = ids; else delete o.draft.variants;

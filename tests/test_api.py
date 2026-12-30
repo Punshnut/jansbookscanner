@@ -383,6 +383,17 @@ def run_checks(c: Client, tmp: Path):
     pdf = next(f for f in files if f.endswith("color.pdf"))
     st, data = c.get(f"{base}/files/{pdf}")
     check("download PDF", st == 200 and data[:5] == b"%PDF-", st)
+    import urllib.request as UR
+
+    def part(rng, **more):
+        try:
+            with UR.urlopen(UR.Request(f"http://127.0.0.1:{c.port}{base}/files/{pdf}", headers={"Range": rng, **more}), timeout=20) as a:
+                return a.status, a.read(), dict(a.headers)
+        except UR.HTTPError as e:
+            return e.code, b"", dict(e.headers)
+    a, b, z, whole = part("bytes=0-99"), part("bytes=100-"), part("bytes=-50"), part("bytes=0-99", **{"If-Range": '"old"'})
+    check("a PDF comes in parts when asked", a[0] == b[0] == z[0] == 206 and a[1] + b[1] == data and z[1] == data[-50:] and a[2]["Content-Range"] == f"bytes 0-99/{len(data)}", (a[0], b[0], z[0]))
+    check("a changed file comes whole, a part behind its end not at all", whole[0] == 200 and whole[1] == data and part(f"bytes={len(data)}-")[0] == 416, whole[0])
     check("file traversal blocked", c.get(f"{base}/files/..%2Fproject.db")[0] in (400, 404) and c.get(f"{base}/files/%2e%2e%2fproject.db")[0] in (400, 404))
     check("issues endpoint", c.get(f"{base}/issues")[0] == 200)
     check("page image after processing", c.get(f"{base}/images/page/{p1['key']}?w=300")[0] == 200)

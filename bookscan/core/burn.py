@@ -16,7 +16,9 @@ import cv2
 import numpy as np
 
 from ..imaging import redact
+from ..imaging.samepage import features, match
 from ..output import notes as NT
+from . import looked
 from . import refused as REFUSED
 from . import shots as SHOTS
 from . import copies as COPIES
@@ -25,45 +27,6 @@ from . import finished as FIN, workplace
 MARGIN = 0.012              # of the page height, added around every area
 FIT_MIN = 60                # matched points that make a place on a camera picture believable
 SAME_MIN = 150              # from here on another picture shows this very page; other pages of a book share letters and reach about 100
-
-
-def _features(img: np.ndarray, side: int):
-    k = min(1.0, side / max(img.shape[:2]))
-    g = cv2.cvtColor(cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-    pts, des = cv2.SIFT_create(nfeatures=12000).detectAndCompute(g, None)
-    return np.float32([p.pt for p in pts]) / k, des
-
-
-def _terms(p: np.ndarray, scale: np.ndarray) -> np.ndarray:
-    x, y = (p / scale).T
-    return np.stack([x ** i * y ** j for i in range(4) for j in range(4 - i)], axis=1)      # a page curves: third order
-
-
-def match(page, picture) -> dict | None:
-    """How the straightened page lies in a camera picture: {n, to(points) -> points, error, near(rect)}; None if it is not there."""
-    (fp, fd), (rp, rd) = page, picture
-    if fd is None or rd is None or len(rp) < 2:
-        return None
-    pairs = cv2.BFMatcher(cv2.NORM_L2).knnMatch(fd, rd, k=2)
-    good = [a for a, b in (m for m in pairs if len(m) == 2) if a.distance < 0.75 * b.distance]
-    if len(good) < 8:
-        return None
-    src, dst = fp[[m.queryIdx for m in good]], rp[[m.trainIdx for m in good]]
-    H, mask = cv2.findHomography(src, dst, cv2.RANSAC, 30.0)
-    if H is None:
-        return None
-    use = mask.ravel().astype(bool)
-    if use.sum() < 8:
-        return None
-    scale = np.maximum(src.max(axis=0), 1.0)
-    A = _terms(src, scale)
-    for _ in range(6):                                          # bend the flat fit along the page, dropping what disagrees
-        if use.sum() < 12:
-            return {"n": int(use.sum()), "to": None, "error": 99.0, "src": src[use]}
-        coef = np.linalg.lstsq(A[use], dst[use], rcond=None)[0]
-        off = np.linalg.norm(A @ coef - dst, axis=1)
-        use = off < max(4.0, 3 * float(np.median(off[use])))
-    return {"n": int(use.sum()), "to": lambda p: _terms(p, scale) @ coef, "error": float(np.median(off[use])), "src": src[use]}
 
 
 def outline(m: dict, rect: list, flat_size: tuple, raw_size: tuple) -> list | None:
@@ -94,7 +57,7 @@ def plan(project, position: int) -> dict:
     flat = cv2.imread(str(project.root / "cache" / "processed" / f"{page.key}_flat.jpg"))
     if flat is None:
         raise ValueError("Process the page first, then black it out")
-    want = _features(flat, 2200)
+    want = features(flat, 2200)
     size = (flat.shape[1], flat.shape[0])
     pages = project.pages()
     rows = project.db.execute("SELECT id, file, status FROM captures ORDER BY id").fetchall()
@@ -108,7 +71,7 @@ def plan(project, position: int) -> dict:
         img = cv2.imread(str(project.root / r["file"]))
         if img is None:
             continue
-        m = match(want, _features(img, 2600))
+        m = match(want, features(img, 2600))
         n = m["n"] if m else 0
         if not active:
             if n >= SAME_MIN:
@@ -120,7 +83,7 @@ def plan(project, position: int) -> dict:
         burn.append({"capture": r["id"], "own": own, "polys": [p for p in polys if p], "unsure": sum(1 for p in polys if not p)})
     for f in sorted(REFUSED.folder(project.root).glob("*.jpg")):
         img = cv2.imread(str(f))
-        m = match(want, _features(img, 2600)) if img is not None else None
+        m = match(want, features(img, 2600)) if img is not None else None
         if m and m["n"] >= SAME_MIN:
             destroy.append({"kind": "duplicate", "file": f.name})
     for name in (page.overrides.get("glare_with") or []) if isinstance(page.overrides.get("glare_with"), list) else [page.overrides.get("glare_with")]:
@@ -175,10 +138,11 @@ def _forget(project, key: str):
             for f in (root / "cache" / d).glob(pattern):
                 if f.is_file():
                     _shred(f)
-    for f in (root / "cache" / "geometry").glob(f"s{cid:06d}*"):
+    for f in [*(root / "cache" / "geometry").glob(f"s{cid:06d}*"), *(root / redact.FOLDER).glob(f"s{cid:06d}*")]:
         _shred(f)
     for name in ("layout.json", "issues.json", "toc.json", "science.json", "script.json", "ocr_conf.json"):
         (root / "cache" / name).unlink(missing_ok=True)
+    looked.forget(root)
     for d in ("cache/reads", "cache/pdfparts", "debug", "backup"):
         for f in sorted((root / d).rglob("*"), reverse=True):
             if f.is_file():
@@ -227,9 +191,13 @@ def apply(project, position: int, planned: dict, extra: dict) -> dict:
         data = json.loads(cor.read_text(encoding="utf-8"))
 
         gone = data.get("pages", {}).pop(page.key, {})
-        said = {w for pair in gone.values() for w in pair}
+        said = {w for pair in gone.values() for w in pair[:2]}
         data["names"] = [w for w in data.get("names", []) if w not in said]
         cor.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    from ..text import reading
+    from ..output import handwork
+    handwork.forget(root, page.key)
+    reading.forget(root, page.key)                                # marked words of the reader repeat them as well
     notes = 0
     for n in NT.load(project):
         if n.get("key") != page.key:

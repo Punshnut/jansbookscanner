@@ -33,6 +33,20 @@ try:
     check("the fix does not apply when the word at that place is another one", O.apply_manual(h2, {"1": ["Anderes", "X"]}) == 0 and h2.words[1][0] == "Feuerbaeher")
     CO.set_word(p, "s1_F", 1, "Feuerbaeher", "Feuerbaeher")
     check("the original text removes the correction", CO.count(p) == 0)
+    read = "Der alte Bauer und der alte Kneeht gehen in der Naeht heim".split()
+    CO.set_word(p, "s2_F", 5, "alte", "junge", words=read)
+    CO.set_word(p, "s2_F", 6, "Kneeht", "Knecht", words=read)
+    page = CO.load(p)["pages"]["s2_F"]
+    now = lambda ws: {i: f[1] for i, f in CO.placed(page, ws).items()}                      # noqa: E731
+    check("a correction goes with its word when words before it are gone, also a word that stands twice", now(read[2:]) == {3: "junge", 4: "Knecht"}, now(read[2:]))
+    check("and when a word came in", now(["Kap."] + read) == {6: "junge", 7: "Knecht"}, now(["Kap."] + read))
+    gone = read[:4] + read[8:]
+    check("a word that is gone takes its correction out, the other one like it is left alone", now(gone) == {}, now(gone))
+    CO.set_word(p, "s2_F", 6, "Naeht", "Nacht", words=gone)                             # the number 6 belonged to a correction that waits now
+    page = CO.load(p)["pages"]["s2_F"]
+    check("a waiting correction is not lost to a new one with its number", now(read) == {5: "junge", 6: "Knecht", 10: "Nacht"}, page)
+    old = {"6": ["Kneeht", "Knecht"], "4": ["der", "X"], "11": ["fehlt", "X"]}
+    check("corrections from before: only where the word stands once", {i: f[1] for i, f in CO.placed(old, ["der", *read[2:]]).items()} == {5: "Knecht"})
     # second opinion: the same page read from a picture twice as large, one word read differently
     HB = HOCR.replace("bbox 0 0 1000 400", "bbox 0 0 2000 800").replace("bbox 10 10 200 60", "bbox 20 20 400 120").replace("bbox 220 10 500 60", "bbox 440 20 1000 120") \
         .replace("bbox 520 10 800 60", "bbox 1040 20 1600 120").replace("Feuerbaeher", "Feuerbacher")

@@ -39,6 +39,8 @@ Every export writes two citation files next to the PDFs: `<project>.bib` (BibTeX
 
 The quality report ends its overview with a section "How this copy was made": the number of captures and dates, the scanner or the fact that pictures were imported, the software version, resolution, OCR languages, and a ready citation line. It is meant as the basis for a methods paragraph. The report also states how even the copy is (paper brightness, colour cast and sharpness spread over all captures).
 
+**A quotation with its source:** select a passage in Book > Read and choose *Copy with source* from the menu (right click). *Copy with source and link* adds a link to that page of the finished PDF: in a word processor the source itself is the link, in plain text the address stands below. The link points to the file on this computer and stops working when the file is moved. Not every PDF viewer jumps to the page; browsers do.
+
 ## Finding a word in the book
 
 Pages > "Find in this book" searches the recognised text of the last export (a word or a phrase). The result lists the pages with the number of hits; a click opens the page with the found words marked in the output picture, and the arrows step through the pages that were opened. Finding across all your books is still under Library.

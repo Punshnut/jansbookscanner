@@ -85,7 +85,7 @@ def bend(x):
 def covered(picture, truth, rect):
     """Share of the true place of the area that the found polygon covers; None where the program asks for a hand-drawn area."""
     flat = sheet(1)
-    m = burn.match(burn._features(flat, 2200), burn._features(picture, 2600))
+    m = burn.match(burn.features(flat, 2200), burn.features(picture, 2600))
     poly = m and burn.outline(m, rect, (W, H), (picture.shape[1], picture.shape[0]))
     if not poly:
         return None
@@ -114,7 +114,7 @@ for name, (picture, truth) in cases.items():
         check(f"{name}, {where}: " + ("asks for a hand-drawn area" if share is None else "all of it covered"), share is None or share > 0.999, share)
 blank = sheet(1)
 cv2.rectangle(blank, (0, 560), (1200, 1400), (235, 235, 235), -1)          # a part of the page without any letters
-m = burn.match(burn._features(blank, 2200), burn._features(photo(blank), 2600))
+m = burn.match(burn.features(blank, 2200), burn.features(photo(blank), 2600))
 check("no letters around the area: no guess", burn.outline(m, [0.3, 0.55, 0.6, 0.65], (W, H), (2200, 2200)) is None)
 
 print("Result:", "all ok" if ok else "FAILURES")

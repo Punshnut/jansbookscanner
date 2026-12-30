@@ -25,7 +25,7 @@ function ringOpen(x, y, mode) {
   const seg = (list, r0, r1, ring, size, on) => list.map((x, i) => { const a = (i * 2 * Math.PI) / list.length, r = (r0 + r1) / 2, px = Math.sin(a) * r - size / 2, py = -Math.cos(a) * r - size / 2;
     return `<g class="rs ${ring} ${x.id === on ? "now" : ""}" data-r="${ring}" data-i="${i}"><path class="rp" d="${part(list.length, i, r0, r1)}"/><svg x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${size}" height="${size}" viewBox="0 0 24 24">${ringIcon(x.id)}</svg></g>`; }).join("");
   RING.tools = tools; RING.second = second;
-  RING.box = el(`<div class="ring" role="dialog" aria-label="${esc(t("The tools around the pointer"))}" style="left:${RING.cx}px;top:${RING.cy}px"><svg class="rsvg" viewBox="${-R} ${-R} ${2 * R} ${2 * R}" width="${2 * R}" height="${2 * R}" aria-hidden="true">${seg(tools, RING_R.mid + 2, RING_R.out, "tool", 22, ED.tool)}${seg(second, RING_R.dead, RING_R.mid - 1, "second", 17, now2)}<circle class="rc" r="${RING_R.dead - 3}"/></svg><div class="rl" role="status"></div></div>`);
+  RING.box = el(`<div class="toolring" role="dialog" aria-label="${esc(t("The tools around the pointer"))}" style="left:${RING.cx}px;top:${RING.cy}px"><svg class="rsvg" viewBox="${-R} ${-R} ${2 * R} ${2 * R}" width="${2 * R}" height="${2 * R}" aria-hidden="true">${seg(tools, RING_R.mid + 2, RING_R.out, "tool", 22, ED.tool)}${seg(second, RING_R.dead, RING_R.mid - 1, "second", 17, now2)}<circle class="rc" r="${RING_R.dead - 3}"/></svg><div class="rl" role="status"></div></div>`);
   document.body.append(RING.box); ringSay();
 }
 function ringSay() {
@@ -81,14 +81,9 @@ const edRecolourNote = (a, color) => edNoteAgain(a, { color });
 const COLOURNAME = () => ({ yellow: t("yellow"), green: t("green"), blue: t("blue"), pink: t("pink") });
 /** The menu of the page in the editor: first the area or word under the pointer, then the page. */
 function edMenuItems(a, target) {
-  const w = target && target.closest && target.closest(".w"), items = [], key = a && edKey(a), all = edAreas().filter((x) => !x.pending), same = a ? all.filter((x) => x.kind === a.kind) : [];
+  const w = target && target.closest && target.closest(".w"), items = [];
   if (w) items.push({ label: t("Edit this word"), run: () => edWordEdit(w) }, { label: t("Edit the whole line"), run: () => edLineEdit(w) }, { label: t("Edit the whole paragraph"), run: () => edParEdit(w) }, "-");
-  if (a) items.push(
-    ...(a.id ? [{ label: t("Colour"), sub: ED_COLOURS.map((c) => ({ label: cap(COLOURNAME()[c]), on: a.colour === c, run: () => edRecolourNote(a, c) })) }, { label: a.kind === "note" ? t("Your note") : t("Add note"), run: () => { const n = ED.notes.find((q) => q.id === a.id), text = prompt(t("Your note"), n.text || ""); if (text !== null) return edNoteAgain(a, { text: text.trim() }); } }] : []),
-    ...(ED_ORDERED.includes(a.kind) && !a.final && same.length > 1 ? [{ label: t("Bring forward"), off: a.i >= same.length - 1, run: () => edMove(a, 1) }, { label: t("Send back"), off: a.i <= 0, run: () => edMove(a, -1) }] : []),
-    { label: t("Show or hide"), run: () => { ED.hid = ED.hid || new Set(); ED.hid.add(key); edPaint(); } },
-    ...(a.kind === "redact" ? [{ label: t("Black out for good …"), off: !!a.final, run: () => finalBurn(ED.p.pos) }] : []),
-    { label: t("Delete"), key: "Del", bad: true, off: !!a.final, why: a.final ? t("Blacked out for good") : "", run: () => edDelete(a) }, "-");
+  if (a) items.push(...lyItems([a]));
   items.push(
     { label: ED.preview ? t("Back to editing") : t("Make preview"), key: "G", run: () => (ED.preview ? ringDo("preview") : edPreview()) },
     { label: t("Undo the last change"), key: "Ctrl Z", off: !ED.undo.length, run: edUndo },
@@ -160,6 +155,5 @@ function ringKeys(e) {
   ringSay(); return true;
 }
 onMenu("#edPaper, #ed .ed-stage", () => { const m = edMenuItems(null, null); return m; });
-onMenu("#edList .ed-item", (n) => { const a = edAreas().filter((x) => !x.pending)[[...n.parentElement.children].indexOf(n)]; return a ? edMenuItems(a, null) : null; });
 onMenu("#ed .ed-tools [data-tool]", (n) => { const x = ED_TOOLS().find((q) => q.id === n.dataset.tool); return { title: x.name, items: [{ label: x.name, key: x.key, run: () => edTool(x.id) }, "-", { label: t("Right click"), sub: RING_SECOND().map((y) => ({ label: y.name, on: ringSecond().id === y.id, run: () => { localStorage.setItem("edSecond", y.id); ringLine(); } })) }] }; });
 onMenu("#ed .ed-sl label", (n) => { const r = n.querySelector("[data-sl]"); return { title: n.querySelector("span").textContent, items: [{ label: t("Back to the default"), off: Number(r.value) === 0, run: () => r.ondblclick() }] }; });

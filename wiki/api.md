@@ -9,6 +9,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `POST /api/projects/{name}/scans` | `{"action": "add", "label", "source": "scan"\|"import"}` starts another scan of the book (a project of its own with the same details and setup); `{"action": "detach"}` makes this project a book of its own again |
 | `GET /api/projects/{name}/outline` | the headings of the book of the last export: level, text, printed page, place in the book, `dropped`, `original` depth |
 | `GET/POST /api/projects/{name}/headings` | the corrections to the headings; POST `{"action": "level"\|"drop"\|"restore"\|"original"\|"add"\|"unadd"\|"reset", "text", "level"}` (`add`: this line of the text becomes a heading of that depth) |
+| `GET/POST /api/projects/{name}/reading` | bookmarks and marked words of the reader; POST `{"action": "add", "kind": "page", "key"}`, `{"action": "add", "key", "from", "to", "color"}` (numbers of the words) or `{"action": "add", "key", "text"}`, `{"action": "set", "id", "color", "note"}`, `{"action": "remove"\|"restore", "id"}`; answers `{marks, id}` |
 | `GET /api/projects/{name}/precision` | the equal-precision table of the last export (per chapter) |
 | `GET /api/health` | tools, OCR languages, free space |
 | `GET /api/projects` · `POST /api/projects` `{name, layout, title, folder, …}` | list · create (`folder`: one of `/api/places` or a connected drive; without it the folder for new books) |
@@ -32,7 +33,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET/POST /api/backup` | all backup folders, how old the backup of each book is, books that exist only there; POST `{action: all}`, `{action: verify, place, book}`, `{action: restore, place, book, state, back?}` (`back`: in the place of the present book). One book: `GET /api/projects/{p}/backup`, and a job of the kind `backup` |
 | `POST /api/projects/{p}/jobs` `{kind: "move", to, finished}` | moves the book, its finished files, or both |
 | `POST /api/projects/{p}/jobs` `{kind: "copy", to}` | copies the finished files into `<to>/<book>` without a new export; with `{kind: "export", copy_to}` an export does it when it is done, this once |
-| `POST /api/projects/{p}/reveal` `{what: "book"\|"files", file}` | shows the folder of the book, or its finished files (`file`: this one marked), in the file manager of the computer jbs runs on |
+| `POST /api/projects/{p}/reveal` `{what: "book"\|"files", file}` | shows the folder of the book, or its finished files (`file`: this one marked), in the file manager of the computer jbs runs on; with `open: true` the PDF `file` opens in the PDF program of that computer |
 | `POST /api/projects/{name}/jobs` `{kind: "export", check: true}` | the check of the whole book first, then the files, as one job; a job that starts by itself carries `waits_for` (scan, quiet, switch) and `starts_at` |
 | `POST /api/jobs/{id}/cancel` | stop a queued or running job (finished parts are kept) |
 | `GET /api/components`, `POST /api/components/{id}/install` | what is installed; install or update a listed Python package (header `X-JBS: 1`), see [Install](install.md) |
@@ -43,7 +44,7 @@ The server listens on **127.0.0.1** only and checks `Host`/`Origin`. Bodies are 
 | `GET/POST /api/projects/{name}/gaps` | missing pages; POST `{capture, after}` or `{capture, numbers}` sorts a capture in |
 | `GET/POST /api/projects/{name}/trash` | captures in the bin of the book; POST `{take: capture}` takes one out (into its gap, or in exchange for the capture that shows the same page) |
 | `POST /api/projects/{name}/gaps/wanted` | `{pages: "84-85, 156"}`: pages known to be missing |
-| `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads |
+| `GET /api/projects/{p}/images/{thumb\|raw\|page\|render\|analysis}/{id}?w=` · `/files/{name}` | images · downloads (files also in parts, with `Range`) |
 | `GET /api/projects/{p}/renew` | what the files lack (`stale`, `stale_by`), the pages concerned, about how long renewing takes (`est_s`), whether blacking out removed the files (`cleared`) and what the last look into the new files found (`redact_check`) |
 | `POST /api/projects/{p}/same` | looks for the same thing in the whole book: `{key, rect}` (an area of the straightened page, as shares) or `{text}` (several, one per line); `pictures: true` also looks for the picture. `GET .../same/{id}` tells progress and places (`hits`: page, areas, `score`, `sure`), `.../same/{id}/picture?n=` shows one, `POST .../look` looks for the picture afterwards, `.../apply {n: [...]}` blacks the chosen places out (`as: "erase"` erases them on the finished pages instead; `space: "render"` in the first call says that `rect` was marked on the finished page), `.../undo` takes them back |
 | `GET /api/projects/{p}/repair` | check and repair: the plan (findings with `id`, `certain`, `text`, `why`), the mode, what is out of date (`stale_by`) |

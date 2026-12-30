@@ -70,5 +70,14 @@ check("a fresh copy is not taken for an old one", C.tidy(root, "Book") == [])
 ran = []
 C.show(root, ran.append)
 check("the file manager is asked to show the folder", len(ran) == 1 and str(root) in ran[0][-1], ran)
+ran, pdf = [], root / "a b.pdf"
+pdf.write_bytes(b"%PDF-")
+C.open_pdf(pdf, ran.append)
+check("a finished PDF is given to the PDF program", len(ran) == 1 and ran[0][-1] == str(pdf), ran)
+try:
+    C.open_pdf(root / "project.db", ran.append)
+    check("nothing but a PDF is opened", False)
+except OSError:
+    check("nothing but a PDF is opened", len(ran) == 1)
 print("Result:", "all ok" if not bad else f"{bad} failures")
 sys.exit(1 if bad else 0)

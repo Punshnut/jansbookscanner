@@ -72,6 +72,14 @@ async function main() {
   check("Finished lists the check that just ran, with Run again", /Run again/.test(await text("#v-history")) && /check/i.test(await text("#v-history")), (await text("#v-history")).slice(0, 200));
   await ev("go('queue')"); await sleep(1200);
   check("the line shows the last finished tasks", /Done/.test(await text("#v-queue")), (await text("#v-queue")).slice(0, 200));
+  // the background held by hand keeps its line and its button, and names the check that follows (nothing is asked of the server)
+  const held = await ev(`(() => { const was = [S.bg, S.jobs]; S.bg = { project: ${JSON.stringify(project)}, user_paused: true, total: 9, done: 4, waiting: 5, running: 0, active: [] };
+    S.jobs = [{ id: "x", kind: "check", state: "queued", project: ${JSON.stringify(project)}, params: { auto: true }, total: 0, done: 0 }]; paintQueue();
+    const b = document.querySelector("#queueLine"), out = [b.querySelectorAll(".qrow").length, !!b.querySelector('[data-bgpause=""]'), b.textContent.includes(t("then the check of the book"))];
+    [S.bg, S.jobs] = was; paintQueue(); return JSON.stringify(out); })()`);
+  check("background and the check behind it are one line with one switch", held === "[1,true,true]", held);
+  const ended = await ev(`(() => { const d = document.createElement("div"); d.innerHTML = queueRow({ id: "x", kind: "export", state: "cancelled", cancel: true, ended: 1767100000, project: ${JSON.stringify(project)}, params: {}, total: 0, done: 0 }, []); return d.textContent; })()`);
+  check("a cancelled task no longer says that it is stopping", /Cancelled/.test(ended) && !/stopping/.test(ended) && /\d\d[:.]\d\d/.test(ended), ended);
   check("no JavaScript errors", errors.length === 0, errors.join(" | "));
   ws.close();
 }

@@ -54,8 +54,9 @@ def call(method, path, body=None, cookie=None, header=True):
 
 
 B = "?b=Pocketbook"
-ALL = ["/lib/books", "/lib/book" + B, f"/lib/page.jpg{B}&k={keys[0]}", f"/lib/text{B}&k={keys[0]}", "/lib/contents" + B, f"/lib/find{B}&q=Rabbit", f"/lib/boxes{B}&k={keys[0]}&q=Rabbit", "/lib/search?q=Rabbit"]
-check("nothing of a book without the code", all(call("GET", u)[0] == 401 for u in ALL) and call("POST", "/lib/place", {"book": "Pocketbook", "key": keys[1], "at": 1})[0] == 401)
+ALL = ["/lib/books", "/lib/book" + B, f"/lib/page.jpg{B}&k={keys[0]}", f"/lib/text{B}&k={keys[0]}", "/lib/contents" + B, f"/lib/find{B}&q=Rabbit", f"/lib/boxes{B}&k={keys[0]}&q=Rabbit", "/lib/search?q=Rabbit", f"/lib/words{B}&k={keys[0]}", "/lib/marks" + B, "/lib/look"]
+check("nothing of a book without the code", all(call("GET", u)[0] == 401 for u in ALL) and call("POST", "/lib/place", {"book": "Pocketbook", "key": keys[1], "at": 1})[0] == 401
+      and call("POST", "/lib/mark", {"book": "Pocketbook", "action": "add", "kind": "page", "key": keys[1]})[0] == 401)
 ck = call("POST", "/login", {"pin": r.pin})[1]["Set-Cookie"].split(";")[0]
 get = lambda u: call("GET", u, cookie=ck)  # noqa: E731
 answers = [get(u) for u in ALL]
@@ -73,8 +74,14 @@ check("a word is found, with its place on the page", json.loads(answers[5][2])[0
 before = {f: f.read_bytes() for f in p.root.rglob("*") if f.is_file() and "db" not in f.name}
 check("where somebody stopped is kept here", call("POST", "/lib/place", {"book": "Pocketbook", "key": keys[1], "at": 1, "look": {"night": True, "size": 99}}, cookie=ck)[0] == 200)
 again = json.loads(get("/lib/books")[2])
-check("and given back", again["books"][0]["place"]["at"] == 1 and again["look"] == {"text": False, "night": True, "size": 34}, again)
+check("and given back", again["books"][0]["place"]["at"] == 1 and again["look"] == {"text": False, "night": True, "size": 34, "big_s": False, "big_l": False, "flat": False} == json.loads(get("/lib/look")[2]), again)
 check("nothing in the book was changed", {f: f.read_bytes() for f in p.root.rglob("*") if f.is_file() and "db" not in f.name} == before)
+ink = lambda **b: call("POST", "/lib/mark", {"book": "Pocketbook", **b}, cookie=ck)  # noqa: E731
+one = json.loads(ink(action="add", key=keys[0], **{"from": 1, "to": 2})[2])
+check("words are marked from the phone, and a page", one["marks"][0]["text"] == "White Rabbit" and ink(action="add", kind="page", key=keys[1])[0] == 200 and len(json.loads(get("/lib/marks" + B)[2])["marks"]) == 2, one)
+check("a mark that makes no sense is refused", ink(action="add", key=keys[0], text="nowhere")[0] == 400 and ink(action="remove", id="nobody")[0] == 404 and ink(action="add", key="../x")[0] == 404)
+shot = r.shelf.shot("Pocketbook", pages[1].capture_id)
+check("the last capture says which of its pages are straightened", shot["pages"][0]["key"] == keys[1] and shot["pages"][0]["made"] > 0 and r.shelf.shot("Pocketbook", pages[3].capture_id)["pages"][0]["made"] == 0, shot)
 check("a post without the header is refused", call("POST", "/lib/place", {"look": {}}, cookie=ck, header=False)[0] == 403)
 bad = [f"/lib/page.jpg{B}&k=../../project", "/lib/book?b=../Pocketbook", "/lib/book?b=/etc", "/lib/book?b=Nobody", "/lib/settings" + B, "/lib/../state", "/lib/", "/lib/place", f"/lib/page.jpg{B}"]
 check("no way around it", all(get(u)[0] in (400, 404) for u in bad), [(u, get(u)[0]) for u in bad])

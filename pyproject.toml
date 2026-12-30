@@ -1,6 +1,6 @@
 [project]
 name = "jansbookscanner"
-version = "2027.1.0"
+version = "2027.1.7"
 description = "Cross-platform book scanner for any webcam: straightens pages, recognises text (OCR), creates searchable PDFs and EPUBs."
 readme = "README.md"
 requires-python = ">=3.13"

@@ -60,3 +60,40 @@ check("the summary counts by kind", sum(e["count"] for e in s) == 4 and any(e["c
 check("the report says it once", len(AF.lines(root)) == 1 and "4 notes" in AF.lines(root)[0], AF.lines(root))
 print("Result:", "all ok" if ok else "FAILED")
 sys.exit(0 if ok else 1)
+
+# measured, not guessed: squeezed letters, print taken away beside the type area, a finger that stayed
+from types import SimpleNamespace as _NS
+
+from bookscan.output import verify as _V
+
+
+def _words(squeeze):
+    ws = []
+    for row in range(12):
+        for k in range(6):
+            wide = 60 * (squeeze if k == 5 else 1.0)
+            ws.append(("Wort", 95, 100 + k * 80, 100 + row * 30, int(100 + k * 80 + wide), 120 + row * 30))
+    return _NS(words=ws, page=(0, 0, 700, 1000), lines=[])
+
+
+def _settled(code, params, light=None, hocr=None, picture=None):
+    i = _V.Issue(1, "s000001_L", 1, "warn", code, "", "", None, {}, dict(params))
+    _V.annotate([i], {"s000001_L": {"ok": True, "light": light or {}, "measure": {"W": 700, "H": 1000}}}, {"s000001_L": hocr} if hocr else {}, {"s000001_L": {"color": picture}} if picture else {})
+    from bookscan.core import autofix as _AF
+    return _AF.split([i])[0]
+
+
+assert not _settled("text_compressed", {"pct": 30}, hocr=_words(1.0)) and _settled("text_compressed", {"pct": 30}, hocr=_words(0.6))
+assert not _settled("print_removed", {"pct": 3}, light={"occluded_core": 0.0}) and _settled("print_removed", {"pct": 3}, light={"occluded_core": 0.1})
+import tempfile as _T
+
+import cv2 as _cv
+import numpy as _np
+
+with _T.TemporaryDirectory() as _d:
+    _p = _np.full((1600, 1100, 3), 250, _np.uint8)
+    _cv.ellipse(_p, (1060, 900), (90, 60), 0, 0, 360, (120, 150, 210), -1)
+    _cv.imwrite(_d + "/p.jpg", _p)
+    _left = _settled("print_removed", {"pct": 3}, light={"occluded_core": 0.0}, picture=_d + "/p.jpg")
+assert [i.code for i in _left] == ["finger_left"]
+print("ok   squeezed letters, print beside the type area, a finger that stayed")

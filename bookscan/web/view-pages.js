@@ -381,12 +381,12 @@ function compareView(p, paper) {
 window.closeModal = closeModal; window.go = go; window.banner = banner;
 
 // the few pages worth a second look: print gone, much filled in or cut, or the split doubtful - raw picture beside the result
-const RISKY = new Set(["print_removed", "large_removal", "object_on_text", "cropped", "gutter_wrong", "maybe_cover", "gutter_tight", "text_lost_at_fold", "few_lines", "size_deviates", "hand_in_picture", "no_page"]);
+const RISKY = new Set(["print_removed", "words_removed", "large_removal", "object_on_text", "cropped", "gutter_wrong", "maybe_cover", "gutter_tight", "text_lost_at_fold", "few_lines", "size_deviates", "hand_in_picture", "finger_left", "no_page"]);
 /** Worst first: errors before warnings, lost print before everything; pages already ticked off are left out. */
 const riskyPages = (pages, issues) => {
   const weight = new Map();
   issues.filter((i) => RISKY.has(i.code) && !isDone(i)).forEach((i) => {
-    const w = i.code === "print_removed" ? 3 : i.severity === "error" ? 2 : 1;
+    const w = ["print_removed", "words_removed"].includes(i.code) ? 3 : i.severity === "error" ? 2 : 1;
     weight.set(i.pos, Math.max(weight.get(i.pos) || 0, w));
   });
   return pages.filter((p) => weight.has(p.pos) && !p.overrides.mark).sort((a, b) => weight.get(b.pos) - weight.get(a.pos) || a.pos - b.pos);

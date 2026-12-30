@@ -112,6 +112,16 @@ Open a page in the Pages view and sort like photos in a photo library: **P** kee
 
 ## The page editor
 
+jbs has a complete image editor for book pages built in: erase, paint over spots, crop, recolour, set words anew in the letters of the book, black out, straighten corners, tilt, brightness, contrast, black point, and a list of everything done, like layers. It works without touching the photograph: an edit is kept as data beside the raw picture (what, where, which value) and applied each time the page is made, so it can be changed or taken back at any time, also months later. The one exception is [Black out for good](privacy.md#blacking-out-for-good), which is meant to be final. For what lies outside a book page, such as free painting or photo montage, use a picture program.
+
+Every edit leaves a trace:
+
+- **Edit log:** `edits.jsonl` in the project folder gets one line per change, with date and time, page, kind of edit, the value before and after. It starts with the first edit made since this version.
+- **PDF metadata:** the PDFs name the pages whose content was edited by hand (`EditedByHand`) and those where the program filled in an area behind a finger or a clamp (`Retouched`).
+- **Quality report and processing record:** the report lists the same pages; the record (Export > More files, `protocol`) holds the values of every page and the edit log.
+
+If you want pages without any of this, export an [unaltered photo scan](export.md#unaltered-photo-scan).
+
 **Edit page** (key **M** in the page window) opens one page with its tools: **H** highlight, **N** note, **S** black out (done on the straightened page, gone from picture and text in every export), **R** erase, **B** picture area, **C** keep only an area. Every area is drawn at once as it will look. Drag an area to move it, drag its corner to resize it, remove it in the list beside the page. **−** and **+** make a single page darker or lighter, **Z** zooms in. **G** renders this one page as it will be exported (the book must have been processed once), **Enter** approves it and opens the next. The raw pictures are never changed.
 
 ### The Editor view
@@ -132,6 +142,16 @@ The line under the toolbox names the present choice; a click on it opens the rin
 Other ways to the ring: hold **Alt** (Option) for a moment, press **W** (the ring then stays: arrow keys, Enter, Esc or the letter of a tool), or rest a finger on the page; on a touch screen the inner circle acts at once. Shift is left to selecting several areas. The **middle mouse button** moves the zoomed page.
 
 The menu of the editor offers what fits the place: for an area its colour, note, order, *Show or hide* and *Delete*; for a word *Edit this word*, the line or the paragraph; and always preview, undo, the tools, the page and its pictures.
+
+### Changes on this page
+
+The panel at the lower right lists everything that was done to the open page, like the layers of a picture program: highlights and notes, blacked-out, erased, picture and recoloured areas, spots, corners, corrected words, brightness, tilt and the like. What lies on top stands on top; each row shows a small cut-out of the place.
+
+- **Click** a row: it is selected, and marked on the page with its tool in hand, ready to be moved or resized. **Shift** takes all rows between, **Ctrl/Cmd** one more, **Ctrl/Cmd+A** all.
+- **Right click** (or a long press): edit, duplicate, colour, to the front or back, show or hide, select all of this kind, delete. The buttons below the list do the same for what is selected.
+- **Double click** or **Enter** edits a note, a corrected word or a colour in the row. **D** duplicates, **Del** deletes; one *Undo* brings back everything that was deleted together.
+- **Drag** a row to change the order among areas of the same kind.
+- The **eye** hides an area while you work; the finished files are not touched by it.
 
 ### More in the page editor
 
@@ -162,7 +182,7 @@ Open a page and choose **Text**: the page on the left, what jbs read on the righ
 - *Copy the text* puts the text of the page on the clipboard.
 - The arrows at the top left open the next page in the same view, so a chapter can be proof-read in one go.
 
-Corrections are kept in the project (`corrections.json`, not in the cache) and used by the next export: the searchable layer of the PDFs, the full text, the EPUB and the folder to hand on all follow. A correction applies only while the word at that place is still the one you corrected, so a new recognition run cannot put a fix on the wrong word.
+Corrections are kept in the project (`corrections.json`, not in the cache) and used by the next export: the searchable layer of the PDFs, the full text, the EPUB and the folder to hand on all follow. A correction stays with its word: when a page is read again, or a word before it was blacked out, jbs finds it by the word and its neighbours. Where the word is gone the correction waits and changes nothing else.
 
 **Second opinion:** this button reads the page's black-and-white picture once more with Tesseract and marks, in purple, the words the two readings do not agree on; they join the unsure words, and the other reading is offered beside the field. It is a good way to find real mistakes quickly. It needs the page to have been exported once, and takes a few seconds per page. `./jbs reread <project>` does it for the whole book and lists the pages with the most disagreements, so you know where to look first.
 
@@ -216,6 +236,8 @@ A finished, failed or waiting export offers *Run again differently* (a waiting o
 - *With check*, *Read the text again*, *Recompute everything*;
 - ***Export and copy to***: the folders jbs knows with their free space, connected drives, or any folder you choose. The finished files are written as always and then copied into `<folder>/<book>`, this one time. The setting for a second copy of every export stays as it is.
 
+A click on a finished PDF opens it in the PDF program of your computer. The PDF viewers built into browsers unpack several whole pages at once and can stand still over a book at full resolution; *Open in the browser* in the menu of the file (or a click with Ctrl or ⌘ held down) still shows it in a tab.
+
 To copy finished files without a new export: *Finished files > Copy to*. jbs remembers in the book where it put copies, because blacking out removes them too ([Privacy](privacy.md#blacking-out)).
 
 ## Turning pages in the reader
@@ -226,6 +248,14 @@ The pages next to the open one are kept ready, so both pages of a spread appear 
 - **Clean:** the pages slide straight to the side.
 
 Turn with the arrow keys, the buttons, a click on the outer edge of the page, or by **pulling the outer edge** with the mouse: let go early and the page falls back. On a touch screen swipe anywhere on the page. The text stays free to be selected. Holding an arrow key leafs through at once, and with "reduce motion" in the system settings the pages change without a movement.
+
+## Bookmarks and marks
+
+- **Bookmark:** the ribbon at the top of a page (or the key **B**).
+- **Mark words:** select them on the page and pick one of four colours in the small bar; it also takes a note. A click on marked words opens the bar again.
+- **Marks** in the Read bar lists them all in the order of the book; a click turns to the page. Whatever you take away can be brought back with *Undo*.
+
+The [jbs Companion](companion.md#bookmarks-and-marks) on the phone sets and shows the same ones. They are kept with the book (`reading.json`), follow their words when a page is straightened or read again, and are not put into the finished files. To write something into the PDF, use highlights and notes in [the page editor](#the-page-editor).
 
 ## Pictures in the reader
 

@@ -77,7 +77,7 @@ def main() -> int:
         texts |= set(re.findall(r'self\.state, self\.status = "\w+", "([^"{]+)"', src))
         texts |= set(re.findall(r'hints\.append\("([^"{]+)"\)', src))
     texts |= {v for v in re.findall(r'"\w+": "([^"]+)"', (SRC / "capture" / "quality.py").read_text().split("LIGHT_TEXT")[1].split("}")[0])}
-    texts -= {"burst", "moving", "settling", "wait_turn"}          # engine state codes, not texts
+    texts -= {"burst", "moving", "settling", "wait_turn", "wait_drive"}          # engine state codes, not texts
     miss = sorted(x for x in texts if x not in srv and x != "Light OK")
     print(("OK  " if not miss else "FAIL"), f"{len(texts)} server status texts translated", miss[:8])
     bad += bool(miss)

@@ -1432,8 +1432,10 @@ def compare_readings(a: "_Hocr", b: "_Hocr", map_b=None) -> list[list]:
 
 
 def apply_manual(h: _Hocr, fixes: dict) -> int:
-    """Your own corrections ({"<index>": [read as, correct text]}) into h.words and h.lines; a fix only applies if the word at that
-    index still is what was corrected (after a new recognition run it may not be). Corrected words count as sure (confidence 100)."""
+    """Your own corrections ({"<index>": [read as, correct text, words around it]}) into h.words and h.lines, each at the word it was made for (corrections.placed);
+    one whose word is not there any more does not apply. Corrected words count as sure (confidence 100)."""
+    from . import corrections
+    fixes = {str(i): f for i, f in corrections.placed(fixes, [w for line in h.lines for w in line["words"]]).items()} if fixes else fixes
     done = 0
     idx = 0
     for line in h.lines:

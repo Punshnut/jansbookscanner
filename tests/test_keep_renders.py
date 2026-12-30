@@ -70,6 +70,56 @@ def rendering(tmp):
     n, r = run({"s000001_R": [0.98, 1.0, 0.97]})
     check("another evening out of the paper tone: made again", n == 1 and run({"s000001_R": [0.98, 1.0, 0.97]})[0] == 0)
     run()
+    # what was found complete is not opened again, also by the next program run; what changed is
+    from bookscan.core import looked
+    opened, real_read, real_sign = [], P.open if hasattr(P, "open") else open, P._picture_sign
+    P.open = lambda f, *a, **k: opened.append(str(f)) or real_read(f, *a, **k)
+    P._picture_sign = lambda *f: opened.append("sign") or real_sign(*f)
+    looked._books.clear()
+    os.utime(feats["s000001_L"]["flat"], (5, 5))
+    run()
+    once = opened.count("sign")
+    looked._books.clear()                                                              # another program run
+    opened.clear()
+    made_n = run()[0]
+    check("a finished page is not opened again only to see that it is there", made_n == 0 and not opened and once == 1, [once, opened])
+    g = Path(run()[1]["s000001_R"]["gray"])
+    size = g.stat().st_size
+    g.write_bytes(g.read_bytes()[:-12] + b"\0" * 12)
+    check("damaged without another size: seen by its time, made again", g.stat().st_size == size and run()[0] == 1 and run()[0] == 0)
+    (root / "cache" / looked.NAME).write_text("{half")
+    looked._books.clear()
+    check("a broken memory only means looking again", run()[0] == 0)
+    looked.forget(root)
+    check("and it can be thrown away", not (root / "cache" / looked.NAME).exists() and run()[0] == 0)
+    del P.open
+    P._picture_sign = real_sign
+    # the book is moved to another disk: its finished pictures go with it and stay right, also when a page is straightened again there
+    import shutil
+    looked.of(root).save()
+    there = root.with_name("moved")
+    shutil.copytree(root, there)
+    old_feats = json.loads(json.dumps(feats))
+    root.rename(root.with_name("gone"))
+    p.root = there
+    kept = P._here(there, [dict(f) for f in feats.values()])
+    check("a moved book finds its straightened pages", all(Path(x["flat"]).is_file() and there in Path(x["flat"]).parents for x in kept))
+    for f, x in zip(feats.values(), kept):
+        f["flat"] = x["flat"]
+    n, r = run()
+    check("and its finished pictures", n == 0 and len(r) == 3 and all(there in Path(v).parents for x in r.values() for v in x.values() if isinstance(v, str)), n)
+    os.utime(feats["s000001_L"]["flat"], (9, 9))
+    check("straightened again there with the same outcome: kept, now and later", run()[0] == 0 and run()[0] == 0)
+    lay["place"]["s000001_L"]["dx"] = 3.0
+    check("a real change is still seen", run()[0] == 1 and run()[0] == 0)
+    lay["place"]["s000001_L"]["dx"] = 0.0
+    run()
+    root.with_name("gone").rename(root)
+    shutil.copytree(there, root, dirs_exist_ok=True)
+    p.root = root
+    for k, f in feats.items():
+        f["flat"] = old_feats[k]["flat"]
+    check("and moved back", run()[0] == 0)
     # cut off while a page is being made: its record is gone before the first file is touched
     real, gone = P.pooled, []
 

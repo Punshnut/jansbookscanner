@@ -6,11 +6,14 @@ one picture (covershot.py): the better one stays, the others lend it what the la
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
 from ..capture.presence import one_to_one
+from ..core import progress as PG
 from .gloss import cover_quad
 from .spine import standing_spine
 from . import covershot
@@ -19,14 +22,25 @@ ENDS = 8                 # a standing spine is looked for among the first and la
 MAX_PAPER = 0.36         # an open book shows more paper than this: not worth looking for an outline
 MAX_PAPER_END = 0.5      # among the first and last captures
 NARROW = 0.6             # a standing spine with an outline this narrow is no cover
-CHECK = 3                # raised when the judging changes, so that books are looked at again
+CHECK = 5                # raised when the judging changes, so that books are looked at again
 UPRIGHT = 0.75           # width over height of the outline: below this it is one closed book (a double page is above 0.85)
 SAME_SIDE = 0.05         # features two shots of one cover have in common (front against back: about 0.01)
 
 
+_LAST = threading.local()
+
+
+def _quad(img: np.ndarray) -> np.ndarray | None:
+    """`cover_quad`, asked several times about the same picture: it takes seconds, so the last answer is kept."""
+    if getattr(_LAST, "img", None) is not img:
+        _LAST.quad = cover_quad(img)
+        _LAST.img = img
+    return _LAST.quad
+
+
 def outline_aspect(img: np.ndarray) -> float | None:
     """Width over height of the outline of what lies on the table (None if there is no clear outline)."""
-    q = cover_quad(img)
+    q = _quad(img)
     if q is None:
         return None
     width = np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[3])
@@ -47,6 +61,17 @@ def looks_like_spine(img: np.ndarray) -> bool:
     return a is None or a < NARROW or a >= UPRIGHT
 
 
+def _part_of_closed(img: np.ndarray, quad: np.ndarray) -> bool:
+    """A black cover on a black mat: only its light part (the band with the barcode) was told from the mat, and that is wide like an open book. The outline
+    of the whole book, drawn by its edges, stands upright around it."""
+    q = _quad(img)
+    if q is None or not is_closed(img):
+        return False
+    inside = cv2.intersectConvexConvex(np.float32(quad), np.float32(q))[0]
+    part = cv2.contourArea(np.float32(quad))
+    return inside > 0.9 * part and cv2.contourArea(np.float32(q)) > 1.5 * part
+
+
 def judge(img: np.ndarray, at_end: bool, little_paper: bool) -> tuple[str | None, bool]:
     """(what lies there: "cover" | "spine" | None for an open book, whether a part of the cover was not told from the mat)."""
     c = covershot.look(img)
@@ -54,6 +79,13 @@ def judge(img: np.ndarray, at_end: bool, little_paper: bool) -> tuple[str | None
         return ("spine" if c["kind"] == "spine" or c["aspect"] < NARROW and at_end and standing_spine(img) is not None else "cover"), False
     dark = covershot.look(img, sure=True) if at_end else None
     if dark is not None and dark["aspect"] >= covershot.CLOSED:
+        if little_paper and _part_of_closed(img, dark["quad"]):
+            return "cover", False
+        if dark["coloured"] >= covershot.NO_PAPER:               # no paper anywhere: a book lying across the picture is as wide as an open one
+            if covershot.spine_across(dark):
+                return "spine", False
+            if covershot.lying(img, dark) is not None:
+                return "cover", False
         return None, False                                       # an open book, also where its endpapers have a colour
     if at_end and looks_like_spine(img):
         return "spine", False
@@ -197,23 +229,35 @@ def mark_covers(project) -> list[int]:
     found, sides = [], []
     _thick_spines(project)
     shape = None
+    todo = []
     for n, row in enumerate(rows):
         info = json.loads(row["info"] or "{}")
         paper = (info.get("report") or {}).get("coverage")
         at_end = n < ENDS or n >= len(rows) - ENDS
         limit = MAX_PAPER_END if at_end else MAX_PAPER            # a large book covers much of the picture, also closed
         said = [json.loads(x[0] or "{}") for x in project.db.execute("SELECT overrides FROM pages WHERE capture_id=?", (row["id"],))]
-        by_hand = any(set(x) - {"glare_with"} for x in said)      # (a second shot against the lamp is no word about what the picture shows)
+        by_hand = any(set(x) - {"glare_with", "mark"} for x in said)      # (a second shot against the lamp, or "keep", is no word about what the picture shows)
         if by_hand or info.get("cover_checked") == CHECK or paper is None or not (paper < limit or at_end):
             continue
-        img = cv2.imread(str(project.root / row["file"]))
-        if img is None:
-            continue
-        mode, part = judge(img, at_end, paper < limit)
+        todo.append((row, info, said, at_end, paper < limit))
+
+    def look(job):
+        img = cv2.imread(str(project.root / job[0]["file"]))
+        return None if img is None else judge(img, job[3], job[4])
+
+    def judged():
+        with ThreadPoolExecutor(4) as ex:
+            for n, (job, said_so) in enumerate(zip(todo, ex.map(look, todo)), 1):
+                PG.report(PG.SORTING, n, len(todo))
+                if said_so is not None:
+                    yield job, said_so
+
+    for (row, info, said, _, _), (mode, part) in judged():
         info["cover_checked"] = CHECK
         project.db.execute("UPDATE captures SET info=? WHERE id=?", (json.dumps(info), row["id"]))
         if mode is None:
             continue
+        img = cv2.imread(str(project.root / row["file"]))
         ov = {"mode": mode, **next((x for x in said if x), {})}
         if part:
             shape = shape or _shape(project, rows)

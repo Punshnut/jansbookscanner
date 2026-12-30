@@ -74,6 +74,18 @@ async function main() {
   if (far) { await ev(`api(P('jobs'), 'POST', { kind: 'copy', to: ${JSON.stringify(far)} })`); await until(`(S.jobs || []).some((j) => j.kind === 'copy' && j.state !== 'queued' && j.state !== 'running')`, 20000);
     check("the finished files are copied without a new export", existsSync(join(far, project)) && readdirSync(join(far, project)).some((f) => f.endsWith(".pdf")), await ev("JSON.stringify((S.jobs || []).find((j) => j.kind === 'copy'))")); }
 
+  // the switch for empty pages stands among the options, on at first; the preset Archive turns it off
+  await view("export", "#xEmpty"); check("the switch for empty pages is there and on", await ev("document.querySelector('.xpanel #xEmpty').checked"));
+  await ev("document.querySelector('[data-preset=archive]').click()"); await until("document.querySelector('#xEmpty') && !document.querySelector('#xEmpty').checked", 6000); check("Archive keeps them", await ev("!document.querySelector('#xEmpty').checked && document.querySelector('[data-preset=archive]').classList.contains('on')"));
+
+  // a finished PDF opens in the PDF program of the computer, without it in a tab (both only written down here)
+  await ev("window.asked = []; window.tabs = []; window.api1 = api; window.open0 = window.open; window.open = (u) => { tabs.push(u); return null; }; window.pdfFail = false; api = (p, m, b) => (/reveal$/.test(p) ? (asked.push(b), pdfFail ? Promise.reject(new Error('no')) : Promise.resolve({ ok: true })) : api1(p, m, b))");
+  await view("export", "#files a[href$='.pdf']"); await ev("document.querySelector(\"#files a[href$='.pdf']\").click()"); await sleep(150);
+  check("a click on a PDF asks for the PDF program", await ev("asked.length === 1 && asked[0].open === true && /\\.pdf$/.test(asked[0].file) && !tabs.length"), await ev("JSON.stringify([asked, tabs])"));
+  await ev("pdfFail = true; document.querySelector(\"#files a[href$='.pdf']\").click()"); await sleep(150);
+  check("without a PDF program it opens in a tab", await ev("tabs.length === 1 && /files\\/.+\\.pdf$/.test(tabs[0])"), await ev("JSON.stringify(tabs)"));
+  await ev("api = api1; window.open = open0");
+
   // settings, reader, messages, a window
   await view("settings", ".sr[data-row]"); await ev("document.querySelector('.sxnav [data-go]:nth-child(3)').click()"); await sleep(150);
   check("a setting has a menu", (await right(".sxg:not(.off):not(.hidden) .sr[data-row]:not(.hidden)", 0.2)) >= 2); await shot("setting_" + lang); await shut();

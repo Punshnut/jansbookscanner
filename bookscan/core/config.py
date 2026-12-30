@@ -36,6 +36,8 @@ DEFAULTS: dict = {
     "duplicate_thresh": 3.0,    # difference to the previous capture; below = same page
     "pedal_keys": ["page_down", "page_up", "f13", "f14", "f15", "media_play_pause"],
     "auto_check_after_scan": True,   # web UI: run the check automatically when a scan ends
+    "auto_export_after_scan": False,  # and after that check make the files as well, once no page is missing and nothing waits for a decision
+    "auto_renew_files": False,       # bring finished files up to date some minutes after the last edit; only what is out of date is made
     "knock_trigger": False,      # capture when you knock on the table (uses the scanner microphone via ffmpeg)
     "knock_ratio": 6.0,          # knock sensitivity: impulse must be this many times louder than the background
     "sound": True,
@@ -54,6 +56,7 @@ DEFAULTS: dict = {
     "focal_factor": 0.85,       # focal length in pixels = focal_factor * image width
     "keep_paper_tone": False,
     "keep_original": False,     # stamps, notes, stickers and everything else stay: nothing is taken out or filled in
+    "unaltered": False,         # unaltered photo scans: only straightened, cropped, exposure, contrast and sharpness adjusted; nothing removed or filled in, no edits by hand (imaging/unaltered.py)
     "volume_pages": 0,          # also write the PDFs in parts of this many pages (0 = only the whole book)
     "auto_turn": True,          # a capture that stands on its head (single pages: also sideways) is turned before processing
     "turn_content": True,       # a page printed sideways (wide table, chart) is turned upright in the finished book
@@ -71,6 +74,7 @@ DEFAULTS: dict = {
     "backup_step": "day",       # a new state at every change, or one a day / a week (what comes in between renews the last one)
     "backup_finished": True,    # also the finished files (with the newest state only)
     "sheet_format": "off",      # single sheets: straighten by the four corners to a true format (auto, a4, a5, a6, letter)
+    "skip_empty_pages": True,   # completely empty pages are left out of the finished PDFs (the preset Archive keeps them); the book itself keeps them
     "own_page_sizes": True,     # fold-outs, maps and other odd pages keep their size in the PDF (off = fitted onto the book page)
     "match_pages": True,        # book-wide evenness: a stretch scanned in other light gets its own black point (E2)
     # output quality

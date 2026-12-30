@@ -65,10 +65,10 @@ async function main() {
   check("a word is found in the book", await until("document.querySelectorAll('#list [data-k]').length > 0")); await ev("document.querySelector('#list [data-k]').click()");
   check("and marked on its page", await until("RD.slides.get(RD.at).querySelectorAll('.pg i').length > 0")); await until(seen); await sleep(300); await shot("hit");
   await ev("$('rList').click()"); check("the contents open", await until("!!$('list')")); await sleep(250); await ev("history.back()"); check("back closes them first", await until("$('sheet').classList.contains('hide') && RD.open"));
-  await ev("turnTo(0, false); $('slide').value = 1; $('slide').oninput(); $('slide').onchange()"); check("the slider jumps", await ev("RD.at === 1")); await sleep(1300);
-  await swipe(320, 400, 60, 400); check("after the last page nothing turns", await ev("RD.at === 1 && RD.pages.length === 2"));
+  await ev("turnTo(0, false); $('slide').value = 1; $('slide').oninput(); $('slide').onchange()"); check("the slider jumps", await ev("RD.at === 1")); await ev("turnTo(RD.pages.length - 1, false)"); await until(seen); await sleep(1300);
+  await swipe(320, 400, 60, 400); check("after the last page nothing turns", await ev("RD.at === RD.pages.length - 1"));
   await ev("history.back()"); check("back leads to the library", await until("!RD.open && $('rd').classList.contains('hide')"));
-  check("the place is remembered by the computer", await until("!!document.querySelector('.go[data-b]')")); await dark(false); await sleep(300); await shot("continue"); await ev("document.querySelector('.go[data-b]').click()"); check("reading goes on there", await until("RD.open && RD.at === 1")); await ev("history.back()"); await until("!RD.open");
+  check("the place is remembered by the computer", await until("!!document.querySelector('.go[data-b]')")); await dark(false); await sleep(300); await shot("continue"); await ev("document.querySelector('.go[data-b]').click()"); check("reading goes on there", await until("RD.open && RD.at === RD.pages.length - 1")); await ev("history.back()"); await until("!RD.open");
   await ev("$('lq').value = 'Rabbit'; paintBooks(); $('deep').click()"); check("words are found in all books", await until("!!document.querySelector('[data-h] mark')")); await sleep(200); await shot("search");
   check("nothing is stored on the phone", await ev("localStorage.length === 0 && sessionStorage.length === 0 && !document.cookie && (typeof caches === 'undefined' || caches.keys().then((k) => k.length === 0))"));
   await ev("$('tRemote').click()"); check("the remote is one tap away", await until("!$('main').classList.contains('hide') && $('lib').classList.contains('hide')")); await shot("remote_light");

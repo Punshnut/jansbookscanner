@@ -1,6 +1,7 @@
 """Headless scan engine: runs in the background, controllable via the API (start/pause/mode/trigger/undo/stop)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import sqlite3
@@ -21,14 +22,14 @@ import os
 from ..imaging import foldout as FO
 from ..imaging.spine import ends_visible, flatten_spine, focus_score, spine_quad, standing_spine
 from ..imaging.spinejoin import stitch as stitch_spine
-from ..imaging.closed import judge
+from ..imaging.closed import judge as closed_book
 from ..imaging.gloss import CONE_WORTH_IT, PICTURE_WORTH_IT, clear_cones, cone_share, picture_share, GLARE_MAX_SHOTS, GLARE_WORTH_IT, flatten_cover, glare_map, glare_share, merge_glare
 from .camera import Camera, FakeCamera, encode_jpeg
 from ..core import fatigue as FT
 from ..core import flight as FR
 from ..core import hooks as HK
 from ..core import refused
-from ..core import places
+from ..core import drive, places
 from ..core.project import EXTRA, OUTSIDE, Project
 from ..core.system import KeepAwake, free_gb
 from ..core import shots as SHOTS
@@ -42,6 +43,7 @@ from .shrink import shrink
 FOLDOUT_SHOTS = 8          # a fold-out is made from at most this many pictures
 SHEET_HIDDEN = 0.004       # share of a flap or a fold-out that may stay under a hand or a reflection
 PENDING_SECONDS = 45.0     # how long a second-capture procedure may wait for the next shot before the program goes on
+FOCUS_PATIENCE = 12.0        # seconds the autofocus gets at the start of a session before a soft picture is kept
 SPINE_MAX_COVER = 0.45      # a picture this full of paper is an open book, not another shot of the standing spine
 DISK_STOP_GB, DISK_WARN_GB, CAPTURE_MB = 1.0, 8.0, 12.0       # stop / warn thresholds; typical size of a capture with its cache
 
@@ -235,6 +237,7 @@ REPEAT_NOTE = 0.30          # a hand shot that matches this much of a page alrea
 
 
 SMOOTH_S = 0.5            # seconds over which the movement is averaged for the decision 'calm'
+EDGE_WAIT_S = 4.0         # a book that fills the frame on three sides and stays like that is taken after this time
 CALM_MARGIN = 1.15        # the average may be this much over the calm limit before the book counts as moving
 
 
@@ -283,7 +286,9 @@ class ScanEngine:
         self.ident = FingerprintStore(project.root)    # which page is which, by content (all earlier captures)
         self.burst_saved = False
         self._widths: list = []                  # edge widths of the sharp captures so far: what this set-up can do
+        self._edge_since = None                 # since when the book lies still, but too close to the edge of the picture
         self._blur_retried = False
+        self._focus_until: float | None = None      # how long the first soft pictures of a session are blamed on the autofocus (set by the first of them)
         self._initial_after = 0.0
         self.suggest: dict | None = None            # the program thinks this capture is something else (a standing spine): the user decides
         self._actions: deque = deque()              # work for the capture thread, queued by the API (a click on a suggestion)
@@ -318,6 +323,8 @@ class ScanEngine:
     # ---------- control (from API threads) ----------
     def start(self):
         self.p.lock()
+        self._hold = drive.Hold(self.p.root)
+        self.p.db.execute("PRAGMA synchronous=FULL")       # a page that was reported as saved is on the disk, also when it is pulled out a moment later
         self.running = True
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -390,7 +397,7 @@ class ScanEngine:
         if kind in ("page", "glossy", *OUTSIDE, *EXTRA):
             self.refocus = kind != self.kind                  # another height: wait until the camera is sharp again
             self.kind = kind
-            self.event("kind", {"kind": kind})
+            self.event("kind", {"about": kind})
 
     def set_mode(self, mode: str):
         if mode in ("auto", "manual"):
@@ -401,8 +408,9 @@ class ScanEngine:
             self.event("mode", {"mode": mode})
 
     def event(self, kind: str, data: dict | None = None):
+        """`kind` is what happened; what it is about (glare, spine, the kind of capture) stands in the data as "about"."""
         self.ev_id += 1
-        ev = {"id": self.ev_id, "t": time.time(), "kind": kind, **(data or {})}
+        ev = {**(data or {}), "id": self.ev_id, "t": time.time(), "kind": kind}
         self.events.append(ev)
         self._log(ev)
 
@@ -475,6 +483,11 @@ class ScanEngine:
 
         ---------- main loop ----------
         """
+        if self._drive_gone():
+            kept = self._rescue(encode_jpeg(img, self.s["jpeg_quality"]))
+            if not self._wait_for_drive():
+                raise RuntimeError(f"The drive of the book was gone. The last picture is kept in {kept} - take it in with Import when the drive is back.")
+            kept.unlink(missing_ok=True)
         info = {"report": rep.as_dict() if rep else None, **(extra or {})}
         if self.fill and self.kind == "page":
             info["fill"] = "waiting"
@@ -486,7 +499,7 @@ class ScanEngine:
         data = encode_jpeg(img, max(self.s["jpeg_quality"], 98) if special else self.s["jpeg_quality"])
         if (self.shift_pending and self.shift_pending.get("kind") == "glare" and self.last_capture_img is not None
                 and same_page(self.last_capture_img, img) < SAME_PAGE):
-            self.event("second_shot_rejected", {"kind": "glare", "reason": "another page than the first shot"})
+            self.event("second_shot_rejected", {"about": "glare", "reason": "another page than the first shot"})
             self.shift_pending = None                      # the book was turned or flipped: this is a new capture, not a second shot
         if self.shift_pending and self.shift_pending.get("kind") == "glare":
             self.shift_pending["deadline"] = time.time() + PENDING_SECONDS
@@ -502,7 +515,7 @@ class ScanEngine:
         if self.shift_pending and self.shift_pending.get("kind") == "spine":
             if rep is not None and rep.coverage > SPINE_MAX_COVER:      # an open book again: the spine is finished
                 self.shift_pending = None
-                self.event("shift_done", {"kind": "spine"})
+                self.event("shift_done", {"about": "spine"})
             else:
                 self._spine_shot(data, img)
                 return
@@ -524,7 +537,7 @@ class ScanEngine:
         old_file = before[rep_pos - 1].file if rep_pos and rep_pos <= len(before) else None
         beside = self._other_page(img, old_file, before, rep_pos) if old_file and kind == "page" else None
         try:
-            cid, pids = self.p.add_capture(data, self.sid, self.mode, layout, info,
+            cid, pids = self._add(data, layout, info,
                                            after_position=self.after if beside is None else beside, replace_position=rep_pos if beside is None else None)
         except (OSError, sqlite3.Error) as e:
             try:
@@ -591,7 +604,7 @@ class ScanEngine:
         self.suggest = None
         if suggest_spine:                       # saved as a normal page so that nothing is lost; one click turns it into the spine
             self.suggest = {"kind": "spine", "scan": cid}
-            self.event("suggest_kind", {"kind": "spine", "scan": cid, "reason": "the picture shows a standing spine"})
+            self.event("suggest_kind", {"about": "spine", "scan": cid, "reason": "the picture shows a standing spine"})
         try:
             if kind in (*OUTSIDE, *EXTRA):
                 self.kind, self.refocus = "page", True
@@ -628,7 +641,7 @@ class ScanEngine:
         self._glare_picture = self._small_view(img, kind == "cover")
         self._glare_cover, self._glare_stale = kind == "cover", 0
         self.status = "Reflections detected - please move the book slightly and capture again"
-        self.event("shift_needed", {"scan": cid, "kind": "glare"})
+        self.event("shift_needed", {"scan": cid, "about": "glare"})
         return True
 
     # ---------- spine: ask until both ends have been seen (and the reflections are gone) ----------
@@ -667,9 +680,9 @@ class ScanEngine:
         self.status = text
         if step == "done":
             self.shift_pending = None
-            self.event("shift_done", {"kind": "spine"})
+            self.event("shift_done", {"about": "spine"})
         else:
-            self.event("shift_needed", {"kind": "spine", "step": step})
+            self.event("shift_needed", {"about": "spine", "step": step})
 
     def _spine_shot(self, data: bytes, img: np.ndarray):
         pend = self.shift_pending
@@ -750,7 +763,7 @@ class ScanEngine:
         self.shift_pending = {"scan": cid, "kind": "cone", "pos": self._page_pos(cid), "shots": 1}
         self._cone_picture = img
         self.status = "Glossy picture - move the book a few centimetres up or down for a second shot"
-        self.event("shift_needed", {"scan": cid, "kind": "cone"})
+        self.event("shift_needed", {"scan": cid, "about": "cone"})
         return True
 
     def _cone_shot(self, data: bytes, img: np.ndarray):
@@ -776,11 +789,11 @@ class ScanEngine:
         if pend["asked"] < 2 and (short or (left >= CONE_WORTH_IT and left < 0.8 * before)):
             self.status = ("Hardly moved - move the book a bit further" if short else
                            "Good - move the book once more, in another direction")
-            self.event("shift_needed", {"scan": pend["scan"], "kind": "cone"})
+            self.event("shift_needed", {"scan": pend["scan"], "about": "cone"})
             return
         self.shift_pending = None
         self.status = "Second capture - the reflection will be removed" if pend["shots"] > 1 else "Stopping here - turn the page"
-        self.event("shift_done", {"kind": "cone"})
+        self.event("shift_done", {"about": "cone"})
 
     @staticmethod
     def _small_view(img: np.ndarray, cover: bool) -> np.ndarray:
@@ -809,7 +822,7 @@ class ScanEngine:
                                  "Hardly any change - move or turn the book further"), False
         if done:
             self.shift_pending = None
-        self.event("shift_done" if done else "shift_needed", {"kind": "glare", "shots": n + 1, "left": pend["left"]})
+        self.event("shift_done" if done else "shift_needed", {"about": "glare", "shots": n + 1, "left": pend["left"]})
 
     def _page_pos(self, cid: int, part: str | None = None) -> int | None:
         for i, q in enumerate(self.p.pages(), 1):
@@ -836,7 +849,7 @@ class ScanEngine:
         if special and not (Q.analyze(img, full_sharpness=False).touches
                             or max(glare_share(img, self.layout).values(), default=0.0) >= GLARE_WORTH_IT):
             return                      # the whole picture is there and clear: one capture is enough
-        if special and self.layout == "double" and judge(img, False, False)[0]:
+        if special and self.layout == "double" and closed_book(img, False, False)[0]:
             return                      # a closed book, not a map: further shots of it find together on their own
         if special:
             part = max(special, key=special.get)
@@ -854,13 +867,13 @@ class ScanEngine:
             act = self._actions.popleft()
             sg, self.suggest = self.suggest, None
             if act != "accept" or not sg or self.last_capture_img is None or self.shift_pending:
-                self.event("suggest_declined", {"kind": sg and sg["kind"]})
+                self.event("suggest_declined", {"about": sg and sg["kind"]})
                 continue
             pos = self._page_pos(sg["scan"])
             self.kind, self.replace = "spine", pos            # the same picture again, now as a spine: replaces the page
             self._save(self.last_capture_img, None)
             self.pages_total = len(self.p.pages())
-            self.event("suggest_accepted", {"kind": "spine", "scan": sg["scan"]})
+            self.event("suggest_accepted", {"about": "spine", "scan": sg["scan"]})
 
     def _check_deadline(self):
         """A second-capture procedure (spine, reflections, glossy) never holds the capture back for long: after a while
@@ -872,7 +885,7 @@ class ScanEngine:
             kind = sp.get("kind")
             self.shift_pending = None
             self.status = "Stopping here - turn the page" if kind != "spine" else "Spine: stopping here - lay the book down again"
-            self.event("shift_timeout", {"kind": kind, "after_s": PENDING_SECONDS})
+            self.event("shift_timeout", {"about": kind, "after_s": PENDING_SECONDS})
 
     def skip_shift(self):
         if self.shift_pending:
@@ -905,6 +918,16 @@ class ScanEngine:
         usual = float(np.median(self._widths)) if len(self._widths) >= 3 else None
         return BLUR.assess(img, usual)
 
+    def _still_focusing(self, blurred: dict) -> bool:
+        """Soft all over, and no sharp picture in this session yet: that is the autofocus (the first pages of a book are half empty, there is little for it
+        to hold on to), not the hand at the book. Waited for once per session, FOCUS_PATIENCE seconds at most: a camera that is never sharper goes on after that."""
+        if self._widths or blurred["where"] != "all":
+            return False
+        now = time.time()
+        if self._focus_until is None:
+            self._focus_until = now + FOCUS_PATIENCE
+        return now < self._focus_until
+
     def _judged(self, blurred: dict):
         """After a capture is stored: remember how sharp this set-up is, or say that this one is not."""
         self._blur_retried = False
@@ -913,13 +936,15 @@ class ScanEngine:
                 self._widths = [*self._widths[-19:], blurred["width"]]
             return
         cid = self.last_scan_id
+        if not self._widths:
+            blurred = {**blurred, "focusing": True}              # noted for the check, but not said aloud
         code = "blurred_part" if blurred["partial"] else "blurred_shot"
         try:
             row = self.p.db.execute("SELECT info FROM captures WHERE id=?", (cid,)).fetchone()
             self.p.db.execute("UPDATE captures SET info=? WHERE id=?", (json.dumps({**json.loads(row["info"] or "{}"), "blur": blurred}), cid))
             msg, act = V.describe(code, {})
             self.p.db.execute("INSERT OR REPLACE INTO advice(capture_id, kind, part, code, severity, message, action, params, created) VALUES (?,?,?,?,?,?,?,?,?)",
-                              (cid, "shot", "", code, "error", msg, act, "{}", time.time()))
+                              (cid, "shot", "", code, "error", msg, act, json.dumps({"focusing": True} if blurred.get("focusing") else {}), time.time()))
         except Exception:  # noqa: BLE001
             swallowed("engine._judged")
         self._why("blurred", "saved, but not sharp", scan=cid, **blurred)
@@ -965,6 +990,7 @@ class ScanEngine:
             self._wait_for_focus(cam)
             self.refocus = False
         self.burst_saved = False
+        at_edge = bool(self._edge_since) and time.time() - self._edge_since > EDGE_WAIT_S
         if self._in_the_book(cam):
             return
         self._hooks("before_capture", wait=HK.BEFORE_WAIT)
@@ -1022,6 +1048,11 @@ class ScanEngine:
                 other = self._assess(t[1])
                 if not other["soft"]:
                     best, rep, blurred = t[1], t[2], other
+            if blurred["soft"] and self._still_focusing(blurred):  # the camera has just started: it is waited for, nobody is asked to do anything
+                cam.refocus()
+                self._why("refused", "soft picture: the camera is still focusing", **blurred)
+                self.state, self.status = "moving", "Focusing …"
+                return
             if blurred["soft"] and not self._blur_retried:      # once more by itself, before anything is kept
                 self._blur_retried = True
                 self._why("refused", "soft picture: trying once more", **blurred)
@@ -1039,7 +1070,7 @@ class ScanEngine:
                 self.last_capture_small = Q.small_gray(best)          # where the book lies now
                 return
         # two pages of running text differ very little as a whole picture: only ask this where the content cannot tell
-        if self.last_capture_small is not None and not self.shift_pending and same == UNJUDGED:
+        if self.last_capture_small is not None and not self.shift_pending and same == UNJUDGED and not at_edge:
             diff = Q.motion(Q.small_gray(best), self.last_capture_small)
             if diff < self.s["duplicate_thresh"]:
                 self._keep_refused(best, "the picture hardly differs from the last capture")
@@ -1047,10 +1078,12 @@ class ScanEngine:
                 self.state, self.status = "wait_turn", "This page is already saved in good quality - please turn the page"
                 self.rejected += 1
                 return
-        if len(rep.touches) >= 3 and self.kind == "page" and not self.shift_pending:
+        if len(rep.touches) >= 3 and self.kind == "page" and not self.shift_pending and not at_edge:
             self._keep_refused(best, "the book touches three picture borders (lifted or too close)")
             self._why("refused", "the book touches three picture borders (lifted or too close)", touches=rep.touches, coverage=rep.coverage)
-            self.state, self.status = "wait_turn", "Book fills the frame - maybe too large / too close"
+            self.state, self.status = "wait_turn", "The book fills the frame on three sides - lay it in the middle or raise the scanner"
+            self.last_capture_small = Q.small_gray(best)          # where the book lies now: without it the next look took it for a turned page and shot again and again (nine times in 15 s)
+            self._edge_since = self._edge_since or time.time()
             self.rejected += 1
             return
         if not self._identify(best, rep):
@@ -1065,7 +1098,7 @@ class ScanEngine:
         self._remember(best)
         if many and self.last_scan_id != before:                  # a new capture: keep the next best beside it
             self._keep_shots([t[1] for t in frames if t[1] is not best][:int(self.s["burst_keep"])])
-        self.burst_saved = True
+        self.burst_saved, self._edge_since = True, None
 
     def _keep_shots(self, pictures: list):
         try:
@@ -1165,6 +1198,24 @@ class ScanEngine:
         score = (info.get("report") or {}).get("score")
         return "low" if score is not None and score < 75 else ""
 
+    def _say_known(self, cid: int, position: int) -> str:
+        """"Already saved", with the number that is printed on the page. The place in the book must not pass for it: "page 65" while page 44 lies there sounds
+        like a mistake, and the picture was then taken by hand all the same (four times in two books)."""
+        pages = [x for x in self.p.pages() if x.capture_id == cid]
+        try:
+            live = json.loads((self.p.root / "cache" / "live_labels.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):                          # nothing read yet
+            live = {}
+        numbers = [str((x.overrides or {}).get("label") or x.label or live.get(x.key) or "") for x in pages]
+        numbers = [n for n in numbers if n.isdigit()]
+        if len(numbers) == 2:
+            return f"Pages {numbers[0]}-{numbers[1]} are already saved in good quality - please turn to a new page"
+        if numbers:
+            return f"Page {numbers[0]} is already saved in good quality - please turn to a new page"
+        if cid == self.last_scan_id:
+            return "This page was just taken and is already saved - please turn the page"
+        return f"This page (position {position}) is already saved in good quality - please turn to a new page"
+
     def _in_the_book(self, cam) -> bool:
         """Asked by the automatic mode before it takes a picture: do these pages stand in the book already? Then nothing is taken and the status says so.
         A page with a flaw is taken again, and all of them are with the setting `repeat_shots`; the button, key or pedal takes a picture in any case."""
@@ -1190,8 +1241,7 @@ class ScanEngine:
             self._why("identity", "the page is already in the book, but that shot has a flaw: taken again", same_as_scan=cid, position=at[0], match=score, flaw=flaw)
             return False
         self._why("waiting", "the page is already in the book: no picture is taken", same_as_scan=cid, position=at[0], match=score)
-        name = at[1].label if str(at[1].label or "").isdigit() else at[0]
-        self.state, self.status = "wait_turn", f"Page {name} is already saved in good quality - please turn to a new page"
+        self.state, self.status = "wait_turn", self._say_known(cid, at[0])
         self.last_capture_small = Q.small_gray(frame)          # where the book lies now: the next turn is told from here
         return True
 
@@ -1211,7 +1261,12 @@ class ScanEngine:
         if cid is None:
             self._why("identity", "a new page (no earlier capture shows it)", best_match=score, limit=SAME_IDENTITY)
             return True
-        j = judge(self.p, self.ident, fp, rep.score, getattr(rep, "coverage", None))
+        try:
+            j = judge(self.p, self.ident, fp, rep.score, getattr(rep, "coverage", None))
+        except Exception as e:  # noqa: BLE001 - whatever goes wrong while comparing: the picture is kept and the scan goes on
+            swallowed("engine._identify")
+            self._why("identity", f"comparison failed: {e}")
+            return True
         if j["verdict"] == "new":
             if j.get("half"):
                 self._why("identity", f"the {j['half']} page is already in the book (position {j['position']}), the other one is new: the shot is kept",
@@ -1227,10 +1282,56 @@ class ScanEngine:
         self._keep_refused(img, "the page is already in the book and the new shot is not better")
         self._why("refused", "the page is already in the book and the new shot is not better", same_as_scan=cid, position=pos, match=score,
                   new_score=rep.score, old_score=old)
-        self.state, self.status = "wait_turn", f"Page {pos} is already saved in good quality - please turn to a new page"
+        self.state, self.status = "wait_turn", self._say_known(cid, pos)
         self.rejected += 1
         self.last_capture_small = Q.small_gray(img)
         return False
+
+    def _drive_gone(self) -> bool:
+        hold = getattr(self, "_hold", None)
+        return hold is not None and hold.lost()
+
+    def _wait_for_drive(self) -> bool:
+        """The drive of the book went away: wait for it and open the book anew. False: the scan was stopped meanwhile, the book stays closed."""
+        root = self.p.root
+        self.state, self.status = "wait_drive", "The drive of this book is gone - please wait, the scan goes on by itself when it is back"
+        self.event("info", {"message": self.status})
+        self.p.db.close()
+        back = drive.Return(root)
+        try:
+            while not back.steady():
+                if self._stop.wait(0.25):
+                    return False
+                self.hub.touch()
+        finally:
+            back.stop()
+        again = Project.open(str(root))
+        again.lock()
+        again.db.execute("PRAGMA synchronous=FULL")
+        self.p, self._hold = again, drive.Hold(root)
+        self._trigger.clear()
+        self.state, self.status = "wait_turn", "The drive is back - the scan goes on"
+        self.event("info", {"message": self.status})
+        return True
+
+    def _add(self, data: bytes, layout: str, info: dict, **where) -> tuple[int, list[int]]:
+        """Puts a picture into the book. When its drive goes away over it, the picture waits beside the book, on the disk of this computer, until the drive is back."""
+        try:
+            return self.p.add_capture(data, self.sid, self.mode, layout, info, **where)
+        except (OSError, sqlite3.Error):
+            if not self._drive_gone():
+                raise
+            kept = self._rescue(data)
+            if not self._wait_for_drive():
+                raise
+        sha = hashlib.sha256(data).hexdigest()
+        row = self.p.db.execute("SELECT id, info FROM captures ORDER BY id DESC LIMIT 1").fetchone()
+        if row and json.loads(row["info"] or "{}").get("sha256") == sha:            # it had arrived just before
+            got = row["id"], [q.id for q in self.p.pages() if q.capture_id == row["id"]]
+        else:
+            got = self.p.add_capture(data, self.sid, self.mode, layout, info, **where)
+        kept.unlink(missing_ok=True)
+        return got
 
     def _rescue(self, data: bytes) -> Path:
         """A picture the project cannot take (disk gone or full) goes to the local Scans folder: nothing is lost."""
@@ -1308,6 +1409,7 @@ class ScanEngine:
                     self.status = "This page is already saved in good quality - please turn the page"
                 else:
                     self.state, self.status = "burst", "Capturing the first page …"
+                    self.refocus = True                      # the camera has just started: its autofocus may still be moving
                     self._burst(cam, "first page of the session: the scene is calm and a book lies there")
                     if not self.burst_saved and self.state in ("wait_turn", "moving"):
                         self.initial = True                       # refused (hand, too close): try again, do not wait for a page turn
@@ -1317,7 +1419,10 @@ class ScanEngine:
             changed = (self.last_capture_small is not None and
                        Q.motion(sg, self.last_capture_small) > self.s["motion_on"] * 2)
             if moved or changed:
-                self.state, self.status = "moving", "Turning the page …"
+                self.state, self.status, self._edge_since = "moving", "Turning the page …", None
+            elif self._edge_since and time.time() - self._edge_since > EDGE_WAIT_S:      # it is left lying like that: a page close to the edge is better than none
+                self.state, self.status = "burst", "Capturing …"
+                self._burst(cam, "the book stays at the edge of the picture: taken as it lies")
         elif self.state == "moving":
             if time.time() - last_motion_t > 0.15:
                 self.state, self.status = "settling", "Hold still …"
@@ -1441,12 +1546,17 @@ class ScanEngine:
                 self.event("info", {"message": f"Knock trigger: {self.knock.error}"})
             self.knock.stop()
         self.hub.release()
+        p = self.p                                          # (opened anew when its drive was away in between)
         try:
             p.end_session(self.sid)
             p.rebuild_pages_dir()
             p.write_json_mirror()
-        finally:
             p.unlock()
+        except (OSError, sqlite3.Error):
+            if not self._drive_gone():
+                p.unlock()
+                raise
+            self.error = self.error or "The drive of this book is gone. Every saved page is in the book, it opens again when the drive is back"
         self.running = False
         self.status = "Stopped"
         self.event("stopped", {"captures": len(self.captured)})
@@ -1482,48 +1592,56 @@ class ScanEngine:
             self._prepare_run(p, cam)
             prev_small, last_motion_t, last_seq, rep_t, light_warned, last_tick = None, time.time(), -1, 0.0, None, 0.0
             while not self._stop.is_set():
-                self.hub.touch()
-                self._run_actions()
-                self._check_deadline()
-                frame, seq, frame_ts = cam.latest()
-                if frame_ts and time.time() - frame_ts > CAMERA_SILENT_S:      # unplugged or hung: say so, do not wait forever
-                    raise RuntimeError("The camera delivers no more pictures - check the cable, then start the scan again")
-                if frame is not None and seq != last_seq:
-                    last_seq = seq
-                    sg = self.hub.small(frame)
-                    now_m = time.time()
-                    if prev_small is not None:
-                        self.motion = Q.motion(sg, prev_small)
-                        self.motion_avg += (self.motion - self.motion_avg) * min(1.0, (now_m - getattr(self, "_motion_t", now_m - 0.2)) / SMOOTH_S)
-                    self._motion_t = now_m
-                    self.hub.watched = (now_m, self.motion, self.motion_avg)
-                    prev_small = sg
-                    if self._not_calm():
-                        last_motion_t = now_m
-                    if time.time() - rep_t > 1.0:
-                        self.report = Q.analyze(frame, full_sharpness=False)
-                        rep_t = time.time()
-                        self.hub.judged = (rep_t, self.report)
-                        if time.time() - last_tick > 3.0:       # a heartbeat for the log: what the engine saw while it did nothing
-                            last_tick = time.time()
-                            r = self.report
-                            _, on_page, on_text = hand_blocks(frame)
-                            self._log({"t": time.time(), "kind": "tick", "state": self.state, "mode": self.mode, "paused": self.paused,
-                                       "motion": round(self.motion, 2), "calm_for_s": round(time.time() - last_motion_t, 1),
-                                       "coverage": round(r.coverage, 2), "brightness": round(r.brightness), "light": r.light,
-                                       "pending": (self.shift_pending or {}).get("kind"), "hand_on_page": round(on_page, 4), "hand_on_text": round(on_text, 4)})
-                        if self.report.light != light_warned and self.report.light != "ok":
-                            self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
-                        light_warned = self.report.light
-                    self._auto_step(cam, sg, last_motion_t)
-                if self._trigger.is_set():
-                    self._trigger.clear()
-                    if self._handle_trigger(cam):
+                try:
+                    self.hub.touch()
+                    if self._drive_gone() and not self._wait_for_drive():
                         break
-                if self._undo.is_set():
-                    self._undo.clear()
-                    self._handle_undo(p)
-                time.sleep(0.04)
+                    self._run_actions()
+                    self._check_deadline()
+                    frame, seq, frame_ts = cam.latest()
+                    if frame_ts and time.time() - frame_ts > CAMERA_SILENT_S:      # unplugged or hung: say so, do not wait forever
+                        raise RuntimeError("The camera delivers no more pictures - check the cable, then start the scan again")
+                    if frame is not None and seq != last_seq:
+                        last_seq = seq
+                        sg = self.hub.small(frame)
+                        now_m = time.time()
+                        if prev_small is not None:
+                            self.motion = Q.motion(sg, prev_small)
+                            self.motion_avg += (self.motion - self.motion_avg) * min(1.0, (now_m - getattr(self, "_motion_t", now_m - 0.2)) / SMOOTH_S)
+                        self._motion_t = now_m
+                        self.hub.watched = (now_m, self.motion, self.motion_avg)
+                        prev_small = sg
+                        if self._not_calm():
+                            last_motion_t = now_m
+                        if time.time() - rep_t > 1.0:
+                            self.report = Q.analyze(frame, full_sharpness=False)
+                            rep_t = time.time()
+                            self.hub.judged = (rep_t, self.report)
+                            if time.time() - last_tick > 3.0:       # a heartbeat for the log: what the engine saw while it did nothing
+                                last_tick = time.time()
+                                r = self.report
+                                _, on_page, on_text = hand_blocks(frame)
+                                self._log({"t": time.time(), "kind": "tick", "state": self.state, "mode": self.mode, "paused": self.paused,
+                                           "motion": round(self.motion, 2), "calm_for_s": round(time.time() - last_motion_t, 1),
+                                           "coverage": round(r.coverage, 2), "brightness": round(r.brightness), "light": r.light,
+                                           "pending": (self.shift_pending or {}).get("kind"), "hand_on_page": round(on_page, 4), "hand_on_text": round(on_text, 4)})
+                            if self.report.light != light_warned and self.report.light != "ok":
+                                self.event("light", {"text": Q.LIGHT_TEXT[self.report.light], "level": self.report.light_level})
+                            light_warned = self.report.light
+                        self._auto_step(cam, sg, last_motion_t)
+                    if self._trigger.is_set():
+                        self._trigger.clear()
+                        if self._handle_trigger(cam):
+                            break
+                    if self._undo.is_set():
+                        self._undo.clear()
+                        self._handle_undo(self.p)
+                    time.sleep(0.04)
+                except (OSError, sqlite3.Error):              # (a picture being saved has waited already: `_add`)
+                    if not self._drive_gone():
+                        raise
+                    if not self._wait_for_drive():
+                        break
         except Exception as e:  # noqa: BLE001
             self.error = str(e)
             self.event("error", {"message": str(e)})

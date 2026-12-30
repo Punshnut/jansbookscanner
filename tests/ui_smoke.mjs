@@ -130,13 +130,14 @@ async function main() {
   await ev("go('scan')"); await sleep(600);
   await ev("S.scan={running:true,state:'settling',status:'Hold still …',pages:2,settle_s:1,last_keys:[],motion:0,mode:'auto'};paintScan()");
   check("a ring fills while the picture settles", !!(await ev("document.querySelector('#hero .ring')")));
+  check("the ring stands beside the text, not on it", await ev("(()=>{const r=document.querySelector('#hero .ring'),t=document.querySelector('#hero .txt');return !r||r.getBoundingClientRect().right<=t.getBoundingClientRect().left})()"));
   // the event stream overwrites S.scan with the real state twice a second, so the state is set again before each look
   const saved = "S.scan={running:true,project:S.project,state:'wait_turn',status:'Saved page 1',pages:2,last_keys:['s000001_L','s000001_R'],motion:0,mode:'auto'};paintScan();";
   check("'once more' is offered after a capture", await ev(`(()=>{${saved}return !!document.querySelector('#hero [data-do=retake]')})()`));
-  const flats = await ev(`(()=>{${saved}return [...document.querySelectorAll('#flat img')].map((i)=>i.getAttribute('src'))})()`);
+  const flats = await ev(`(()=>{${saved}return [...document.querySelectorAll('#flat img[src]')].map((i)=>i.getAttribute('src'))})()`);
   const codes = [];
   for (const src of flats) codes.push(await ev(`(()=>{const x=new XMLHttpRequest();x.open('GET',${JSON.stringify(src)},false);x.send();return x.status})()`));
-  check("the straightened pages of the capture are shown", codes.join() === "200,200");
+  check("the straightened pages of the capture are shown", codes.length >= 2 && codes.every((c) => c === 200), codes.join());
   await ev("S.scan={running:false};paintScan()");
   // new project: the plain choice between book and document drives the profile
   await ev("go('projects')"); await sleep(900);

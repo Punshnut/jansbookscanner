@@ -1,7 +1,7 @@
 """The parts around the pages of a book - front cover, spine, back cover - found, told apart and put where they belong,
 however often and in whatever order they were scanned.
 
-Front or back is decided by what the picture shows, not by when it was taken: a barcode means the back; a picture like a
+Front or back is decided by what the picture shows, not by when it was taken: a barcode that can be read means the back; a picture like a
 cover already known is the same side (a later, better scan); the words of the title mean the front. Said by hand, it stays
 as said. Of several pictures of one side the best one leads and takes over what the others show better; those go to the trash (from where they can be
 taken back) - but only when they really show the same thing."""
@@ -15,7 +15,7 @@ import numpy as np
 
 from ..core.log import swallowed
 from ..imaging.closed import lend
-from ..imaging.covershot import cut_out
+from ..imaging.covershot import cut_out, stand_up
 from ..imaging.spine import flatten_spine
 from ..imaging.spinejoin import fits
 
@@ -41,7 +41,7 @@ def _picture(project, page) -> np.ndarray | None:
     img = cv2.imread(str(raw), cv2.IMREAD_REDUCED_COLOR_2) if raw.is_file() else None
     if img is None:
         return None
-    img = flatten_spine(img) if (page.overrides or {}).get("mode") == "spine" else cut_out(img, (page.overrides or {}).get("cover_ratio"), quick=True)[0]
+    img = flatten_spine(stand_up(img)) if (page.overrides or {}).get("mode") == "spine" else cut_out(img, (page.overrides or {}).get("cover_ratio"), quick=True)[0]
     return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
 
@@ -77,23 +77,25 @@ def _has_title(project, page, title: str) -> bool:
     return sum(w in text for w in words) >= max(1, len(words) // 2)
 
 
-def _has_barcode(img: np.ndarray) -> bool:
+def _barcode(img: np.ndarray) -> str:
+    """"read" (its number could be read), "seen" (something striped, which bold lettering is too) or "" for none."""
     if not hasattr(cv2, "barcode"):
-        return False
+        return ""
     try:
-        ok, points = cv2.barcode.BarcodeDetector().detect(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+        _, codes, _, points = cv2.barcode.BarcodeDetector().detectAndDecodeWithType(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
     except cv2.error:
-        return False
-    return bool(ok) and points is not None
+        return ""
+    return "read" if any(codes or ()) else "seen" if points is not None else ""
 
 
-def _coded(project, page, picture: np.ndarray) -> bool:
-    """A barcode on the cover: looked for in the reduced picture, then in the whole one (a small or dull code shows only there)."""
-    if _has_barcode(picture):
-        return True
+def _coded(project, page, picture: np.ndarray) -> str:
+    """A barcode on the cover (`_barcode`): looked for in the reduced picture, then in the whole one (a small or dull code shows only there)."""
+    found = _barcode(picture)
+    if found == "read":
+        return found
     f = project.root / "cache" / "processed" / f"{page.key}_flat.jpg"
     whole = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE) if f.is_file() else None
-    return whole is not None and _has_barcode(whole)
+    return (_barcode(whole) if whole is not None else "") or found
 
 
 def _quality(project, cid: int) -> tuple[float, int]:
@@ -108,19 +110,23 @@ def sides(project, outer: list, pictures: dict | None = None) -> dict[int, str]:
     open_ = []
     ours = {p.capture_id for p in outer}
     last = max((x.capture_id for x in project.pages() if x.capture_id not in ours), default=None)       # what was taken after the last page of the book is its back
+    first = min((x.capture_id for x in project.pages() if x.capture_id not in ours), default=0)
+    striped = set()
     for p in sorted(outer, key=lambda x: x.capture_id):
         ov = p.overrides or {}
+        code = "" if ov.get("mode") == "spine" or pictures[p.capture_id] is None else _coded(project, p, pictures[p.capture_id])
         if ov.get("mode") == "spine":
             out[p.capture_id] = "spine"
         elif ov.get("cover_side_by") == "hand" and ov.get("cover_side") in ("front", "back"):
             out[p.capture_id] = ov["cover_side"]
-        elif pictures[p.capture_id] is not None and _coded(project, p, pictures[p.capture_id]):
+        elif code == "read" or code == "seen" and p.capture_id > first:      # a code that cannot be read may be lettering: before the first page it does not make a back
             out[p.capture_id] = "back"
         elif _has_title(project, p, title) and ("front" not in out.values() or _alike_side(pictures, out, p, "front")):
             out[p.capture_id] = "front"                  # a back cover names the book too: only one picture is the front
         else:
             open_.append(p)
-    for p in open_:                              # by likeness to one already told apart, else by the order of capture
+            striped |= {p.capture_id} if code else set()
+    for p in sorted(open_, key=lambda x: x.capture_id in striped):                              # by likeness to one already told apart, else by the order of capture
         img = pictures[p.capture_id]
         alike = next((s for cid, s in out.items() if s != "spine" and img is not None and pictures[cid] is not None and same_cover(pictures[cid], img)), None)
         out[p.capture_id] = alike or ("back" if "front" in out.values() or last is not None and p.capture_id > last else "front")

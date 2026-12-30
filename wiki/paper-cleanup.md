@@ -33,4 +33,6 @@ Retouchers split a picture into the *coarse tones* (colour, shadow, gradients) a
 
 It works on the finished page pictures at export, so changing the level only renews the page pictures, not the straightening or the text recognition. The quality report says which level was used.
 
+A page whose own print came out pale (a blurred shot, small grey letters) is noticed when the finished page is compared with the words that were read, and is drawn so that its print stays. In black and white such print is made as dark as the rest of the page.
+
 Dark pictures get their own black: in a plot or a screen shot with pale lines on black, the ground of the picture is the black point, so that the fine lines stay visible. This does not depend on the level.

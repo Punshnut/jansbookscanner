@@ -150,13 +150,13 @@ class ScanSession:
                 if self.s["sound"]:
                     play("Tink")
                 if self.s["speech"]:
-                    say(f"Page {self.engine.pages_total}")
+                    say(f"Position {self.engine.pages_total}")
             elif kind == "decision" and ev.get("what") in ("refused", "burst_aborted", "waiting"):
                 console.print(f"[yellow]{self.engine.status if self.engine.status and self.engine.state in ('wait_turn', 'moving') else 'skipped: ' + ev['reason']}[/]  [dim]({ev['reason']})[/]")
             elif kind == "decision" and ev.get("what") == "identity" and "already in the book" in ev.get("reason", ""):
                 console.print(f"[cyan]{ev['reason']}[/]")
             elif kind == "shift_needed":
-                console.print(f"[cyan]{self.engine.status} (or press N to finish).[/]" if ev.get("sheet") else "[cyan]Map/poster detected - shift the book slightly and capture again (or press N to skip).[/]")
+                console.print(f"[cyan]{self.engine.status} (or press N to finish).[/]" if ev.get("sheet") or ev.get("about") else "[cyan]Map/poster detected - shift the book slightly and capture again (or press N to skip).[/]")
             elif kind == "shift_done":
                 console.print(f"[green]Second capture stitched (pages {ev['positions']}).[/]" if ev.get("positions") else f"[green]{self.engine.status}[/]")
             elif kind == "undone":

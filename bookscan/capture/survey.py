@@ -126,6 +126,18 @@ def hand_of(img: np.ndarray) -> tuple[bool, float]:
     return bool(blocked) or on_page >= HAND_FAR, float(on_page)
 
 
+def _hand_on_cover(img: np.ndarray) -> tuple[bool, float]:
+    """A closed book is held by its edge: only what the hand hides of the cover itself counts."""
+    from ..imaging.gloss import cover_quad
+    q = cover_quad(img)
+    if q is None:
+        return hand_of(img)
+    on = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillConvexPoly(on, np.rint(q).astype(np.int32), 1)
+    share = float(_hand_mask(img)[on > 0].mean()) if on.any() else 0.0
+    return share > HAND_FAR, share
+
+
 def _hand_mask(img: np.ndarray) -> np.ndarray:
     """Skin that reaches in from outside, at full size, grown a little (the shadow and the sleeve edge belong to the hand)."""
     small = _skin_from_outside(img)
@@ -477,7 +489,7 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
         group, sure = part, True
     for s in group:
         img = cv2.imread(str(project.root / s["file"]))
-        s["covered"], s["hand"] = hand_of(img) if img is not None else (False, 0.0)
+        s["covered"], s["hand"] = (False, 0.0) if img is None else _hand_on_cover(img) if s.get("kind") else hand_of(img)
     if sure and not any(s.get("kind") for s in group):                       # a page that was still in the air counts like one with a hand over it: any shot of it lying flat is better
         for s in group:
             s["lifted"] = any((v or 0) >= LIFTED for o in group if o is not s and not s["covered"] for v in _halves_over(project, o, s))
@@ -545,7 +557,12 @@ def settle(project, group: list[dict], act: bool = True, drop: bool = True) -> d
             _take_place(project, kept, active)
         for s in group:
             if s["id"] != kept["id"] and s["status"] in ("ok",):
-                project.trash_capture(s["id"])
+                two = {p.capture_id: p for p in project.pages() if p.part == "F" and p.capture_id in (s["id"], kept["id"])} if s.get("kind") else {}
+                if len(two) == 2 and (two[kept["id"]].overrides or {}).get("mode") == "cover":       # another shot of a cover still helps where the lamp stood in the better one
+                    from ..imaging.closed import lend
+                    lend(project, two[kept["id"]], two[s["id"]])
+                else:
+                    project.trash_capture(s["id"])
                 res["set_aside"].append(s["id"])
     return res
 
@@ -580,9 +597,12 @@ def _take_place(project, kept: dict, others: list[dict]) -> None:
     standing = [p.sort_key for p in pages if p.capture_id == kept["id"]]
     if standing and min(standing) <= min(p.sort_key for p in theirs):
         return                    # the shot that stays already stands at the place of the page (or before it): it keeps its own place, numbers and settings
-    mine = [p for p in project.db.execute("SELECT id, part FROM pages WHERE capture_id=? ORDER BY id", (kept["id"],)).fetchall()]
-    for (pid, part), gone in zip(mine, sorted(theirs, key=lambda p: p.part)):
-        project.db.execute("UPDATE pages SET sort_key=?, overrides=?, label=? WHERE id=?", (gone.sort_key, json.dumps(gone.overrides), gone.label, pid))
+    mine = project.db.execute("SELECT id, overrides FROM pages WHERE capture_id=? ORDER BY id", (kept["id"],)).fetchall()
+    for (pid, own), gone in zip(mine, sorted(theirs, key=lambda p: p.part)):
+        own, ov = _info(own), dict(gone.overrides or {})
+        if own.get("mode") in ("cover", "spine") and not ov.get("mode"):      # it was told to be a cover, the shot that goes was not: it stays one
+            ov |= {k: v for k, v in own.items() if k == "mode" or k.startswith("cover_")}
+        project.db.execute("UPDATE pages SET sort_key=?, overrides=?, label=? WHERE id=?", (gone.sort_key, json.dumps(ov), gone.label, pid))
 
 
 def _write_mend(project, base: dict, img: np.ndarray, ids: list[int], filled: float | None, sharpened: float, deglared: float = 0.0) -> None:
@@ -617,6 +637,19 @@ def _locks(project) -> set[str]:
         return set()
 
 
+def _lost_covers(project) -> None:
+    """Covers that an earlier version took the word "cover" from when it put another shot of them aside: they get it back, and the shot is looked at again."""
+    for g in _load(project).get("groups", []):
+        for was in (g.get("before") or {}).get("pages", []) if g.get("set_aside") and not g.get("undone") else []:
+            old = _info(was.get("overrides"))
+            now = project.db.execute("SELECT status, overrides FROM pages WHERE id=?", (was["id"],)).fetchone()
+            if was["status"] != "ok" or old.get("mode") not in ("cover", "spine") or now is None or now["status"] != "ok" or now["overrides"] != "{}":
+                continue
+            project.db.execute("UPDATE pages SET overrides=? WHERE id=?", (json.dumps(old), was["id"]))
+            for cid in g["set_aside"]:
+                project.restore_capture(cid)
+
+
 def run(project, act: bool = True) -> dict:
     """The survey of the whole book (cache/survey.json). With `act` False only looks and writes the map. Duplicates are put aside only
     when the project setting `drop_duplicates` is on; restoring and mending always happen, they lose nothing. A group the user took back
@@ -631,6 +664,10 @@ def run(project, act: bool = True) -> dict:
         if project.setting("repair_mode") == "ask":              # the user wants to be asked before anything is changed: the map only
             act = False
         out["acted"] = act
+        if act and project.setting("layout") == "double":         # what is a closed book is told first: a cover is compared with covers, and the hand that holds it does not count
+            from ..imaging.closed import mark_covers
+            _lost_covers(project)
+            mark_covers(project)
         prev = {g["key"]: g for g in _load(project).get("groups", []) if g.get("key")}
         locked = _locks(project)
         moved = False

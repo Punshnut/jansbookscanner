@@ -27,6 +27,8 @@ An area that is blacked out leaves the files at once: the straightened page is p
 
 The page editor can look for the same words, stamps or stickers in the rest of the book and offers them beside the original (see [the web interface](web-ui.md)). What is looked for is kept in the memory of the program only, for an hour at most, and never written to a file. A search finds what the text recognition has read and what looks alike; handwriting and badly read places can be missed, so look through the pages before you pass a book on.
 
+A page can be straightened again later: with another setting, by a newer version, or because a better shot takes its place. The black areas are then looked for by the print around them and move with it. If a place cannot be found again for sure, jbs makes no files and names the scan, so that you can mark it anew.
+
 ## Blacking out for good
 
 The ordinary blacking out keeps the raw picture, so it can be taken back. **Black out for good** (in the page editor and the page window) cannot: the area is painted black in the camera pictures themselves. Everything made from them, earlier export files, database backups, saved `.jbs` archives of the book, notes that quote the page and discarded pictures that show it are destroyed.

@@ -358,10 +358,20 @@ class Remote:
         light = s.get("light") or {}
         return {"running": True, "project": s["project"], "mode": s["mode"], "paused": s["paused"], "status": s["status"], "pages": s["pages"],
                 "captures": s["captures"], "state": s["state"], "rate": s.get("rate_per_min"), "light": light.get("text", ""),
-                "hints": (light.get("hints") or [])[:2], "level": light.get("level"), "last": s.get("last_scan"), "shift": bool(s.get("shift_pending")),
+                "hints": (light.get("hints") or [])[:2], "level": light.get("level"), "last": s.get("last_scan"), "shift": bool(s.get("shift_pending")), "shot": self._shot(s),
                 "error": s.get("error"), "motion": s.get("motion")}
 
-    def last_image(self, width: int = 520) -> bytes | None:
+    def _shot(self, s: dict) -> dict | None:
+        """The last capture and its pages, so that the phone can show them straightened."""
+        if self.shelf is None or not s.get("last_scan"):
+            return None
+        try:
+            return self.shelf.shot(str(s["project"]), int(s["last_scan"]))
+        except Exception:  # noqa: BLE001 - the picture is a help, the buttons have to work without it
+            swallowed("remote.shot")
+            return None
+
+    def last_image(self, width: int = 1080) -> bytes | None:
         """The last capture as a small JPEG, for the phone to see what was taken (nothing of it leaves the local network without the code)."""
         import sqlite3
 
@@ -378,10 +388,14 @@ class Remote:
             row = con.execute("SELECT file FROM captures WHERE id=?", (int(scan),)).fetchone()
         finally:
             con.close()
-        img = cv2.imread(str(root / row[0])) if row else None
+        small = root / "cache" / "thumbs" / f"s{int(scan):06d}_1200.jpg"          # made for the page of the computer anyway
+        if row and small.is_file():
+            return small.read_bytes()
+        img = cv2.imread(str(root / row[0]), cv2.IMREAD_REDUCED_COLOR_2) if row else None
         if img is None:
             return None
-        img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
+        if img.shape[1] > width:
+            img = cv2.resize(img, (width, int(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
         return buf.tobytes() if ok else None
 
@@ -437,7 +451,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _body(self) -> dict:
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 2000)
+            n = min(int(self.headers.get("Content-Length") or 0), 16000)
             data = json.loads(self.rfile.read(n) or b"{}")
             return data if isinstance(data, dict) else {}
         except (ValueError, OSError):
@@ -497,11 +511,11 @@ class _Handler(BaseHTTPRequestHandler):
             if not token:
                 return self._json({"error": "Wrong code"}, 401)
             return self._json({"ok": True}, cookie=f"jbs_remote={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_S}")
-        if path == "/lib/place":                                    # where the reader stopped: the only thing the library writes
+        if path in ("/lib/place", "/lib/mark"):                     # where the reader stopped, bookmarks and marks: all the library writes
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
             body = self._body()
-            return self._library(lambda shelf: shelf.place(body))
+            return self._library(lambda shelf: shelf.place(body) if path == "/lib/place" else shelf.mark(body))
         if path == "/do":
             if not self.owner.allowed(self._token()):
                 return self._json({"error": "code"}, 401)
@@ -972,91 +986,11 @@ def _part(name: str) -> str:
     return (Path(__file__).resolve().parent.parent / "web" / "phone" / name).read_text(encoding="utf-8")
 
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>jbs Companion</title><style>
-:root{color-scheme:dark light;--bg:#111;--fg:#eee;--dim:#999;--b:#2a2a2a;--ok:#2e8b57;--warn:#c28a00;--bad:#b03030;--pri:#2563eb;--calm:#1fa89a;--mid:#a064c8;--hot:#e0654f}
-@media(prefers-color-scheme:light){:root{--bg:#f4f4f2;--fg:#111;--dim:#666;--b:#ddd}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:18px system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
-header{display:flex;align-items:baseline;gap:8px;padding:12px 2px}.wm{height:26px;aspect-ratio:1.3865;fill:currentColor;color:var(--fg);display:block;align-self:center}header small{color:var(--dim)}.sp{flex:1}#main:not(.hide){flex:1;display:flex;flex-direction:column}
-#st{padding:14px;border-radius:14px;background:var(--b);margin-bottom:12px}#st .big{font-size:28px;font-weight:700}#st .s{color:var(--dim);margin-top:4px;min-height:1.3em}
-#st.ok{border-left:8px solid var(--ok)}#st.warn{border-left:8px solid var(--warn)}#st.bad{border-left:8px solid var(--bad)}
-#calm{position:relative;height:12px;border-radius:6px;margin:0 0 12px;background:linear-gradient(90deg,var(--calm) 0 var(--a),var(--mid) var(--a) var(--bb),var(--hot) var(--bb));opacity:.9}
-#calm i{position:absolute;top:-4px;width:6px;height:20px;border-radius:3px;background:var(--fg);left:var(--p);transform:translateX(-50%);transition:left .35s}
-#job{height:8px;border-radius:4px;background:var(--b);margin:0 0 12px;overflow:hidden}#job i{display:block;height:100%;width:var(--w);background:var(--pri);transition:width .5s}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;align-content:start}button{font:inherit;font-weight:600;border:0;border-radius:18px;background:var(--b);color:var(--fg);padding:18px 8px;min-height:84px}
-button:active:not(:disabled){filter:brightness(1.3)}button.pri{background:var(--pri);color:#fff}button.w{grid-column:1/3}button.pri.w{min-height:150px;font-size:30px}button.on{outline:3px solid var(--pri)}
-button.tall{min-height:190px;font-size:26px}button:disabled{opacity:.4}.ghost button{opacity:.22}
-#login{margin:auto 0;text-align:center}
-#login input{font:inherit;font-size:34px;letter-spacing:.3em;text-align:center;width:100%;padding:14px;border-radius:14px;border:2px solid var(--b);background:transparent;color:var(--fg)}
-#login button{margin-top:14px;width:100%;background:var(--pri);color:#fff;min-height:64px}#err{color:var(--bad);min-height:1.5em;margin-top:8px}.hide{display:none!important}
-#bye{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:10}
-#bye .wm{position:absolute;top:calc(14px + env(safe-area-inset-top));left:18px;height:30px}#bye h1{font-size:30px;margin:0 0 10px}#bye p{color:var(--dim);max-width:24em;margin:6px 0}#bye small{margin-top:18px;color:var(--dim)}
-__LIBCSS__
-</style></head><body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">__WM__</svg>
-<header><svg class="wm" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg><small id="beta"></small><span class="sp"></span><small id="proj"></small></header>
-<div id="login" class="hide"><p id="lc"></p><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······"><button id="go"></button><div id="err"></div></div>
-<main id="main" class="hide"><div id="st"><div class="big" id="big">-</div><div class="s" id="sub"></div></div>
-<div id="calm" class="hide" role="meter" aria-label=""><i></i></div><div id="job" class="hide"><i></i></div>
-<img id="last" class="hide" alt="" style="width:100%;border-radius:14px;margin-bottom:12px">
-<div class="grid" id="lay-scan"><button class="pri w" id="trigger"></button><button id="undo"></button><button id="retake"></button>
-<button id="pause"></button><button id="mode"></button><button id="newdoc"></button><button id="shift"></button></div>
-<div class="grid hide" id="lay-read"><button class="tall" id="page_prev"></button><button class="tall pri" id="page_next"></button>
-<button id="page_prev10"></button><button id="page_next10"></button><button id="page_first"></button><button id="page_last"></button><button id="loupe"></button><button id="single"></button></div>
-<div class="grid hide" id="lay-pages"><button class="tall" id="scroll_up"></button><button class="tall pri" id="scroll_down"></button>
-<button id="scroll_top"></button><button id="scroll_end"></button><button id="raw_toggle"></button><button id="size_cycle"></button></div></main>
-<main id="lib" class="hide"><input id="lq" type="search" autocomplete="off" enterkeyhint="search"><div id="shelf"></div></main>
-<nav id="nav"><button id="tRemote"></button><button id="tLib"></button></nav>
-<div id="rd" class="hide"><div id="stage"></div>
-<div id="top"><button class="ib" id="rBack"></button><b id="rTitle"></b><button class="ib" id="rFind"></button><button class="ib" id="rList"></button><button class="ib" id="rText">Aa</button><button class="ib" id="rNight"></button></div>
-<div id="bot"><div id="hitbar" class="hide"></div><div id="sizes" class="hide"><button class="ib" id="sMinus">A-</button><button class="ib" id="sPlus">A+</button></div><div id="where" aria-live="polite"></div><input id="slide" type="range" min="0" value="0"></div>
-<div id="bub" class="hide"><img id="bubI" alt=""><span id="bubT"></span></div><div id="sheet" class="hide" role="dialog"></div></div>
-<div id="bye" class="hide" role="alert"><svg class="wm" role="img" aria-label="jbs"><use href="#wm-jbs"/></svg><h1 id="byeT"></h1><p id="byeP"></p><small id="byeS"></small></div>
-<script>
-const L=__STRINGS__;const $=i=>document.getElementById(i);let T=L.en,curLang="",S={},lastCaps=-1,wake=null,shown=null;
-function setLang(code){const c=(code||navigator.language||"en").slice(0,2);if(c===curLang)return;curLang=c;T=L[c]||L.en;labels()}
-function labels(){$("beta").textContent="Companion · "+T.beta;$("lc").textContent=T.code;$("go").textContent=T.go;$("calm").setAttribute("aria-label",T.calm);
- const m={trigger:"next",undo:"undo",retake:"retake",newdoc:"newdoc",shift:"shift",page_prev:"prev",page_next:"next_r",page_prev10:"prev10",page_next10:"next10",page_first:"first",page_last:"last",loupe:"loupe",scroll_up:"up",scroll_down:"down",scroll_top:"top",scroll_end:"end",raw_toggle:"raw",size_cycle:"size"};
- for(const k in m)$(k).textContent=(k==="page_prev"?"‹ ":k==="page_next"?"› ":k==="scroll_up"?"▲ ":k==="scroll_down"?"▼ ":"")+T[m[k]];
- libLabels();if(S&&S.layout)paint(S)}
-async function post(path,body){const r=await fetch(path,{method:"POST",headers:{"X-JBS":"1","Content-Type":"application/json"},body:JSON.stringify(body||{})});return[r.status,await r.json().catch(()=>({}))]}
-function show(login){document.body.classList.toggle("locked",login);$("login").classList.toggle("hide",!login);$("main").classList.toggle("hide",login||LIB.tab!=="remote");$("lib").classList.toggle("hide",login||LIB.tab!=="lib")}
-const SCAN_BTNS=["trigger","undo","retake","pause","mode","newdoc","shift"];
-function paint(s){S=s;show(false);setLang(s.lang);const mode=s.layout||(s.running?"scan":"other"),run=!!s.running;$("proj").textContent=run?s.project:(s.view&&T.views[s.view]||"");
- $("lay-scan").classList.toggle("hide",mode==="read"||mode==="pages");$("lay-read").classList.toggle("hide",mode!=="read");$("lay-pages").classList.toggle("hide",mode!=="pages");
- $("lay-scan").classList.toggle("ghost",mode!=="scan");
- let big="",sub="",cls="";
- if(mode==="scan"){big=s.paused?T.paused:s.pages+" "+T.pages;sub=s.status||"";cls=(s.error||s.level==="bad")?"bad":(s.paused||s.level==="warn"||(s.hints&&s.hints.length))?"warn":"ok"}
- else if(mode==="read"){const r=s.reader||{};big=T.reading;sub=r.total?T.page+" "+(r.label||r.at+1)+" · "+(r.at+1)+" "+T.of+" "+r.total:""}
- else if(mode==="pages"){big=T.views.pages;sub=""}
- else if(mode==="scan_idle"){big=T.none;sub=T.scan_idle}
- else {big=s.computer?T.none:T.closed;sub=s.computer?T.other.replace("{view}",T.views[s.view]||s.view||"-"):""}
- $("big").textContent=big;$("sub").textContent=sub;$("st").className=cls;
- // the scan buttons keep their places; in other views they stay but are greyed
- const on=mode==="scan";
- $("pause").textContent=s.paused?T.resume:T.pause;$("mode").textContent=s.mode==="auto"?T.manual:T.auto;
- for(const k of SCAN_BTNS)$(k).disabled=!on;
- if(on){$("undo").disabled=!(s.captures>0);$("retake").disabled=!(s.captures>0);$("shift").disabled=!s.shift}
- const r=s.reader||{};$("single").textContent=r.single?T.spread:T.single;$("loupe").classList.toggle("on",!!r.loupe);
- $("page_prev").disabled=!!r.total&&r.at<=0;$("page_next").disabled=!!r.total&&r.at>=r.total-1;
- $("page_prev10").disabled=!!r.total&&r.at<=0;$("page_next10").disabled=!!r.total&&r.at>=r.total-1;$("page_first").disabled=!!r.total&&r.at<=0;$("page_last").disabled=!!r.total&&r.at>=r.total-1;
- const c=s.calm,cb=$("calm");cb.classList.toggle("hide",!c||(mode!=="scan"&&mode!=="scan_idle"));
- if(c){const pos=m=>Math.min(1,Math.log1p(Math.max(0,m))/Math.log1p(c.on*2.2));cb.style.setProperty("--a",(100*pos(c.off))+"%");cb.style.setProperty("--bb",(100*pos(c.on))+"%");cb.style.setProperty("--p",(100*pos(c.m))+"%")}
- const j=s.job,jb=$("job");jb.classList.toggle("hide",!j);if(j)jb.firstChild.style.setProperty("--w",j.pct+"%");
- if(run&&lastCaps>=0&&s.captures>lastCaps&&navigator.vibrate)navigator.vibrate(60);lastCaps=run?s.captures:-1;
- if(run&&s.last&&s.last!==shown){shown=s.last;const im=$("last");im.onload=()=>im.classList.remove("hide");im.onerror=()=>im.classList.add("hide");im.src="/last.jpg?"+s.last}if(!run)$("last").classList.add("hide");libState(s)}
-let fails=0;
-function bye(closing){$("byeT").textContent=closing?T.closing:T.bye;$("byeP").textContent=T.byehint;$("byeS").textContent=T.retry;$("bye").classList.remove("hide")}
-async function poll(){try{const r=await fetch("/state");fails=0;$("bye").classList.add("hide");if(r.status===401){show(true);return}const d=await r.json();if(d.closing){paint(d);bye(true);return}paint(d)}catch(e){fails++;$("sub").textContent="...";if(fails>=3)bye(false)}}
-async function act(a){const[c,d]=await post("/do",{action:a});if(c===401){show(true);return}if(d.layout!==undefined||d.running!==undefined)paint(d)}
-for(const k of ["trigger","undo","retake","newdoc","page_prev","page_next","page_prev10","page_next10","page_first","page_last","loupe","single","scroll_up","scroll_down","scroll_top","scroll_end","raw_toggle","size_cycle"])$(k).onclick=()=>act(k);
-$("shift").onclick=()=>act("skip_shift");
-$("pause").onclick=()=>act(S.paused?"resume":"pause");$("mode").onclick=()=>act(S.mode==="auto"?"mode_manual":"mode_auto");
-$("go").onclick=async()=>{const[c,d]=await post("/login",{pin:$("pin").value});if(c===200){$("err").textContent="";poll()}else $("err").textContent=c===401?T.wrong:(d.error||"")};
-$("pin").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
-async function keepAwake(){try{if("wakeLock" in navigator)wake=await navigator.wakeLock.request("screen")}catch(e){}}
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){keepAwake();poll()}});
-__LIBJS__
-setLang("");keepAwake();poll();let beat=0;setInterval(()=>{if(LIB.tab==="remote"||++beat%3===0)poll()},800);
-</script></body></html>
-""".replace("__STRINGS__", json.dumps(STRINGS, ensure_ascii=False)).replace("__WM__", _wordmark()).replace("__LIBCSS__", _part("phone.css")).replace("__LIBJS__", _part("phone.js"))
+def page() -> str:
+    """The whole page in one piece (web/phone): nothing is loaded after it but the answers and the pictures."""
+    begin = 'setLang("");keepAwake();poll();let beat=0;setInterval(()=>{if(LIB.tab==="remote"||++beat%3===0)poll()},800);'
+    return (_part("page.html").replace("__WM__", _wordmark()).replace("__CSS__", _part("remote.css") + _part("phone.css"))
+            .replace("__STRINGS__", json.dumps(STRINGS, ensure_ascii=False)).replace("__JS__", _part("remote.js") + _part("phone.js") + begin))
+
+
+PAGE = page()

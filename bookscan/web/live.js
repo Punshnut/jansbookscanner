@@ -161,7 +161,7 @@ async function refreshAdvice() {
 }
 function adviceGroups() {
   const g = new Map();
-  S.advice.forEach((a) => { if (!g.has(a.scan)) g.set(a.scan, { scan: a.scan, pos: a.pos, label: a.label, items: [] }); g.get(a.scan).items.push(a); if (a.label) g.get(a.scan).label = a.label; });
+  S.advice.filter((a) => !a.quiet).forEach((a) => { if (!g.has(a.scan)) g.set(a.scan, { scan: a.scan, pos: a.pos, label: a.label, items: [] }); g.get(a.scan).items.push(a); if (a.label) g.get(a.scan).label = a.label; });
   return [...g.values()].sort((x, y) => Math.max(...y.items.map((i) => +i.heavy)) - Math.max(...x.items.map((i) => +i.heavy)) || y.scan - x.scan);
 }
 function paintAdvice() {
@@ -192,14 +192,17 @@ async function retake(pos) {
   if (S.scan.running) { try { await api("scan/replace", "POST", { position: pos }); toast(t("Lay the page as before - the next capture replaces it"), "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } return; }
   S.place = "replace"; paintScan(); $("#placeN").value = pos; startScan();
 }
+// said aloud is only what a hand at the book can change at once; everything else (the fold, the order, the light) is seen to by jbs or waits in the check
+const SPOKEN = new Set(["blurred_shot", "blurred_part", "hand_in_picture", "object_on_text", "soft_shot"]);
 function speakAdvice() {              // only serious findings about the last few pages are announced; the rest stays in the bar and in the log
   const st = (S.info || {}).settings || {};
   const total = (S.info && S.info.pages) || 0, near = (a) => !total || a.pos >= total - 8;       // about the last four captures: the book is still under the hands
   if (muted() || !(st.sound || st.speech) || !S.scan.running) { S.advice.forEach((a) => S.spoken.add(a.id)); return; }
+  S.advice.filter((a) => !SPOKEN.has(a.code) || (a.params || {}).focusing).forEach((a) => S.spoken.add(a.id));
   S.advice.filter((a) => a.heavy && !near(a) && !S.spoken.has(a.id)).forEach((a) => S.spoken.add(a.id));      // far back: no start in the middle of the next page
   S.advice.filter((a) => a.heavy && !S.spoken.has(a.id)).slice(0, 1).forEach((a) => {
     S.spoken.add(a.id);
-    if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}: please retake", { n: a.pos })); u.lang = speechLang(); speechSynthesis.speak(u); }
+    if ("speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(a.label ? t("Page {n}: please retake", { n: a.label }) : `${t("Position {n}", { n: a.pos })}: ${t("Retake")}`); u.lang = speechLang(); speechSynthesis.speak(u); }
   });
 }
 poll(refreshAdvice, 4000);
@@ -208,7 +211,7 @@ function feedback() {
   const st = (S.info && S.info.settings) || {};
   if (muted()) return;
   if (st.sound) tones([[0, 0.09]], 880, 0.08);
-  if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Page {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
+  if (st.speech && "speechSynthesis" in window) { const u = new SpeechSynthesisUtterance(t("Position {n}", { n: S.scan.pages })); u.lang = speechLang(); speechSynthesis.speak(u); }
 }
 /** The stream speaks again: the word that the connection is lost goes. (A running scan is told by the chip beside it, paintActivity.) */
 function paintChip() { $("#scanChip").classList.add("hidden"); }

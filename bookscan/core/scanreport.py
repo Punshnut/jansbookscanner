@@ -31,6 +31,11 @@ def _events(path: Path) -> list[dict]:
     return out
 
 
+def _about(es: list[dict], what: str) -> int:
+    """How many events were about `what`. In older logs the subject stood in the place of the kind of the event."""
+    return sum(e["kind"] == what or e.get("about") == what for e in es)
+
+
 def sessions(root: Path) -> list[dict]:
     """One entry per session of the event log, in order."""
     ev = _events(Path(root) / "events.jsonl")
@@ -52,7 +57,7 @@ def sessions(root: Path) -> list[dict]:
         out.append({"session": sid, "minutes": round(dur, 1), "captures": len(saved), "by_hand": reasons.get(BY_HAND, 0), "auto": auto,
                     "refused_hand": refused_hand, "moved": reasons.get(MOVED, 0), "same_page": sum(n for r, n in reasons.items() if r.startswith("same page")),
                     "already_in_book": sum(n for r, n in reasons.items() if "already in the book" in r),
-                    "mode_changes": len(modes), "cone": sum(e["kind"] == "cone" for e in es), "glare": sum(e["kind"] == "glare" for e in es),
+                    "mode_changes": len(modes), "cone": _about(es, "cone"), "glare": _about(es, "glare"),
                     "low_quality": sum(1 for e in saved if e.get("quality") == "low"), "start": es[0]["t"]})
     return out
 

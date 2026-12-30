@@ -52,7 +52,7 @@ const doneSet = () => new Set(JSON.parse(localStorage.getItem("issues_done:" + S
 const isDone = (i) => doneSet().has(issueId(i));
 function markDone(list, on = true) { const d = doneSet(); list.forEach((i) => (on ? d.add(issueId(i)) : d.delete(issueId(i)))); localStorage.setItem("issues_done:" + S.project, JSON.stringify([...d])); }
 // findings that may have cost something of the book: listed first, and no kind of them can ever be hidden
-const LOSS = new Set(["no_page", "gutter_wrong", "object_on_text", "page_missing", "hand_in_picture", "text_lost_at_fold", "text_at_gutter", "cropped", "print_removed", "number_gap", "number_covered", "stitch_failed", "pages_swapped", "edge_print"]);
+const LOSS = new Set(["no_page", "gutter_wrong", "object_on_text", "page_missing", "hand_in_picture", "text_lost_at_fold", "text_at_gutter", "cropped", "print_removed", "words_removed", "number_gap", "number_covered", "stitch_failed", "pages_swapped", "edge_print"]);
 // kinds the reader has hidden by hand (kept in this browser, for all books)
 const quietCodes = () => new Set(JSON.parse(localStorage.getItem("quiet_codes") || "[]"));
 function setQuiet(code, on) { const q = quietCodes(); if (on) q.add(code); else q.delete(code); localStorage.setItem("quiet_codes", JSON.stringify([...q])); }
@@ -216,6 +216,7 @@ async function viewExport() {
   v.querySelectorAll("[data-gostore]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); go("storage"); }));
   $("#xHand").onclick = () => showHandover(S.project);
   $("#xPack").onclick = async () => { $("#xPack").disabled = true; try { const r = await api(P("pack"), "POST", {}); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); } viewExport(); };
+  $("#xEmpty").onchange = () => api(P(), "PATCH", { settings: { skip_empty_pages: $("#xEmpty").checked } }).then(() => refreshInfo()).then(() => viewExport());
   $("#xOwn").onchange = () => api(P(), "PATCH", { settings: { own_page_sizes: $("#xOwn").checked } });
   paintDetails($("#mdBox"));
   foldable(v, "export", (card) => !Object.keys(i.files || {}).length && ["files", "chBox", "tocBox"].includes(card.id));   // nothing made yet: the lists below start folded

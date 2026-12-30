@@ -55,6 +55,8 @@ checks.append(("it runs while no scan does", until(lambda: job["state"] == "runn
 state["scan"] = True
 checks.append(("a scan begins: it steps back within a moment", until(lambda: job["state"] == "queued", 1.5) and not S.JOBS.run_lock.locked()))
 time.sleep(1.2)
+kept = job["worked"]
+checks.append(("only the time at work counts, not the place in the line", 0 < kept < time.time() - job["started"] - 1 and S.JOBS._worked(job) == kept))
 checks.append(("and stays away as long as the scan runs", job["state"] == "queued" and len(runs) == 1))
 state["scan"] = False
 checks.append(("afterwards it goes on by itself", until(lambda: len(runs) == 2)))
@@ -83,6 +85,27 @@ checks.append(("and the check comes first in it", until(lambda: made["ended"]) a
 moved = later.create("Away", "check", {"auto": True})
 later.move(moved["id"], "first")
 checks.append(("brought forward by hand, a check starts at once", until(lambda: moved["state"] in ("running", "done"), 3)))
+until(lambda: moved["ended"])
+# the files after the check: only when wished for, and only when nothing is missing
+open_now, was, S.Jobs.AUTO_QUIET_S = [], S.TODO.of_project, 0
+S.TODO.of_project = lambda p: open_now
+files = lambda: [j for j in later.items.values() if j["kind"] == "export" and (j["params"] or {}).get("auto")]      # noqa: E731
+
+
+def checked():
+    j = later.create("Away", "check", {"auto": True})
+    return until(lambda: j["ended"]) and j["state"] == "done"
+
+
+checks.append(("a check makes no files by itself", checked() and not files()))
+book = Project.open("Away")
+book.set_setting("auto_export_after_scan", True)
+book.db.close()
+open_now = [{"kind": "missing"}]
+checks.append(("nor with the setting while pages are missing", checked() and not files()))
+open_now = [{"kind": "quality"}]
+checks.append(("once nothing is missing the files follow", checked() and len(files()) == 1))
+S.TODO.of_project = was
 S.export, S.check_book = real
 for j in later.items.values():
     j["cancel"] = True

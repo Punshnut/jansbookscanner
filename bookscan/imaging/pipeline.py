@@ -9,9 +9,10 @@ import hashlib
 import shutil
 import time
 from contextlib import closing
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -23,10 +24,12 @@ from . import geometry as G
 from . import light as Lt
 from . import objects as O
 from ..core import governor as GV
+from ..core import looked
 from ..core import mended as MD
 from ..core import progress as PG
+from ..core import quick
 from .closed import mark_covers
-from . import covershot, foldout, redact, sheets
+from . import covershot, foldout, printkept, redact, sheets, unaltered
 from .upright import TURNS, upright
 from .turned import lying, turn_of_page
 from ..output.figures_out import boxes_of
@@ -937,7 +940,9 @@ def lamp_profile(project: Project) -> str | None:
 
 
 def work_of(args: tuple):
-    """What makes the pages of a capture from these arguments (`capture_job`): covers have a way of their own."""
+    """What makes the pages of a capture from these arguments (`capture_job`): covers have a way of their own, unaltered scans too."""
+    if len(args) > 7 and args[4].get("unaltered"):
+        return unaltered.straighten
     return covershot.straighten if len(args) > 7 and covershot.is_cover(args[3], args[7]) else process_capture
 
 
@@ -946,13 +951,15 @@ def capture_job(project: Project, s: dict, plist: list, priors, lamp: str | None
     that both find each other's results in the cache."""
     cid = plist[0].capture_id
     raw = project.root / plist[0].file
-    raw = MD.path_for(project.root, cid, raw) or raw            # shots of one page calculated into one (capture/survey.py)
+    raw = (None if s.get("unaltered") else MD.path_for(project.root, cid, raw)) or raw            # shots of one page calculated into one (capture/survey.py)
     st = raw.stat()
     layout_c = "double" if any(p.part in ("L", "R") for p in plist) else "single"
     keys_all = [f"s{cid:06d}_{x}" for x in (("L", "R") if layout_c == "double" else ("F",))]
     ov = {p.key: {k: v for k, v in (p.overrides or {}).items() if k not in NO_GEOMETRY} for p in plist}
+    if s.get("unaltered"):
+        ov = unaltered.geometry(ov)
     h = stable_hash(COVER_VERSION if covershot.is_cover(layout_c, ov) else GEOMETRY_VERSION, raw.name, st.st_size, int(st.st_mtime), layout_c, priors, ov,
-                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True))
+                    s["focal_factor"], s["keep_paper_tone"], lamp, s.get("paper_texture", True), bool(s.get("keep_original")), s.get("turn_content", True), *(("unaltered", unaltered.VERSION) if s.get("unaltered") else ()))
     out = project.root / "cache" / "processed"
     if priors is not None:                  # the second pass keeps its pictures apart: neither pass overwrites the other's
         out = out / "prior"
@@ -976,16 +983,30 @@ def outdated(project: Project) -> set[int]:
     caps: dict[int, list] = {}
     for p in project.pages():
         caps.setdefault(p.capture_id, []).append(p)
-    out = set()
-    for cid, plist in caps.items():
-        try:
-            with open(project.root / "cache" / "geometry" / f"s{cid:06d}.json", encoding="utf-8") as f:
-                head = f.read(80)
-            if capture_job(project, s, plist, None, lamp)[1] not in head:
-                out.add(cid)
-        except OSError:
-            out.add(cid)
-    return out
+    folder = project.root / "cache" / "geometry"
+
+    def heads() -> dict[str, str]:
+        found = {}
+        for e in os.scandir(folder):
+            if e.name.endswith(".json"):
+                with open(e.path, encoding="utf-8") as f:
+                    found[e.name] = f.read(80)
+        return found
+
+    try:
+        marks = quick.look(folder, "geometry", heads)
+    except OSError:                                      # nothing straightened yet, or a file went while looking
+        marks = {}
+    return {cid for cid, plist in caps.items() if capture_job(project, s, plist, None, lamp)[1] not in marks.get(f"s{cid:06d}.json", "")}
+
+
+def _here(root: Path, pages: list) -> list:
+    """The kept records name their pictures with the whole path: a book that was moved since took them along."""
+    for x in pages:
+        if x.get("flat"):
+            f = Path(x["flat"])
+            x["flat"] = str(Path(root) / "cache" / "processed" / ("prior" if f.parent.name == "prior" else "") / f.name)
+    return pages
 
 
 def read_geometry(project: Project, cid: int, h: str, suffix: str = "") -> list | None:
@@ -993,9 +1014,10 @@ def read_geometry(project: Project, cid: int, h: str, suffix: str = "") -> list 
     straightened pages are measured again (a fraction of a second each) instead of straightened again."""
     gp = project.root / "cache" / "geometry" / f"s{cid:06d}{suffix}.json"
     try:
-        d = json.loads(gp.read_text())
+        d = json.loads(looked.of(project.root).text(gp))
     except (OSError, ValueError):
         return None
+    _here(project.root, d.get("pages") or [])
     if d.get("hash") != h or not d.get("pages") or not all(Path(x.get("flat", "")).exists() for x in d["pages"] if x.get("ok")):
         return None
     if d.get("measure") != MEASURE_VERSION:
@@ -1034,19 +1056,26 @@ def write_geometry(project: Project, cid: int, h: str, res: list, suffix: str = 
     os.replace(tmp, gp)               # a reader never sees half a file (the background worker and the export share it)
 
 
-def whole_file(f, size: int | None = None) -> bool:
-    """A kept picture is there and complete (its end was written, its size is the one noted): what a crash, a full disk or a lost connection left behind is made again."""
+def whole_file(f, size: int | None = None, seen: looked.Looked | None = None) -> bool:
+    """A kept picture is there and complete (its end was written, its size is the one noted): what a crash, a full disk or a lost connection left behind is made again.
+    seen: the memory of the book, so that a file found complete is opened only once."""
     try:
         f = Path(f)
-        n = f.stat().st_size
+        st = f.stat()
+        n = st.st_size
         if n < 64 or (size is not None and n != size):
             return False
+        if seen is not None and seen.known(f, st) == looked.WHOLE:
+            return True
         with open(f, "rb") as fh:
             fh.seek(-12, os.SEEK_END)
             tail = fh.read()
     except OSError:
         return False
-    return tail.endswith(b"\xff\xd9") if f.suffix.lower() in (".jpg", ".jpeg") else tail[4:8] == b"IEND" if f.suffix.lower() == ".png" else True
+    whole = tail.endswith(b"\xff\xd9") if f.suffix.lower() in (".jpg", ".jpeg") else tail[4:8] == b"IEND" if f.suffix.lower() == ".png" else True
+    if whole and seen is not None:
+        seen.keep(f, st, looked.WHOLE)
+    return whole
 
 
 def _picture_sign(*files) -> str:
@@ -1081,7 +1110,7 @@ def _run_jobs(project: Project, s: dict, jobs: dict, feats: dict, label: str, su
     for cid, (args, h) in jobs.items():
         PG.checkpoint()
         have = read_geometry(project, cid, h, suffix) if only_new else None       # (measures the straightened pages again where only the measuring changed)
-        if have is not None and not all(whole_file(x["flat"]) for x in have if x.get("ok")):
+        if have is not None and not all(whole_file(x["flat"], seen=looked.of(project.root)) for x in have if x.get("ok")):
             have = None                                 # half a picture: made again
         if have is not None:
             for x in _publish(project, have) if suffix else have:       # (the same places as after making them: with another path the pages were rendered again at the next run)
@@ -1301,12 +1330,39 @@ def _layout_and_tones(project: Project, s: dict, pages: list, feats: dict, dpi: 
     return lay, dpi, black, page_black, page_tone
 
 
-def _read_manifest(path: Path) -> dict | None:
+def _read_manifest(path: Path, seen: looked.Looked | None = None) -> dict | None:
     """The record of a finished rendering; None if there is none or an interrupted run left half of it."""
     try:
-        return json.loads(path.read_text())
+        return json.loads(seen.text(path) if seen is not None else path.read_text())
     except (OSError, ValueError):
         return None
+
+
+def _write_manifest(path: Path, d: dict):
+    part = path.with_suffix(".tmp")
+    part.write_text(json.dumps(d))
+    os.replace(part, path)
+
+
+def _whole_files(keys: list, folder: Path, seen: looked.Looked, tell: bool = False) -> dict:
+    """page key -> (its record, are its finished pictures there and complete). Several at a time: on a slow disk every look into a file waits, and a big book has thousands."""
+    def one(key):
+        d = _read_manifest(folder / f"{key}.json", seen)
+        if not d:
+            return key, None
+        sizes = d.get("sizes") or {}
+        files = {k: Path(v) for k, v in d["files"].items() if isinstance(v, str)}
+        if any(f.parent != folder for f in files.values()):     # the book was moved, its pictures with it; the marks in the record were made at the old place
+            d.setdefault("home", str(next(iter(files.values())).parent.parent / "processed"))
+            d["files"] = {**d["files"], **{k: str(folder / f.name) for k, f in files.items()}}
+        return key, (d, all(whole_file(v, sizes.get(k), seen) for k, v in d["files"].items() if isinstance(v, str)))
+    out = {}
+    with ThreadPoolExecutor(8) as ex:
+        for n, (key, got) in enumerate(ex.map(one, keys), 1):
+            out[key] = got
+            if tell and (n % 10 == 0 or n == len(keys)):
+                PG.report("Looking at the finished pages", n, len(keys))
+    return out
 
 
 def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi: float, black: float, page_black: dict, page_tone: dict,
@@ -1319,14 +1375,20 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
     proc_dir = project.root / "cache" / "processed"
     rnd_dir = project.root / "cache" / "render"
     qp = quality_params(s, dpi)
+    draw = render_page
+    if s.get("unaltered"):
+        qp, draw = {**qp, "unaltered": unaltered.VERSION}, unaltered.render
     renders = {}
     todo = []
+    known = printkept.placer(project.root)                        # where the cleaning took print away, the page is drawn with more care
+    heads = printkept.heads(project.root)                         # above the line of their head stands print, not the mat
+    whole = _whole_files([p.key for p in pages], rnd_dir, looked.of(project.root), progress and not look)
     for p in pages:
         f = feats.get(p.key)
         if not f or not f.get("ok"):
             continue
-        pl = lay["place"][p.key]
-        zones = {k: p.overrides[k] for k in HAND_KEYS if p.overrides.get(k)}
+        pl = known(p.key, lay["place"][p.key])
+        zones = unaltered.by_hand(p.overrides, HAND_KEYS) if s.get("unaltered") else {k: p.overrides[k] for k in HAND_KEYS if p.overrides.get(k)}
         if zones:
             pl = dict(pl, **zones)
         if zones.get("retype"):                                   # the line the new words stand in is read from the words of the page
@@ -1334,28 +1396,32 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
         if p.overrides.get("redact"):                             # the black is in the straightened page already; nothing that cleans or brightens may touch it
             pl = dict(pl, redact=p.overrides["redact"])
         canvas_p = pl.get("canvas") or lay["canvas"]
-        pl = auto_erase(pl, f, canvas_p)
+        if not s.get("unaltered") and p.key not in heads:
+            pl = auto_erase(pl, f, canvas_p)
         bp = page_black.get(p.key, black)
         imask_f = proc_dir / f"{p.key}_imask.png"
         stamp = (Path(f["flat"]).stat().st_mtime, imask_f.stat().st_mtime if imask_f.exists() else 0)      # the straightened page and its mask of what is not paper
         h = stable_hash(RENDER_VERSION, f.get("flat"), stamp, canvas_p, pl, bp, s["keep_paper_tone"], qp, page_tone.get(p.key))
         tone = page_tone.get(p.key)
-        fixed_of = lambda st: stable_hash(RENDER_VERSION, f.get("flat"), st, canvas_p, s["keep_paper_tone"], qp,  # noqa: B023, E731
+        fixed_of = lambda st, flat=f.get("flat"), canvas_p=canvas_p, pl=pl: stable_hash(RENDER_VERSION, flat, st, canvas_p, s["keep_paper_tone"], qp,  # noqa: E731     (bound here: the mark of the picture is worked out later, when the page is drawn)
                             pl.get("anchor") in ("fullbleed", "spread"), pl.get("erase"), pl.get("picture"), pl.get("crop"), pl.get("recolor"), pl.get("retype"), [pl.get(k) for k in HAND_KEYS[6:]],
-                            *([pl["bright"]] if pl.get("bright") else []), *([pl["redact"]] if pl.get("redact") else []))      # (only where it is set: the pages without it keep their pictures)
+                            *([pl["bright"]] if pl.get("bright") else []), *([pl["redact"]] if pl.get("redact") else []), *(["gentle"] if pl.get("gentle") else []), *(["pale"] if pl.get("pale") else []))      # (only where it is set: the pages without it keep their pictures)
         fixed = fixed_of(stamp)
-        ctx = {"fixed": fixed, "tone": tone, "pl": {**{k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "scale_y": float(pl.get("scale_y", pl.get("scale", 0.0)))}, "black": bp}
+        ctx = {"fixed": fixed, "tone": tone, "pl": {**{k: float(pl.get(k, 0.0)) for k in ("scale", "dx", "dy")}, "scale_y": float(pl.get("scale_y", pl.get("scale", 0.0)))}, "black": bp,
+               "clean": [k for k in ("cover", "empty", "keep", "plate") if pl.get(k)]}          # how the margins are cleaned: another way, another picture
         base = rnd_dir / p.key
         man = rnd_dir / f"{p.key}.json"
-        d = _read_manifest(man)
+        d, files_ok = whole.get(p.key) or (None, False)
         if d:
-            sizes = d.get("sizes") or {}
-            files_ok = all(whole_file(v, sizes.get(k)) for k, v in d["files"].items() if isinstance(v, str))
             old = d.get("ctx")
+            then = str(Path(d["home"]) / Path(f["flat"]).name) if d.get("home") else f["flat"]      # where the page lay when it was drawn
+            fixed = fixed_of(stamp, then)
             same = bool(old and old.get("fixed") == fixed)
-            if old and not same and files_ok and old.get("sign") and old.get("sign") == fixed_of(_picture_sign(f["flat"], imask_f)):
+            if old and not same and files_ok and old.get("sign") and old.get("sign") == fixed_of(_picture_sign(f["flat"], imask_f), then):
                 same = True                                       # the straightened page was made again and is the same to the last bit
-            near = bool(same and _tone_near(old.get("tone"), tone) and abs(old["black"] - bp) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
+                old["fixed"] = fixed                              # written down, so that the next run need not read both pictures again
+                _write_manifest(man, d)
+            near = bool(same and old.get("clean", ctx["clean"]) == ctx["clean"] and _tone_near(old.get("tone"), tone) and abs(old["black"] - bp) <= 2 and abs(old["pl"]["scale"] - ctx["pl"]["scale"]) < 0.002
                         and abs(old["pl"].get("scale_y", old["pl"]["scale"]) - ctx["pl"]["scale_y"]) < 0.002
                         and abs(old["pl"]["dx"] - ctx["pl"]["dx"]) < RENDER_TOL and abs(old["pl"]["dy"] - ctx["pl"]["dy"]) < RENDER_TOL)
             if files_ok and (d.get("hash") == h or near):
@@ -1363,18 +1429,19 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 continue
         if look:
             continue
-        ctx["sign"] = fixed_of(_picture_sign(f["flat"], imask_f))
+        ctx["sign"] = partial(lambda flat, mask, of: of(_picture_sign(flat, mask)), f["flat"], imask_f, fixed_of)      # worked out when the page is drawn: its file has just been read then
         todo.append((p, f, pl, h, base, man, ctx))
     project._render_left = 0
     if limit and len(todo) > limit:
         todo.sort(key=lambda t: (t[5].exists(), -t[0].sort_key if hasattr(t[0], "sort_key") else 0))      # never rendered first, then the newest
         project._render_left = len(todo) - limit
         todo = todo[:limit]
+    looked.of(project.root).save()
     if todo:
         for t_ in todo:                                       # while a page is being made its record is gone: cut off in the middle, its half-new files never pass for finished ones
             t_[5].unlink(missing_ok=True)
         info = {p.key: (h, man, ctx) for p, f, pl, h, base, man, ctx in todo}
-        tasks = {p.key: (render_page, (f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
+        tasks = {p.key: (draw, (f["flat"], str(proc_dir / f"{p.key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
                                        str(base), page_black.get(p.key, black), s["keep_paper_tone"], qp, page_tone.get(p.key))) for p, f, pl, h, base, man, ctx in todo}
         with term.progress(console, disable=not progress) as prog, closing(
                 pooled(tasks, nworkers or workers(s), _low_priority if nworkers else _start_priority)) as work:
@@ -1387,11 +1454,10 @@ def _render(project: Project, s: dict, pages: list, feats: dict, lay: dict, dpi:
                 h, man, ctx = info[key]
                 renders[key] = files = fu.result()
                 sizes = {k: Path(v).stat().st_size for k, v in files.items() if isinstance(v, str)}
-                if not all(whole_file(v) for v in files.values() if isinstance(v, str)):
+                if not all(whole_file(v, seen=looked.of(project.root)) for v in files.values() if isinstance(v, str)):
                     raise RuntimeError(f"Page {key} was not written completely (disk full?)")
-                part = man.with_suffix(".tmp")
-                part.write_text(json.dumps({"hash": h, "files": files, "ctx": ctx, "sizes": sizes}))
-                os.replace(part, man)
+                ctx["sign"] = ctx["sign"]()
+                _write_manifest(man, {"hash": h, "files": files, "ctx": ctx, "sizes": sizes})
                 prog.advance(t)
                 rdone += 1
                 PG.report("Rendering pages (3 variants)", rdone, len(todo))
@@ -1460,13 +1526,15 @@ def preview_page(project: Project, key: str, paper: str | None = None) -> str:
     if page is None or not lay_file.is_file() or not geo.is_file():
         raise ValueError("Process or export the book first, then single pages can be previewed")
     lay = json.loads(lay_file.read_text())
-    f = next((x for x in json.loads(geo.read_text())["pages"] if x["key"] == key and x.get("ok")), None)
+    f = next((x for x in _here(root, json.loads(geo.read_text())["pages"]) if x["key"] == key and x.get("ok")), None)
     if f is None or key not in lay["place"]:
         raise ValueError("Process or export the book first, then single pages can be previewed")
-    pl = dict(lay["place"][key], **{k: page.overrides[k] for k in HAND_KEYS if page.overrides.get(k)})
+    pl = dict(lay["place"][key], **(unaltered.by_hand(page.overrides, HAND_KEYS) if s.get("unaltered") else {k: page.overrides[k] for k in HAND_KEYS if page.overrides.get(k)}))
+    pl = printkept.placer(root)(key, pl)
     if page.overrides.get("redact"):
         pl["redact"] = page.overrides["redact"]
-    pl = auto_erase(pl, f, pl.get("canvas") or lay["canvas"])
+    if not s.get("unaltered") and key not in printkept.heads(root):
+        pl = auto_erase(pl, f, pl.get("canvas") or lay["canvas"])
     if pl.get("retype"):
         pl = dict(pl, retype_words=retype_words(root, key, f["flat"], pl, pl.get("canvas") or lay["canvas"]))
     out = root / "cache" / "preview"
@@ -1478,7 +1546,7 @@ def preview_page(project: Project, key: str, paper: str | None = None) -> str:
         redact.blacken(Path(flat), page.overrides["redact"])
     old = _read_manifest(root / "cache" / "render" / f"{key}.json") or {}
     black = (old.get("ctx") or {}).get("black", 30.0)
-    files = render_page(flat, str(root / "cache" / "processed" / f"{key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
+    files = (unaltered.render if s.get("unaltered") else render_page)(flat, str(root / "cache" / "processed" / f"{key}_imask.png"), tuple(pl.get("canvas") or lay["canvas"]), pl,
                         str(out / (f"{key}_pp{paper}" if paper else key)), black, s["keep_paper_tone"], quality_params(s, float(lay["dpi"])))
     if paper:
         shutil.move(files["color"], paper_preview_file(project, key, paper))
@@ -1487,15 +1555,15 @@ def preview_page(project: Project, key: str, paper: str | None = None) -> str:
 
 
 def has_barcode(img: np.ndarray) -> bool:
-    """A barcode anywhere on the picture (the back of a book, a price label)."""
+    """A barcode that can be read anywhere on the picture (the back of a book, a price label)."""
     if not hasattr(cv2, "barcode"):
         return False
     small = cv2.resize(img, (1200, int(img.shape[0] * 1200 / img.shape[1])), interpolation=cv2.INTER_AREA)
     try:
-        ok, points = cv2.barcode.BarcodeDetector().detect(small)
+        codes = cv2.barcode.BarcodeDetector().detectAndDecodeWithType(small)[1]
     except cv2.error:
         return False
-    return bool(ok) and points is not None
+    return any(codes or ())                              # (stripes that cannot be read may be bold lettering)
 
 
 def _cover_sides(project: Project, pages: list, feats: dict):
@@ -1528,8 +1596,10 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     pages = project.pages()
     if not pages:
         raise RuntimeError("The project has no pages yet.")
+    redact.before(root, pages)
     feats = _dewarp(project, s, pages, only_new, progress, nworkers)
-    redact.apply(pages, feats)
+    looked.of(root).save()
+    redact.apply(pages, feats, root, project.update_page)
     _cover_sides(project, pages, feats)
     if upto == "geometry":
         return ProcessResult(pages=pages, feats=feats, layout={}, renders={}, dpi=0.0)
@@ -1538,7 +1608,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
     dpi = book_dpi(s, feats)
     pages = merge_spreads(project, pages, feats, proc_dir)
     pages = stitch_groups(project, pages, feats, proc_dir, lamp_profile(project))
-    redact.apply(pages, feats)                    # before anything is made from the pages: pictures and text
+    redact.apply(pages, feats, root, project.update_page)                    # before anything is made from the pages: pictures and text
     lay, dpi, black, page_black, page_tone = _layout_and_tones(project, s, pages, feats, dpi, freeze)
     if upto == "layout":                          # a check: the pictures that are finished and still right are looked at, none are made
         return ProcessResult(pages=pages, feats=feats, layout=lay, dpi=dpi,
@@ -1546,6 +1616,7 @@ def run(project: Project, only_new: bool = True, progress: bool = True, upto: st
 
     # pass 4: render (target resolution, post-processing)
     renders = _render(project, s, pages, feats, lay, dpi, black, page_black, page_tone, progress, nworkers, render_limit, give_way)
+    looked.of(root).save()
     for p in pages:
         f = feats.get(p.key)
         if f and f.get("ok"):

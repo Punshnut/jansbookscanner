@@ -98,7 +98,8 @@ sheets has not been measured yet.
 - **Check and repair** (a button in the page overview and the export view, `jbs repair`): doubles, page numbers that are no numbers or count on from a wrong one, stitches to pages that are gone, covers and spines judged by an old rule, and a wrong order are listed with what would change. What is sure is ticked; the rest waits for you; with the setting `repair_mode` = `ask` nothing happens without a tick. Every run can be taken back.
 - The printed page number sits as a **badge** on each picture of the page overview (blue = read, blue ring = by hand, yellow = counted from the neighbours, yellow with ? = a guess, grey = none); the place in the book stays in the bar below. Pages where a hand at the edge was removed say so. The overview comes in three sizes (S, M, L).
 - The scan counter shows the captures big and the pages found and read quietly beside it.
-- **jbs Companion:** the phone is the remote control while you scan, and beside it a library to read in: swipe to turn, zoom, search, text in your size. The books stay on the computer ([how](companion.md#reading-on-the-phone)).
+- **jbs Companion:** the phone is the remote control while you scan (hold the last picture to see its straightened pages; a second look with large buttons), and beside it a library to read in: swipe to turn, zoom, search, text in your size. The books stay on the computer ([how](companion.md#reading-on-the-phone)).
+- **Bookmarks and marks:** a ribbon for a page, four colours and a note for words, set and found again on the computer and on the phone alike ([how](web-ui.md#bookmarks-and-marks)).
 - **Before the book goes back:** the day, the part of the book you need, and a list of what is still open with a button for each line.
 - Findings with suggestions, grouped by chapter in long books, with a filter and search in the web interface.
 - Page grid with drag and drop, compare raw image and result, change page types and modes, edit page numbers.
@@ -146,7 +147,7 @@ sheets has not been measured yet.
 | help with code or translations | [Development](development.md) |
 | **The project as one file** | `jbs pack` / Export > Save project as one file: raw pictures, corrections and notes with checksums; `jbs unpack` restores without overwriting. | [Export](export.md) |
 | **The pictures of the book** | Every export also writes the pictures as files of their own, with their captions (`<name>_figures.md`). | [Export](export.md) |
-| **Read and cite** | Book > Read: the pages as they are, text can be selected and copied with its source and page number. | [Web UI](web-ui.md) |
+| **Read and cite** | Book > Read: the pages as they are, text can be selected and copied with its source and page number, on request with a link that opens the finished PDF at this page. | [Web UI](web-ui.md) |
 | **Black out** | Areas are overwritten in the page itself, before text recognition: nothing of them is in any export. Raw pictures stay with you. | [Export](export.md) |
 | **Skipped pages at once** | While scanning, the page numbers are read from the camera picture; a jump is announced with a tone. | [Scanning](scanning.md) |
 | **Nothing lost by a refusal** | Pictures the automatic mode did not take are kept and can be taken over at their place. | [Scanning](scanning.md) |
@@ -155,4 +156,7 @@ sheets has not been measured yet.
 | **Marked passages** | Export > Marked passages: highlighter strokes and coloured underlines as quotes with page numbers. Pencil is not found. | [Export](export.md) |
 | **What matters first** | Check shows findings that may have cost something of the book first; other kinds can be folded away or hidden. Retakes run one after another. | [Checks](checks.md) |
 | **Several documents at once** | Press **New document** while scanning, tick it on a page, or lay a printed separator sheet (`jbs separator`) between them: one PDF per document. | [Command line](command-line.md) |
-| **True to the original** | Settings: stamps, notes and stickers stay; nothing is removed or filled in. The page layout may still trim the outer margin. | [Settings](settings.md) |
+| **True to the original** | Settings: stamps, notes and stickers stay; the program removes and fills in nothing. Edits by hand still apply. | [Settings](settings.md) |
+| **Unaltered photo scan** | Export > Paper: only straightened, cropped, light, contrast and sharpness; no clean-up, no edits by hand. The files say so. | [Export](export.md#unaltered-photo-scan) |
+| **Image editor** | Erase, spots, recolour, crop, words set anew, tone, corners, layers; the photograph stays untouched and every edit is logged. | [Web UI](web-ui.md#the-page-editor) |
+| **No AI in the pictures** | Pages are calculated with fixed rules; nothing is generated or guessed into them. | [Processing](processing.md#no-ai-in-the-pictures) |

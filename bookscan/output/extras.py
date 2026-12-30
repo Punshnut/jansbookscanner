@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 from .. import __version__
+from . import handwork
 from ..core.system import tool
 from ..core.utils import PARAMS_VERSION
 
@@ -77,7 +78,7 @@ def write_protocol(out: Path, project, pages: list, res, labels: list) -> Path:
                      "light": {k: light.get(k) for k in ("unevenness", "occluded", "print_lost", "tone") if light.get(k) is not None},
                      "by_hand": p.overrides or {}, "placement": (res.layout.get("place") or {}).get(p.key)})
     data = {"program": f"jansbookscanner {__version__}", "processing_code": PARAMS_VERSION, "written": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "settings": project.settings(), "page_size_px": res.layout.get("canvas"), "dpi": res.dpi, "pages": rows}
+            "settings": project.settings(), "unaltered": handwork.statement(pages, res.feats) if project.setting("unaltered") else None, "edits": handwork.history(project.root), "page_size_px": res.layout.get("canvas"), "dpi": res.dpi, "pages": rows}
     out.write_text(json.dumps(data, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     return out
 

@@ -18,7 +18,9 @@ from pathlib import Path
 
 from .system import pid_alive
 from . import persons as PE
-from . import places, prefs, workplace
+from . import drive, places, prefs, workplace
+from ..imaging import unaltered
+from ..output import handwork
 from .config import SCANS_ROOT
 from . import finished as FIN
 
@@ -128,7 +130,7 @@ class Project:
         for sub in ("raw", "cache/geometry", "cache/processed", "cache/ocr", "calibration", "pdf", "debug", "pages"):
             if not (gone and sub.startswith("cache/")):
                 (self.root / sub).mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.root / "project.db", timeout=10, isolation_level=None, check_same_thread=False)
+        self.db = drive.connect(self.root, timeout=10, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
@@ -223,6 +225,8 @@ class Project:
 
     # ---------- settings / metadata ----------
     def setting(self, key: str):
+        if key in unaltered.FORCED and self.setting("unaltered"):
+            return unaltered.FORCED[key]
         r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return json.loads(r[0]) if r else prefs.base().get(key)
 
@@ -233,7 +237,7 @@ class Project:
         d = prefs.base()
         for r in self.db.execute("SELECT key, value FROM settings"):
             d[r[0]] = json.loads(r[1])
-        return d
+        return unaltered.apply_to(d)
 
     PER_BOOK = ("expected_pages", "scan_range", "return_by")                 # what belongs to one book alone and is not handed on to the next
     PER_BOOK_META = ("language", "rights", "details")         # of the details of a book these hold for a series or a shelf
@@ -668,6 +672,9 @@ class Project:
 
     def update_page(self, page_id: int, **fields):
         if "overrides" in fields and isinstance(fields["overrides"], dict):
+            r = self.db.execute("SELECT capture_id, part, overrides FROM pages WHERE id=?", (page_id,)).fetchone()
+            if r:
+                handwork.note(self.root, f"s{r['capture_id']:06d}_{r['part']}", json.loads(r["overrides"] or "{}"), fields["overrides"])
             fields["overrides"] = json.dumps(fields["overrides"])
         cols = ", ".join(f"{k}=?" for k in fields)
         same = " AND ".join(f"{k} IS ?" for k in fields)          # nothing new: nothing is written (an export tells every page its number again)

@@ -101,7 +101,7 @@ Page 517 matters as much as page 1, often more, since it may be the one somebody
 | Disk, database, originals | Space is forecast, the database is copied along the way, raw pictures are not changed. |
 | Showing what a copy was made from | Checksums tie the finished files to the raw pictures. |
 
-So far it has been tried on real books of a few dozen pages and in synthetic runs, not yet on a thousand-page volume.
+So far it has been tried on four real books of about 280 to 1,300 pages, all of them in German, and in synthetic runs.
 
 ## How people use it
 
@@ -150,7 +150,8 @@ Step by step: [Quickstart](wiki/quickstart.md)
 | **Text** | page numbers read from context · second opinion on doubtful words · corrections by hand that survive a new export |
 | **Checks** | a health card and a list of problems (crooked, covered, missing and duplicate pages) with one-click rescan |
 | **Long books** | sessions over days, processing while you scan, retake hints with a thumbnail, nothing lost on a crash |
-| **Trust** | the raw pictures are not changed (except by **Black out for good**); an optional seal ties every file to them (checksums, GPG signature) |
+| **Editing** | a built-in image editor for book pages: erase, recolour, crop, black out, layers · every edit is kept beside the photograph and logged |
+| **Trust** | no AI in the pictures: nothing is generated or redrawn · on wish an [unaltered photo scan](wiki/export.md#unaltered-photo-scan) without clean-up and edits · the raw pictures are not changed (except by **Black out for good**); an optional seal ties every file to them (checksums, GPG signature) |
 | **Profiles** | book, magazine, notebook, loose sheets, album, comic, and for the output: reading, research, archive, small |
 | **Sharing** | a folder to hand on, send to Paperless-ngx, Calibre or any folder, citations (BibTeX, CSL-JSON) |
 

@@ -58,7 +58,7 @@ def apply(project, name: str) -> dict:
     return out
 
 
-SAVE_KEYS = ("sheet_format", "layout", "auto_spine", "glare_second_shot", "shift_second_shot", "page_identity", "keep_paper_tone", "match_pages", "out_dpi", "bw_dpi",
+SAVE_KEYS = ("sheet_format", "layout", "auto_spine", "glare_second_shot", "shift_second_shot", "page_identity", "keep_paper_tone", "unaltered", "match_pages", "out_dpi", "bw_dpi",
              "bw_method", "jpeg_out", "denoise", "sharpen", "paper_clean", "paper_texture", "ocr", "ocr_langs", "reading_direction", "variants", "focal_factor",
              "field_width_mm", "dpi", "expected_pages")
 

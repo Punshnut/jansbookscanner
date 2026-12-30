@@ -11,6 +11,7 @@ import threading
 from functools import wraps
 
 from ..core.project import EXTRA, OUTSIDE, is_extra
+from ..imaging import redact
 from ..text import ocr as O
 from .identity import SURE, FingerprintStore, fingerprint, half_repeat, match, other_view
 
@@ -439,6 +440,9 @@ def _settle_duplicate(p, capture_id: int, numbers: dict[str, int], other: int | 
             return None
         for new, gone in zip(mine, theirs):               # the better shot takes over place and what was set by hand
             p.db.execute("UPDATE pages SET sort_key=?, overrides=?, label=? WHERE id=?", (gone.sort_key, json.dumps(gone.overrides), gone.label, new.id))
+            if (gone.overrides or {}).get("redact"):
+                redact.before(p.root, theirs)
+                redact.hand_over(p.root, gone.key, new.key)
         p.trash_capture(old)
         _set_info(p, capture_id, fill="placed", fill_numbers=numbers)
         return capture_id, old

@@ -30,6 +30,7 @@ from ..core import codeversion as CV
 from ..core import goal
 from ..core.log import swallowed
 from ..core.project import is_named
+from ..imaging import printkept
 
 console = Console()
 
@@ -90,6 +91,7 @@ TEXT: dict[str, tuple[str, str]] = {
                       "Set the lamp as before if you can; the pages are evened out, but check them"),
     "pages_swapped": ("The printed pages {a} to {b} seem to be scanned in the wrong order.", "Use \"Sort by page numbers\" in the Pages view (or drag the pages into place)"),
     "hand_in_picture": ("A hand covers text in this picture.", "Scan the page again with the hand beside the text"),
+    "finger_left": ("A finger is still in the picture, beside the text.", "Rub it out in the page editor or scan the page again"),
     "text_lost_at_fold": ("The last characters at the fold are too narrow to read on this page ({pct:.0f} % of the lines): the page dives too steeply there.",
                           "Scan this page again while you still have the book: support the side with fewer pages so that both pages lie level and the page is flat at the fold"),
     "cropped": ("The book reaches the image border: {sides}.", "Move the book further towards the image centre"),
@@ -98,6 +100,8 @@ TEXT: dict[str, tuple[str, str]] = {
     "double_capture": ("Same text as page {other} - probably captured twice.", "Delete one of the two"),
     "folio_duplicate": ("Folio {v} occurs twice.", "Check the capture"),
     "print_removed": ("{pct:.1f} % of the print of this page is gone in the finished copy (filled or cut away).",
+                      "Compare with the raw picture (Changes view); set the page to normal or scan it again"),
+    "words_removed": ("{n} words that were read on this page are missing in the finished copy: {words}.",
                       "Compare with the raw picture (Changes view); set the page to normal or scan it again"),
     "number_gap": ("The numbering of the captions jumps: {kind} {missing} is not found (between {a} and {b}).",
                    "Check whether a page or a fold-out is missing there"),
@@ -654,6 +658,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     raw_cache: dict[int, dict] = {}
     hands = hands_on_print(project, pages)
     hand_seen: set[int] = set()
+    gone = printkept.look(project, res, hocrs) if hocrs else {}      # words that were read and stand no longer on the finished page
     cropped_seen: set[int] = set()       # both halves of a double page share one capture: report it once
     for pos, p in enumerate(pages, 1):
         raw = raw_cache.get(p.capture_id)
@@ -673,7 +678,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         if f and f.get("flat"):
             files["page"] = f["flat"]
         cut = _print_outside(f, (getattr(res, "layout", None) or {}), p.key, (hocrs or {}).get(p.key))
-        for sev, code, params in judged(p.key, f, raw) + ([("warn", "print_outside", cut)] if cut else []):
+        for sev, code, params in judged(p.key, f, raw) + ([("warn", "print_outside", cut)] if cut else []) + (
+                [("error", "words_removed", {"n": len(gone[p.key]), "words": ", ".join(gone[p.key][:6])})] if p.key in gone else []):
             # no printed number is normal (chapter openings, plates, empty pages); it only matters where the neighbours
             # do not tell the number either
             lab_now = known[pos - 1] if known and len(known) >= pos else (None, 0.0)      # the number as the export settled it (read, or counted from the neighbours)
@@ -702,7 +708,8 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 issues.append(Issue(pos, p.key, p.capture_id, sev, code, msg, act, p.label, files, params))
         if hocrs and p.key in hocrs and f and f.get("ok") and f["measure"]["ptype"] in ("text", "chapter"):
             conf = O.mean_conf(hocrs[p.key], fig_boxes.get(p.key))
-            if conf < 0.7:
+            read = sum(len(w[0]) > 1 for w in hocrs[p.key].words)
+            if conf < 0.7 and read >= 5 and not (read < 30 and (p.overrides or {}).get("redact")):      # (a page without words, or blacked out almost whole, says nothing about the reading)
                 params = {"pct": conf * 100}
                 msg, act = describe("ocr_uncertain", params)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "ocr_uncertain", msg, act, p.label, files, params))
@@ -728,6 +735,7 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     except Exception:  # noqa: BLE001
         swallowed("verify.collect")
     reps, first, softs = [], {}, []
+    blurs = {r["id"]: json.loads(r["info"]).get("blur") for r in project.db.execute("SELECT id, info FROM captures WHERE info LIKE '%\"blur\"%'")}      # said by the scan
     for pos, p in enumerate(pages, 1):
         r = (raw_cache.get(p.capture_id) or {}).get("report") or {}
         if p.capture_id not in first:
@@ -738,11 +746,11 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
                 issues.append(Issue(pos, p.key, p.capture_id, "warn", "book_small", msg, act, p.label, {"raw": str(project.root / p.file)}, {"pct": cov * 100}))
             reps.append((p.capture_id, float(r.get("brightness") or 0), float(r.get("cast") or 0)))
             softs.append((p.capture_id, float(r.get("sharpness") or 0)))
-            blur = (raw_cache.get(p.capture_id) or {}).get("blur") or {}
+            blur = blurs.get(p.capture_id) or {}
             if blur.get("soft"):
                 code = "blurred_part" if blur.get("partial") else "blurred_shot"
                 msg, act = describe(code, {})
-                issues.append(Issue(pos, p.key, p.capture_id, "warn", code, msg, act, p.label, {"raw": str(project.root / p.file)}, {}))
+                issues.append(Issue(pos, p.key, p.capture_id, "warn", code, msg, act, p.label, {"raw": str(project.root / p.file)}, {"focusing": True} if blur.get("focusing") else {}))
     pictured = {p.capture_id for p in pages if p.ptype in ("image", "mixed", "blank", "chapter")}      # little fine print: the sharpness number is low by nature
     softs = [x for x in softs if x[0] not in pictured]
     for cid, params in soft_shots(softs):
@@ -788,10 +796,10 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
         issues.append(Issue(i.pos, i.key, i.capture, "warn", "maybe_cover", msg, act, i.label, i.files, {}))
         small.add(i.capture)
     for i in issues:                                  # a closed book (cover, back) split as if it were a double page: the split is no error, the capture kind is what to set
-        if i.code in ("gutter_wrong", "print_removed") and i.severity == "error" and i.capture in small:
+        if i.code in ("gutter_wrong", "print_removed", "words_removed") and i.severity == "error" and i.capture in small:
             i.severity = "warn"
     from ..core import autofix as AF
-    annotate(issues, feats)
+    annotate(issues, feats, hocrs, getattr(res, "renders", None))
     issues, notes = AF.split(issues)                  # what jbs settled by itself is logged, not shown as a finding
     AF.save(project, notes)
     issues.sort(key=lambda i: (SEV_ORDER[i.severity], i.pos))
@@ -800,7 +808,32 @@ def collect(project, res, hocrs: dict | None = None, labels: list | None = None)
     return issues
 
 
-def annotate(issues: list[Issue], feats: dict) -> None:
+def letters_at_fold(h, part: str) -> float | None:
+    """How wide the letters of the words beside the fold are, compared with those in the rest of the lines (1 = the same); None with too few words to tell."""
+    ws = [w for w in h.words if w[1] >= 60 and len(w[0]) >= 4 and w[0].isalpha()]
+    if len(ws) < 40:
+        return None
+    left, right = np.percentile([w[2] for w in ws], 5), np.percentile([w[4] for w in ws], 95)
+    band = 0.15 * (right - left)
+    wide = lambda w: (w[4] - w[2]) / len(w[0])      # noqa: E731
+    near = [wide(w) for w in ws if (w[4] > right - band if part == "L" else w[2] < left + band)]
+    rest = [wide(w) for w in ws if not (w[4] > right - 2 * band if part == "L" else w[2] < left + 2 * band)]
+    return float(np.median(near) / np.median(rest)) if len(near) >= 8 and len(rest) >= 20 else None
+
+
+def finger_left(picture: str | None) -> bool:
+    """Does the finished page still show a finger: a compact spot in the colour of skin beside the print?"""
+    img = cv2.imread(picture, cv2.IMREAD_REDUCED_COLOR_8) if picture else None
+    if img is None:
+        return False
+    hue, sat, val = cv2.split(cv2.cvtColor(img, cv2.COLOR_BGR2HSV))
+    skin = (((hue < 18) | (hue > 172)) & (sat > 60) & (val > 90)).astype(np.uint8)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    _n, _lab, st, _c = cv2.connectedComponentsWithStats(skin, connectivity=8)
+    return any(a > 0.001 * skin.size and (x > 0.8 * skin.shape[1] or x + w < 0.2 * skin.shape[1]) for x, _y, w, _h, a in st[1:])
+
+
+def annotate(issues: list[Issue], feats: dict, hocrs: dict | None = None, renders: dict | None = None) -> None:
     """Facts that decide whether a note needs a look (core/autofix.py): the sheet size does not matter when the type area has the usual size,
     a cut border does not matter when the print lies well inside, few text lines do not matter on a chapter page or when all page edges
     were found."""
@@ -825,6 +858,20 @@ def annotate(issues: list[Issue], feats: dict) -> None:
             edges = me.get("edges") or {}
             if me.get("ptype") == "chapter" or (edges and all(edges.get(k) for k in ("top", "bottom", "left", "right"))):
                 i.params["lines_ok"] = True
+            elif (h := (hocrs or {}).get(i.key)) is not None and sum(len(w[0]) > 1 for w in h.words) >= 2 and O.mean_conf(h) >= 0.85:
+                i.params["lines_ok"] = True                    # a short page, and every word of it was read well
+        elif i.code == "text_compressed" and (hocrs or {}).get(i.key) is not None:
+            pitch = letters_at_fold(hocrs[i.key], i.key[-1:])
+            if pitch is not None and pitch >= 0.88:
+                i.params["letters_ok"] = True
+        elif i.code == "print_removed":
+            light = (feats.get(i.key) or {}).get("light") or {}
+            if float(light.get("occluded_core") or 0) < 0.02:              # nothing lay on the type area; what is gone stood beside it
+                if finger_left(((renders or {}).get(i.key) or {}).get("color")):
+                    i.severity, i.code, i.params = "warn", "finger_left", {}
+                    i.message, i.action = describe("finger_left", {})
+                else:
+                    i.params["outside"] = True
 
 
 def print_issues(project, issues: list[Issue], title: str = "Check result", limit: int = 40) -> None:

@@ -13,13 +13,16 @@ _local = threading.local()
 
 
 @contextlib.contextmanager
-def silent():
-    """Reports made by this thread inside the block are dropped (background work must not move the progress of a job)."""
-    _local.off = getattr(_local, "off", 0) + 1
+def silent(hear=None):
+    """Reports made by this thread inside the block are dropped (background work must not move the progress of a job).
+    `hear(stage, done, total)` gets them instead."""
+    _local.off, before = getattr(_local, "off", 0) + 1, getattr(_local, "hear", None)
+    _local.hear = hear
     try:
         yield
     finally:
         _local.off -= 1
+        _local.hear = before
 
 
 class Cancelled(BaseException):
@@ -274,6 +277,8 @@ def report(stage: str, done: int, total: int) -> None:
     """One unit of work is done: time it, pass it on, and stop here if the job is paused or cancelled. A failing listener
     never breaks the task."""
     if getattr(_local, "off", 0):
+        if getattr(_local, "hear", None):
+            _local.hear(stage, done, total)
         return
     meter.see(stage, done, total)
     cb = callback

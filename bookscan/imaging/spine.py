@@ -56,6 +56,12 @@ def spine_candidate(img: np.ndarray) -> dict | None:
     lines = sorted(_long_lines(_edges(small)), key=lambda line: line[1])
     ys = np.arange(H)
     best = None
+    rows_of = ys[:, None]
+    total = np.concatenate([np.zeros((H, 1, 3)), np.cumsum(lab.astype(np.float64), axis=1)], axis=1)     # sums along each row: the mean of any stretch costs two look-ups
+
+    def mean(x0: np.ndarray, x1: np.ndarray) -> np.ndarray:
+        return ((total[ys, x1] - total[ys, x0]) / np.maximum(x1 - x0, 1)[:, None]).astype(np.float32)
+
     for i, (a1, x1, n1) in enumerate(lines):
         for a2, x2, n2 in lines[i + 1:]:
             width = x2 - x1
@@ -63,11 +69,9 @@ def spine_candidate(img: np.ndarray) -> dict | None:
                 continue
             left = np.clip((x1 + a1 * (ys - H / 2)).astype(int), 0, W - 1)
             right = np.clip((x2 + a2 * (ys - H / 2)).astype(int), 0, W - 1)
-            inside = np.stack([lab[y, np.linspace(left[y] + 2, max(left[y] + 3, right[y] - 2), 9).astype(int) % W] for y in ys])
-            outside = np.stack([lab[y, max(0, left[y] - int(width * 0.6)):max(1, left[y] - 3)].mean(axis=0) if left[y] > 4
-                                else lab[y, 0] for y in ys])
-            beyond = np.stack([lab[y, min(W - 2, right[y] + 3):min(W, right[y] + 3 + int(width * 0.6))].mean(axis=0) if right[y] < W - 5
-                               else lab[y, W - 1] for y in ys])
+            outside = np.where((left > 4)[:, None], mean(np.maximum(0, left - int(width * 0.6)), np.maximum(1, left - 3)), lab[:, 0])
+            beyond = np.where((right < W - 5)[:, None], mean(np.minimum(W - 2, right + 3), np.minimum(W, right + 3 + int(width * 0.6))), lab[:, W - 1])
+            inside = lab[rows_of, np.linspace(left + 2, np.maximum(left + 3, right - 2), 9, axis=1).astype(int) % W]
             row = np.median(inside, axis=1)                        # printed title and pictures do not matter
             apart = np.minimum(np.linalg.norm(row - outside, axis=1), np.linalg.norm(row - beyond, axis=1))   # on both sides
             differs = apart > 16

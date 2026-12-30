@@ -86,7 +86,7 @@ def check(path: Path) -> dict:
     ok = not problems
     v = None
     vp = shutil.which("verapdf")
-    if vp:
+    if vp and ok:                                     # what is known to be wrong needs no validator to say so again (it takes long on a thick book)
         try:
             r = subprocess.run([vp, "--flavour", "2b", "--format", "text", str(path)], capture_output=True, text=True, timeout=600)
             v = (r.stdout.strip().splitlines() or [""])[0][:160]
@@ -130,4 +130,4 @@ def convert(src: Path, dst: Path) -> Path:
 def summary(res: dict) -> str:
     if res["ok"]:
         return "no known blocker for PDF/A-2b" + (f" ({res['validator']})" if res["validator"] else " (not validated: veraPDF is not installed)")
-    return "not PDF/A: " + "; ".join(res["problems"][:3]) + (f" ({res['validator']})" if res["validator"] else "")
+    return "not PDF/A: " + "; ".join(res["problems"][:3])

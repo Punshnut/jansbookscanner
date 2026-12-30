@@ -56,6 +56,12 @@ one, both = C.together([a]), C.together([a, b])
 check("cut out along the book", abs(one.shape[1] / one.shape[0] - 900 / 1300) < 0.02 and abs(one.shape[1] - 900) < 25, one.shape)
 light = [float((C.glare_map(x) > 0).mean()) for x in (one, both)]
 check("the second shot fills what the lamp washed out", light[0] > 0.004 and light[1] < 0.3 * light[0], [round(v, 4) for v in light])
+warm = shot(cover)
+band = np.zeros((1500, 2000, 1), np.float32)
+band[1100:, 600:1700] = np.linspace(0, 1, 400)[:, None, None]                                   # a warm lamp over the mat at the foot of the book
+warm = np.where((shot(np.full_like(cover, 255)) < 200).any(axis=2)[..., None], np.clip(warm + band * np.float32([0, 25, 75]), 0, 255), warm).astype(np.uint8)
+seen = C.look(warm)
+check("mat in a warm light is no part of the cover", seen is not None and abs(seen["quad"][2:, 1] - 1400).max() < 15 and not seen["cut"], seen and seen["quad"].round().tolist())
 q = np.float32([[100, 50], [500, 50], [500, 450], [100, 450]])
 check("a cover of which the foot was not seen gets its height", np.allclose(C.whole(q, 0.7, (1000, 1000))[2], [500, 50 + 400 / 0.7], atol=1))
 check("where there is no room below it goes up", C.whole(q + np.float32([0, 500]), 0.7, (1000, 1000))[0][1] < 500)
@@ -128,7 +134,15 @@ parts = [standing(y) for y in (0, 750, 1500)]
 whole = J.stitch(parts)
 check("the spine is joined from all its parts", abs(whole.shape[0] / whole.shape[1] - 3000 / 240) < 0.6, whole.shape)
 flat = [x[:, 880:1120] for x in parts]
-check("neighbouring parts are known as one spine, another spine is not", J.fits(flat[0], flat[1]) and J.fits(flat[1], flat[2]) and not J.fits(flat[0], cv2.flip(flat[1], 1)))
+foreign = np.full((3000, 240, 3), (40, 40, 200), np.uint8)                                 # the same colour, other words
+for y in range(110, 2900, 97):
+    cv2.putText(foreign, "".join(chr(int(k)) for k in rng.integers(65, 90, 4)), (int(rng.integers(5, 60)), y), cv2.FONT_HERSHEY_SIMPLEX, 1.7, (240, 240, 240), 5)
+check("neighbouring parts are known as one spine, another spine is not", J.fits(flat[0], flat[1]) and J.fits(flat[1], flat[2]) and not J.fits(flat[0], foreign[:1500]))
+bright = np.clip(cv2.resize(flat[0], None, fx=1.0, fy=0.9).astype(np.int16) * 1.6 + 60, 0, 255).astype(np.uint8)       # far too bright and taken from farther away
+two = J.join(flat[1], bright)
+check("a shot that is too bright and of another scale still finds its place", two is not None and abs(len(two) - 2250) < 25, two is not None and two.shape)
+k = np.abs(two[760:2240, 20:220].astype(int) - long[760:2240, 20:220]).mean() if two is not None and len(two) >= 2240 else 99
+check("and no letter is doubled at the seam", k < 25, round(float(k), 1))
 # front and back on the same mat, no straightened picture yet: the grid they lie on does not make them alike
 q = Project.create("Mat")
 for x in (cover, art()[::-1, ::-1].copy()):
@@ -138,5 +152,21 @@ for x in q.pages():
 pics = [covers._picture(q, x) for x in q.pages()]
 check("only the book is compared, not the mat", all(abs(x.shape[1] / x.shape[0] - 900 / 1300) < 0.03 for x in pics), [x.shape for x in pics])
 q.db.close()
+from bookscan.imaging.covershot import askew  # noqa: E402
+check("a book lying square leads one held up at a slant", askew(np.float32([[0, 0], [70, 0], [70, 100], [0, 100]])) < 0.01 < 0.1 < askew(np.float32([[0, 8], [70, 0], [70, 100], [0, 92]])))
+# books that lie across the picture: as wide as an open one
+wide = cv2.rotate(shot(cover), cv2.ROTATE_90_CLOCKWISE)
+seen = C.look(wide, sure=True)
+check("a cover across the picture has no paper to show", seen is not None and seen["coloured"] >= C.NO_PAPER and seen["aspect"] >= C.CLOSED, seen)
+turn_of, C.turn_of_page = C.turn_of_page, lambda img: 270
+lies = closed.judge(wide, True, False)[0]
+flat_, _ = C.cut_out(wide)
+check("it is a cover where its print reads better turned, and is cut out upright", lies == "cover" and flat_.shape[0] > flat_.shape[1], (lies, flat_.shape))
+C.turn_of_page = lambda img: 0
+check("without that it stays an open book (coloured endpapers)", closed.judge(wide, True, False)[0] is None)
+C.turn_of_page = turn_of
+strip = cv2.rotate(standing(0), cv2.ROTATE_90_CLOCKWISE)
+check("a spine across the picture is known by its outline and stood up", C.stand_up(strip).shape[0] > C.stand_up(strip).shape[1] or C.look(strip, sure=True) is None, strip.shape)
+
 print("Result:", "all ok" if not bad else f"{bad} wrong")
 sys.exit(1 if bad else 0)

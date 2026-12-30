@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from . import progress as PG
+from . import quick
 from ..core.config import VARIANTS
 from . import finished as FIN
 
@@ -55,9 +56,9 @@ def expected_units(p, kind: str, params: dict | None, units: dict[str, int]) -> 
 
 
 def names(folder) -> set[str]:
-    """What lies in a folder, in one look (asking for every page by itself takes many times as long in a book of hundreds)."""
+    """What lies in a folder, in one look, kept until something in it changes (the list of a folder with thousands of files takes seconds on an external disk)."""
     try:
-        return set(os.listdir(folder))
+        return set(quick.look(folder, "names", lambda: os.listdir(folder)))
     except OSError:
         return set()
 

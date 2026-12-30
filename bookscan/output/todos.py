@@ -6,9 +6,11 @@ import json
 
 from ..capture import fill as FILL
 from ..core.project import EXTRA, OUTSIDE, Project
+from . import standing as STANDING
 from . import stale
 from ..core import finished as FIN
 from ..core import goal as GOAL
+from ..core import quick
 
 
 def _loose(p: Project, pages: list) -> int:
@@ -16,19 +18,6 @@ def _loose(p: Project, pages: list) -> int:
     outer = {x.capture_id for x in pages if (x.overrides or {}).get("mode") in (*OUTSIDE, *EXTRA)}
     return sum(1 for r in p.db.execute("SELECT id, info FROM captures WHERE status='ok'")
                if r[0] not in outer and json.loads(r[1] or "{}").get("fill") == "waiting")
-
-
-def _checked(p: Project) -> tuple[float, dict[int, set]]:
-    """(time of the last whole check, the codes it found per capture). The check sees the whole book and looks again at everything said during the
-    scan, so what it no longer finds is settled."""
-    f = p.root / "cache" / "issues.json"
-    try:
-        out: dict[int, set] = {}
-        for i in json.loads(f.read_text(encoding="utf-8")):
-            out.setdefault(int(i["capture"]), set()).add(i["code"])
-        return f.stat().st_mtime, out
-    except (OSError, ValueError, KeyError, TypeError):
-        return 0.0, {}
 
 
 def _gaps(p: Project) -> list[dict]:
@@ -49,22 +38,13 @@ def findings(p: Project, limit: int = 8) -> list[dict]:
     for i, page in enumerate(p.pages(), 1):
         place.setdefault(page.capture_id, (i, page.label))
     out, seen = [], set()
-    missing = {n for g in _gaps(p) for n in g["numbers"]}
-    when, still = _checked(p)
-    for r in p.db.execute("SELECT id, capture_id, code, message, action, params, created FROM advice WHERE dismissed=0 AND severity='error' ORDER BY capture_id"):
+    for r in reversed(STANDING.notes(p, p.pages(), "AND severity='error'")):
         cid = r["capture_id"]
-        if cid not in place or cid in seen:
-            continue
-        if (r["created"] or 0) < when and r["code"] != "page_missing" and r["code"] not in still.get(cid, ()):
-            continue
-        params = json.loads(r["params"] or "{}")
-        # "pages missing between a and b" written before they were scanned: the numbering of today decides
-        if r["code"] == "page_missing" and str(params.get("a", "")).isdigit() and str(params.get("b", "")).isdigit() \
-                and not missing & set(range(int(params["a"]) + 1, int(params["b"]))):
+        if cid in seen:
             continue
         seen.add(cid)
         out.append({"id": r["id"], "scan": cid, "pos": place[cid][0], "label": place[cid][1], "code": r["code"], "message": r["message"],
-                    "action": r["action"], "params": params})
+                    "action": r["action"], "params": r["params"]})
         if len(out) >= limit:
             break
     return out
@@ -95,6 +75,15 @@ def of_project(p: Project) -> list[dict]:
     if changed:
         out.append({"kind": "export", "level": "info", "changes": changed})
     return out
+
+
+def files_due(p: Project) -> bool:
+    """Whether the check after a scan goes on to the files (setting `auto_export_after_scan`): not while pages are missing, wait for their place or are
+    meant to be taken again, and not when the files are up to date. Findings do not hold it up: the files can be renewed."""
+    if not p.setting("auto_export_after_scan"):
+        return False
+    open_ = {x["kind"] for x in of_project(p)}
+    return not open_ & {"missing", "unfinished", "unplaced", "retake"} and ("export" in open_ or not any(FIN.folder(p.root).glob("*.pdf")))
 
 
 def handover(p: Project) -> list[dict]:
@@ -140,20 +129,22 @@ def _has_imprint(p: Project, pages: list) -> bool:
     return False
 
 
+def _of(path) -> dict | None:
+    """One book for `everything`; None when nothing is open or it cannot be read (one damaged book must not hide the others)."""
+    try:
+        p = Project(path)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        items = of_project(p)
+        return {"project": p.name, "return_by": p.setting("return_by"), "title": p.get_meta("title") or p.name.replace("_", " "), "items": items} if items else None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        p.db.close()
+
+
 def everything() -> list[dict]:
-    out = []
-    for path in Project.list_all():
-        try:
-            p = Project(path)
-        except Exception:  # noqa: BLE001
-            continue
-        try:
-            items = of_project(p)
-            if items:
-                out.append({"project": p.name, "return_by": p.setting("return_by"), "title": p.get_meta("title") or p.name.replace("_", " "), "items": items})
-        except Exception:  # noqa: BLE001
-            continue                                     # one damaged book must not hide the others
-        finally:
-            p.db.close()
+    out = [x for x in quick.side_by_side(_of, list(Project.list_all())) if x]
     rank = {"bad": 0, "warn": 1, "info": 2}
     return sorted(out, key=lambda b: (b["return_by"] or "9999", min(rank[i["level"]] for i in b["items"])))

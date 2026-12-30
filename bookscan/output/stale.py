@@ -7,7 +7,7 @@ import json
 import os
 from functools import lru_cache
 
-from ..core import prefs
+from ..core import prefs, quick
 from ..core.utils import stable_hash
 from . import cleared
 from ..core import finished as FIN
@@ -16,8 +16,12 @@ FILE = "export_state.json"
 # page settings that change the finished page; "mark" (keep / retake) only sorts and is left out
 ZONES = ("redact", "erase", "crop", "picture", "mode", "ptype", "label", "stitch", "stitch_into", "order", "doc_start", "doc_name", "doc_type", "cover_side",
          "recolor", "spots", "retype", "turn", "tilt", "corners", "bright", "contrast", "blackpt")
-OUTPUT = ("out_dpi", "bw_dpi", "jpeg_out", "denoise", "sharpen", "bw_method", "keep_paper_tone", "keep_original", "paper_clean", "crop_to", "own_page_sizes",
-          "paper_texture", "ocr", "ocr_langs", "notes_in_pdf", "reading_direction", "pdfa", "volume_pages")
+OUTPUT = ("out_dpi", "bw_dpi", "jpeg_out", "denoise", "sharpen", "bw_method", "keep_paper_tone", "keep_original", "unaltered", "paper_clean", "crop_to", "own_page_sizes",
+          "paper_texture", "ocr", "ocr_langs", "notes_in_pdf", "reading_direction", "pdfa", "volume_pages", "skip_empty_pages")
+
+# Settings that came with a later version, and what they stand at when nobody touched them: at that value they are left out, else every book exported
+# before would count as out of date although its files are as they should be. A new output setting belongs in here too.
+NEW = {"unaltered": False, "skip_empty_pages": True}
 
 
 # The files of an export fall into two groups that can be renewed on their own: the PDFs (with everything made from the
@@ -36,13 +40,35 @@ def _mark(f) -> int:
         return 0
 
 
+def _marks(project, pages: list) -> dict[str, int]:
+    """key -> the size of its raw picture; read from the folder once, and again only when a picture came, went or was replaced."""
+    folders: dict = {}
+    out = {}
+    for p in pages:
+        f = project.root / p.file
+        if f.parent not in folders:
+            try:
+                folders[f.parent] = quick.look(f.parent, "sizes", lambda d=f.parent: {e.name: e.stat().st_size for e in os.scandir(d) if e.is_file()})
+            except OSError:
+                folders[f.parent] = {}
+        size = folders[f.parent].get(f.name)
+        out[p.key] = _mark(f) if size is None else size
+    return out
+
+
+def _settings(project, group: str | None, whole: bool = False) -> str:
+    """whole: with the settings of NEW at their usual value too, as one version noted them."""
+    now = {k: project.setting(k) for k in SETTINGS_OF.get(group, OUTPUT)}
+    return stable_hash({k: v for k, v in now.items() if whole or k not in NEW or v != NEW[k]})
+
+
 def snapshot(project, group: str | None = None) -> dict:
     pages = project.pages()
     files = {f: (project.root / f) for f in ("corrections.json", "toc_edits.json", "table_edits.json", "formula_edits.json", "heading_edits.json")}
     notes = project.db.execute("SELECT name FROM sqlite_master WHERE name='notes'").fetchone()
-    return {"order": [p.key for p in pages], "raw": {p.key: _mark(project.root / p.file) for p in pages},
+    return {"order": [p.key for p in pages], "raw": _marks(project, pages),
             "pages": {p.key: {k: v for k, v in (p.overrides or {}).items() if k in ZONES} for p in pages},
-            "meta": stable_hash(project.metadata()), "settings": stable_hash({k: project.setting(k) for k in SETTINGS_OF.get(group, OUTPUT)}),
+            "meta": stable_hash(project.metadata()), "settings": _settings(project, group),
             "text": stable_hash((files["corrections.json"].read_text() if files["corrections.json"].is_file() else "")
                                 + (files["table_edits.json"].read_text() if files["table_edits.json"].is_file() else "")
                                 + (files["formula_edits.json"].read_text() if files["formula_edits.json"].is_file() else "")
@@ -77,6 +103,11 @@ def settled(project, stood: dict) -> dict:
             return now
         out[g] = {**then, "pages": {k: (now[g]["pages"][k] if k in outside else v) for k, v in then["pages"].items()}}
     return out
+
+
+def with_meta(project, stood: dict | None) -> dict | None:
+    """The details of the book are read long after the export began, right before the files are written: what was filled in until then is in them."""
+    return {g: {**then, "meta": stable_hash(project.metadata())} for g, then in stood.items()} if stood else stood
 
 
 def record(project, groups=GROUPS, stood: dict | None = None, read: bool = True):
@@ -142,7 +173,7 @@ def _diff(project, then: dict, group: str) -> dict[str, list[int]]:
     for name in ("meta", "settings", "text", "toc", "notes"):
         if name == "settings" and then.get("legacy") and group != "pdf":
             continue                                   # the old file has one hash over all picture settings: it cannot tell for the text files
-        if now[name] != then.get(name):
+        if now[name] != then.get(name) and not (name == "settings" and then.get(name) == _settings(project, group, whole=True)):
             out[name] = []
     if _unread(project, then):
         out["ocr"] = []

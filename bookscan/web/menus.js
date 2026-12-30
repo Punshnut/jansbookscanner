@@ -65,12 +65,23 @@ function fileLabel(f) {
   const kind = f.split(".").pop().toUpperCase(), own = VARIANT_LABELS().find(([k, l]) => l && new RegExp(`_${k}\\.`).test(f));
   return kind + (own ? " · " + own[1] : /_\w+\.\w+$/.test(f) && kind === "PDF" ? " · " + f.replace(/\.\w+$/, "").split("_").pop() : "");
 }
+/** A finished PDF opens in the PDF program of the computer: the viewer of a browser stands still over the pages of a whole book. Where there is none, a tab. */
+async function openPdf(name, file) {
+  toast(t("Opens in the PDF program of this computer"));
+  await api(bookApi(name, "reveal"), "POST", { what: "files", file, open: true }).catch(() => fileInTab(name, file));
+}
+function fileInTab(name, file) { window.open(`/api/${bookApi(name, "files/" + file.split("/").map(encodeURIComponent).join("/"))}`, "_blank", "noopener"); }
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[href*='/files/']"), m = a && !a.hasAttribute("download") && a.getAttribute("href").match(/^\/api\/projects\/([^/]+)\/files\/(.+\.pdf)$/i);
+  if (!m || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;       // (with a key held down: a tab, as the browser does it)
+  e.preventDefault(); openPdf(decodeURIComponent(m[1]), decodeURIComponent(m[2]));
+});
 /** The finished files of a book: look at them, copy them, keep them somewhere else. */
 async function finishedItems(name) {
   const info = name === S.project && S.info ? S.info : await api(bookApi(name)), files = Object.keys(info.files || {}), fin = info.finished || {}, look = files.filter((f) => /\.(pdf|epub)$/.test(f)).slice(0, 8);
   const none = !files.length;
   return [
-    ...look.map((f) => ({ label: fileLabel(f), tip: f, run: () => window.open(`/api/${bookApi(name, "files/" + encodeURIComponent(f))}`, "_blank", "noopener") })),
+    ...look.map((f) => ({ label: fileLabel(f), tip: f, run: () => (/\.pdf$/.test(f) ? openPdf : fileInTab)(name, f) })),
     "-", { label: t("Show in the file manager"), off: none, run: () => tell(api(bookApi(name, "reveal"), "POST", { what: "files" })) },
     { label: t("Copy to"), off: none, sub: () => placeItems((path) => tell(api(bookApi(name, "jobs"), "POST", { kind: "copy", to: path }), t("Put into the line"))) },
     { label: t("Always keep on"), sub: async () => {
@@ -227,7 +238,7 @@ onMenu("#bigPages img, .big, #figImg", (n) => (n.tagName === "IMG" ? pictureItem
 onMenu("#files a[href*='/files/']", (n) => {
   const file = decodeURIComponent(n.getAttribute("href").split("/files/")[1]), id = (VARIANT_LABELS().find(([k]) => new RegExp(`_${k}\\.`).test(file)) || [])[0];
   return { title: file, items: [
-    { label: t("Open"), run: () => n.click() }, { label: t("Download"), run: () => { const a = document.createElement("a"); a.href = n.href; a.download = file; document.body.append(a); a.click(); a.remove(); } },
+    { label: t("Open"), run: () => n.click() }, /\.pdf$/.test(file) && { label: t("Open in the browser"), run: () => fileInTab(S.project, file) }, { label: t("Download"), run: () => { const a = document.createElement("a"); a.href = n.href; a.download = file; document.body.append(a); a.click(); a.remove(); } },
     { label: t("Show in the file manager"), run: () => tell(api(P("reveal"), "POST", { what: "files", file })) }, "-",
     ...(id ? [{ label: t("Make only this one again"), run: () => jobAgain({ project: S.project, kind: "export", params: {} }, { variants: [id], only: ["pdf"] }) }] : []),
     { label: t("Export differently"), sub: () => exportItems(S.project) }, "-",
@@ -257,9 +268,10 @@ onMenu(".sheet[data-key]", (n, e) => {
   const chosen = String(getSelection() || "").replace(/\s+/g, " ").trim(), fig = e.target && e.target.closest && e.target.closest(".figspot"), short1 = chosen.length > 24 ? chosen.slice(0, 23) + "…" : chosen;
   return { title: pg.label ? t("Page {n}", { n: pg.label }) : t("Position {n}", { n: pg.pos }), items: [
     ...(fig ? [{ label: t("Show larger"), run: () => fig.click() }, "-"] : []),
-    ...(chosen ? [{ label: t("Copy with source"), run: copyCited }, { label: t("Copy the text"), run: () => copyText(chosen) }, { label: t("Copy as picture"), run: copyPicture }, { label: t("Find “{x}” in this book", { x: short1 }), run: () => { $("#rFind").value = chosen; findInBook(chosen); } }, "-"] : []),
+    ...(chosen ? [{ label: t("Copy with source"), run: () => copyCited() }, { label: t("Copy with source and link"), off: !READ.pdf, tip: t("The link opens the finished PDF at this page"), run: () => copyCited(true) }, { label: t("Copy the text"), run: () => copyText(chosen) }, { label: t("Copy as picture"), run: copyPicture }, { label: t("Find “{x}” in this book", { x: short1 }), run: () => { $("#rFind").value = chosen; findInBook(chosen); } }, "-"] : []),
     { label: SPEAK.on ? t("Stop reading") : t("Read aloud"), off: !window.speechSynthesis, run: () => { if (SPEAK.on) return hush(); READ.at = at; paintRead(); readAloud(); } },
     { label: t("Magnifier"), key: "L", on: LOUPE.on, run: () => toggleLoupe() }, { label: t("Two pages"), on: !READ.single, run: () => $("#rView").click() },
+    { label: rmOf(pg.key, "page").length ? t("Remove the bookmark") : t("Bookmark this page"), key: "B", run: () => rmPage(pg.key) }, { label: t("Bookmarks and marks"), run: openMarks },
     { label: t("Contents"), run: openOutline }, ...(READ.figList.length ? [{ label: t("All pictures"), run: () => openGallery() }] : []), "-",
     { label: t("Copy the citation"), run: () => copyText(sourceOf(pg.label)) }, { label: "BibTeX", run: () => copyText(READ.bibtex) },
     { label: t("This page"), sub: async () => { S.pages = await api(P("pages")); const p = pageBy((x) => x.key === pg.key); return p ? pageItems(p).items : []; } }] };

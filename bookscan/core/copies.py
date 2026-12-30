@@ -107,6 +107,23 @@ def tidy(root: Path, name: str, remove: Callable[[Path], None] = Path.unlink) ->
     return gone
 
 
+def open_pdf(path: Path, run: Callable | None = None) -> None:
+    """Opens a finished PDF in the PDF program of this computer. The viewer inside a browser unpacks several whole pages at once
+    (600 dpi black and white: over 100 MB each) and can stand still over it."""
+    import os
+    import subprocess
+    import sys
+    path = Path(path)
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        raise OSError("the file is not there")
+    if sys.platform == "win32" and run is None:
+        os.startfile(str(path))
+        return
+    if sys.platform != "darwin" and run is None and not shutil.which("xdg-open"):
+        raise OSError("no PDF program was found")
+    (run or (lambda cmd: subprocess.run(cmd, check=True, timeout=20, capture_output=True)))(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
 def show(path: Path, run: Callable | None = None) -> None:
     """Shows a file or folder of this computer in its file manager (Finder, Explorer, or what Linux has set)."""
     import subprocess

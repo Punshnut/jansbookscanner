@@ -8,11 +8,11 @@ async function viewRead() {
   const v = $("#v-read"); if (!need()) { v.innerHTML = ""; return; }
   const d = await api(P("read")).catch(() => null);
   if (!d || !d.pages.length) return emptyBook(v, t("Nothing to read before the first pages are processed."));
-  READ.pages = d.pages; await loadFigures(); READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.at = Math.min(READ.at, d.pages.length - 1);
+  READ.pages = d.pages; READ.marks = d.marks || []; await loadFigures(); READ.cite = d.cite; READ.bibtex = d.bibtex; READ.lang = d.lang; READ.pdf = d.pdf; READ.without = new Set(d.pdf_without || []); READ.at = Math.min(READ.at, d.pages.length - 1);
   v.innerHTML = `<div class="row readbar"><button class="b" id="rPrev" aria-label="${esc(t("Previous page"))}">‹</button><button class="b" id="rNext" aria-label="${esc(t("Next page"))}">›</button>
       <label class="row">${esc(t("Go to page"))}<input id="rGo" size="6"></label><span id="rWhere" class="hint"></span>
       <span class="row" style="gap:6px"><input id="rFind" type="search" size="11" placeholder="${esc(t("Find in this book"))}" value="${esc(READ.hl || "")}" aria-label="${esc(t("Find in this book"))}"><button class="b ic sm" id="rHitPrev" aria-label="${esc(t("Previous hit"))}" title="${esc(t("Previous hit"))}">↑</button><button class="b ic sm" id="rHitNext" aria-label="${esc(t("Next hit"))}" title="${esc(t("Next hit"))}">↓</button><span id="rHits" class="hint"></span></span><span class="sp"></span>
-      <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rSpeak"></button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button>
+      <button class="b" id="rOutline" title="${esc(t("The headings of the book: choose one to go there"))}">${esc(t("Contents"))}</button><button class="b ic" id="rMarks" title="${esc(t("Bookmarks and marks"))}" aria-label="${esc(t("Bookmarks and marks"))}">${ico("ribbon")}</button><button class="b" id="rView"></button><button class="b" id="rLoupe" aria-pressed="false" title="${esc(t("A magnifying glass follows the mouse over the page (key L); on a touch screen press and hold"))}">${esc(t("Magnifier"))}</button><button class="b" id="rSpeak"></button><button class="b pri" id="rCopy">${esc(t("Copy with source"))}</button>
       <details class="rmore"><summary class="b ic" title="${esc(t("More"))}" aria-label="${esc(t("More"))}">⋯</summary><div class="ctx"><button id="rGallery">${esc(t("All pictures"))}</button><button id="rShot">${esc(t("Copy as picture"))}</button><button id="rBib">BibTeX</button><label class="row" title="${esc(t("Jumps to the newest page while you scan"))}"><input type="checkbox" id="rFollow" ${READ.follow ? "checked" : ""}> ${esc(t("Follow the scan"))}</label></div></details></div>
     <div class="spread" id="rPages"><div class="book3" id="rBook"></div><i class="pgrip hidden" id="rGripL"></i><i class="pgrip hidden" id="rGripR"></i><span class="spin hidden" id="rWait" aria-hidden="true"></span></div>`;
   flipReset(); flipHands($("#rPages"));
@@ -20,7 +20,7 @@ async function viewRead() {
   $("#rView").onclick = () => { READ.single = !READ.single; localStorage.setItem("readSingle", READ.single ? "1" : "0"); paintRead(); };
   $("#rCopy").onclick = copyCited;
   v.querySelector(".rmore").onclick = (e) => { if (e.target.closest(".ctx button")) e.currentTarget.open = false; };
-  $("#rOutline").onclick = openOutline;
+  $("#rOutline").onclick = openOutline; $("#rMarks").onclick = openMarks; rmCount();
   $("#rShot").onclick = copyPicture;
   $("#rBib").onclick = async () => { await navigator.clipboard.writeText(READ.bibtex); toast(t("Copied"), "ok"); };
   $("#rLoupe").onclick = () => toggleLoupe();
@@ -45,6 +45,7 @@ function readOn() {
   if (S.view !== "read") return;
   READ.timer = setTimeout(async () => {
     const d = S.view === "read" && !document.hidden ? await askQuiet(P("read")) : null;
+    if (d && S.view === "read") rmGot(d.marks);                          // marked on the phone meanwhile
     if (d && d.pages.length && d.pages.map((p) => p.key).join() !== READ.pages.map((p) => p.key).join()) {
       const here = READ.pages[READ.at] && READ.pages[READ.at].key;
       READ.pages = d.pages; await loadFigures(); flipReset(); $("#rBook")?.replaceChildren();
@@ -92,6 +93,7 @@ function makeSheet(pg, i) {
     b.onclick = () => openFigure(READ.figList.indexOf(f));
     sheet.appendChild(b);
   }
+  rmDraw(sheet);
   return sheet;
 }
 /** The headings of the book (from the last export): a click turns to the page; the controls correct them (depth, "not a heading"); the next
@@ -153,7 +155,7 @@ async function layWords(sheet, pg) {
   const layer = sheet.querySelector(".words"), W = sheet.clientWidth;
   layer.replaceChildren(...d.words.map((w) => {
     const s = document.createElement("span");
-    s.textContent = w[1];
+    s.textContent = w[1]; s.dataset.i = w[0];
     const [a0, b0, a1, b1] = onScreen(sheet.dataset.flat ? null : pg.geo, w[3], w[4], w[5], w[6]);                 // the words are placed on the straightened page, the picture shows the rendering
     Object.assign(s.style, { left: `${a0 * 100}%`, top: `${b0 * 100}%`, fontSize: `${(b1 - b0) * 100}cqh` });                      // in shares of the sheet: a resized window needs no new measuring
     s.dataset.w = (a1 - a0) * W;
@@ -184,13 +186,19 @@ async function copyPicture() {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": new Promise((done) => out.toBlob(done, "image/png")) })]);
   toast(t("Copied with source"), "ok");
 }
-/** The selected text, without the line breaks of the print, followed by where it is from. */
-async function copyCited() {
+/** Quotation marks as the language of the book has them. */
+const quoteMarks = () => ({ de: ["„", "“"], fr: ["« ", " »"], es: ["«", "»"] }[(READ.lang || "").slice(0, 2)] || ["“", "”"]);
+/** The selected text, without the line breaks of the print, followed by where it is from; with a link that opens the finished PDF at this page
+ * (in a text program the source itself is the link, in plain text it stands below). */
+async function copyCited(withLink) {
   const sel = window.getSelection(), node = sel && sel.anchorNode;
   const sheet = node && (node.nodeType === 1 ? node : node.parentElement)?.closest(".sheet");
   const text = String(sel || "").replace(/-\s+(?=\p{Ll})/gu, "").replace(/\s+/g, " ").trim();
   if (!sheet || !text) return toast(t("Select some text on a page first"), "bad");
-  await navigator.clipboard.writeText(`„${text}“ (${sourceOf(sheet.dataset.label)})`);
+  const source = sourceOf(sheet.dataset.label), [open, close] = quoteMarks(), said = `${open}${text}${close} (`;
+  const page = READ.pages.filter((q) => !READ.without.has(q.key)).findIndex((q) => q.key === sheet.dataset.key) + 1, link = withLink === true && READ.pdf && page ? `${READ.pdf}#page=${page}` : "";
+  if (!link) await navigator.clipboard.writeText(`${said}${source})`);
+  else await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([`${said}${source})\n${link}`], { type: "text/plain" }), "text/html": new Blob([`<p>${esc(said)}<a href="${esc(link)}">${esc(source)}</a>)</p>`], { type: "text/html" }) })]);
   toast(t("Copied with source"), "ok");
 }
 // reading aloud with the voice of the system (nothing leaves the computer): the pages on screen, then on to the next

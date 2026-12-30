@@ -95,8 +95,8 @@ function historyWaves(key, pct, tn) {
 }
 /** The bar of the work in the background: thick, segments by what it did (straightening, reading, rendering), the same colours and light as the others. */
 function bgBar(bg) {
-  const pct = Math.round((1000 * bg.done) / Math.max(1, bg.total)) / 10, tn = { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo";
-  return `<div class="bar all"><i style="width:${pct}%;--w:${Math.max(1, pct)};--busy:${Math.min(2, Math.max(1, ((bg.active || []).length + 1) / 2))};${historyWaves("bg:" + bg.project, pct, tn)}"></i></div>`;
+  const pct = Math.round(10 * bgPct(bg)) / 10, tn = { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo";
+  return `<div class="bar all"><i style="width:${pct}%;--w:${Math.max(1, pct)};--busy:${Math.min(2, Math.max(1, ((bg.active || []).length + 1) / 2))};${historyWaves("bg:" + bg.project + (bg.pages ? ":pages" : ""), pct, tn)}"></i></div>`;
 }
 /** What is drawn of them: [start, end] in percent of the kind of work that runs, and the borders between the kinds of work (the three PDFs are one part). */
 function stageSpans(j) {
@@ -128,6 +128,7 @@ function autoSay(j) {
 }
 /** One sentence for every place that shows a job: "step 2 of 5 · PDF color · 12/252 · about 4 min left". */
 function jobSay(j, withTime = true) {
+  if (j.state === "queued" && j.waits_for === "drive" && !j.cancel) return t("waits for the drive {d}, then goes on by itself", { d: j.drive });
   if (j.state === "queued") return (j.params || {}).auto ? autoSay(j) : cap(t("waiting in the queue"));
   if (j.finished) return cap(t("done"));
   if (j.cancel) return t("stopping …");
@@ -187,7 +188,7 @@ function workItems() {
       what: j.phase && j.phases > 1 ? t("step {d} of {n}", { d: stepNo(j), n: j.phases }) + (j.total ? ` · ${j.done}/${j.total}` : "") : "" };
   });
   const bg = bgActive();
-  if (bg) { const p = Math.round((100 * bg.done) / Math.max(1, bg.total)); items.push({ id: "bg", pct: p, step: p, tone: { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo", state: "running", kind: t("Background"), book: bookTitle(bg.project), left: "", what: "" }); }
+  if (bg) { const p = Math.round(bgPct(bg)); items.push({ id: "bg", pct: p, step: p, tone: { geo: "geo", ocr: "ocr", render: "render" }[bg.stage] || "geo", state: "running", kind: t("Background"), book: bookTitle(bg.project), left: "", what: "" }); }
   return items;
 }
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -296,7 +297,14 @@ function bgActive() {
   const bg = S.bg;
   return bg && !bg.user_paused && bg.total && ((bg.active || []).length || bg.stage === "render" || bg.waiting > (bg.later || 0)) ? bg : null;
 }
-function bgSay(bg) { return `${esc(STAGE()[bg.stage] || t("waiting"))} · ${esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}`; }
+/** Held by hand while there is something left to do: it keeps its line (with the button that lets it go on), or the switch could only be found on the scan view. */
+function bgHeld() { const bg = S.bg; return bg && bg.user_paused && bg.total && (bg.waiting || 0) + (bg.running || 0) > 0 ? bg : null; }
+/** The check that starts by itself after the background is through with the same book: one work for whoever looks on, so one line. */
+const bgThenCheck = (bg) => (S.jobs || []).find((j) => j.kind === "check" && j.state === "queued" && (j.params || {}).auto && j.project === bg.project);
+const bgSwitch = (bg) => { const say = bg.user_paused ? t("Continue") : t("Pause"); return `<button class="b ic sm" data-bgpause="${bg.user_paused ? "" : 1}" title="${esc(say)}" aria-label="${esc(say)}">${ico(bg.user_paused ? "play" : "pause")}</button>`; };
+/** Rendering is one task for the whole book: there the pages count, not the tasks (it stood at "94 of 95" for minutes). */
+const bgPct = (bg) => (bg.pages ? (100 * bg.pages[0]) / Math.max(1, bg.pages[1]) : (100 * bg.done) / Math.max(1, bg.total));
+function bgSay(bg) { return `${esc(bg.user_paused ? t("Paused") : STAGE()[bg.stage] || t("waiting"))} · ${bg.pages ? `${bg.pages[0]}/${bg.pages[1]} ${esc(t("pages"))}` : esc(t("step {d} of {n}", { d: bg.done, n: bg.total }))}${bg.battery ? " · " + esc(t("on battery, slower")) : ""}${bgThenCheck(bg) ? " · " + esc(t("then the check of the book")) : ""}`; }
 
 /** What was not finished when jbs ended is offered in a quiet moment: while other work runs or waits it would only stand in the way, and it comes back when the line is empty. */
 const leftOver = () => ((S.jobs || []).some((j) => j.state === "running" || (j.state === "queued" && !(j.params || {}).auto)) ? [] : (S.jobs || []).filter((j) => j.state === "interrupted"));
@@ -305,7 +313,8 @@ const leftOver = () => ((S.jobs || []).some((j) => j.state === "running" || (j.s
 const folded = () => !!WP.collapsed && !leftOver().length;
 function paintWork() {
   const bar = $("#work"); if (!bar) return;
-  const rows = shownJobs().map((j) => {
+  const bgr = bgActive() || bgHeld(), then = bgr && bgThenCheck(bgr);
+  const rows = shownJobs().filter((j) => j !== then).map((j) => {
     const pct = j.total ? Math.round((1000 * j.done) / j.total) / 10 : 0, eta = j.state === "queued" && j.est_s != null ? ` · ≈ ${mins(j.est_s)}` : "";
     return workRow({ spin: j.state === "running" && !j.finished && !j.paused, title: `<b>${esc(jobKind(j.kind))}</b> ${esc(bookTitle(j.project))}`, hint: esc(jobSay(j, false) + eta), when: esc(jobWhen(j)),
       bars: j.state === "queued" ? "" : `${stepBar(j, pct)}${overallBar(j)}`,
@@ -317,8 +326,7 @@ function paintWork() {
     rows.unshift(workRow({ cls: "left", title: `<b>${esc(t("Unfinished from last time"))}</b>`, hint: esc(left.map((j) => `${jobKind(j.kind)} ${bookTitle(j.project)}`).join(" · ")),
       actions: `<button class="b pri" data-resume="1">${esc(t("Continue"))}</button><button class="b" data-dismiss="1">${esc(t("Forget"))}</button>` }));
   }
-  const bgr = bgActive();
-  if (bgr) rows.push(workRow({ spin: true, title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
+  if (bgr) rows.push(workRow({ spin: !bgr.user_paused, actions: bgSwitch(bgr), title: `<b>${esc(t("Background"))}</b> ${esc(bookTitle(bgr.project))}`, hint: bgSay(bgr),
     tip: t("Straightening and reading count as one step each per capture. Only what is new or was changed is computed."), bars: bgBar(bgr) }));
   const alone = S.view === "scan" && !liveJobs().length;      // on the scan view only for a task somebody started: the header says that the reading goes on, the queue and every other view offer what was left unfinished
   const here = S.view === "queue" || alone;                  // the queue tab shows all of this itself: the bar would only cover it
@@ -367,6 +375,8 @@ document.addEventListener("click", async (e) => {
   }
   const p = e.target.closest("[data-pause]");
   if (p) { await api(`jobs/${p.dataset.pause}/${p.dataset.to}`, "POST", {}).catch(() => {}); return; }
+  const hold = e.target.closest("[data-bgpause]");
+  if (hold) { try { S.bg = await api("background", "POST", { paused: !!hold.dataset.bgpause }); } catch (err) { toast(tsrv(err.message), "bad"); } paintWork(); if (typeof paintQueue === "function") paintQueue(); return; }
   const later = e.target.closest("[data-defer]");
   if (later) { later.disabled = true; try { await api(`jobs/${later.dataset.defer}/defer`, "POST", {}); toast(t("Stopped and put behind the next task - what is finished is kept"), "ok"); } catch (err) { toast(tsrv(err.message), "bad"); later.disabled = false; } return; }
   const b = e.target.closest("[data-cancel]"); if (!b) return;

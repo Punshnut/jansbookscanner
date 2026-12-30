@@ -98,6 +98,13 @@ p.db.execute("UPDATE captures SET info=? WHERE id=?", ('{"report": {"score": 80}
 cam = lambda im: SimpleNamespace(latest=lambda: (im, 1, 0.0))  # noqa: E731
 e.mode, e.report = "auto", None
 check("pages that are in the book: no picture is taken, and it says so", e._in_the_book(cam(moved)) is True and e.state == "wait_turn" and "already saved" in e.status, e.status)
+(p.root / "cache").mkdir(exist_ok=True)
+(p.root / "cache" / "live_labels.json").write_text('{"s%06d_L": "44", "s%06d_R": "45"}' % (first, first))
+e._in_the_book(cam(moved))
+check("it names the printed numbers, never the place in the book as a page", e.status.startswith("Pages 44-45 are already saved"), e.status)
+(p.root / "cache" / "live_labels.json").unlink()
+e.last_scan_id = first
+check("without a number: the page that was just taken", "just taken" in e._say_known(first, 1) and "(position 1)" in e._say_known(-1, 1))
 check("a new page is taken", e._in_the_book(cam(cv2.flip(b, 1))) is False)
 check("one old and one new page: taken", e._in_the_book(cam(mixed)) is False)
 p.set_setting("repeat_shots", True)

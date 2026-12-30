@@ -19,7 +19,7 @@ function flipSheet(i) {
     s = makeSheet(pg, i); s.classList.add("off"); FLIP.pool.set(pg.key, s); $("#rBook").append(s);
     const img = s.querySelector("img"), load = (kind) => { img.src = `/api/${P(`images/${kind}/` + pg.key)}?w=1200`; return img.decode(); };
     s.done = false;
-    s.ready = load("render").catch(() => { s.dataset.flat = "1"; s.querySelectorAll(".figspot").forEach((x) => x.remove()); return load("page"); }).catch(() => {}).then(() => { s.done = true; });
+    s.ready = load("render").catch(() => { s.dataset.flat = "1"; s.querySelectorAll(".figspot").forEach((x) => x.remove()); if (rmOf(pg.key).length) rmDraw(s); return load("page"); }).catch(() => {}).then(() => { s.done = true; });
   }
   s.used = performance.now();
   return s;

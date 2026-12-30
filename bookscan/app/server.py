@@ -23,7 +23,7 @@ import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import cv2
 import numpy as np
@@ -31,8 +31,10 @@ import numpy as np
 from ..science import analyse as SCI, formulas as FORMULAS
 from ..science.blocks import Block, table_csv
 from ..imaging import redact
+from ..core.utils import stable_hash
 from ..core import components as COMP, redo as REDO
 from ..core import persons as PE
+from ..core import quick as QUICK
 from ..output import bibinfo as BIB
 from .. import __version__
 from ..capture import importer
@@ -51,6 +53,7 @@ from ..core import goal as GOAL
 from ..core import backup as BK
 from ..core import diskplan as DP
 from ..core import termlog as TL
+from ..core import drive as DRIVE
 from ..core import flight as FL
 from ..core import journal
 from ..core import governor as GV
@@ -92,6 +95,7 @@ from ..output.export import RUNNING, export, read_for_check as read_text_for_che
 from ..output.library import cite_hits, hit_picture, one_per_book, search
 from ..text import corrections as CO
 from ..text import ocr as O
+from ..text import reading as READING
 from ..text import samespot as SAMESPOT
 from ..text import second as SC
 from ..core import progress as PG
@@ -400,7 +404,7 @@ class Jobs:
             self.counter += 1
             jid = f"j{self.counter:04d}"
             job = {"id": jid, "project": project, "kind": kind, "params": params, "state": "queued", "stage": "queued",
-                   "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None, "order": float(self.counter)}
+                   "done": 0, "total": 0, "started": time.time(), "ended": None, "result": None, "error": None, "order": float(self.counter), "home": str(PL.find(project) or "")}
             self.items[jid] = job
         self._persist()
         threading.Thread(target=self._estimate, args=(job,), daemon=True).start()
@@ -422,8 +426,32 @@ class Jobs:
     REST_AFTER_S = 20                              # (a task shorter than this needs no breath after it)
     AUTO_QUIET_S = 300                             # seconds without a scan before an automatic job starts: a short break is not the end of the scan
 
+    GOES_ON = ("export", "process", "check", "copy")   # work that can simply be run again: what it had finished it finds again
+
+    def _away(self, job: dict, back: list) -> bool:
+        """Whether the drive of the book of this job is not there. The job waits for it in the line while others go on, and starts once the drive has stayed for some seconds."""
+        home = job.get("home")
+        if not home or job["kind"] not in self.GOES_ON:
+            return False
+        if not back:
+            mount = PL.mount_point(Path(home))
+            if not job.get("away") and (mount is None or mount.is_dir()):
+                return False
+            back.append(DRIVE.Return(home))
+        if not back[0].steady():
+            if not job.get("away"):
+                TL.say("warn", job["kind"], job["project"], f"waits for the drive {DRIVE.name(home)}")
+            job.update(away=True, waits_for="drive", drive=DRIVE.name(home))
+            return True
+        back.pop().stop()
+        TL.say("info", job["kind"], job["project"], f"the drive {DRIVE.name(home)} is back")
+        job.update(away=False, waits_for=None)
+        return False
+
     @classmethod
     def _ready(cls, job: dict) -> bool:
+        if job.get("away"):
+            return False
         return not (job.get("params") or {}).get("auto") or (GV.quiet_for() >= cls.AUTO_QUIET_S and (not BG.user_paused or job.get("kind") == "backup"))      # (a backup computes nothing)
 
     @classmethod
@@ -440,6 +468,11 @@ class Jobs:
         if not job.get("yields") and (job.get("params") or {}).get("auto") and (GV.scanning() or (JOBS.asked_for() if copying else BG.user_paused)):
             job["yields"] = True
         return bool(job.get("yields"))
+
+    @staticmethod
+    def _worked(job: dict) -> float:
+        """Seconds a task has really been at work: without its place in the line, and over all its turns when it gave way to a scan."""
+        return float(job.get("worked") or 0) + (time.time() - job["turn_at"] if job.get("turn_at") else 0.0)
 
     def asked_for(self) -> bool:
         return any(j["state"] == "queued" and not j.get("cancel") and not (j.get("params") or {}).get("auto") for j in list(self.items.values()))
@@ -463,7 +496,11 @@ class Jobs:
         Opens a private Project handle, routes progress reports into the job dict and always ends in "done" or "error",
         so the UI never waits on a dead job.
         """
+        back: list = []
         while not job.get("cancel"):                  # first come, first served: the oldest waiting job takes the turn
+            if self._away(job, back):
+                time.sleep(1)
+                continue
             with self.lock:
                 first = min((j for j in self.items.values() if j["state"] == "queued" and self._ready(j)), key=lambda j: (j["kind"] == "backup" and bool((j.get("params") or {}).get("auto")), j.get("order", 0), j["id"]), default=job)["id"]
             if not self._ready(job):                  # an automatic check waits until the camera has been still for a while (a pause and a go on must not start a check each time)
@@ -481,7 +518,7 @@ class Jobs:
             if not self._ready(job) or time.time() < self.rest_until:      # a scan began while it stood at the door, or the one before it has just finished
                 return True
             job["state"], job["stage"] = "running", "Sorting the shots" if job["kind"] in ("check", "export") else "starting …"
-            job.update(waits_for=None, starts_at=None)
+            job.update(waits_for=None, starts_at=None, turn_at=time.time())
             TL.say("job", job["kind"], job["project"], "started")
             FL.note("job", what="start", id=job["id"], job=job["kind"], project=job["project"], params=job.get("params"), free_gb=round(free_gb(SCANS_ROOT), 1))      # FLIGHT
             seen_stage = [None]
@@ -503,11 +540,11 @@ class Jobs:
                 job["beat"] = time.time()
                 if tline:
                     tline[0].report(stage, done, total)
-                if job.get("cancel") or self._gives_way(job):
+                if job.get("cancel") or self._gives_way(job) or lost():
                     raise PG.Cancelled()
                 if stage != seen_stage[0]:
                     seen_stage[0] = stage
-                    FL.note("job", what="stage", id=job["id"], stage=stage, total=total, s=round(time.time() - job["started"], 1), free_gb=round(free_gb(SCANS_ROOT), 1))      # FLIGHT
+                    FL.note("job", what="stage", id=job["id"], stage=stage, total=total, s=round(self._worked(job), 1), free_gb=round(free_gb(SCANS_ROOT), 1))      # FLIGHT
                     TL.say("info", "", f"  {stage}", f"{total}" if total else "")
                 if job["kind"] in ("move", "restore") or stage == "Copying":             # one bar, in megabytes
                     job.update(stage=stage, done=done, total=total)
@@ -534,6 +571,10 @@ class Jobs:
             past, weights, order, plan_box, tline, book_pages, caps_box, sorting = PG.history(), [], [], [], [], [], [0], [0.0]
             began = time.time()
             self.rest_until = 0.0
+            held = []
+
+            def lost() -> bool:                       # the drive went away since the job began, even if it is back: what was skipped meanwhile nobody knows
+                return bool(held) and held[0].lost()
 
             def still_sorting():                      # before the first stage: the clock runs down by itself
                 if plan_box and not job.get("phase"):
@@ -541,7 +582,7 @@ class Jobs:
             PG.meter.reset()
             job["beat"] = time.time()
             threading.Thread(target=watch, daemon=True, name="job-watch").start()
-            PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")) or self._gives_way(job), lambda: bool(job.get("paused"))
+            PG.callback, PG.stopped, PG.paused = cb, lambda: bool(job.get("cancel")) or self._gives_way(job) or lost(), lambda: bool(job.get("paused"))
             try:
                 if job["kind"] == "move":                # the database must be closed while its folder moves
                     job["result"] = move_book(job["project"], job["params"].get("to"), job["params"].get("finished"), job["params"].get("work"))
@@ -557,6 +598,8 @@ class Jobs:
                         WORK.ready(PL.find(job["project"]))
                     except (ValueError, OSError) as e:   # they only stay where they are: no reason not to export
                         TL.say("warn", "", f"Work files stay with the book: {e}")
+                if job["kind"] in self.GOES_ON and job.get("home"):
+                    held.append(DRIVE.Hold(job["home"]))
                 p = Project.open(job["project"])
                 root = p.root
                 if job["kind"] not in ("backup", "copy"):
@@ -585,6 +628,7 @@ class Jobs:
                         job["result"] = {"pages": len(res.renders), "canvas": res.layout.get("canvas")}
                     elif kind == "check":
                         job["result"] = check_book(p, bool(prm.get("force")))
+                        files_too = bool(prm.get("auto")) and TODO.files_due(p)
                     elif kind == "repair":                    # what is sure is repaired (the same as `jbs repair BOOK --apply sure`); the rest waits for a question
                         from ..core import repair as RP
                         r = RP.apply(p, "sure")
@@ -621,9 +665,9 @@ class Jobs:
                             selfcheck.add_to_report(out, seen)
                             job["result"]["checked"], job["result"]["problems"] = seen["checked"], seen["problems"][:20]
                             sizes = [Path(v).stat().st_size for v in out.values() if isinstance(v, (str, Path)) and Path(v).is_file()]
-                            job["result"]["summary"] = {"files": len(sizes), "mb": round(sum(sizes) / 1e6), "seconds": round(time.time() - float(job.get("started") or time.time())),
+                            job["result"]["summary"] = {"files": len(sizes), "mb": round(sum(sizes) / 1e6), "seconds": round(self._worked(job)),
                                                         "pages": npages - left, "checked": seen["checked"], "problems": len(seen["problems"]),
-                                                        "watch": (TRACKER.watch(p.root, time.time() - float(job.get("started") or time.time()), npages - left, TRACKER.issue_counts(p.root)) if not rng else [])}
+                                                        "watch": (TRACKER.watch(p.root, self._worked(job), npages - left, TRACKER.issue_counts(p.root)) if not rng else [])}
                         except Exception:  # noqa: BLE001
                             swallowed("server._run.summary")
                         target = str(p.setting("export_dir") or "").strip()
@@ -672,24 +716,35 @@ class Jobs:
                     p.db.close()
                     PG.keep(root, ESTIMATE.fingerprint())                    # also of a cancelled run: what was measured is measured
                 job["state"] = "done"
+                if kind == "check" and files_too:
+                    self.create(job["project"], "export", {"auto": True})         # like the check: in a quiet moment, and it gives way to a scan
             except PG.Cancelled:
                 job["state"] = "cancelled"
             except Exception as e:  # noqa: BLE001
                 job["state"], job["error"] = "error", f"{e}"
-                traceback.print_exc()
-                journal.error(f"{job['kind']} {job['project']}", e)
+                if not lost():                         # (else no fault of the job: it goes on when the drive is back)
+                    traceback.print_exc()
+                    journal.error(f"{job['kind']} {job['project']}", e)
                 FL.note("job", what="trace", id=job["id"], trace=traceback.format_exc())                            # FLIGHT
             finally:
                 PG.callback, PG.stopped, PG.paused = PG_IDLE                    # the stop of this job is for this job alone: left standing it ended the work in the background for good
                 if tline:
                     tline[0].stop(job["state"])
+                took = self._worked(job)
+                job.update(worked=round(took, 1), turn_at=None)
                 again = job["state"] == "cancelled" and bool(job.pop("yields", False)) and not job.get("cancel") and not CLOSE.closing
                 job.pop("yields", None)
+                gone = lost() and not job.get("cancel") and not CLOSE.closing
+                if held:
+                    held[0].close()
+                if gone:
+                    again = True
+                    job.update(away=True, waits_for="drive", drive=DRIVE.name(job["home"]), error=None, result=None)
                 if again:
                     for k in ("phase", "phases", "weights", "overall", "left_s", "step", "unit_s", "at", "nth", "stages", "_left"):
                         job.pop(k, None)
                     job.update(state="queued", stage="queued", done=0, total=0)
-                    TL.say("info", job["kind"], job["project"], "gives way to the scan, goes on later")
+                    TL.say("warn" if gone else "info", job["kind"], job["project"], f"the drive {job['drive']} is gone, goes on when it is back" if gone else "gives way to the scan, goes on later")
                 else:
                     job["ended"] = time.time()
                     if job["state"] == "done" and job["ended"] - began >= self.REST_AFTER_S:
@@ -698,14 +753,16 @@ class Jobs:
                         NEWS.job(job)
                     except Exception:  # noqa: BLE001
                         swallowed("server._run.news")
-                took = time.time() - job["started"]
                 span = f"{took:.0f} s" if took < 90 else f"{took / 60:.1f} min"
                 said = {"done": f"done in {span}", "error": f"failed: {job.get('error')}", "cancelled": "cancelled"}
                 if not again:
                     TL.say({"done": "ok", "error": "bad"}.get(job["state"], "warn"), job["kind"], job["project"], said.get(job["state"], job["state"]))
                 FL.note("job", what="again" if again else job["state"], id=job["id"], job=job["kind"], project=job["project"], s=round(took, 1), error=job.get("error"),
                         result=job.get("result"), free_gb=round(free_gb(SCANS_ROOT), 1))                             # FLIGHT
-                STORAGE.forget()
+                try:                                       # only this book has changed; a book that was moved or is gone: all are looked at again
+                    STORAGE.forget(PL.find(job["project"]) if job["kind"] != "move" else None)
+                except Exception:  # noqa: BLE001
+                    STORAGE.forget()
                 self._persist()
         return again
 
@@ -753,6 +810,55 @@ class Backups:
                 self.look()
             except Exception:  # noqa: BLE001 - a book that is just being moved, a drive that is just being pulled
                 swallowed("server.Backups")
+
+
+class Renewals:
+    """Files that lag behind a book are renewed by themselves once nobody has changed anything for a while (setting `auto_renew_files`). Only the books that were
+    open since the start are looked at, only what is out of date is made, and what did not work is not tried again before something else is changed."""
+    EVERY_S, QUIET_S = 20, 300
+
+    def __init__(self):
+        self.books: set[str] = set()
+        self.since: dict[str, tuple[str, float]] = {}    # book -> (how it stands, since when)
+        self.tried: dict[str, str] = {}
+
+    def look(self, now: float | None = None) -> None:
+        if CLOSE.closing or GV.scanning():
+            return
+        now = time.time() if now is None else now
+        if BG.name:
+            self.books.add(BG.name)
+        for name in list(self.books):
+            try:
+                p = open_project(name)
+            except KeyError:                             # renamed or put into the bin
+                self.books.discard(name)
+                continue
+            try:
+                on = p.setting("auto_renew_files") and not FIN.away(p.root)
+                by = STALE.by_group(p) if on else {}
+                stands = stable_hash(STALE.standing(p)) if any(by.values()) else ""
+            finally:
+                p.db.close()
+            if not stands:
+                self.since.pop(name, None)
+                continue
+            if self.since.get(name, ("",))[0] != stands:
+                self.since[name] = (stands, now)
+            if now - self.since[name][1] < self.QUIET_S or self.tried.get(name) == stands:
+                continue
+            if any(j["project"] == name and j["state"] in ("queued", "running", "interrupted") for j in list(JOBS.items.values())):
+                continue
+            self.tried[name] = stands
+            JOBS.create(name, "export", {"auto": True, "only": [g for g, items in by.items() if items]})
+
+    def run(self) -> None:
+        while not CLOSE.closing:
+            time.sleep(self.EVERY_S)
+            try:
+                self.look()
+            except Exception:  # noqa: BLE001
+                swallowed("server.Renewals")
 
 
 NEWS = News(lambda: SCANS_ROOT / "news.json")          # the messages behind the bell
@@ -988,27 +1094,36 @@ def job_estimate(name: str, kind: str, params: dict) -> float | None:
         p.db.close()
 
 
+def _candidate(path) -> dict | None:
+    p = Project(path)
+    try:
+        n = len(p.pages())
+        if not n or RAW.gone(p.root):
+            return None
+        exported = FIN.exported(p.root)
+        behind = [g for g, items in (STALE.by_group(p) if exported else {}).items() if items]
+        est = _EST_KNOWN.get(p.name)
+        if est is None or not any(j["project"] == p.name and j["state"] == "running" for j in list(JOBS.items.values())):      # at work: its folders change every second, each look would start over
+            try:
+                est = _EST_KNOWN[p.name] = tuple(ESTIMATE.seconds(ESTIMATE.units_for(p, "export", x)) for x in ({}, {"redo_ocr": True}))
+            except Exception:  # noqa: BLE001 - an estimate never stops the list
+                est = (None, None)
+        return {"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "pages": n,
+                "state": "never" if not exported else "behind" if behind else "current", "behind": behind, "est_s": est[0], "est_full_s": est[1]}
+    finally:
+        p.db.close()
+
+
+_EST_KNOWN: dict[str, tuple] = {}                 # book -> seconds of an export as last worked out
+
+
 def export_candidates() -> list[dict]:
     """Every book with what its files lack: "never" exported, "behind" (with the groups), or "current" - to fill the line of exports."""
-    out = []
-    for path in Project.list_all():
-        p = Project(path)
-        try:
-            n = len(p.pages())
-            if not n or RAW.gone(p.root):
-                continue
-            exported = FIN.exported(p.root)
-            by = STALE.by_group(p) if exported else {}
-            behind = [g for g, items in by.items() if items]
-            try:
-                est, est_full = job_estimate(p.name, "export", {}), job_estimate(p.name, "export", {"redo_ocr": True})
-            except Exception:  # noqa: BLE001 - an estimate never stops the list
-                est = est_full = None
-            out.append({"name": p.name, "title": p.get_meta("title") or p.name.replace("_", " "), "pages": n,
-                        "state": "never" if not exported else "behind" if behind else "current", "behind": behind, "est_s": est, "est_full_s": est_full})
-        finally:
-            p.db.close()
+    out = [x for x in QUICK.side_by_side(_candidate, list(Project.list_all())) if x]
     return sorted(out, key=lambda x: ({"never": 0, "behind": 1, "current": 2}[x["state"]], x["name"].lower()))
+
+
+TODOS_ONCE, CANDIDATES_ONCE = QUICK.Shared(TODO.everything), QUICK.Shared(export_candidates)      # two browsers ask for the same at the same moment
 
 
 def quick_labels(p: Project, keys: list[str]) -> dict:
@@ -1140,6 +1255,9 @@ def load_issues(p: Project) -> list[dict]:
 THUMB_LOCKS = [threading.Lock() for _ in range(4)]          # one capture is worked on once, and not more than four at a time
 
 
+LIVE_WIDTHS = (360, 1200)               # what the scan view shows of a new capture
+
+
 def make_thumbs(p: Project, scan: int, width: int, halves: bool):
     """The small pictures of one capture: the whole one and, if asked for, its left and right half. The photo (12 megapixels and more) is read once for all
     of them, and a picture appears under its name only when it is complete."""
@@ -1152,10 +1270,18 @@ def make_thumbs(p: Project, scan: int, width: int, halves: bool):
         row = p.db.execute("SELECT file FROM captures WHERE id=?", (scan,)).fetchone()
         if not row:
             raise KeyError("Scan not found")
-        img = cv2.imread(str(p.root / row["file"]))
+        raw = str(p.root / row["file"])
+        img = cv2.imread(raw, cv2.IMREAD_REDUCED_COLOR_2)              # half the size is read in a third of the time
+        if img is not None and img.shape[1] < 1.2 * width:
+            img = cv2.imread(raw)
         if img is None:
             raise KeyError("Raw image not readable")
         d.mkdir(parents=True, exist_ok=True)
+        newest = p.db.execute("SELECT MAX(id) FROM captures").fetchone()[0] == scan
+        if newest and halves:                                          # the shot that was just taken: the scan view asks for its halves small and large right after each other
+            wanted = {(part, w): d / f"s{scan:06d}_{part}_{w}.jpg" for part in ("L", "R") for w in {width, *LIVE_WIDTHS}}
+        else:
+            wanted = {(part, width): f for part, f in sides.items()}
 
         def put(f: Path, part, w: int):
             small = cv2.resize(part, (w, max(1, int(part.shape[0] * w / part.shape[1]))), interpolation=cv2.INTER_AREA)
@@ -1168,8 +1294,9 @@ def make_thumbs(p: Project, scan: int, width: int, halves: bool):
             a, b = capture_spine_candidates(img)[0][:2]          # analysis coordinates
             k = img.shape[1] / ANALYSIS_W
             x = int((a * img.shape[0] / k / 2 + b) * k)           # fold at half height
-            for part, f in sides.items():
-                put(f, img[:, :x] if part == "L" else img[:, x:], max(1, int(width / 2)))
+            for (part, w), f in wanted.items():
+                if not f.exists():
+                    put(f, img[:, :x] if part == "L" else img[:, x:], max(1, int(w / 2)))
 
 
 def thumb_for(p: Project, scan: int, width: int = 360) -> bytes:
@@ -1230,6 +1357,16 @@ SAFETY_HEADERS = (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "SA
                                               "script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"),
                   ("Cross-Origin-Resource-Policy", "same-origin"))
 
+def byte_range(header: str | None, size: int) -> tuple | None:
+    """The one part of a file that is asked for, as (first, last) byte: None = the whole file, () = there is no such part."""
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    if not m or m[1] == m[2] == "" or (m[1] and m[2] and int(m[1]) > int(m[2])):
+        return None
+    if not m[1]:
+        return (max(0, size - int(m[2])), size - 1) if int(m[2]) and size else ()
+    return (int(m[1]), min(int(m[2] or size - 1), size - 1)) if int(m[1]) < size else ()
+
+
 class Handler(BaseHTTPRequestHandler):
     """HTTP front end of the local web UI: static files, JSON API, MJPEG camera preview and server-sent events.
 
@@ -1258,17 +1395,33 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_file(self, path: Path, ctype: str):
-        """Stream a (possibly very large) file in chunks instead of loading it into memory."""
-        size = path.stat().st_size
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
-        self.send_header("Content-Disposition", f'inline; filename="{path.name}"')
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+        """Stream a (possibly very large) file in chunks instead of loading it into memory; a viewer may ask for a part of it (Range)."""
         with open(path, "rb") as fh:
-            while chunk := fh.read(1 << 20):
+            st = os.fstat(fh.fileno())
+            size, tag = st.st_size, f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+            want = self.headers.get("Range") if self.headers.get("If-Range") in (None, tag) else None
+            part = byte_range(want, size)
+            if part == ():
+                return self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
+            start, end = part or (0, size - 1)
+            self.status = 206 if part else 200
+            self.send_response(self.status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", tag)
+            if part:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{quote(path.name)}")      # (a header holds Latin letters only)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            fh.seek(start)
+            left = end - start + 1
+            while left > 0 and (chunk := fh.read(min(left, 1 << 20))):
                 self.wfile.write(chunk)
+                left -= len(chunk)
+            if left:                                             # (the file got shorter meanwhile: what was announced cannot come any more)
+                self.close_connection = True
 
     def _page_picture(self, f: Path, width: int):
         """A page picture: the browser asks every time, but gets it again only when the file changed (turning back costs nothing then)."""
@@ -1593,7 +1746,7 @@ class Handler(BaseHTTPRequestHandler):
                            "rebuild_mb": round(sum(r["rebuild_mb"] for r in rows), 1), "projects": sorted(rows, key=lambda r: -r["total_mb"])})
 
     def _g_todos(self, method: str, seg: list[str], q: dict):
-        return self._json(TODO.everything())
+        return self._json(TODOS_ONCE())
 
     def _g_settings(self, method: str, seg: list[str], q: dict):
         """Settings for all books. PATCH {settings: {...}, reset: [keys] | "all"}."""
@@ -1812,14 +1965,13 @@ class Handler(BaseHTTPRequestHandler):
     def _g_projects(self, method: str, seg: list[str], q: dict):
         if len(seg) == 1:
             if method == "GET":
-                out = []
-                for path in Project.list_all():
+                def row(path) -> dict:
                     p = Project(path)
                     try:
-                        out.append({**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_soon(p.root)})
+                        return {**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_soon(p.root)}
                     finally:
                         p.db.close()
-                return self._json(out)
+                return self._json(QUICK.side_by_side(row, list(Project.list_all())))
             if method == "POST":
                 b = self._body()
                 name = (b.get("name") or "").strip()
@@ -1931,13 +2083,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _g_jobs(self, method: str, seg: list[str], q: dict):
         if method == "GET" and len(seg) == 2 and seg[1] == "candidates":              # every book with what its files lack, for the line
-            return self._json(export_candidates())
+            return self._json(CANDIDATES_ONCE())
         if method == "GET" and len(seg) == 2 and seg[1] == "live":                     # the same list the event stream carries, for a browser that missed an event
             return self._json([j for j in list(JOBS.items.values()) if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)])
         if method == "GET" and len(seg) == 2 and seg[1] == "history":                  # what ran since jbs started, newest first (the finished view of the queue)
             rows = [j for j in list(JOBS.items.values()) if j["state"] in ("done", "error", "cancelled")]
             rows.sort(key=lambda j: j.get("ended") or 0, reverse=True)
-            keep = ("id", "project", "kind", "params", "state", "started", "ended", "error")
+            keep = ("id", "project", "kind", "params", "state", "started", "ended", "worked", "error")
             out = []
             for j in rows[:80]:
                 r = {k: j.get(k) for k in keep}
@@ -2012,7 +2164,7 @@ class Handler(BaseHTTPRequestHandler):
            "restore": "_p_restore", "trash": "_p_trash", "timeline": "_p_timeline", "issues": "_p_issues", "advice": "_p_advice", "handover": "_p_handover", "renew": "_p_renew",
            "acceptance": "_p_acceptance",
                 "refused": "_p_refused",
-                "read": "_p_read", "pack": "_p_pack", "gaps": "_p_gaps", "same": "_p_same", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
+                "read": "_p_read", "reading": "_p_reading", "pack": "_p_pack", "gaps": "_p_gaps", "same": "_p_same", "toc": "_p_toc", "import":         "_p_import", "jobs": "_p_jobs", "images": "_p_images",
                 "profile": "_p_profile",
                 "text": "_p_text", "notes": "_p_notes", "cleanup": "_p_cleanup", "coach": "_p_coach", "science": "_p_science", "perf": "_p_perf", "links": "_p_links", "figures": "_p_figures", "tables": "_p_tables", "formulas": "_p_formulas",
                 "bibliography": "_p_bibliography",
@@ -2319,7 +2471,7 @@ class Handler(BaseHTTPRequestHandler):
                     z["font"] = str(b["font"])
                 zones = [x for x in zones if x.get("index") != i] + [z]             # one change per word: a second one replaces the first
                 if " " not in text and len(text) <= 80:                              # the text layer follows the picture
-                    CO.set_word(p, pg.key, i, w[0], text)
+                    CO.set_word(p, pg.key, i, w[0], text, words=[x[0] for x in h.words])
             ov.pop("retype", None) if not zones else ov.__setitem__("retype", zones)
             p.update_page(pg.id, overrides=ov)
         elif act == "layer":                         # the order of the areas of one kind: {kind, i, to}; the later one lies on top, the renderer works in this order
@@ -2555,15 +2707,35 @@ class Handler(BaseHTTPRequestHandler):
             out[k] = [round(fw * sc / w, 5), round(fh * pl.get("scale_y", sc) / h, 5), round(pl.get("dx", 0.0) / w, 5), round(pl.get("dy", 0.0) / h, 5)]
         return out
 
+    @classmethod
+    def _not_in_pdf(cls, p: Project, ordered: list) -> list[str]:
+        """Keys of the empty pages that this PDF leaves out."""
+        from ..output import emptypages
+        name = unquote((cls._whole_pdf(p) or "").rsplit("/", 1)[-1])
+        gone, pages = set(emptypages.missing(p, name)), p.pages()
+        keys = {pages[i].key for i in gone}
+        return [x.key for x in ordered if x.key in keys]
+
+    @staticmethod
+    def _whole_pdf(p: Project) -> str | None:
+        """The address of the finished PDF of the whole book on this computer, for a link to one of its pages (they are in the order of the reader)."""
+        folder = FIN.folder(p.root)
+        return next((f.as_uri() for f in (folder / f"{p.name}_{v}.pdf" for v in ("color", "gray", "bw", "compact", "clean")) if f.is_file()), None)
+
     def _p_read(self, p: Project, method: str, seg: list[str], q: dict):
         """The book in reading order for the reader view, and the citation with {p} standing for the page number."""
         pages = p.pages()
         pos = {pg.id: i for i, pg in enumerate(pages, 1)}
         ordered, _ = book_order(pages)
         geo = self._render_map(p, [pg.key for pg in ordered])
-        return self._json({"pages": [{"pos": pos[pg.id], "key": pg.key, "label": pg.label, "geo": geo.get(pg.key)} for pg in ordered],
+        return self._json({"pages": [{"pos": pos[pg.id], "key": pg.key, "label": pg.label, "geo": geo.get(pg.key)} for pg in ordered], "marks": READING.listed(p, ordered), "pdf": self._whole_pdf(p), "pdf_without": self._not_in_pdf(p, ordered),
                            "cite": citation(p.metadata(), "{p}"), "bibtex": bibtex(p.metadata(), p.name), "lang": {"de": "de-DE", "es": "es-ES", "fr": "fr-FR", "ga": "ga-IE"}.get(
                                str(p.metadata().get("language") or "de")[:2].lower(), "en-US")})
+
+    def _p_reading(self, p: Project, method: str, seg: list[str], q: dict):
+        """The bookmarks and marked passages of the reader. GET: the list; POST {action: add | set | remove | restore, ...} (see text/reading.py): the changed one and the list."""
+        done = READING.change(p, self._body()) if method == "POST" else {}
+        return self._json({**done, "marks": READING.listed(p, book_order(p.pages())[0])})
 
     def _p_acceptance(self, p: Project, method: str, seg: list[str], q: dict):
         if method != "POST":
@@ -2753,15 +2925,15 @@ class Handler(BaseHTTPRequestHandler):
             pg = p.pages()[pos - 1]
             f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
             if not f.is_file():
-                return self._json({"page": [1, 1], "words": [], "ready": False})
+                return self._json({"page": [1, 1], "words": [], "ready": False, "fixed": [[int(i), *w[:2]] for i, w in CO.load(p)["pages"].get(pg.key, {}).items()]})      # corrected before; the text is read again
             h = O.parse_hocr(f)
             raw = [w[0] for w in h.words]
-            fixes = CO.load(p)["pages"].get(pg.key, {})
+            fixes = CO.placed(CO.load(p)["pages"].get(pg.key, {}), raw)
             _, _, pw, ph = h.page
             words = []
             for i, w in enumerate(h.words):
-                fx = fixes.get(str(i))
-                ok = fx and fx[0] == w[0]
+                fx = fixes.get(i)
+                ok = fx is not None
                 words.append([i, fx[1] if ok else w[0], 100 if ok else w[1], round(w[2] / pw, 4), round(w[3] / ph, 4), round(w[4] / pw, 4), round(w[5] / ph, 4), bool(ok), raw[i]])
             pars: dict[int, list] = {}                                  # paragraphs: the words (by index) of their lines, in reading order
             for ln in h.lines:
@@ -2807,7 +2979,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif not text or len(text) > 80 or any(c.isspace() for c in text) or not 0 <= i < len(h.words):
                     raise ValueError("A word: no spaces, at most 80 characters")
                 items.append((i, h.words[i][0], text))
-            CO.set_many(p, pg.key, items)
+            CO.set_many(p, pg.key, items, [w[0] for w in h.words])
             return self._json({"ok": True, "corrections": CO.count(p)})
         if method == "POST" and len(seg) >= 2 and seg[1] == "replace":        # search and replace over the words of the whole book: {find, replace, whole, apply}
             b = self._body()
@@ -2821,12 +2993,9 @@ class Handler(BaseHTTPRequestHandler):
                     f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
                     if not f.is_file():
                         continue
-                    fixes = fixes_all.get(pg.key, {})
-                    out = []
-                    for i, w in enumerate(O.parse_hocr(f).words):
-                        fx = fixes.get(str(i))
-                        out.append((i, w[0], fx[1] if fx and fx[0] == w[0] else w[0]))
-                    yield pos, pg.key, out
+                    read = [w[0] for w in O.parse_hocr(f).words]
+                    fixes = CO.placed(fixes_all.get(pg.key, {}), read)
+                    yield pos, pg.key, [(i, w, fixes[i][1] if i in fixes else w) for i, w in enumerate(read)]
             return self._json(CO.replace_in_book(p, find, rep, bool(b.get("whole", True)), bool(b.get("apply")), pages_words()))
         if method == "POST" and len(seg) >= 3 and seg[2] == "word":
             b = self._body()
@@ -2835,7 +3004,9 @@ class Handler(BaseHTTPRequestHandler):
             text = str(b.get("text", "")).strip()
             if not text or len(text) > 80 or any(c.isspace() for c in text):
                 raise ValueError("A word: no spaces, at most 80 characters")
-            CO.set_word(p, pg.key, int(b["index"]), str(b.get("original", "")), text, bool(b.get("name")))
+            f = p.root / "cache" / "ocr" / f"{pg.key}.hocr"
+            read = [w[0] for w in O.parse_hocr(f).words] if f.is_file() else None
+            CO.set_word(p, pg.key, int(b["index"]), str(b.get("original", "")), text, bool(b.get("name")), read)
             return self._json({"ok": True, "corrections": CO.count(p)})
         raise KeyError("Unknown endpoint")
 
@@ -2927,7 +3098,6 @@ class Handler(BaseHTTPRequestHandler):
     def _p_figures(self, p: Project, method: str, seg: list[str], q: dict):
         """The pictures, tables and formulas of the last export with their place on the page (shares of the straightened page), for the
         reader (a click enlarges them). "src" is where the enlarged picture comes from (below /api/projects/<name>/)."""
-        from urllib.parse import quote
         from ..output import figures_out
         items = [{"kind": "figure", "number": f["number"], "page": f["page"], "share": f["share"], "caption": f["caption"], "own": f["own"],
                   "src": "files/" + "/".join(quote(x) for x in f["file"].split("/"))} for f in figures_out.saved(p.root) if not f.get("part")]
@@ -3206,7 +3376,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"files": [f"chapters/{m}" for m in made]})
 
     def _p_reveal(self, p: Project, method: str, seg: list[str], q: dict):
-        """The folder of the book, or one of its finished files, in the file manager of this computer."""
+        """The folder of the book, or one of its finished files, in the file manager of this computer; `open`: the PDF in its PDF program."""
         if method != "POST":
             raise KeyError("Unknown endpoint")
         b = self._body()
@@ -3215,8 +3385,8 @@ class Handler(BaseHTTPRequestHandler):
         if f != base.resolve() and base.resolve() not in f.parents:
             raise KeyError("File not found")
         try:
-            COPIES.show(f)
-        except OSError as e:
+            (COPIES.open_pdf if b.get("open") else COPIES.show)(f)
+        except (OSError, subprocess.SubprocessError) as e:
             raise ValueError(str(e)) from None
         return self._json({"ok": True})
 
@@ -3455,6 +3625,7 @@ def serve(port: int = PORT, open_browser: bool = True, keep: bool = False, remot
     JOBS.take_up()
     threading.Thread(target=Watch(NEWS, lambda: free_gb(SCANS_ROOT if SCANS_ROOT.exists() else Path.home()), DISK_STOP_GB, BG.status).run, daemon=True, name="news").start()
     threading.Thread(target=Backups().run, daemon=True, name="backups").start()
+    threading.Thread(target=Renewals().run, daemon=True, name="renewals").start()
     FR.watch(lambda: ENGINE, BG.status)                                              # FLIGHT
 
     def sweep():                                       # once a month: idle projects lose diagnostics and PDF blocks (never raw pictures)

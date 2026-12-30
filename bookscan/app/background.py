@@ -25,6 +25,7 @@ from ..core.system import worker_init
 from ..core.utils import background_workers, stable_hash
 from ..imaging import pipeline as P
 from ..output import covers
+from ..output import standing as STANDING
 from ..output import verify as V
 from ..text import ocr as O
 from ..core.log import swallowed
@@ -42,6 +43,7 @@ HEAVY = {"no_page", "hand_in_picture", "gutter_wrong", "page_missing", "text_los
 BOOK_CODES = {"folio_duplicate", "page_missing", "folio_jump", "folio_backwards"}
 POOL_IDLE_S = 90          # seconds without work after which the worker processes (and the texts kept in memory) are given back
 LOST_MAX = 3              # so often a capture may be under work while a worker dies before it counts as failed
+SLOW_READ_S = 12          # a page that is read longer than this (noise, a dense table) no longer keeps the next one waiting
 LIVE_HANG_S = 150         # while the camera runs a capture that is not straightened after this time hangs (it takes seconds): the next ones must get their pictures
 PAUSE_STATES = {"burst"}                                      # while the camera takes the burst nothing else may disturb it
 
@@ -64,6 +66,7 @@ class Background:
         self.name: str | None = None
         self.sizes: dict[tuple[str, int], tuple[float, float]] = {}
         self.stat: dict = {"project": None, "waiting": 0, "running": 0, "done": 0, "total": 0, "paused": False, "mode": "check"}
+        self._made: tuple[str, int] = ("", 0)               # book, pages rendered in the passes before this one (a big book takes several)
         self._pool: ProcessPoolExecutor | None = None
         self._pool_n = 0
         self._lost: dict[tuple, int] = {}                  # (book, capture, hash) -> how often a worker died while it was under work
@@ -312,7 +315,7 @@ class Background:
             swallowed("background._fill")
 
     def _busy(self, stage: str | None, cids: list):
-        self.stat.update(stage=stage, active=cids, battery=on_battery())
+        self.stat.update(stage=stage, active=cids, battery=on_battery(), pages=None)
 
     def _set(self, p, kind, cid, state, h, keep_error=None):
         if keep_error is not None and keep_error["state"] == "error" and keep_error["hash"] == h:
@@ -388,14 +391,27 @@ class Background:
             self._busy("render", [])
             self.stat.update(running=1, waiting=max(0, self.stat.get("waiting", 1) - 1))       # (the numbers are made again only after the pass: say now that it works)
             p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
+            before = self._made[1] if self._made[0] == p.name else 0
+            made = 0
+
+            def hear(stage: str, done: int, total: int):         # the whole book is one task: the pages say how far it is
+                nonlocal made
+                if stage.startswith("Rendering"):
+                    made = done
+                    self.stat["pages"] = [before + done, before + total + getattr(p, "_render_left", 0)]
             try:
-                with PG.silent():
+                with PG.silent(hear):
                     P.run(p, only_new=True, progress=False, nworkers=n, freeze=True, render_limit=RENDER_CHUNK_SCAN if scanning else RENDER_CHUNK,
-                          give_way=lambda: self.wanted() or self.user_paused or (not scanning and bool(self.engine_info()[2])))      # (a scan that begins meanwhile gets the machine)
+                          give_way=lambda: self._stop.is_set() or self.wanted() or self.user_paused or (not scanning and bool(self.engine_info()[2])))      # (a scan that begins meanwhile gets the machine)
                 # pages are left (the code or the settings changed since they were made): the task stays, and the next captures go first
                 p.db.execute("UPDATE tasks SET state=? WHERE id=?", ("wait" if getattr(p, "_render_left", 0) else "done", r["id"]))
+                self._made = (p.name, before + made) if getattr(p, "_render_left", 0) else ("", 0)
             except Exception as e:  # noqa: BLE001
-                p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
+                self._made = ("", 0)
+                if self._stop.is_set():                              # cut off because jbs closes: not a fault, the next start goes on with it
+                    p.db.execute("UPDATE tasks SET state='wait' WHERE id=?", (r["id"],))
+                else:
+                    p.db.execute("UPDATE tasks SET state='error', error=? WHERE id=?", (f"{type(e).__name__}: {e}"[:300], r["id"]))
             self._last_sync = 0.0
             return
         if ocr:
@@ -458,7 +474,7 @@ class Background:
         about as long as the next page needs to be turned: one after the other the text never had its turn, and hundreds of captures stayed without a page
         number. It lasts as long as the scan does, so settings and room are asked again all the time. With one worker (short of memory, on battery) the two take turns. Ends when nothing is left, or when somebody else needs the machine."""
         geo, last, read, broken = {}, "ocr", False, []
-        reader, reading = ThreadPoolExecutor(1), {}
+        reader, reading, begun = ThreadPoolExecutor(2), {}, 0.0
         self._last_sync = 0.0
         try:
             while True:
@@ -498,11 +514,12 @@ class Background:
                         except BrokenProcessPool:
                             broken.append((r, cid, h))
                             break
-                    if text and not reading:
+                    if text and (not reading or (len(reading) == 1 and n > 1 and time.monotonic() - begun > SLOW_READ_S)):
                         r = text[0]
                         cid = r["capture_id"]
                         p.db.execute("UPDATE tasks SET state='run' WHERE id=?", (r["id"],))
                         self._reading.add(cid)
+                        begun = time.monotonic()
                         reading[reader.submit(self._ocr_capture, p, s, cid, caps[cid], lamp)] = cid
                         last = "ocr"
                     if not geo and not reading:
@@ -603,15 +620,15 @@ class Background:
     # ---------- findings ----------
     def _store(self, p: Project, cid: int, kind: str, items: list[dict]):
         """Replace the findings of one kind for a capture; what was dismissed stays dismissed."""
-        old = {(r["part"], r["code"]): r["dismissed"] for r in
-               p.db.execute("SELECT part, code, dismissed FROM advice WHERE capture_id=? AND kind=?", (cid, kind))}
+        old = {(r["part"], r["code"]): r for r in p.db.execute("SELECT part, code, dismissed, params, created FROM advice WHERE capture_id=? AND kind=?", (cid, kind))}
         p.db.execute("DELETE FROM advice WHERE capture_id=? AND kind=?", (cid, kind))
         for it in items:
+            was, params = old.get((it.get("part", ""), it["code"])), json.dumps(it.get("params") or {}, default=float)
+            same = was is not None and was["params"] == params           # said before in the same words: it keeps its time, so a check since then still counts
             p.db.execute("INSERT OR IGNORE INTO advice(capture_id, kind, part, code, severity, message, action, params, label, dismissed, created)"
                          " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (cid, kind, it.get("part", ""), it["code"], it["severity"], it["message"], it["action"],
-                          json.dumps(it.get("params") or {}, default=float), it.get("label"),
-                          old.get((it.get("part", ""), it["code"]), 0), time.time()))
+                          params, it.get("label"), was["dismissed"] if was is not None else 0, was["created"] if same and was["created"] else time.time()))
 
     def _advice_page(self, p: Project, cid: int, plist: list, feats: list):
         """Turn the measurements of a fresh capture into retake advice.
@@ -770,7 +787,9 @@ class Background:
         for cid in {pg.capture_id for pg in pages}:
             self._store(p, cid, "book", per.get(cid, []))
         tmp = p.root / "cache" / "live_labels.tmp"
-        tmp.write_text(json.dumps({pg.key: lab for pg, (lab, _) in zip(pages, labels) if lab}))
+        # numbers only counted on past the last one that was read say nothing about missing pages: covers and advertisements lie there, and they are sorted later
+        end = max((i for i, (lab, c) in enumerate(labels) if lab and c >= 0.9), default=-1) + 1
+        tmp.write_text(json.dumps({pg.key: lab for pg, (lab, _) in zip(pages[:end], labels) if lab}))
         tmp.replace(p.root / "cache" / "live_labels.json")
         self._keep_labels(p, pages, labels)
 
@@ -788,14 +807,13 @@ class Background:
         pos_of = {}
         for i, pg in enumerate(p.pages(), 1):
             pos_of.setdefault(pg.capture_id, i)
-        rows = p.db.execute("SELECT * FROM advice WHERE dismissed=0 ORDER BY capture_id DESC, severity").fetchall()
+        rows, quiet = STANDING.notes(p, p.pages()), STANDING.quiet_kinds(p, set(pos_of))
         out = []
         for r in rows:
-            if r["capture_id"] not in pos_of:
-                continue
+            heavy = r["code"] in HEAVY or r["severity"] == "error"
             out.append({"id": r["id"], "scan": r["capture_id"], "pos": pos_of[r["capture_id"]], "part": r["part"], "kind": r["kind"],
                         "code": r["code"], "severity": r["severity"], "message": r["message"], "action": r["action"],
-                        "params": json.loads(r["params"] or "{}"), "label": r["label"], "heavy": r["code"] in HEAVY or r["severity"] == "error"})
+                        "params": r["params"], "label": r["label"], "heavy": heavy, "quiet": r["code"] in quiet and not heavy})
         return out
 
     @staticmethod

@@ -5,6 +5,8 @@ pages) → page numbers → PDFs → full text → report.
 
 ## Renewing only part of it
 
+If you like, this happens by itself: with the setting *Renew the finished files by themselves* (`auto_renew_files`, off at first) jbs renews what is out of date once nothing was edited for five minutes, never while you scan.
+
 The files fall into two groups: the **PDFs** (with what is made from the page pictures) and the **text files** (full text, contents, EPUB, tables, lists, extras). Each group notes how the book stood when it was last written, so the web interface can say what is behind and offer *Renew the PDFs only* or *Renew full text, contents and EPUB only*; on the command line `jbs export <p> --only pdf|text|stale`. The finished PDF blocks are kept between exports; the job says how many it made again. The report also names the files that were left as they were. Several books one after another: the *Queue* tab or `jbs export-all`.
 
 | File in `pdf/` | Contents |
@@ -35,11 +37,24 @@ uncounted plates are recognised. `label` overrides.
 **OCR corrections** fix typical confusions using the vocabulary of the book itself; the invisible text layer is built
 from the corrected text.
 
+## The size of the spine
+
+A spine is held up to the camera and so comes out larger than the book on the table. In the PDFs it gets the height of the cover; its picture keeps every pixel. A picture that shows only part of a spine is not stretched.
+
+## Empty pages
+
+Pages with nothing on them are left out of the finished PDFs and the CBZ. A page goes only when it was measured as blank, its finished picture shows no print and no word was read on it: a half title, a dedication, a stamp, a note of yours or a blacked-out area keeps it. The book in jbs keeps every page, the printed page numbers do not shift, and links or bookmarks to an empty page lead to the next one. The report names the pages. The preset *Archive* keeps the empty pages too, as do unaltered photographs and documents; *Leave out completely empty pages* in the export options switches it for a book.
+
 ## Table of contents
 Contents pages (up to 16) are detected by right-aligned, rising page numbers; the number column is read again row by
 row; entries get levels from indentation and numbering; targets come from page numbers, then from titles. All PDFs get
 nested bookmarks and clickable entries. Entries whose page is not scanned stay without link. If a page was missed,
 set its type to `toc`.
+
+**Numbered sections** (3.8.2) follow one another, and that is used to check the reading: "6.43" between 6.4.2 and 6.5 becomes 6.4.3, two lines that ran
+into one entry are told apart, and where a page number is unreadable or breaks the rising order, the section is looked for by its own heading, between
+the entries before and after it. If the heading stands on another page than the contents say, the link goes to the heading. An index far from the
+contents pages is not taken for a table of contents.
 
 **Contents without page numbers:** a page with the heading (Inhalt, Contents ...) and short title lines but no number column
 is recognised as well. Each title is searched on the pages after the previous entry (its first appearance is the chapter
@@ -75,6 +90,23 @@ The setting `reading_direction` (`rtl` for manga, Arabic or Hebrew books) is wri
 ## IIIF manifest
 
 For viewers of libraries and archives (Mirador, Universal Viewer): `./jbs export <p> --iiif-base https://example.org/books/<p>/` also writes `manifest.json` (IIIF Presentation 3.0) into the folder to hand on, with one canvas per page, the printed page numbers as labels, and title, author, year, publisher, ISBN, language and rights. IIIF needs absolute addresses, so give the web address where you will publish the folder. Put the `rights` field to a rights-statement address (for example `https://creativecommons.org/publicdomain/mark/1.0/`) to have it recorded as the manifest's `rights`.
+
+## Unaltered photo scan
+
+**Export > Paper > Unaltered photo scan** (setting `unaltered`) makes page pictures that are photographs of the pages and nothing else.
+
+| Done | Not done |
+|---|---|
+| straightened, cropped, set on the page of the book | no stains, specks, shadows, stamps, notes, fingers or clamps removed or filled in |
+| the light of the lamp evened out, as a smooth surface that does not follow stains | no paper clean-up, no fading of what shows through from the other side |
+| exposure, white balance, contrast and sharpness, one rule for the whole page | no colour added, no denoising, no watermark |
+| brightness, contrast, black point, tilt and corners set by hand | no erasing, painting, cropping, recolouring or words set anew by hand; those edits stay in the project and are only left out here |
+
+The PDFs (`ImageProcessing` in the metadata), the quality report and the processing record state this in one sentence, and name the pages for which it does not fully hold: **blacked-out areas stay black**, a fold-out, spine or map may be joined from several photographs, and so on. The variants *compact* and *paper structure removed* rebuild the paper behind the letters, so the colour PDF is written in their place. Black and white has only two tones by nature; it uses one threshold rule and removes no specks.
+
+Such pages look less tidy: the edge of the book, the mat and your thumb can be seen. The recognised text, the EPUB and the reflowed PDF are texts, not photographs; the sentence is about the page pictures.
+
+The sentence says what jbs did. It is not a legal proof and does not show what happened to a file afterwards; for that there are the [provenance seal](#provenance-seal) and the [master copy](#master-copy-and-sign-off) with the untouched captures.
 
 ## Provenance seal
 
@@ -169,7 +201,7 @@ The card **Metadata** in the Export view shows a few fields that nearly every bo
 
 **People** stand one per row, each with a role: author, editor of the book, translator, illustrator, foreword, publisher's editor, contributor. A handbook with a dozen authors is a dozen rows; lists and covers show the first name and "et al.". On the command line and in files from other programs several names are separated by `;` (`--author "Eva Meier; Hans Schulz"`). Older projects with commas between the names are read correctly.
 
-Where the book itself says something, a button appears under the field: title, subtitle and people from the title page; publisher, year, edition, place, ISBN, DOI, original title, translator and publisher's editor from the imprint; the ISBN also from the barcode on the back cover. One click takes the value over, **Fill empty fields** takes all of them; the project notes from which scan each came. Nothing is filled in unasked, and nothing is looked up on the internet. There is one suggestion per field, a second one only where two places in the book differ. A title is offered only with a second witness (people, publisher or edition on the same page, the same words on another page, or the name of the project), and year and publisher come from the imprint alone, never from a bibliography or an advertisement.
+Where the book itself says something, a button appears under the field: title, subtitle and people from the title page; publisher, year, edition, place, ISBN, DOI, original title, translator and publisher's editor from the imprint; the ISBN also from the barcode on the back cover. Where a book lists several numbers, the one of the printed edition is offered, and never that of the original a book was translated from. A name that one page reads differently is written the way most pages have it. One click takes the value over, **Fill empty fields** takes all of them; the project notes from which scan each came. Nothing is filled in unasked, and nothing is looked up on the internet. There is one suggestion per field, a second one only where two places in the book differ. A title is offered only with a second witness (people, publisher or edition on the same page, the same words on another page, or the name of the project), and year and publisher come from the imprint alone, never from a bibliography or an advertisement.
 
 **Letters, contracts and other documents** have a set of their own (the switch **Book / Document** at the top of the card; projects made with the material "Document" or "Many documents" start with it): title, sender, date, kind, number, language, keywords; recipient, shelf mark and the rest under **Add a field**. Sender, date, kind and number are read off the first page. In a project with many documents each document keeps its own name and fields in the list of documents.
 
