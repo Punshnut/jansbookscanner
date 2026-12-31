@@ -752,8 +752,18 @@ class Project:
         tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str))
         os.replace(tmp, self.root / "project.json")
 
+    def cover(self, pages: list[Page] | None = None) -> tuple[str | None, int]:
+        """The page shown for the book on the shelves: (its key, the time its straightened picture was made in ms, 0: not made yet)."""
+        pages = self.pages() if pages is None else pages
+        key = next((q.key for q in pages if q.overrides.get("mode") == "cover"), pages[0].key if pages else None)
+        try:
+            return key, (self.root / "cache" / "processed" / f"{key}_flat.jpg").stat().st_mtime_ns // 1_000_000
+        except OSError:
+            return key, 0
+
     def summary(self) -> dict:
         pages = self.pages()
+        cover = self.cover(pages)
         last = self.last_capture()
         return {
             "name": self.name, "path": str(self.root),
@@ -766,6 +776,6 @@ class Project:
             "group": self.get_meta("group") or self.name, "scan_label": self.get_meta("scan_label") or "", "multi_scan": bool(self.setting("multi_scan")), "created": self.get_meta("created") or "",
             **{k: self.get_meta(k) or "" for k in ("author", "subtitle", "year", "series", "keywords", "status")}, "by": PE.line(self.metadata()),
             "front": next((q.capture_id for q in pages if q.overrides.get("mode") == "cover"), pages[0].capture_id if pages else None),
-            "front_key": next((q.key for q in pages if q.overrides.get("mode") == "cover"), pages[0].key if pages else None),   # the straightened cover for thumbnails
+            "front_key": cover[0], "front_v": cover[1],   # the straightened cover for thumbnails
             "exported": FIN.exported(self.root), "return_by": self.setting("return_by"), "scan_range": self.setting("scan_range"),
         }

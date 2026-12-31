@@ -182,8 +182,8 @@ function groupTidy() {                                                    // the
   for (const tb of TABS.list) { if (done.has(tb.id)) continue; out.push(tb); done.add(tb.id); if (tb.gid) TABS.list.filter((q) => q.gid === tb.gid && !done.has(q.id)).forEach((q) => { out.push(q); done.add(q.id); }); }
   TABS.list = out; TABS.groups = TABS.groups.filter((g) => TABS.list.some((q) => q.gid === g.id));
 }
-function groupNew(tb) {
-  const name = prompt(t("Name of the group"), t("Group {n}", { n: TABS.gseq + 1 })); if (name === null) return;
+async function groupNew(tb) {
+  const name = await askText(t("Name of the group"), t("Group {n}", { n: TABS.gseq + 1 })); if (name === null) return;
   const g = { id: ++TABS.gseq, name: name.trim() || t("Group {n}", { n: TABS.gseq }), color: GCOLORS[TABS.groups.length % GCOLORS.length] };
   TABS.groups.push(g); tb.gid = g.id; groupTidy(); tabSave(); tabPaint();
 }
@@ -191,7 +191,7 @@ function groupMenu(gid, x, y) { ctxMenu(groupItems(gid), x, y); }
 function groupItems(gid) {
   const g = TABS.groups.find((q) => q.id === gid); if (!g) return [];
   return [
-    { label: t("Rename group …"), run: () => { const n = prompt(t("Name of the group"), g.name); if (n && n.trim()) { g.name = n.trim(); tabSave(); tabPaint(); } } },
+    { label: t("Rename group …"), run: async () => { const n = await askText(t("Name of the group"), g.name); if (n && n.trim()) { g.name = n.trim(); tabSave(); tabPaint(); } } },
     { label: g.collapsed ? t("Unfold group") : t("Fold group"), run: () => { g.collapsed = !g.collapsed; tabSave(); tabPaint(); } },
     { label: t("Next colour"), run: () => { g.color = GCOLORS[(GCOLORS.indexOf(g.color) + 1) % GCOLORS.length]; tabSave(); tabPaint(); } },
     { label: t("Ungroup"), run: () => { TABS.list.forEach((q) => { if (q.gid === gid) delete q.gid; }); groupTidy(); tabSave(); tabPaint(); } },

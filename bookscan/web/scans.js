@@ -6,7 +6,7 @@
 async function addScan(source, from) {
   const book = from || S.project; if (!book) return;
   const n = (S.info && S.info.scans ? S.info.scans.length : 1) + 1;
-  const label = prompt(t("Name of the new scan"), t("Scan {n}", { n })); if (label === null) return;
+  const label = await askText(t("Name of the new scan"), t("Scan {n}", { n })); if (label === null) return;
   let info;
   try { info = await api(`projects/${encodeURIComponent(book)}/scans`, "POST", { action: "add", label: label.trim(), source }); } catch { return; }
   await fillProjSel().catch(() => {});
@@ -22,7 +22,7 @@ function scanItems() {
     { label: t("Another scan with the camera"), run: () => addScan("scan") },
     { label: t("Another scan from photos or a PDF"), run: () => addScan("import") },
     "-", { label: t("Rename this scan …"), run: async () => {
-      const cur = (S.info && S.info.scans || []).find((m) => m.name === here), v = prompt(t("Name of the new scan"), scanLabel(cur && cur.label, 1)); if (v === null) return;
+      const cur = (S.info && S.info.scans || []).find((m) => m.name === here), v = await askText(t("Name of the new scan"), scanLabel(cur && cur.label, 1)); if (v === null) return;
       await api(`projects/${encodeURIComponent(here)}`, "PATCH", { metadata: { scan_label: v.trim() } }); await fillProjSel().catch(() => {}); await refreshInfo(); paintScanSwitch(); tabPaint && tabPaint();
     } },
     { label: t("Make this scan a book of its own"), off: !many, run: async () => { await api(`projects/${encodeURIComponent(here)}/scans`, "POST", { action: "detach" }); await fillProjSel().catch(() => {}); await refreshInfo(); paintScanSwitch(); tabPaint && tabPaint(); } },

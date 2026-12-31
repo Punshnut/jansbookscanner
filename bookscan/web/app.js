@@ -5,11 +5,14 @@ const $ = (s, r = document) => r.querySelector(s);
 const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstChild; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 /** Small line icons for square buttons (drawn in the text colour); the button itself keeps an aria-label and a title. */
-const ICONS = { lock: '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>', tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+const ICONS = { find: '<path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20"/>', read: '<path d="M12 6.5C10 5 7 4.6 4 5v13c3-.4 6 0 8 1.5 2-1.5 5-1.9 8-1.5V5c-3-.4-6 0-8 1.5zM12 6.5V19.5"/>', pages: '<path d="M4 4h6v7H4zM14 4h6v7h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>', camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/>', mark: '<path d="M7 4h10v16l-5-4-5 4z"/>', list: '<path d="M4 6h16M4 12h16M4 18h16"/>', disk: '<path d="M4 14l3-8h10l3 8v5H4zM4 14h16M16 16.5h.01"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', lock: '<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>', tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>', folder: '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
   undo: '<path d="M9 8L4 13l5 5M4 13h10a6 6 0 0 0 0-12h-2" transform="translate(0 2)"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 13l4 4L19 7"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>' };
 /** A time of day for a sentence. German says "16:20 Uhr", which needs the 24 hours whatever the browser is set to; every other language follows the browser. */
 const clockAt = (ms) => new Date(ms).toLocaleTimeString(document.documentElement.lang === "de" ? "de" : [], { hour: "2-digit", minute: "2-digit" });
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+// full text and EPUB are still beta, and so is what is made from the full text: one mark, the same everywhere
+const betaFile = (n) => /(\.epub|\.html|_fulltext\.(md|txt)|_chunks\.jsonl)$/.test(n);
+const betaBadge = () => `<span class="beta" title="${esc(t("Beta: full text and EPUB are still being refined. Check the result before you rely on it."))}">beta</span>`;
 const S = { project: localStorage.getItem("project") || null, view: "home", scan: { running: false }, jobs: [], pages: [], issues: [],
   info: null, shots: [], place: "append", sel: new Set(), selecting: false, monitor: false, advice: [], spoken: new Set(), bg: null };
 
@@ -67,7 +70,24 @@ const P = (p = "") => `projects/${encodeURIComponent(S.project)}${p ? "/" + p : 
 const need = () => { if (!S.project) { toast(t("Choose a project first"), "bad"); go("projects"); return false; } return true; };
 const scanId = (n) => "s" + String(n).padStart(6, "0");
 /** The cover as a picture tag: the straightened page, never the raw capture; without one (not processed yet) the tag removes itself. */
-const coverImg = (p, w = 360) => (p.front_key ? `<img loading="lazy" alt="" src="/api/projects/${encodeURIComponent(p.name)}/images/page/${encodeURIComponent(p.front_key)}?w=${w}" onerror="this.remove()">` : "");
+const coverSrc = (name, key, v, w) => `/api/projects/${encodeURIComponent(name)}/images/page/${encodeURIComponent(key)}?w=${w}&v=${v}`;
+const coverImg = (p, w = 360) => `<span class="cv" data-cover="${esc(p.name)}" data-w="${w}">${p.front_key ? `<img loading="lazy" alt="" src="${esc(coverSrc(p.name, p.front_key, p.front_v, w))}" onerror="this.remove()">` : ""}</span>`;
+/** A book has another cover, or the same one was made anew ({name: [key, version]}): every place on the screen that shows it takes the new picture as soon as it is loaded. */
+function showCovers(list) {
+  document.querySelectorAll(".cv[data-cover]").forEach((box) => {
+    const [key, v] = list[box.dataset.cover] || [], src = key && v ? coverSrc(box.dataset.cover, key, v, box.dataset.w) : "", now = box.querySelector("img");
+    if (!src || box.dataset.next === src || (now && now.getAttribute("src") === src)) return;      // not made yet: the old one stays until the new one is there
+    box.dataset.next = src; const img = new Image(); img.alt = "";
+    img.onload = () => { if (box.dataset.next !== src) return; img.classList.add("loaded"); box.replaceChildren(img); };
+    img.onerror = () => { if (box.dataset.next === src) delete box.dataset.next; };
+    img.src = src;
+  });
+}
+/** After a sleep or a lost connection: what the stream could not tell. */
+async function askCovers() {
+  if (document.hidden || !document.querySelector(".view.on .cv")) return;
+  const list = await askQuiet("projects"); if (list) showCovers(Object.fromEntries(list.map((p) => [p.name, [p.front_key, p.front_v]])));
+}
 /** The title of a book as people know it (not the folder name with its underscores); until the list is there, the folder name with spaces. */
 const niceName = (n) => String(n || "").replace(/_/g, " ");
 const bookTitle = (name) => ((S.titles && S.titles[name]) || niceName(name)) + (S.scanTag && S.scanTag[name] ? " · " + S.scanTag[name] : "");
@@ -178,7 +198,7 @@ function go(v) {
   S.view = v;
   document.body.classList.toggle("v-scan", v === "scan");
   document.body.classList.toggle("v-edit", v === "edit");
-  document.body.classList.toggle("v-pages", v === "pages");
+  for (const x of ["pages", "library", "projects", "issues", "export", "settings"]) document.body.classList.toggle("v-" + x, v === x);      // the views with a pane of their own: the window stands still
   setHash({ page: null });
   paintNav(v);
   document.querySelectorAll(".view").forEach((s) => s.classList.toggle("on", s.id === "v-" + v));
@@ -201,14 +221,35 @@ for (const id of ["#nav", "#subnav"]) $(id).addEventListener("click", (e) => { c
   new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(lock); } }).observe(document.body, { childList: true, subtree: true });
 }
 
-// a pane that fills the screen below its own top edge and scrolls inside (desktop, tablet and laptop sizes); the frame around it stays put
+// a pane that fills the screen below its own top edge and scrolls inside (desktop, tablet and laptop sizes); the frame around it stays put. It reaches from edge to
+// edge of the window (its contents keep their place), so that the wheel turns it beside the pages too and its scrollbar stands at the edge
 function fitPane(el) {
   if (!el) return;
   const fit = () => {
     if (!el.isConnected) return window.removeEventListener("resize", fit);
-    if (!matchMedia("(min-width:900px) and (min-height:560px)").matches) { el.style.maxHeight = ""; el.classList.remove("pane"); return; }
-    const top = el.getBoundingClientRect().top + window.scrollY - window.scrollY;     // distance from the top of the window
-    el.classList.add("pane"); el.style.maxHeight = Math.max(240, Math.round(innerHeight - top - 14)) + "px";
+    if (!matchMedia("(min-width:900px) and (min-height:560px)").matches) { el.style.maxHeight = el.style.height = el.style.marginInline = el.style.paddingInline = ""; el.classList.remove("pane"); return; }
+    const frame = document.body.getBoundingClientRect(), own = el.parentElement.getBoundingClientRect(), top = el.getBoundingClientRect().top;
+    const l = Math.max(0, own.left - frame.left), r = Math.max(0, frame.right - own.right), rtl = document.documentElement.dir === "rtl", se = rtl ? [r, l] : [l, r];
+    el.classList.add("pane"); el.style.height = Math.max(240, Math.round(innerHeight - top)) + "px";
+    el.style.marginInline = se.map((x) => -x + "px").join(" "); el.style.paddingInline = se.map((x) => x + "px").join(" ");
   };
   fit(); window.addEventListener("resize", fit); requestAnimationFrame(fit); setTimeout(fit, 400);
+}
+/** The wheel over the head, the tools or an empty edge turns what the view shows: whoever scrolls means the list, wherever the pointer rests. */
+document.addEventListener("wheel", (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.shiftKey || !e.deltaY || !$("#modal").classList.contains("hidden") || document.body.classList.contains("closing-on")) return;
+  const pane = $(".view.on .pane"); if (!pane || pane.contains(e.target)) return;
+  for (let n = e.target; n && n !== document.body; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;      // it has a scroll of its own
+  pane.scrollTop += e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? pane.clientHeight : 1);
+}, { passive: true });
+/** The bar of the window would run beside the head too, which stands still. A slim mark beside the contents says where you are, while you scroll. */
+{
+  const rail = el('<div id="rail" aria-hidden="true"><i></i></div>'); document.body.append(rail); let gone = 0;
+  document.addEventListener("scroll", (e) => {
+    if (e.target !== document) return;
+    const d = document.scrollingElement, all = d.scrollHeight, see = d.clientHeight; if (all <= see + 4) return;
+    const head = $("header").offsetHeight, room = see - head, size = Math.max(36, room * see / all); rail.style.top = head + "px";
+    rail.firstChild.style.height = size + "px"; rail.firstChild.style.transform = `translateY(${(room - size) * Math.min(1, Math.max(0, d.scrollTop / (all - see)))}px)`;
+    rail.classList.add("on"); clearTimeout(gone); gone = setTimeout(() => rail.classList.remove("on"), 900);
+  }, { passive: true });
 }

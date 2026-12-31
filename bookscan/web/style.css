@@ -289,9 +289,6 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid
 .sheet .words ::selection{background:color-mix(in srgb,var(--acc) 33%,transparent);color:transparent}
 :root[data-theme=dark] .sheet img{filter:brightness(.88)}
 /* shelf */
-.shelf{display:flex;flex-wrap:wrap;gap:18px;margin-bottom:18px}.book{width:150px;margin:0;display:flex;flex-direction:column;gap:6px}
-.book img,.book .nocover{width:150px;height:200px;object-fit:cover;border-radius:var(--r);background:var(--panel2);box-shadow:var(--shadow);cursor:pointer}
-.book figcaption{display:flex;flex-direction:column;gap:4px;font-size:13px}.book figcaption .b{padding:3px 8px;font-size:12px}
 .refused{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:12px}.refused figure{margin:0}.refused img{width:100%;border-radius:var(--r)}
 .refused figcaption{display:flex;flex-direction:column;gap:6px;font-size:13px;margin-top:4px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.pair figure{margin:0}.pair img{width:100%;max-height:64vh;object-fit:contain}
@@ -322,7 +319,6 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid
 .donut::after{content:attr(data-pct);width:32px;height:32px;border-radius:50%;background:var(--panel);display:grid;place-items:center;font-size:10px}
 
 /* ---- messages: they float or sit in their own column, the page never moves ---- */
-html{scrollbar-gutter:stable}
 .stack{position:fixed;right:18px;bottom:18px;z-index:30;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
 .tcard{pointer-events:auto;display:flex;gap:10px;align-items:center;max-width:min(440px,calc(100vw - 36px));background:var(--panel2);box-shadow:var(--shadow);padding:10px 14px;border-radius:var(--r);border-left:4px solid var(--line);animation:tin .3s var(--ease)}
 .tcard.ok{border-left-color:var(--ok)}.tcard.warn{border-left-color:var(--warn)}.tcard.bad{border-left-color:var(--bad)}
@@ -512,7 +508,6 @@ h3[data-fold]+.card:not(.shut){animation:viewin .18s var(--ease)}
 .burnwarn{border-left:5px solid var(--bad);padding:8px 12px;background:var(--hbad);border-radius:var(--r)}
 
 /* ---- the top bar holds still: logo and groups stay where they are, with one row or two ---- */
-html{scrollbar-gutter:stable}
 header{align-items:flex-start}
 .brand,header>.status{min-height:42px;align-items:center;align-content:center}
 #subnav{min-height:33px}
@@ -823,7 +818,6 @@ label:not(.chk):not(.sw):has(>input[type=checkbox]),label:not(.chk):not(.sw):has
 }
 @media(max-width:900px){.qgrid{grid-template-columns:minmax(0,1fr)}}
 .xopts{margin-top:calc(var(--u)*1.5);padding-top:calc(var(--u)*1.5);box-shadow:inset 0 1px 0 var(--line);gap:var(--u) calc(var(--u)*3)}
-.xbtns>.b.pri{margin-inline-start:auto}
 
 /* square icon buttons (trash, folder, close) and tidy button rows */
 button.b.ic,a.b.ic{padding:0;width:var(--h);height:var(--h);min-width:var(--h);flex:none}
@@ -833,7 +827,6 @@ button.b.ic.sm{width:28px;height:28px;min-width:28px;padding:0}.b.ic.sm .ico{wid
 .proj .acts{display:flex;flex-wrap:wrap;gap:var(--u)}
 .proj .acts .b.pri{flex:1 1 100%}.proj .acts .b:not(.ic):not(.pri){flex:1 1 0;min-width:72px;width:auto}
 .proj .acts .b.ic{width:var(--h)}
-.book figcaption{flex-direction:column}.book figcaption .b.ic{align-self:flex-start}
 .ed-item .b.ic{padding:0}.tescroll td .b.ic{vertical-align:middle}
 .qa .b.ic{min-width:var(--h)}
 #dDel{margin-inline-start:0}
@@ -843,7 +836,6 @@ button.b.ic.sm{width:28px;height:28px;min-width:28px;padding:0}.b.ic.sm .ico{wid
 .stickytools input,.stickytools select{height:32px;padding-block:3px;font-size:14px}
 .stickytools label{font-size:14px;gap:6px}.stickytools h2{font-size:24px}
 #findQ{width:150px}#goPg{width:64px!important}
-.xbtns{flex-wrap:wrap;gap:6px}.xbtns .b{padding:6px 12px;font-size:14px;min-height:34px}.xbtns .b.pri{padding-inline:18px}
 #v-export>.row>.b,#v-export>.row.tools .b{padding:6px 12px;font-size:14px;min-height:34px}
 /* the reading bar is a tool row too */
 .readbar .b,.readbar .seg button{padding:5px 11px;font-size:14px;min-height:32px}.readbar input{height:32px;padding-block:3px;font-size:14px}
@@ -863,13 +855,9 @@ label.sw{display:block;margin:0;padding:0;border:0;border-radius:0;line-height:0
 .proj .acts .b.ic{flex:none;width:var(--h)}
 .proj:not(.rc) .pcard{align-items:center}
 /* library card: the edit button and the bin share one line */
-.book figcaption>.row{display:flex;flex-wrap:nowrap;gap:6px;align-items:center}
-.book figcaption>.row .b:not(.ic){flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;text-align:center}
-.book figcaption>.row .b.ic.sm{width:var(--h);height:30px;min-width:var(--h);flex:none}
 #plist{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}@media(max-width:480px){#plist{grid-template-columns:minmax(0,1fr)}}
 .proj .acts .b.pri{min-width:130px}
 .proj .acts{align-items:stretch}.proj .acts .b{min-height:var(--h);white-space:nowrap}.proj .acts .b.ic{height:auto}.proj .acts .b.pri{min-width:max-content;padding-inline:16px}
-.book figcaption>.row{align-items:stretch}.book figcaption>.row .b.ic.sm{height:auto}
 /* tabs: several books open in one window */
 .tabs{flex:1 1 100%;display:flex;align-items:flex-end;gap:2px;overflow-x:auto;scrollbar-width:none;margin:2px 0 -10px;padding-top:4px;border-top:1px solid var(--line)}
 .tabs::-webkit-scrollbar{display:none}
@@ -930,14 +918,13 @@ body.split .drawer{right:calc(var(--pane) + 10px)}
 .scanrows{display:flex;flex-direction:column;margin-top:10px;border-top:1px solid var(--line)}
 .scanrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 0;border-bottom:1px solid var(--line)}.scanrow .btns{display:flex;gap:6px;margin-inline-start:auto;align-items:center}.scanrow .sl{font-weight:600;min-width:84px}.scanrow .sl small{font-weight:400;color:var(--dim);margin-inline-start:4px}
 .scanrow .hint{white-space:nowrap}.scanrow .b.sm{padding:3px 10px;font-size:13px;min-height:28px}
-.book .chips{display:flex;flex-wrap:wrap;gap:4px}.book .chips .b{padding:2px 8px;font-size:12px}
 @media(max-width:700px){.scansw{margin-inline-start:0}}
 .grp.folded{opacity:.85;box-shadow:inset 0 0 0 2px #fff6}
 .outline .ol{display:flex;flex-direction:column;max-height:70vh;overflow:auto}.olrow{display:flex;align-items:center;gap:8px;border-radius:3px;padding-block:1px}.olrow:hover{background:var(--panel2)}.olgo{flex:1;display:flex;justify-content:space-between;gap:14px;text-align:start;border:0;background:none;color:var(--fg);font:inherit;padding:5px 0;cursor:pointer;min-width:0}.olgo small{color:var(--dim);flex:none}.olc{display:flex;gap:3px;flex:none;opacity:.35}.olrow:hover .olc,.olrow:focus-within .olc{opacity:1}.olrow.gone .olgo{text-decoration:line-through;color:var(--dim)}
 .olgo{align-items:center}
 
 /* the options of the export: presets, groups, search */
-.xpanel{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+.xpanel{margin:0}
 .xhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:8px}.xchips{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto}
 .chipb{border:0;border-radius:14px;background:var(--panel2);color:var(--fg);padding:4px 12px;font:inherit;font-size:13.5px;cursor:pointer}.chipb:hover{background:var(--line)}.chipb.on{background:var(--acc);color:var(--accfg)}.chipb:disabled{cursor:default}
 .xhead input[type=search]{flex:0 1 240px;height:32px}
@@ -995,11 +982,11 @@ details.news{margin-top:22px}details.news summary{cursor:pointer;color:var(--dim
 .hbook .hmeta{opacity:.75}
 .hhead{display:flex;align-items:baseline;gap:14px;margin:22px 0 10px}.hhead h3{margin:0}.hhead a{font-size:14px}
 .hrecent{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
-.hrows{display:flex;flex-direction:column}.hrow{display:grid;grid-template-columns:34px minmax(0,2fr) minmax(0,1fr) 150px 90px 230px;align-items:center;gap:14px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer}
+.hrows{display:flex;flex-direction:column}.hrow{display:grid;grid-template-columns:34px minmax(0,2fr) minmax(0,1fr) 150px 90px 130px 290px;align-items:center;gap:14px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer}
 .hrow:hover{background:var(--panel)}.hthumb{width:34px;height:44px;padding:0;border:0;background:var(--line);border-radius:2px;overflow:hidden;cursor:pointer}.hthumb img{width:100%;height:100%;object-fit:cover;display:block}
 .hrow .htitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .hauth{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .hst.never,.hrow .hst.behind{color:var(--warn)}.hrow .hst.current{color:var(--ok)}
-.hrow .hacts{margin:0;opacity:0;transition:opacity .15s}.hrow:hover .hacts,.hrow:focus-within .hacts{opacity:1}
-@media (max-width:760px){.hrow{grid-template-columns:34px minmax(0,1fr) auto}.hrow .hauth,.hrow .hacts,.hrow .hint:nth-of-type(3){display:none}}
+.hrow .hacts{margin:0;flex-wrap:nowrap;justify-content:flex-end;opacity:0;transition:opacity .15s}.hrow:hover .hacts,.hrow:focus-within .hacts{opacity:1}
+@media (max-width:760px){.hrow{grid-template-columns:34px minmax(0,1fr) auto}.hrow .hauth,.hrow .hacts,.hrow .hpg,.hrow .plc{display:none}}
 .hnew{margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}.hnew ul{columns:2 320px;gap:28px;padding-left:18px;color:var(--dim)}
 
 
@@ -1379,13 +1366,13 @@ body{min-height:100vh;display:flex;flex-direction:column}main{flex:1 0 auto;widt
 /* export: the metadata in two columns, the preview card slim - the buttons and options stay on the first screen */
 @media(min-width:900px){
   #v-export .set{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 12px}
-  #v-export>.card:first-of-type,#v-export .card:has(>ul.steps){padding:10px 16px}
+  #v-export .libbody>.card:first-of-type,#v-export .card:has(>ul.steps){padding:10px 16px}
   #v-export ul.steps{display:flex;flex-wrap:wrap;gap:4px 22px;margin:4px 0 0}
 }
 .pane{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px}
 
 /* no second scrollbar: while a view has its own scrolling pane the page itself stands still; behind the closing screen nothing scrolls either */
-@media(min-width:900px) and (min-height:560px){html:has(body.v-pages){overflow:hidden}body.v-pages footer,body.v-pages #links{display:none}}
+@media(min-width:900px) and (min-height:560px){html:has(body:is(.v-pages,.v-library,.v-projects,.v-issues,.v-export,.v-settings)){overflow:hidden}body:is(.v-pages,.v-library,.v-projects,.v-issues,.v-export,.v-settings) #links{display:none}}
 html:has(body.closing-on){overflow:hidden}
 .closing{overflow:hidden;overscroll-behavior:contain;touch-action:none}
 html:has(#modal:not(.hidden)){overflow:hidden}
@@ -1784,3 +1771,61 @@ html:has(#modal:not(.hidden) .sm-foot) #renew{visibility:hidden}
 .ed-opt{display:flex;flex-direction:column;gap:7px;min-width:0}.ed-opt>*{flex-shrink:0}
 /* a high window: the tools scroll, the list and the buttons under it stay in sight */
 @media(min-width:900px) and (min-height:560px){#v-edit .ed-side{overflow:hidden}.ed-opt{flex:1 1 0;min-height:0;overflow:hidden auto;margin-right:-6px;padding-right:6px;scrollbar-gutter:stable}#v-edit .ed-side>.ed-ly{flex:0 1 auto;max-height:46%;min-height:0}#v-edit .ed-ly .ed-list{max-height:none;flex:0 1 auto;min-height:0}.ly-h,.ly-bar{flex:none}#v-edit .ed-side>.ed-acts{margin-top:0}}
+
+/* ---- the shelves (library.js): one bar, cards and rows of one size. Nothing depends on how long a title is or whether a picture has come */
+@media(min-width:900px) and (min-height:560px){html{scrollbar-width:none}html::-webkit-scrollbar{display:none}}        /* the window has no bar of its own: it would run beside the head, which stands still (see #rail) */
+#rail{position:fixed;inset-inline-end:2px;z-index:4;width:6px;pointer-events:none;opacity:0;transition:opacity var(--m-slow)}#rail.on{opacity:1}#rail i{display:block;width:100%;border-radius:3px;background:color-mix(in srgb,var(--dim) 55%,transparent)}
+@media(max-width:899px),(max-height:559px){#rail{display:none}}
+.plc{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--dim);font-size:12.5px}.plc .ico{width:14px;height:14px;flex:none}.plc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.libtop{padding-bottom:12px}.libbar{--lh:34px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}.lbl,.lbr{display:flex;align-items:center;gap:8px;min-width:0}.lbl{flex:1 1 640px}.lbr{margin-inline-start:auto}
+.libbar :is(input,select,.b,.seg):is(*,#x){height:var(--lh);min-height:0;min-width:0;margin:0;font-size:14px;box-sizing:border-box}.libbar :is(input,select){padding-block:0}.libbar .b{display:inline-flex;align-items:center;justify-content:center;padding:0 12px;white-space:nowrap}.libbar .b.ic{width:var(--lh);padding:0}
+.libbar input[type=search]{flex:1 1 190px;max-width:300px;min-width:150px}.libbar select{width:auto;max-width:176px;text-overflow:ellipsis}.libbar select.set{background-color:var(--blue-soft);color:var(--blue-ink);border-color:var(--acc)}
+.libbar .seg button{height:100%;padding:0 9px;display:grid;place-items:center}.libsort{display:inline-flex;gap:2px}#libN{white-space:nowrap;font-variant-numeric:tabular-nums}
+.libbody{box-sizing:border-box;padding-block:2px 18px}.lgroup{margin:22px 0 10px}.lgroup:first-child{margin-top:4px}
+.lgrid.cover{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--cw,212px)),1fr));gap:18px}
+.lbook{box-sizing:border-box;min-width:0;cursor:pointer;background:var(--panel);border-radius:var(--r);transition:box-shadow var(--m-fast)}.lgrid.cover .lbook{display:flex;flex-direction:column;gap:4px;padding:10px;box-shadow:var(--shadow)}
+.lbook.here{box-shadow:inset 0 0 0 2px var(--acc)}.lgrid.cover .lbook:hover{box-shadow:0 2px 4px #0002,0 8px 20px #0002}.lgrid.cover .lbook.here:hover{box-shadow:inset 0 0 0 2px var(--acc),0 8px 20px #0002}
+.lcover{display:block;width:100%;padding:0;border:0;border-radius:2px;overflow:hidden;cursor:pointer;background:var(--panel2);aspect-ratio:3/4}.lcover img{background:none!important;display:block;width:100%;height:100%;object-fit:contain}.work .lcover{aspect-ratio:4/3}
+.lbook .lt{display:flex;flex-direction:column;min-width:0}.lbook .lt b{font-family:var(--serif);font-size:16px;line-height:20px}
+.lgrid.cover .lt b{height:40px;margin-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.lbook .hint{font-size:13px}.lbook .l1{display:flex;align-items:center;gap:6px;height:20px;line-height:20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.lbook .l2{display:flex;justify-content:space-between;align-items:center;gap:8px;height:22px}.lbook .l2>*{min-width:0}.lbook .l2>:first-child{flex:0 1 auto}.lbook .l2>.plc{flex:0 1 auto;max-width:55%}
+.lst{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12.5px;color:var(--dim)}.lst span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lst i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line)}.lst.ok i{background:var(--ok)}.lst.warn i{background:var(--warn)}.lst.run i{background:var(--acc)}.lst.queued i{background:none;box-shadow:inset 0 0 0 2px var(--acc)}
+.lscans{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border:0;color:inherit;cursor:pointer;font-size:12px}.lscans .ico{width:13px;height:13px}
+.lacts{display:flex;align-items:center;gap:4px;min-width:0}.lgrid.cover .lacts{margin-top:6px}.lacts .b.b.b{height:32px;min-height:0;min-width:0;margin:0;padding:0 8px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13.5px}.lgrid.cover .lacts .b{flex:1 1 0}.lgrid.cover .lacts .b.pri{flex:2.6 1 0}.lbook .lacts .b.ic{padding:0;min-width:0;width:auto}.lacts .b.set{color:var(--acc)}.lacts .b.set .ico path{fill:currentColor}
+.lgrid.list{display:flex;flex-direction:column;gap:2px}.lhead,.lgrid.list .lbook{display:grid;grid-template-columns:36px minmax(160px,1fr) 150px 140px 56px 72px 84px 40px 216px;align-items:center;gap:14px;padding:5px 10px}.lgrid.list .lbook{height:58px}.lgrid.list.work .lbook .lacts .b.pri{flex:1;padding:0 6px;min-width:0}.lgrid.list .lacts .b.pri .ico{display:none}
+.lgrid.list .lcover{width:36px;height:48px;aspect-ratio:auto}.lgrid.list .lt :is(b,.hint){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:21px}.lgrid.list .lbook:hover{background:var(--panel2)}.lbook .num,.lhead .num{text-align:end;justify-content:flex-end;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}.lgrid.list .lbook .lacts .b.ic{width:32px;flex:none}.ld{white-space:nowrap}
+.lhead{background:none;cursor:default;padding-block:0 4px}.lhead button{display:flex;align-items:center;gap:3px;height:26px;padding:0;border:0;background:none;color:var(--dim);font-size:12.5px;cursor:pointer;white-space:nowrap}.lhead button.on{color:var(--fg);font-weight:600}.lhead .ico{width:12px;height:12px}
+.lhits{margin-bottom:18px}.lhit{padding:10px 0}.lhit .row{margin-bottom:4px}.lhit img{max-width:100%}
+@media(max-width:1180px){.lhead,.lgrid.list .lbook{grid-template-columns:36px minmax(130px,1fr) 130px 120px 50px 66px 216px;gap:10px}.lgrid.list .ld,.lgrid.list .lsc,.lhead [data-col=recent],.lhead>span:not(:first-child):not(:last-child){display:none}}
+@media(max-width:899px){.libbar{--lh:38px}.libbar input[type=search]{flex:1 1 100%;max-width:none}.lgrid.cover{gap:12px}.lgrid.cover .lacts .b.b.b{height:38px}.work .lacts .b.pri span{display:none}.lhead{display:none}.lgrid.list .lbook{grid-template-columns:36px minmax(0,1fr) auto}.lgrid.list .lbook>:is(.lst,.plc,.num,.duel){display:none}.lgrid.list .lacts .b:not(.more):not([data-a=read]):not(.pri){display:none}}
+/* the overview of the pages: the same bar; every picture has its frame before it has come, so nothing moves while they load */
+.libbar input[type=number]{flex:none;width:72px}.libbar .b.on{background:var(--acc);color:var(--accfg)}.libbar .hidden{display:none}.libbar .seg button{font-size:14px;white-space:nowrap}
+.libtop .legend .lb{line-height:16px;height:16px;padding-block:0;flex:none}.libtop .legend{display:flex;flex-wrap:nowrap;align-items:center;gap:0 8px;margin-top:8px;height:22px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#v-pages .libtop{padding-bottom:8px}#pgrid{grid-auto-rows:max-content}#pgrid.pane{align-content:start;padding-block:3px 18px;box-sizing:border-box}
+#pgrid .pg .imgw{position:relative;aspect-ratio:.68;overflow:hidden}#pgrid .pg .imgw>img{width:100%;height:100%;min-height:0;object-fit:contain}#pgrid[data-kind=page] .pg .imgw>img.loaded{background:var(--panel2)!important}
+#pgrid .pg .t{align-items:center;gap:8px;white-space:nowrap}.pg .ptx{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+#pgrid[data-size="m"] .pg{contain-intrinsic-size:auto 262px}#pgrid[data-size="l"] .pg{contain-intrinsic-size:auto 430px}
+#v-issues td{vertical-align:middle}#v-issues table .b{min-height:28px;padding:2px 10px;font-size:13px}#v-issues ul.steps li .b{min-height:26px;padding:1px 9px;font-size:13px;vertical-align:baseline}
+@media(min-width:900px) and (min-height:560px){body:is(.v-pages,.v-library,.v-projects,.v-issues,.v-export,.v-settings) main{padding-bottom:0}}        /* the pane reaches down to the edge of the window */
+@media(min-width:761px) and (max-width:1099px){.hrow{grid-template-columns:34px minmax(0,1.4fr) minmax(0,1fr) 140px 80px 270px;gap:10px}.hrow .plc{display:none}}
+.hrow .hst.empty{padding:0;text-align:start}
+@media(max-width:899px){.lbl,.lbr{flex-wrap:wrap;flex:1 1 100%}.libbar select{flex:1 1 130px;max-width:none}.libbar .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}.libbar .seg button{flex:none}.libsort{flex:1 1 170px}#findQ.b,.libbar #findQ{width:auto}}
+.cv{display:contents}.hcover .cv:empty{display:block;width:100%;height:100%;background:var(--line)}
+/* the slider for the size of the covers; a small card keeps the buttons that fit, the rest is in its menu */
+.libbar #libSize{flex:none;width:110px;padding:0;border:0;background:none;min-height:0}.libbar #libSize.off{visibility:hidden}
+.lgrid.cover .lbook{container-type:inline-size}
+@container (max-width:215px){.lacts .b.b.b[data-a=files]{display:none}}
+@container (max-width:178px){.lacts .b.b.b[data-a=status],.lacts .b.b.b.pri span{display:none}.lgrid .l2 .plc span{display:none}}
+@container (max-width:138px){.lacts .b.b.b[data-a=export]{display:none}}
+/* check, export and settings in the same frame: the bar stands still, only the contents below move */
+.pane .sxnav{top:0;max-height:100%}.sxbar .seg button{height:100%}.libtop .sxsub{margin:6px 0 0}#v-settings .libtop{padding-bottom:8px}#iN{white-space:nowrap;font-variant-numeric:tabular-nums}.libbody>:first-child{margin-top:0}
+.pane{scrollbar-gutter:stable}
+/* several books at once: the bar changes, the cards stay where they are */
+.picking .lbook[data-proj]{cursor:pointer}.picking .lbook[data-proj] *{pointer-events:none}.lbook.picked{outline:3px solid var(--acc);outline-offset:-1px}.lpick .b.ic{font-size:18px}#pickN{white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+.away .lbook{opacity:.55;cursor:default}.away .lcover{background:var(--line);display:block}
+.askd{border:0;border-radius:var(--r);background:var(--panel);color:var(--fg);padding:22px;width:min(440px,calc(100vw - 32px));box-shadow:0 18px 60px #0006}.askd::backdrop{background:#0007}.askd h3{margin:0 0 6px}.askd p{margin:0 0 6px}.askd label{display:block;margin-top:12px;font-size:14px}.askd input{display:block;width:100%;margin-top:5px;box-sizing:border-box}.askd .row{justify-content:flex-end;gap:8px;margin-top:20px}
+#sndGone{display:none}body.v-scan #sndGone{display:block;position:fixed;z-index:60;inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100vw - 32px);bottom:18px;padding:12px 18px;border-radius:var(--r);background:var(--panel);color:var(--fg);border:2px solid var(--warn);box-shadow:0 8px 30px #0004;font-weight:600}
+
+/* a feature that is still beta (full text, EPUB): a tiny square word raised next to its name */
+.beta{display:inline-block;margin-left:4px;padding:0 3px;border-radius:var(--r);background:var(--yellow-soft);color:var(--yellow-ink);font:600 9px/12px system-ui,sans-serif;letter-spacing:.02em;text-transform:none;vertical-align:.5em}
+h3 .beta{margin-right:auto}

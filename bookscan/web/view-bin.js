@@ -12,6 +12,35 @@ function askConfirm({ title, text, yes, danger = false }) {
   });
 }
 
+/** A small window with one or more fields instead of the question of the browser: resolves {id: text}, or null when it is left. It lies on top of everything, also of the page window. */
+function askFields({ title, text = "", fields, yes = t("Save") }) {
+  return new Promise((resolve) => {
+    const from = document.activeElement, d = el(`<dialog class="askd" aria-labelledby="askdT"><form method="dialog"><h3 id="askdT">${esc(title)}</h3>${text ? `<p class="hint">${esc(text)}</p>` : ""}
+      ${fields.map((f, i) => `<label>${fields.length > 1 || f.label !== title ? esc(f.label) : ""}<input name="${esc(f.id)}" value="${esc(f.value == null ? "" : f.value)}" placeholder="${esc(f.hint || "")}" aria-label="${esc(f.label)}" autocomplete="off" ${f.number ? 'inputmode="numeric"' : ""} ${f.list && f.list.length ? `list="askdL${i}"` : ""}></label>${f.list && f.list.length ? `<datalist id="askdL${i}">${f.list.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : ""}`).join("")}
+      <div class="row"><button type="button" class="b" data-no>${esc(t("Cancel"))}</button><button class="b pri">${esc(yes)}</button></div></form></dialog>`);
+    const done = (v) => { d.remove(); if (from && from.isConnected) from.focus(); resolve(v); };
+    d.onkeydown = (e) => e.stopPropagation(); d.oncancel = (e) => { e.preventDefault(); done(null); }; d.querySelector("[data-no]").onclick = () => done(null);
+    d.onclick = (e) => { if (e.target === d) done(null); };
+    d.querySelector("form").onsubmit = (e) => { e.preventDefault(); done(Object.fromEntries(fields.map((f) => [f.id, d.querySelector(`[name="${f.id}"]`).value]))); };
+    document.body.append(d); d.showModal(); d.querySelector("input").select();
+  });
+}
+/** One text, like prompt(): the words, or null. */
+const askText = async (title, value = "", more = {}) => { const r = await askFields({ title, fields: [{ id: "v", label: title, value, ...more }] }); return r && r.v; };
+/** Series and tags of one book, or of several at once: there an empty field changes nothing, and tags are added to those a book has. */
+async function askSeries(books) {
+  const all = (await askQuiet("projects")) || [], many = books.length > 1, mine = books.map((n) => all.find((x) => x.name === n) || { name: n }), one = mine[0], split = (x) => String(x || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const r = await askFields({ title: t("Series and tags"), text: many ? t("Empty fields stay as they are.") : bookTitle(one.name), fields: [
+    { id: "series", label: t("Series"), value: many ? "" : one.series, list: [...new Set(all.map((x) => x.series).filter(Boolean))].sort() },
+    { id: "tags", label: many ? t("Tags to add, separated by commas") : t("Tags, separated by commas"), value: many ? "" : one.keywords }] });
+  if (!r) return false;
+  for (const b of mine) {
+    const body = many ? { ...(r.series.trim() ? { series: r.series.trim() } : {}), ...(r.tags.trim() ? { keywords: [...new Set([...split(b.keywords), ...split(r.tags)])].join(", ") } : {}) } : { series: r.series.trim(), keywords: r.tags.trim() };
+    if (Object.keys(body).length) await api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata: body });
+  }
+  return true;
+}
+
 /** Put a book into the bin (from the project overview or the library). */
 async function binBook(name, title) {
   const ok = await askConfirm({ title: t("Put \"{name}\" into the bin?", { name: title || niceName(name) }), text: t("The book stays where it is on the disk and can be taken out of the bin again."), yes: t("Put into the bin") });

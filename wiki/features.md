@@ -24,7 +24,7 @@ jansbookscanner is meant for both: someone who scans **one book or one huge docu
 | **Scientific books** | Sideways tables and charts are turned upright; tables with rules become rows and columns (Markdown, CSV, EPUB); formulas are pictured, or LaTeX with an engine of your choice. | [Science](science.md) |
 | **Three searchable PDFs** | Colour, gray and black/white with a text layer, identical metadata, page labels and bookmarks. | [Export](export.md) |
 | **Clickable contents** | The table of contents is found and linked, with or without page numbers. | [Export](export.md#table-of-contents) |
-| **Full text and EPUB** | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
+| **Full text and EPUB** (beta) | Paragraphs instead of lines, hyphenation resolved, joined across pages. Search all your books with one command. | [Command line](command-line.md) |
 | **Page editor** | Highlight, note, black out, erase, picture and crop areas, brightness, contrast, tilt and corners per page; correct words, set words into the picture in the look of the book, recolour text, pictures or one colour over the whole book; drawn as they will look, with a one-page preview and approve-and-next. Hold the right mouse button and the tools stand around the pointer. | [Web UI](web-ui.md#the-page-editor) |
 | **Menus where you are** | A right click (or a long press) on almost everything offers what fits: run an export again differently, copy finished files to another disk, change several pages at once. | [Web UI](web-ui.md#menus-on-the-right-mouse-button) |
 | **Nothing thrown away** | Pictures the automatic mode did not take are kept and looked at again on every export. | [Scanning](scanning.md#which-page-is-this) |
@@ -145,7 +145,7 @@ sheets has not been measured yet.
 | understand a warning | [Checks](checks.md) |
 | script it | [API](api.md) |
 | help with code or translations | [Development](development.md) |
-| **The project as one file** | `jbs pack` / Export > Save project as one file: raw pictures, corrections and notes with checksums; `jbs unpack` restores without overwriting. | [Export](export.md) |
+| **The project as one file** | `jbs pack` / Export > ⋯ > Save project as one file: raw pictures, corrections and notes with checksums; `jbs unpack` restores without overwriting. | [Export](export.md) |
 | **The pictures of the book** | Every export also writes the pictures as files of their own, with their captions (`<name>_figures.md`). | [Export](export.md) |
 | **Read and cite** | Book > Read: the pages as they are, text can be selected and copied with its source and page number, on request with a link that opens the finished PDF at this page. | [Web UI](web-ui.md) |
 | **Black out** | Areas are overwritten in the page itself, before text recognition: nothing of them is in any export. Raw pictures stay with you. | [Export](export.md) |

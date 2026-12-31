@@ -2,8 +2,7 @@
 // Start: shelf and projects in one view. Every book is a card with its cover and what is to do with it; the filters and the
 // grouping answer "what was I at", "what is behind" and "where is that book" without a second list.
 
-const HOME = Object.assign({ q: "", filter: "all", sort: "recent", group: "none", look: "cover" }, JSON.parse(localStorage.getItem("homeView") || "{}"));
-const homeSave = () => localStorage.setItem("homeView", JSON.stringify({ filter: HOME.filter, sort: HOME.sort, group: HOME.group, look: HOME.look }));
+const HOME = { q: "" };
 
 /** The state of a book for the filters: the worst of its scans (never exported < behind < up to date), and whether a task runs. */
 function homeState(items, cand, jobs) {
@@ -16,31 +15,14 @@ function homeState(items, cand, jobs) {
   return { state, running: !!lead, phrase: lead ? jobPhrase(lead, lead.state === "queued" ? queuePlace(lead, jobs) : 0) : "", queued: !!lead && lead.state === "queued" };
 }
 
-const HOME_FILTERS = () => [["all", t("All")], ["open", t("In progress")], ["never", t("Not exported yet")], ["behind", t("Export is behind")], ["current", t("Up to date")], ["unread", t("To read")], ["reading", t("Reading")]];
-const HOME_SORTS = () => [["recent", t("Recently used")], ["title", t("Title")], ["author", t("Author")], ["size", t("Size")], ["pages", t("Pages")]];
-const HOME_GROUPS = () => [["none", t("No grouping")], ["series", t("Series")], ["folder", t("Folder")], ["status", t("Reading status")]];
-
-function homeMatch(b, f) {
-  const q = HOME.q.trim().toLowerCase();
-  if (q && ![b.title, b.subtitle, b.name, b.author, b.series, b.keywords, b.year].join(" ").toLowerCase().includes(q)) return false;
-  if (f === "all") return true;
-  if (f === "open") return b._st.state === "empty" || b._st.state === "never" || b._st.running;
-  if (f === "unread" || f === "reading") return b.status === f;
-  return b._st.state === f;
-}
+/** Do the words fit the book: title, people, series, tags, year. */
+const bookHas = (b, q) => !q || [b.title, b.subtitle, b.name, b.author, b.series, b.keywords, b.year].join(" ").toLowerCase().includes(q);
 const soon = (b) => { const d = dueOf(b); return d && dueDays(d) <= 14 ? 1000 - dueDays(d) : 0; };          // a book that goes back soon stands first
-const homeSorter = () => ({
-  recent: (a, b) => (soon(b) - soon(a)) || String(b._last).localeCompare(String(a._last)),
-  title: (a, b) => (a.title || a.name).localeCompare(b.title || b.name),
-  author: (a, b) => (a.author || "~").localeCompare(b.author || "~") || (a.title || "").localeCompare(b.title || ""),
-  size: (a, b) => (b._size || 0) - (a._size || 0),
-  pages: (a, b) => (b._pages || 0) - (a._pages || 0),
-}[HOME.sort]);
-function homeGroupOf(b) {
-  if (HOME.group === "series") return b.series || t("Without series");
-  if (HOME.group === "folder") return (b.folder || "").split(/[\\/]/).filter(Boolean).slice(-1)[0] || "-";
-  if (HOME.group === "status") return (STATUS().find(([id]) => id === (b.status || "")) || ["", t("Not set")])[1];
-  return "";
+const recentFirst = (a, b) => (soon(b) - soon(a)) || String(b._last).localeCompare(String(a._last));
+/** The projects as books with everything the shelves show: state, pages, size, last capture (summed up over the scans of a book). */
+function shelfBooks(all, cands) {
+  const cand = Object.fromEntries(cands.map((c) => [c.name, c])), sum = (items, k) => items.reduce((n, q) => n + (q[k] || 0), 0);
+  return groupBooks(all).map((items) => ({ ...items[0], _items: items, _st: homeState(items, cand, S.jobs || []), _pages: sum(items, "pages"), _size: sum(items, "size_mb"), _last: items.map((q) => q.last || "").sort().slice(-1)[0] || "" }));
 }
 
 const dueOf = (b) => b._items.map((q) => q.return_by || "").filter(Boolean).sort()[0] || "";
@@ -55,7 +37,7 @@ function homeCard(b, save) {
   const badge = st.running ? [st.queued ? "queued" : "run", st.phrase] : st.state === "empty" ? ["new", t("Nothing scanned yet")] : st.state === "never" ? ["warn", t("Not exported yet")] : st.state === "behind" ? ["warn", t("Export is behind")] : ["ok", t("Up to date")];
   const many = b._items.length > 1;
   const c = el(`<article class="hbook" data-proj="${esc(b.name)}">
-    <button class="hcover" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 520) || '<span class="nocover"></span>'}<span class="hbadge ${badge[0]}">${esc(badge[1])}</span></button>
+    <button class="hcover" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 520)}<span class="hbadge ${badge[0]}">${esc(badge[1])}</span></button>
     <div class="hbody"><b class="htitle">${esc(b.title || niceName(b.name))}</b>${dueLine(b)}
       <span class="hint">${esc([b.by, b.year].filter(Boolean).join(", ") || "\u00a0")}${b.series ? ` · ${esc(b.series)}` : ""}</span>
       <span class="hint hmeta">${esc(t("{n} pages", { n: b._pages }))}${b._size ? ` · <span class="sz">${fmtMB(b._size)}</span>` : ""}${b._last ? ` · ${esc(b._last)}` : ""}</span>
@@ -72,9 +54,7 @@ function homeCard(b, save) {
     const k = a.dataset.a;
     if (k === "scan" && many) return addScan("scan", b.name);
     if (k === "edit") {
-      const series = prompt(t("Series"), b.series || ""); if (series === null) return;
-      const tags = prompt(t("Tags, separated by commas"), b.keywords || ""); if (tags === null) return;
-      await save(b, { series: series.trim(), keywords: tags.trim() }); return viewHome();
+      if (await askSeries([b.name])) viewHome(); return;
     }
     if (k === "move") return moveBook(b.name);
     if (k === "bin") { if (await binBook(b.name, b.title)) viewHome(); return; }
@@ -89,7 +69,7 @@ function homeRow(b) {
   const st = b._st;
   const badge = st.running ? st.phrase : st.state === "empty" ? t("Nothing scanned yet") : st.state === "never" ? t("Not exported yet") : st.state === "behind" ? t("Export is behind") : t("Up to date");
   const c = el(`<div class="hrow" data-proj="${esc(b.name)}"><button class="hthumb" data-a="${st.state === "empty" ? "scan" : "read"}" aria-label="${esc(b.title || niceName(b.name))}">${coverImg(b, 120)}</button>
-    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.by, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${dueOf(b) ? dueChip(dueOf(b)) : esc(badge)}</span><span class="hint">${esc(t("{n} pages", { n: b._pages }))}</span>
+    <b class="htitle">${esc(b.title || niceName(b.name))}</b><span class="hint hauth">${esc([b.by, b.year].filter(Boolean).join(", "))}</span><span class="hint hst ${st.state}">${dueOf(b) ? dueChip(dueOf(b)) : esc(badge)}</span><span class="hint hpg">${esc(t("{n} pages", { n: b._pages }))}</span>${placeTag(b.folder)}
     <span class="hacts"><button class="b sm" data-a="scan">${esc(t("Scan"))}</button><button class="b sm" data-a="pages">${esc(t("Pages"))}</button><button class="b sm" data-a="read">${esc(t("Read"))}</button><button class="b sm" data-a="export">${esc(t("Export"))}</button></span></div>`);
   c.onclick = async (e) => { if (e.target.closest("[data-due]")) return showHandover((b._items.find((q) => q.return_by) || b).name); const a = e.target.closest("[data-a]"); const k = a ? a.dataset.a : "pages"; if (k === "scan" && b._items.length > 1) return addScan("scan", b.name); setProject(b.name); await refreshInfo(); go(k); };
   return c;
@@ -100,13 +80,7 @@ async function viewHome() {
   const all = await api("projects").catch(() => []);
   let cands = await Promise.race([lacks, new Promise((r) => setTimeout(() => r(null), 120))]);
   const early = !cands; if (early) cands = HOME.cands || [];
-  const cand = Object.fromEntries(cands.map((c) => [c.name, c])), jobs = S.jobs || [];
-  const books = groupBooks(all).map((items) => {
-    const p = items[0], b = { ...p, _items: items };
-    b._st = homeState(items, cand, jobs); b._pages = items.reduce((n, q) => n + (q.pages || 0), 0); b._size = items.reduce((n, q) => n + (q.size_mb || 0), 0);
-    b._last = items.map((q) => q.last || "").sort().slice(-1)[0] || "";
-    return b;
-  });
+  const books = shelfBooks(all, cands);
   const cur = books.find((b) => b._items.some((q) => q.name === S.project)) || [...books].sort((a, b) => String(b._last).localeCompare(String(a._last)))[0];
   const save = (b, metadata) => api(`projects/${encodeURIComponent(b.name)}`, "PATCH", { metadata }).then(() => Object.assign(b, metadata));
   v.innerHTML = `<div class="home calm">
@@ -129,7 +103,7 @@ async function viewHome() {
   const gh = $("#gsHide", v); if (gh) gh.onclick = (e) => { e.preventDefault(); localStorage.setItem("gs_hide", "1"); viewHome(); };
   if (!books.length) return;
   const draw = () => {
-    const shown = books.filter((b) => homeMatch(b, "all")).sort(homeSorter());
+    const shown = books.filter((b) => bookHas(b, HOME.q.trim().toLowerCase())).sort(recentFirst);
     const searching = !!HOME.q.trim(), top = searching ? [] : shown.slice(0, 3), rest = searching ? shown : shown.slice(3);
     $("#hRecent").replaceChildren(...top.map((b) => homeCard(b, save)));
     $("#hRecent").previousElementSibling.classList.toggle("hidden", !top.length);
@@ -141,7 +115,7 @@ async function viewHome() {
   $("#hDown").onclick = (e) => { e.preventDefault(); $("#books").scrollIntoView({ behavior: "smooth" }); };
   $("#hProj").onclick = (e) => { e.preventDefault(); go("projects"); };
   $("#hLib").onclick = (e) => { e.preventDefault(); go("library"); };
-  draw();
+  draw(); namePlaces();
   const here = $("#hRows");                                             // what comes later is put in place, as long as this shelf is still the one on the screen
   lacks.then((list) => {
     HOME.cands = list; if (!early || !here.isConnected) return;

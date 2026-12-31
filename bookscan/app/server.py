@@ -15,6 +15,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -767,6 +768,41 @@ class Jobs:
         return again
 
 
+class Away:
+    """The books of a folder as they were seen last: when its disk is not connected, the library still knows what lies on it."""
+    KEYS = ("name", "title", "subtitle", "author", "by", "year", "series", "keywords", "status", "pages", "size_mb", "folder")
+
+    def __init__(self):
+        self.told: dict[str, list] = {}
+
+    @staticmethod
+    def file(folder: str) -> Path:
+        return PL.main() / "_quick" / f"shelf_{stable_hash(folder)}.json"
+
+    def keep(self, rows: list[dict]) -> None:
+        for folder in map(str, PL.roots()):
+            if PL.mount_point(Path(folder)) is None and Path(folder) == PL.main():
+                continue                                   # the folder of the program itself never goes away alone
+            books = [{k: r.get(k) for k in self.KEYS} for r in rows if r["folder"] == folder]
+            if self.told.get(folder) != books:
+                self.told[folder] = books
+                QUICK.write(self.file(folder), {"books": books})
+
+    def books(self) -> list[dict]:
+        out, here = [], {p.name for p in PL.projects()}
+        for f in PL.folders():
+            if f.is_dir():
+                continue
+            try:
+                out += [b for b in json.loads(self.file(str(f)).read_text(encoding="utf-8"))["books"] if b["name"] not in here]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue                                   # never seen yet
+        return out
+
+
+AWAY = Away()
+
+
 class Backups:
     """Looks every now and then whether a book has changed since its last backup and whether the drive for it is there, and puts the backup into the line.
     When a drive that had been away is up to date, a message says that it can go again."""
@@ -781,13 +817,17 @@ class Backups:
             return
         spots, waiting = {}, {}
         for root in PL.projects():
-            cfg = BK.settings_of(root)
-            folder = str(cfg["backup_dir"] or "").strip()
-            if not folder or not cfg["backup_auto"]:
+            try:
+                cfg = BK.settings_of(root)
+                folder = str(cfg["backup_dir"] or "").strip()
+                if not folder or not cfg["backup_auto"]:
+                    continue
+                t = spots.get(folder) or spots.setdefault(folder, BK.locate(folder))
+                runs = any(j["project"] == root.name and j["kind"] == "backup" and j["state"] in ("queued", "running") for j in list(JOBS.items.values()))
+                due = runs or BK.due(root, cfg, t)
+            except (OSError, sqlite3.Error):               # the disk of this book sleeps or was just pulled: the next look in half a minute, the other books now
                 continue
-            t = spots.get(folder) or spots.setdefault(folder, BK.locate(folder))
-            runs = any(j["project"] == root.name and j["kind"] == "backup" and j["state"] in ("queued", "running") for j in list(JOBS.items.values()))
-            if runs or BK.due(root, cfg, t):
+            if due:
                 waiting[folder] = waiting.get(folder, 0) + 1
                 if not runs:
                     JOBS.create(root.name, "backup", {"auto": True})
@@ -1587,7 +1627,7 @@ class Handler(BaseHTTPRequestHandler):
     G_ROUTES = {"news": "_g_news", "fonts": "_g_fonts", "bin": "_g_bin", "storage": "_g_storage", "flight": "_g_flight", "languages": "_g_languages", "update": "_g_update", "cleanup": "_g_cleanup", "sample": "_g_sample", "report": "_g_report",
                 "places": "_g_places", "backup": "_g_backup", "volumes": "_g_volumes",
                 "components": "_g_components", "langdata": "_g_langdata", "shutdown": "_g_shutdown", "settings": "_g_settings", "todos": "_g_todos", "profiles": "_g_profiles", "regions": "_g_regions", "health": "_g_health", "labels": "_g_labels",
-                "projects": "_g_projects", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
+                "projects": "_g_projects", "away": "_g_away", "search": "_g_search", "scan": "_g_scan", "remote": "_g_remote",
                 "cameras": "_g_cameras", "background": "_g_background", "camera": "_g_camera", "jobs": "_g_jobs", "events":         "_g_events", "terminal": "_g_terminal"}
 
     def _api(self, method: str, seg: list[str], q: dict):
@@ -1962,6 +2002,9 @@ class Handler(BaseHTTPRequestHandler):
             data = LAB.sheet(books, Path(tmp) / "labels.pdf").read_bytes()
         return self._send(200, data, "application/pdf")
 
+    def _g_away(self, method: str, seg: list[str], q: dict):
+        return self._json(AWAY.books())
+
     def _g_projects(self, method: str, seg: list[str], q: dict):
         if len(seg) == 1:
             if method == "GET":
@@ -1971,7 +2014,9 @@ class Handler(BaseHTTPRequestHandler):
                         return {**p.summary(), "folder": str(p.root.parent), "size_mb": STORAGE.total_soon(p.root)}
                     finally:
                         p.db.close()
-                return self._json(QUICK.side_by_side(row, list(Project.list_all())))
+                rows = QUICK.side_by_side(row, list(Project.list_all()))
+                AWAY.keep(rows)
+                return self._json(rows)
             if method == "POST":
                 b = self._body()
                 name = (b.get("name") or "").strip()
@@ -2191,6 +2236,8 @@ class Handler(BaseHTTPRequestHandler):
 
         The handle `p` is opened and closed by the caller. Input is validated completely before anything is written.
         """
+        if method != "GET":
+            TOUCHED[p.name] = time.time()
         if not seg:
             if method == "GET":
                 return self._json(project_info(p))
@@ -3528,7 +3575,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        last_ev = ENGINE.ev_id if ENGINE else 0
+        sent = (ENGINE, ENGINE.ev_id if ENGINE else 0)
+        covers: dict[str, list] = {}
         seen: dict[str, dict] = {}         # per project: file time of every processed / rendered page picture
         tick, outline, told = 0, None, None
         try:
@@ -3544,11 +3592,9 @@ class Handler(BaseHTTPRequestHandler):
                     outline = None
                 snap = eng.snapshot() if eng else {"running": False}
                 self.wfile.write(b"event: state\ndata: " + json.dumps({**snap, "closing": bool(CLOSE.state.get("closing"))}, ensure_ascii=False).encode() + b"\n\n")
-                if eng:
-                    for ev in list(eng.events):
-                        if ev["id"] > last_ev:
-                            self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
-                            last_ev = ev["id"]
+                new, sent = fresh_events(eng, sent)
+                for ev in new:
+                    self.wfile.write(b"event: scan\ndata: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
                 self.wfile.write(b"event: bg\ndata: " + json.dumps(BG.status()).encode() + b"\n\n")
                 if NEWS.rev != told:                                     # the messages behind the bell: at the start and whenever they change
                     told = NEWS.rev
@@ -3558,8 +3604,12 @@ class Handler(BaseHTTPRequestHandler):
                 jobs = [j for j in list(JOBS.items.values()) if j["state"] in ("queued", "running", "interrupted") or (j["ended"] and time.time() - j["ended"] < FINISHED_SHOWN)]
                 if True:                    # an empty list too: a browser that missed the last report must not keep showing a finished job as running
                     self.wfile.write(b"event: jobs\ndata: " + json.dumps(jobs, ensure_ascii=False, default=str).encode() + b"\n\n")
-                if tick % 4 == 0:           # every 2 s, and only while a job works on a project (or just ended)
-                    for name in {j["project"] for j in list(JOBS.items.values()) if j["state"] in ("queued", "running") or (j["ended"] and time.time() - j["ended"] < 15)}:
+                if tick % 4 == 0:           # every 2 s, and only for the books something happens to
+                    lively = lively_books()
+                    told_covers = new_covers(lively, covers)
+                    if told_covers:
+                        self.wfile.write(b"event: covers\ndata: " + json.dumps(told_covers).encode() + b"\n\n")
+                    for name in lively:
                         changed = self._changed_pages(name, seen)
                         if changed:
                             self.wfile.write(b"event: pages\ndata: " + json.dumps({"project": name, "changed": changed}).encode() + b"\n\n")
@@ -3585,6 +3635,52 @@ class Handler(BaseHTTPRequestHandler):
         before = seen.get(name)
         seen[name] = now
         return {} if before is None else {k: v for k, v in now.items() if before.get(k) != v}
+
+
+TOUCHED: dict[str, float] = {}     # when a book was changed by hand (any window, any browser)
+
+
+def lively_books(within: float = 15.0) -> set[str]:
+    """The books whose pictures can change right now: a task or the background works on them, they are scanned, or somebody just edited them.
+    Only these are looked at again and again; the disks of the others may sleep."""
+    now, bg = time.time(), BG.status()
+    names = {j["project"] for j in list(JOBS.items.values()) if j["state"] in ("queued", "running") or (j["ended"] and now - j["ended"] < within)}
+    names |= {n for n, at in list(TOUCHED.items()) if now - at < within}
+    if bg.get("project") and (bg.get("running") or bg.get("waiting")):
+        names.add(bg["project"])
+    if ENGINE is not None and ENGINE.running:
+        names.add(ENGINE.p.name)
+    return {n for n in names if n}
+
+
+def new_covers(names, seen: dict) -> dict[str, list]:
+    """The covers of these books that are not the ones told last: {name: [key, time of the picture]}."""
+    out = {}
+    for name in names:
+        root = PL.find(name)
+        if root is None:
+            continue
+        try:
+            p = Project(root)
+            try:
+                now = list(p.cover())
+            finally:
+                p.db.close()
+        except (OSError, sqlite3.Error):               # the disk is away for a moment: the next look
+            continue
+        if seen.get(name) != now:
+            seen[name] = out[name] = now
+    return out
+
+
+def fresh_events(eng, seen: tuple) -> tuple[list, tuple]:
+    """The events of the scan engine this stream has not sent yet, and the new mark (engine, last number). Every start of a scan is a new
+    engine that counts from 1 again: compared with the numbers of the one before, its captures stayed unsent (no sound, no picture in the strip)."""
+    if eng is None:
+        return [], seen
+    last = seen[1] if seen[0] is eng else 0
+    new = [ev for ev in list(eng.events) if ev["id"] > last]
+    return new, (eng, new[-1]["id"] if new else last)
 
 
 class Server(ThreadingHTTPServer):

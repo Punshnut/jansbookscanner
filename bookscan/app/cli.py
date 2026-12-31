@@ -1122,7 +1122,7 @@ def cmd_export(a):
     console.rule("[bold green]Done, nice work")
     for k, v in out.items():
         if k != "page_count":
-            console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
+            console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]" + (" [yellow]beta[/]" if k in ("fulltext", "epub") else ""))
     if a.seal:
         from ..output import provenance
         try:
@@ -1909,7 +1909,7 @@ def cmd_menu(_a=None):
         elif act == "export":
             from ..output.export import export
             for k, v in export(p).items():
-                console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]")
+                console.print(f"  [green]✓[/] [bold]{k:14}[/] [cyan]{v}[/]" + (" [yellow]beta[/]" if k in ("fulltext", "epub") else ""))
         elif act == "pages":
             cmd_pages(argparse.Namespace(project=str(p.root)))
         elif act == "meta":
@@ -1980,7 +1980,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("--pages", {"help": "or cut just these pages, e.g. 40-62"}), ("--title", {}),
         ("--variant", {"choices": list(("color", "gray", "bw")), "default": "gray"}), ("--level", {"type": int}))
     cmd("process", cmd_process, "dewarp/correct/layout pages (no PDF)", project, ("--force", {"action": "store_true"}))
-    cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text, EPUB, report", project,
+    cmd("export", cmd_export, "PDFs (color/gray/bw) with OCR, full text (beta), EPUB (beta), report", project,
         ("--reflow", {"choices": ["off", "pages", "long", "both"], "help": "also set the text anew as a reflowed PDF (pages of the chosen format, or one long page per chapter); keeps the setting"}),
         ("--paper-clean", {"choices": ["off", "light", "normal", "strong"], "help": "paper refinement for this and the next exports: stains, tint, shading and light halos around the print are evened out, the grain of the paper stays (setting paper_clean; default light)"}),
         ("--reflow-preview", {"type": int, "metavar": "N", "help": "set only the first N pages of the text anew as <name>_reflow_preview.pdf, to judge format and look before the whole book (sets nothing, keeps the other files; uses the settings reflow_*)"}),

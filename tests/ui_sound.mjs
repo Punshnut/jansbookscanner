@@ -32,10 +32,12 @@ async function main() {
   await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.MADE = 0; const A = AudioContext; window.AudioContext = class extends A { constructor() { super(); window.MADE++; } };" });
   await send("Page.navigate", { url: `http://127.0.0.1:${port}/#project=${encodeURIComponent(project)}&view=home` }); await sleep(1500);
   await ev(`localStorage.setItem('lang','${lang}')`); await send("Page.reload"); await sleep(2500);
-  await ev("feedback()"); await sleep(1000);
+  await ev("feedback()"); await sleep(2800);
   check("silent browser: said once on the page", await ev("SOUND.told && document.body.textContent.includes(t('The browser keeps the sound silent. Click once anywhere on this page.'))"));
+  check("and it stays written while it is silent", await ev("!!document.querySelector('#sndGone')"));
   for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 640, y: 600, button: "left", clickCount: 1 });
   await sleep(500); check("a click wakes it", await ev("SOUND.ctx.state === 'running'"), await ev("SOUND.ctx.state"));
+  check("with the sound back the note goes", await ev("!document.querySelector('#sndGone')"));
   const made = await ev("MADE");
   await ev("(async () => { for (let i = 0; i < 400; i++) await tones([[0, 0.01]], 880, 0.001); })()");
   check("400 captures use the same output", (await ev("MADE")) === made && (await ev("SOUND.ctx.state === 'running'")), `${made} -> ${await ev("MADE")}`);

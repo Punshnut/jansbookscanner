@@ -48,7 +48,7 @@ You can continue a project days later, **insert** pages or **replace** one.
 modes, move or delete pages, and compare raw image and result.
 
 ## 5. Export
-**Export** → *Create PDFs*. You get colour, grayscale and black/white PDFs with a text layer, plus full text, EPUB,
+**Export** → *Create PDFs*. You get colour, grayscale and black/white PDFs with a text layer, plus full text and EPUB (both beta),
 a quality report and, if found, a clickable table of contents, all in `~/Scans/<project>/pdf/`.
 
 ## Tips

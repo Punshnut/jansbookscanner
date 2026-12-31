@@ -85,10 +85,7 @@ async function viewProjects() {
   const v = $("#v-projects");
   const list = await api("projects");
   const mats = (await api("profiles?lang=" + (typeof LANG !== "undefined" ? LANG : "en")).catch(() => [])).filter((x) => x.group === "material");
-  v.innerHTML = `<div class="row" style="align-items:center;margin-bottom:12px"><h2 style="margin:0">${esc(list.length ? t("Projects") : t("Welcome - let's create your first book"))}</h2><span class="sp"></span>
-    ${list.length ? `<button class="b pri" id="npToggle" aria-expanded="false">+ ${esc(t("New project"))}</button>` : ""}</div>
-  ${list.length ? "" : `<p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>`}
-  <div id="npBox" class="${list.length ? "hidden" : ""}" style="margin-bottom:16px">
+  const form = `<div id="npBox" class="${list.length ? "hidden" : ""}" style="margin-bottom:16px">
   <div class="card">
     <b>${esc(t("What do you put under the camera?"))}</b>
     <div class="tiles" id="npTiles">${mats.map((x) => `<button type="button" class="tile" data-k="${esc(x.name)}">${tileIcon(x.name)}<b>${esc(x.title)}</b><span>${esc(x.description)}</span></button>`).join("")}</div>
@@ -101,9 +98,11 @@ async function viewProjects() {
     <label>${esc(t("Where it is stored"))}<span id="npPlace"></span></label>
     <button class="b pri" id="npGo" style="align-self:flex-end">${esc(t("Create and start"))}</button><button class="b" id="npGuide" style="align-self:flex-end">${esc(t("Guided start"))}</button></div></div>
   </div>
-  ${list.length ? `<div class="grid cols3" id="plist"></div>` : ""}`;
-  const openNew = (on) => { $("#npBox", v).classList.toggle("hidden", !on); const b = $("#npToggle", v); if (b) b.setAttribute("aria-expanded", on); if (on) $("#npName", v).focus(); };
-  if (list.length) $("#npToggle", v).onclick = () => openNew($("#npBox", v).classList.contains("hidden"));
+`;
+  const openNew = (on) => { $("#npBox", v).classList.toggle("hidden", !on); const b = $("#npToggle", v); if (b) b.setAttribute("aria-expanded", on); if (on) { const pane = $(".libbody", v); if (pane) pane.scrollTop = 0; $("#npName", v).focus(); } };
+  const tools = () => { $("#npToggle", v).onclick = () => openNew($("#npBox", v).classList.contains("hidden")); $("#npToggle", v).setAttribute("aria-expanded", !$("#npBox", v).classList.contains("hidden")); };
+  if (list.length) await shelfView(v, true, form, tools);
+  else v.innerHTML = `<h2>${esc(t("Welcome - let's create your first book"))}</h2><p class="hint">${esc(t("A project is one book. All captures, pages and PDFs live in one folder under ~/Scans."))}</p>${form}`;
   if (S.newProject) { S.newProject = false; openNew(true); }
   $("#npGuide", v).onclick = () => guidedStart();
   if (!list.length && !localStorage.getItem("guided")) guidedStart();
@@ -118,26 +117,6 @@ async function viewProjects() {
   const pick = (name) => { paintRegions(name); $("#npProf", v).value = name; v.querySelectorAll("#npTiles .tile").forEach((b) => { b.classList.toggle("on", b.dataset.k === name); b.setAttribute("aria-pressed", b.dataset.k === name); }); };
   pick("book");
   $("#npTiles", v).onclick = (e) => { const b = e.target.closest(".tile"); if (b) pick(b.dataset.k); };
-  const pl = $("#plist", v);
-  groupBooks(list || []).forEach((items) => {
-    const p = items[0], multi = items.length > 1 || p.multi_scan;
-    const c = el(`<div class="card proj" data-proj="${esc(p.name)}"><div class="pcard">${coverImg(p, 200) || '<img alt="">'}
-      <div><b>${esc(p.title || niceName(p.name))}</b><div class="m">${esc(t("{n} pages · {c} captures", { n: p.pages, c: p.captures }))}<br>${esc(p.layout === "double" ? t("double page") : t("single page"))} · ${esc(t("last"))} ${esc(p.last || "-")}${p.size_mb ? ` · <span class="sz" title="${esc(t("Space on the disk"))}">${fmtMB(p.size_mb)}</span>` : ""}</div></div></div>
-      ${multi ? scanRowsHtml(items) + `<div class="acts"><button class="b" data-a="addscan">+ ${esc(t("Add another scan"))}</button><button class="b" data-a="exportall" title="${esc(t("Queue an export of every scan of this book"))}">${esc(t("Export all scans"))}</button><button class="b ic" data-a="move" title="${esc(t("Move…"))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>` : `<div class="acts"><button class="b pri" data-a="scan">${esc(t("Continue scanning"))}</button><button class="b" data-a="pages">${esc(t("Pages"))}</button><button class="b" data-a="export">${esc(t("Export"))}</button><button class="b ic" data-a="bin" title="${esc(t("Put into the bin"))}" aria-label="${esc(t("Put into the bin"))}">${ico("trash")}</button><button class="b ic" data-a="move" title="${esc(t("Move…") + (p.folder ? " · " + p.folder : ""))}" aria-label="${esc(t("Move…"))}">${ico("folder")}</button></div>`}</div>`);
-    c.onclick = async (e) => {
-      const a = e.target.closest("[data-a]"), name = (a && a.dataset.p) || p.name, item = items.find((q) => q.name === name) || p;
-      if (a && a.dataset.a === "addscan") return addScan("scan", p.name);
-      if (a && a.dataset.a === "exportall") {
-        let n = 0; for (const q of items) { try { await api(`projects/${encodeURIComponent(q.name)}/jobs`, "POST", { kind: "export" }); n++; } catch {} }
-        return toast(t("{n} exports are queued - see the queue", { n }), "ok");
-      }
-      if (a && a.dataset.a === "move") return moveBook(item.name);
-      if (a && a.dataset.a === "bin") { if (await binBook(item.name, item.title)) viewProjects(); return; }
-      setProject(name); await refreshInfo(); go(a ? a.dataset.a : "scan");
-    };
-    if (items.some((q) => q.name === S.project)) c.style.borderColor = "var(--acc)";
-    pl.append(c);
-  });
   // the folder or disk this book goes to: the one for new books, or another one just for this project
   let where = "", places = [];
   const paintWhere = () => { const x = places.find((f) => f.path === where) || { path: where }; $("#npPlace", v).innerHTML = placeButton("new", t("Where it is stored"), { place: where, away: x.ok === false }, places); };

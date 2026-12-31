@@ -25,6 +25,8 @@ function labelBadge(p, tiny = false) {
   return `<span class="lb ${cls}${tiny ? " tiny" : ""}" title="${esc(why)}">${esc(text)}</span>`;
 }
 const SEV_RANK = { error: 3, warn: 2, info: 1 };
+/** What the overview shows, kept while the book stays the same (a change paints it anew). */
+const PGV = { book: null, flt: "all", kind: "thumb" };
 /**
  * Page overview: thumbnails with findings, filters and selection mode for stitching fold-outs.
  */
@@ -34,25 +36,28 @@ async function viewPages() {
   S.pages = pages; S.issues = issues; badge();
   const sev = {}; issues.forEach((i) => { if (!sev[i.pos] || SEV_RANK[i.severity] > SEV_RANK[sev[i.pos]]) sev[i.pos] = i.severity; });
   if (!pages.length) { v.innerHTML = `<div class="card empty"><div class="big">${esc(t("No pages yet"))}</div>${esc(t("Scan the first pages - they appear here."))}<br><br><button class="b pri" onclick="go('scan')">${esc(t("To scanning"))}</button></div>`; return; }
-  v.innerHTML = `<div class="row stickytools"><h2 style="margin:0">${esc(t("Pages ({n})", { n: pages.length }))}</h2><span class="sp"></span>
-    <button class="b ${S.selecting ? "pri" : ""}" id="selBtn" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
-    <button class="b" id="riskBtn" title="${esc(t("Only the pages where something was done or may be wrong, raw picture beside the result"))}">${esc(t("Check risky pages"))} (${riskyPages(pages, issues).length})</button>
-    <button class="b" id="repairBtn" title="${esc(t("Doubles, page numbers and order: what would be changed, and what is sure"))}">${esc(t("Check and repair"))}</button>
-    <button class="b" id="sortBtn" title="${esc(t("Puts the pages into the order of their printed page numbers; nothing is processed again"))}">${esc(t("Sort by page numbers"))}</button>
-    <button class="b" id="signBtn" title="${esc(t("Writes down who checked the book, when, and what is still open"))}">${esc(t("Sign off"))} (${pages.filter((p) => p.overrides.mark === "keep").length}/${pages.length})</button>
-    <button class="b pri" id="stitchBtn" ${S.selecting ? "" : 'style="display:none"'}>${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
-    <div class="seg" id="fltSeg"><button data-f="all" class="on">${esc(t("All"))}</button><button data-f="bad">${esc(t("Flagged"))} (${Object.keys(sev).length})</button><button data-f="retake">${esc(t("Retake"))} (${pages.filter((p) => p.overrides.mark === "retake").length})</button></div>
-    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Find in this book"))}<input id="findQ" size="18" placeholder="${esc(t("word or phrase"))}"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px">${esc(t("Go to position"))}<input id="goPg" type="number" min="1" max="${pages.length}" style="width:80px"></label>
-    <div class="seg" id="sizeSeg" role="group" aria-label="${esc(t("Size of the pictures"))}">${[["s", "S", t("Small: many per row")], ["m", "M", t("Medium")], ["l", "L", t("Large: few per row")]].map(([id, l, tip]) => `<button data-sz="${id}" title="${esc(tip)}" class="${(localStorage.getItem("pgSize") || "m") === id ? "on" : ""}">${l}</button>`).join("")}</div>
-    <div class="seg" id="imgSeg"><button data-k="thumb" class="on">${esc(t("Raw image"))}</button><button data-k="page">${esc(t("Page"))}</button></div></div>
-    <div id="findRes"></div>
-    <div class="hint" style="margin-top:6px"><span id="rawHint"></span>${esc(t("Tip: drag a page onto another one to move it."))}</div><div class="hint legend"><span class="lb inline sure">12</span> ${esc(t("read from the print"))} <span class="lb inline hand">12</span> ${esc(t("set by hand"))} <span class="lb inline counted">12</span> ${esc(t("counted from the neighbours"))} <span class="lb inline guess">12?</span> ${esc(t("a guess"))} <span class="lb inline none">-</span> ${esc(t("none"))} · #12 ${esc(t("place in the book"))}</div>
-    <div class="grid pages" id="pgrid" data-size="${localStorage.getItem("pgSize") || "m"}" style="margin-top:10px"></div>`;
+  const seg = (id, label, now, list) => `<span class="seg" id="${id}" role="group" aria-label="${esc(label)}">${list.map(([k, text, tip, key]) => `<button data-${key}="${k}" title="${esc(tip || text)}" class="${now === k ? "on" : ""}">${esc(text)}</button>`).join("")}</span>`;
+  const old = PGV.book === S.project && $("#pgrid"), y = old ? old.scrollTop : 0, had = old ? old.querySelectorAll(".pg").length : 0; if (PGV.book !== S.project) Object.assign(PGV, { book: S.project, flt: "all" });
+  if (S.wantFilter) { PGV.flt = S.wantFilter; S.wantFilter = ""; }
+  const marked = pages.filter((p) => p.overrides.mark === "retake").length, kept = pages.filter((p) => p.overrides.mark === "keep").length, risky = riskyPages(pages, issues);
+  v.innerHTML = `<div class="libtop"><div class="libbar"><span class="lbl"><input id="findQ" type="search" placeholder="${esc(t("Find in this book"))}" aria-label="${esc(t("Find in this book"))}"><input id="goPg" type="number" min="1" max="${pages.length}" placeholder="#" title="${esc(t("Go to position"))}" aria-label="${esc(t("Go to position"))}">
+      ${seg("fltSeg", t("Show"), PGV.flt, [["all", `${t("All")} (${pages.length})`, "", "f"], ["bad", `${t("Flagged")} (${Object.keys(sev).length})`, "", "f"], ["retake", `${t("Retake")} (${marked})`, "", "f"]])}
+      <button class="b" id="riskBtn" title="${esc(t("Only the pages where something was done or may be wrong, raw picture beside the result"))}">${esc(t("Check risky pages"))} (${risky.length})</button></span>
+    <span class="lbr"><button class="b pri ${S.selecting ? "" : "hidden"}" id="stitchBtn">${esc(t("Stitch into one image"))} (<span id="selN">0</span>)</button>
+      <button class="b ${S.selecting ? "on" : ""}" id="selBtn" aria-pressed="${!!S.selecting}" title="${esc(t("Select pages to stitch several captures of a map/poster into one image"))}">${esc(t("Select"))}</button>
+      ${seg("sizeSeg", t("Size of the pictures"), localStorage.getItem("pgSize") || "m", [["s", "S", t("Small: many per row"), "sz"], ["m", "M", t("Medium"), "sz"], ["l", "L", t("Large: few per row"), "sz"]])}
+      ${seg("imgSeg", t("Pictures"), PGV.kind, [["thumb", t("Raw image"), t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page."), "k"], ["page", t("Page"), "", "k"]])}
+      <button class="b ic" id="pgMore" aria-haspopup="menu" title="${esc(t("More"))}" aria-label="${esc(t("More"))}">⋯</button></span></div>
+    <div class="hint legend" title="${esc(t("Tip: drag a page onto another one to move it."))}"><span class="lb inline sure">12</span> ${esc(t("read from the print"))} <span class="lb inline hand">12</span> ${esc(t("set by hand"))} <span class="lb inline counted">12</span> ${esc(t("counted from the neighbours"))} <span class="lb inline guess">12?</span> ${esc(t("a guess"))} <span class="lb inline none">-</span> ${esc(t("none"))} · #12 ${esc(t("place in the book"))}</div>
+    <div id="findRes"></div></div>
+    <div class="grid pages" id="pgrid" data-size="${localStorage.getItem("pgSize") || "m"}" data-kind="${PGV.kind}"></div>`;
   fitPane($("#pgrid"));
-  $("#riskBtn").onclick = () => reviewRisks(riskyPages(pages, issues), issues, 0);
-  $("#repairBtn").onclick = openRepair;
-  $("#sortBtn").onclick = async () => {
+  $("#pgMore").onclick = () => { const r = $("#pgMore").getBoundingClientRect(); ctxMenu([
+    { label: t("Check and repair"), tip: t("Doubles, page numbers and order: what would be changed, and what is sure"), run: openRepair },
+    { label: t("Sort by page numbers"), tip: t("Puts the pages into the order of their printed page numbers; nothing is processed again"), run: sortPages },
+    { label: t("Sign off"), hint: `${kept}/${pages.length}`, tip: t("Writes down who checked the book, when, and what is still open"), run: signOff }], r.right - 240, r.bottom + 4); };
+  $("#riskBtn").onclick = () => reviewRisks(risky, issues, 0);
+  const sortPages = async () => {
     try {
       const r = await api(P("pages/sort"), "POST", { apply: false });
       if (!r.enough) return toast(t("Too few page numbers are known to sort by them; export first"), "warn");
@@ -61,8 +66,8 @@ async function viewPages() {
       await api(P("pages/sort"), "POST", { apply: true }); viewPages();
     } catch (e) { toast(tsrv(e.message), "bad"); }
   };
-  $("#signBtn").onclick = async () => {
-    const name = prompt(t("Your name for the sign-off"), localStorage.getItem("signName") || ""); if (!name || !name.trim()) return;
+  const signOff = async () => {
+    const name = await askText(t("Your name for the sign-off"), localStorage.getItem("signName") || ""); if (!name || !name.trim()) return;
     localStorage.setItem("signName", name.trim());
     try { const r = await api(P("acceptance"), "POST", { name }); toast(t("Saved") + ": " + r.file, "ok"); } catch (e) { toast(tsrv(e.message), "bad"); }
   };
@@ -74,21 +79,19 @@ async function viewPages() {
     $("#findRes").innerHTML = `<div class="card" style="margin-top:10px">${rows.length ? `<div class="hint">${esc(t("{n} pages contain it", { n: rows.length }))}</div><div class="row" style="gap:6px;margin-top:6px">${rows.slice(0, 80).map((r) => `<button class="b" data-fp="${r.pos}">${esc(t("Page {n}", { n: r.pos }))}${r.label ? " (" + esc(r.label) + ")" : ""}${r.count ? " ×" + r.count : ""}${r.tables ? " · " + esc(t("Tables")) : ""}${r.formulas ? " · " + esc(t("Formulas")) : ""}</button>`).join("")}</div>` : esc(t("Nothing found (the text comes from the last export with OCR)."))}</div>`;
     $("#findRes").querySelectorAll("[data-fp]").forEach((b) => (b.onclick = () => { const pg = S.pages[Number(b.dataset.fp) - 1]; if (pg) pageDetail(pg, "render"); }));
   };
-  let kind = "thumb", flt = S.wantFilter || "all"; S.wantFilter = "";
+  let kind = PGV.kind, flt = PGV.flt;
   const updSel = () => { $("#selN").textContent = S.sel.size; $("#stitchBtn").disabled = S.sel.size < 2; };
   const CHUNK = 150; let rendered = 0, io = null;      // long books: cards are added in blocks while scrolling
-  const rawHint = () => { $("#rawHint").textContent = kind === "thumb" ? t("Raw image: as photographed. Hands, clamps and the mat at the edge are removed in the page.") + " " : ""; };
   /** Redraw the grid but stay where you were: the page that was at the top of the screen is at the top again (raw image or page, same place). */
   const keepPlace = (redraw) => {
-    const top = 70, cards = [...document.querySelectorAll("#pgrid .pg")];
+    const box = $("#pgrid"), top = Math.max(0, box.getBoundingClientRect().top), cards = [...document.querySelectorAll("#pgrid .pg")];
     const at = cards.find((c) => c.getBoundingClientRect().bottom > top);
     const pos = at && at.dataset.pos, offset = at ? at.getBoundingClientRect().top : 0;
     redraw();
-    const back = () => { const c = pos && document.querySelector(`#pgrid .pg[data-pos="${pos}"]`); if (c) scrollBy(0, c.getBoundingClientRect().top - offset); };
+    const back = () => { const c = pos && document.querySelector(`#pgrid .pg[data-pos="${pos}"]`); if (c) (box.classList.contains("pane") ? box : window).scrollBy(0, c.getBoundingClientRect().top - offset); };
     back(); requestAnimationFrame(back); setTimeout(back, 350);          // the pictures load and change the heights a little
   };
   const draw = (upto = CHUNK) => {
-    rawHint();
     const g = $("#pgrid"); g.innerHTML = ""; rendered = 0;
     S.shown = pages.filter((p) => flt === "all" || (flt === "retake" ? p.overrides.mark === "retake" : sev[p.pos]));
     more(upto);
@@ -98,7 +101,7 @@ async function viewPages() {
     S.shown.slice(rendered, upto).forEach((p) => {
       const src = kind === "thumb" ? `/api/${P("images/thumb/" + p.key)}` : `/api/${P("images/page/" + p.key)}?w=${{ s: 240, m: 320, l: 520 }[$("#pgrid").dataset.size] || 320}`;
       const mark = p.overrides.mark === "retake" ? t("retake") : p.overrides.mark === "keep" ? t("keep") : p.overrides.stitch || p.overrides.stitch_into ? t("stitched") : p.mode === "fullbleed" ? t("full page") : p.mode === "spread" ? t("double") : "";
-      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" data-scan="${p.scan}" data-pos="${p.pos}" draggable="${S.selecting ? "false" : "true"}"><div class="imgw"><img loading="lazy" decoding="async" src="${src}" onerror="this.style.opacity=.2">${handNote(p)}${labelBadge(p)}</div><div class="t"><span class="pos" title="${esc(t("Position in this book (not the printed number)"))} - ${esc(t("capture {n}", { n: p.scan }))}">#${p.pos}</span><span style="color:var(--dim)">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type && p.type !== "text" ? " · " + esc(PAGE_TYPES()[p.type] || p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
+      const c = el(`<div class="pg ${S.sel.has(p.pos) ? "sel" : ""}" data-scan="${p.scan}" data-pos="${p.pos}" draggable="${S.selecting ? "false" : "true"}"><div class="imgw"><img loading="lazy" decoding="async" src="${src}" onerror="this.style.opacity=.2">${handNote(p)}${labelBadge(p)}</div><div class="t"><span class="pos" title="${esc(t("Position in this book (not the printed number)"))} - ${esc(t("capture {n}", { n: p.scan }))}">#${p.pos}</span><span class="ptx">${esc(p.part === "L" ? t("left") : p.part === "R" ? t("right") : p.part)}${p.type && p.type !== "text" ? " · " + esc(PAGE_TYPES()[p.type] || p.type) : ""} ${mark}</span></div>${sev[p.pos] ? `<span class="dot ${sev[p.pos]}"></span>` : ""}</div>`);
       c.onclick = () => { if (S.selecting) { S.sel.has(p.pos) ? S.sel.delete(p.pos) : S.sel.add(p.pos); c.classList.toggle("sel"); updSel(); } else pageDetail(p); };
       c.ondragstart = (e) => e.dataTransfer.setData("text/plain", String(p.pos));
       c.ondragover = (e) => { e.preventDefault(); c.classList.add("drop"); };
@@ -127,11 +130,11 @@ async function viewPages() {
       if (kind !== "thumb") draw(rendered);                  // the page pictures come in a size to fit
     });
   };
-  $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = b.dataset.k; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); keepPlace(() => draw(Math.max(rendered, CHUNK))); };
-  $("#fltSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; flt = b.dataset.f; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#imgSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; kind = PGV.kind = b.dataset.k; $("#pgrid").dataset.kind = kind; document.querySelectorAll("#imgSeg button").forEach((x) => x.classList.toggle("on", x === b)); keepPlace(() => draw(Math.max(rendered, CHUNK))); };
+  $("#fltSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; flt = PGV.flt = b.dataset.f; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
   $("#goPg").onchange = () => {
     const n = Number($("#goPg").value); if (!n || n < 1) return;
-    flt = "all"; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); draw(n + CHUNK);
+    flt = PGV.flt = "all"; document.querySelectorAll("#fltSeg button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all")); draw(n + CHUNK);
     const at = [...$("#pgrid").children].find((c) => c.querySelector && Number(c.dataset && c.dataset.pos) === n);
     if (at) { at.scrollIntoView({ block: "center" }); at.classList.add("flash"); }
   };
@@ -141,7 +144,7 @@ async function viewPages() {
     await api(P(`pages/${pos[0]}/stitch`), "POST", { positions: pos.slice(1) });
     S.selecting = false; S.sel.clear(); toast(t("Stitched - takes effect on the next export"), "ok"); viewPages();
   };
-  draw();
+  draw(Math.max(CHUNK, had)); $("#pgrid").scrollTop = y;      // painted anew after a change: the same place, not the top
 }
 const PAGE_TYPES = () => ({ auto: t("automatic"), text: t("Text"), mixed: t("Text and picture"), image: t("Picture page"), chapter: t("Start of a chapter"), blank: t("Blank page"), toc: t("Table of contents") });
 const MODE_LABELS = () => ({ flap: t("Flap with text"), foldout: t("Fold-out"), spine: t("Book spine"), glossy: t("Glossy page"), cover: t("Book cover"), auto: t("automatic"), normal: t("normal page"), fullbleed: t("Full page / poster"), spread: t("Double page (one image)") });

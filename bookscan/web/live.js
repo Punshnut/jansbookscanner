@@ -90,7 +90,8 @@ function connect() {
       announceJobs(rows.map((r) => ({ ...r, result: { summary: r.summary, left_out: r.left_out } })));
     } catch { /* the next round */ }
   }
-  es.addEventListener("open", catchUpJobs);
+  es.addEventListener("covers", (e) => showCovers(JSON.parse(e.data)));
+  es.addEventListener("open", catchUpJobs); es.addEventListener("open", askCovers);
   if (first) { document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUpJobs(); }); poll(catchUpJobs, 30000); }
   if (S.toldUntil === undefined) {                       // fixed before this page writes its own sign of life
     const now = Date.now() / 1000, mine = Number(sessionStorage.getItem("toldUntil")), was = Number(localStorage.getItem("jbsAliveAt"));
@@ -123,7 +124,7 @@ function connect() {
       const m = img.getAttribute("src").match(/\/images\/(?:page|render|changes)\/([^?/]+)/); if (!m) return;
       const v = d.changed[decodeURIComponent(m[1])]; if (v === undefined) return;
       const u = new URL(img.getAttribute("src"), location.href); if (u.searchParams.get("v") === String(v)) return;
-      u.searchParams.set("v", v); img.src = u.pathname + u.search;
+      u.searchParams.set("v", v); img.style.opacity = ""; img.src = u.pathname + u.search;
     });
   });
   es.onerror = () => { const c = $("#scanChip"); c.textContent = t("Connection lost …"); c.classList.remove("hidden"); };
@@ -269,16 +270,22 @@ function soundOut() {
   }
   return SOUND.ctx;
 }
+/** The last capture stayed silent: said in the scan view for as long as that is so, for whoever turns pages by ear. */
+function soundGone(on) {
+  SOUND.gone = on; let n = $("#sndGone"); if (!on) { if (n) n.remove(); return; }
+  if (!n) { n = el('<div id="sndGone" role="alert"></div>'); document.body.append(n); }
+  n.textContent = t("The browser keeps the sound silent. Click once anywhere on this page.");
+}
 /** Plays tones [[start, length], ...]; wakes the output first, and says so once when the browser keeps it silent. */
 async function tones(list, hz, loud) {
   try {
     let a = soundOut();
     for (let i = 0; i < 2 && a.state !== "running"; i++) {
       if (i) { a.close().catch(() => {}); SOUND.ctx = null; a = soundOut(); }
-      await Promise.race([a.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+      await Promise.race([a.resume().catch(() => {}), new Promise((r) => setTimeout(r, i ? 1500 : 700))]);       // (a wireless loudspeaker or a busy computer takes its time)
     }
-    if (a.state !== "running") { if (!SOUND.told) { SOUND.told = true; toast(t("The browser keeps the sound silent. Click once anywhere on this page."), "warn"); } return; }
-    SOUND.told = false; SOUND.at = a.currentTime; SOUND.asked = performance.now();
+    if (a.state !== "running") { if (!SOUND.told) { SOUND.told = true; toast(t("The browser keeps the sound silent. Click once anywhere on this page."), "warn"); } soundGone(true); return; }
+    SOUND.told = false; soundGone(false); SOUND.at = a.currentTime; SOUND.asked = performance.now();
     for (const [at, len] of list) {
       const o = a.createOscillator(), g = a.createGain(); o.frequency.value = hz; g.gain.value = loud;
       o.connect(g).connect(a.destination); o.start(a.currentTime + at); o.stop(a.currentTime + at + len);
@@ -287,7 +294,7 @@ async function tones(list, hz, loud) {
 }
 for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {        // a click or a key is what lets a browser make sounds (again)
   if (!SOUND.ctx && S.view !== "scan") return;
-  try { const a = soundOut(); if (a.state !== "running") a.resume().catch(() => {}); } catch { /* none */ }
+  try { const a = soundOut(); if (a.state !== "running") a.resume().then(() => soundGone(a.state !== "running" && SOUND.gone), () => {}); else soundGone(false); } catch { /* none */ }
 }, true);
 /** Three short low tones: unlike every other sound of the program. */
 function warnSound() { tones([[0, 0.14], [0.22, 0.14], [0.44, 0.14]], 330, 0.18); }

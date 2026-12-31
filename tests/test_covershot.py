@@ -168,5 +168,20 @@ C.turn_of_page = turn_of
 strip = cv2.rotate(standing(0), cv2.ROTATE_90_CLOCKWISE)
 check("a spine across the picture is known by its outline and stood up", C.stand_up(strip).shape[0] > C.stand_up(strip).shape[1] or C.look(strip, sure=True) is None, strip.shape)
 
+# a book held up: its spine across the picture, the cover in the same colour falls away behind it
+held = np.full((1500, 2000, 3), 14, np.uint8)
+held[::60], held[:, ::60] = 90, 90
+cv2.fillPoly(held, [np.int32([[200, 560], [1800, 560], [1450, 1000], [550, 1000]])], (20, 50, 150))
+cv2.rectangle(held, (200, 400), (1800, 560), (40, 90, 240), -1)
+cv2.rectangle(held, (230, 402), (330, 558), (245, 245, 245), -1)
+cv2.putText(held, "RADICAL CANDOR - HONEST", (420, 510), 0, 2.6, (250, 250, 250), 12)
+for name, pic in (("above", held), ("below", cv2.rotate(held, cv2.ROTATE_180))):
+    got = C.across_spine(pic)
+    check(f"a spine held up is cut out from end to end, the cover {name} it is left out", got is not None and abs(got.shape[0] - 1600) < 40 and abs(got.shape[1] - 160) < 14, got is not None and got.shape)
+check("an ordinary cover has no spine across it", C.across_spine(shot(cover)) is None)
+q1, q2 = np.float32([[100, 100], [800, 110], [800, 1100], [100, 1100]]), np.float32([[95, 80], [805, 85], [790, 1090], [110, 1090]])
+check("two outlines that agree: each side from the one that shows more", np.allclose(C.widest(q1, q2), [[95, 80], [805, 85], [800, 1100], [100, 1100]]), C.widest(q1, q2))
+check("two that do not agree: the first", np.allclose(C.widest(q1, q2 + 200), q1) and np.allclose(C.widest(q1, None), q1))
+
 print("Result:", "all ok" if not bad else f"{bad} wrong")
 sys.exit(1 if bad else 0)

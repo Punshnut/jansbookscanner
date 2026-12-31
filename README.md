@@ -8,7 +8,7 @@
 ### Your books, searchable. On your machine.
 
 **Turn any webcam scanner into a book scanner.** Put the book under it and turn the pages. The program straightens and
-cleans each page, reads the text (OCR) and gives you searchable PDFs and an EPUB. Everything stays on your computer:
+cleans each page, reads the text (OCR) and gives you searchable PDFs, plus an EPUB and the full text (both beta). Everything stays on your computer:
 no cloud, no account, no subscription.
 
 ![Status](https://img.shields.io/badge/status-in%20development-orange)
@@ -79,7 +79,7 @@ For the **one-off**: one book or one huge document, with nothing to set up beyon
 The same program takes loose sheets: letters, files, forms, archive material. Any camera that shows up as a webcam
 works, and existing photos, TIFF files and scanned PDFs can be imported.
 
-**Works today:** one sheet per capture (profile `sheet`), straightened and cleaned, searchable PDF with OCR, full text,
+**Works today:** one sheet per capture (profile `sheet`), straightened and cleaned, searchable PDF with OCR, full text (beta),
 several shifted captures stitched into one large page (maps, posters), checksums and a provenance seal, delivery to a
 folder or Paperless-ngx, paper format detection (A4, A5, A6, Letter; the sheet is straightened by its four corners),
 several documents in one go. The raw pictures are not changed (only **Black out for good** does that, on request). It is
@@ -146,7 +146,7 @@ Step by step: [Quickstart](wiki/quickstart.md)
 | **Scanning** | page turns detected, best of three shots · manual trigger by key · light indicator · insert, replace or continue over several days |
 | **Pages** | gutter detection, dewarping, a calm layout · fingers and things at the edge removed |
 | **Special cases** | covers and spines, jacket flaps, fold-out maps, glossy pages, posters, maps, double-page spreads |
-| **Output** | searchable PDFs (colour, grey, black and white, without paper structure, or compact) · full text · EPUB · CBZ · bookmarks and clickable contents |
+| **Output** | searchable PDFs (colour, grey, black and white, without paper structure, or compact) · full text (beta) · EPUB (beta) · CBZ · bookmarks and clickable contents |
 | **Text** | page numbers read from context · second opinion on doubtful words · corrections by hand that survive a new export |
 | **Checks** | a health card and a list of problems (crooked, covered, missing and duplicate pages) with one-click rescan |
 | **Long books** | sessions over days, processing while you scan, retake hints with a thumbnail, nothing lost on a crash |

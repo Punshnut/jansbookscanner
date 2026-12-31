@@ -63,7 +63,7 @@ function exportItems(name, j = null) {
 /** "PDF · black and white", "EPUB": a finished file without the name of the book. */
 function fileLabel(f) {
   const kind = f.split(".").pop().toUpperCase(), own = VARIANT_LABELS().find(([k, l]) => l && new RegExp(`_${k}\\.`).test(f));
-  return kind + (own ? " · " + own[1] : /_\w+\.\w+$/.test(f) && kind === "PDF" ? " · " + f.replace(/\.\w+$/, "").split("_").pop() : "");
+  return kind + (betaFile(f) ? " · beta" : "") + (own ? " · " + own[1] : /_\w+\.\w+$/.test(f) && kind === "PDF" ? " · " + f.replace(/\.\w+$/, "").split("_").pop() : "");
 }
 /** A finished PDF opens in the PDF program of the computer: the viewer of a browser stands still over the pages of a whole book. Where there is none, a tab. */
 async function openPdf(name, file) {
@@ -135,11 +135,7 @@ function bookItems(name) {
     { label: t("More tasks"), sub: () => [{ label: t("Process only"), run: task({ kind: "process" }) }, { label: t("Check"), run: task({ kind: "check" }) }, { label: t("Repair what is sure"), run: task({ kind: "repair" }) }, { label: t("Back up now"), run: task({ kind: "backup" }) }] },
     { label: t("Before the book goes back") + " …", run: () => showHandover(name) }, "-",
     { label: t("Reading status"), sub: async () => { const p = (await api("projects")).find((x) => x.name === name) || {}; return STATUS().map(([id, label]) => ({ label, on: (p.status || "") === id, run: () => api1({ status: id }).then(again) })); } },
-    { label: t("Series and tags"), run: async () => {
-      const p = (await api("projects")).find((x) => x.name === name) || {}, series = prompt(t("Series"), p.series || ""); if (series === null) return;
-      const tags = prompt(t("Tags, separated by commas"), p.keywords || ""); if (tags === null) return;
-      await api1({ series: series.trim(), keywords: tags.trim() }); again();
-    } },
+    { label: t("Series and tags"), run: async () => { if (await askSeries([name])) again(); } },
     { label: t("Add another scan"), sub: () => [{ label: t("Another scan with the camera"), run: () => addScan("scan", name) }, { label: t("Another scan from photos or a PDF"), run: () => addScan("import", name) }] },
     { label: t("Settings"), run: () => { localStorage.setItem("setScope", "book"); openBook(name, "settings"); } }, "-",
     { label: t("Show in the file manager"), run: () => tell(api(bookApi(name, "reveal"), "POST", { what: "book" })) },
@@ -179,10 +175,10 @@ function pageItems(p, short = false) {
     { label: t("Mode"), sub: () => Object.entries(MODE_LABELS()).map(([id, label]) => ({ label: cap(label), on: (p.mode || "auto") === id, run: put("mode", { mode: id }) })) },
     { label: t("Type"), sub: () => Object.entries(PAGE_TYPES()).map(([id, label]) => ({ label: cap(label), on: (ov.ptype || "auto") === id, run: put("type", { type: id }) })) },
     { label: t("Turn this page"), sub: () => [["auto", cap(t("automatic"))], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]].map(([v, label]) => ({ label, on: (ov.turn ?? "auto") === v, run: put("turn", { value: v }) })) },
-    { label: t("Printed page number"), hint: p.label || "", run: async () => { const v = prompt(t("Printed page number"), ov.label || p.label || ""); if (v !== null) put("label", { label: v.trim() })(); } },
+    { label: t("Printed page number"), hint: p.label || "", run: async () => { const v = await askText(t("Printed page number"), ov.label || p.label || ""); if (v !== null) put("label", { label: v.trim() })(); } },
     { label: t("A new document begins with this page"), on: !!ov.doc_start, run: put("docstart", { value: !ov.doc_start }) }, "-",
     { label: t("Move"), sub: () => [{ label: t("To the front"), off: p.pos === 1, run: () => movePageTo(p, 0) }, { label: t("One page forward"), off: p.pos === 1, run: () => movePageTo(p, p.pos - 2) }, { label: t("One page back"), off: p.pos === last, run: () => movePageTo(p, p.pos) }, { label: t("To the end"), off: p.pos === last, run: () => movePageTo(p, last - 1) },
-      { label: t("Move to position") + "…", run: () => { const n = Number(prompt(t("Move to position"), p.pos)); if (n >= 1 && n <= last && n !== p.pos) movePageTo(p, n - 1); } }] },
+      { label: t("Move to position") + "…", run: async () => { const n = Number(await askText(t("Move to position"), p.pos, { number: true })); if (n >= 1 && n <= last && n !== p.pos) movePageTo(p, n - 1); } }] },
     { label: t("Scan"), sub: () => [{ label: t("Rescan"), run: () => placeShot("replace", p.pos, t("Replacing page {n}: start the scan", { n: p.pos })) }, { label: t("Insert pages after this"), run: () => placeShot("after", p.pos, t("New pages go after position {n}: start the scan", { n: p.pos })) }] },
     { label: t("Make this page again"), tip: t("Forget what was made of this page and make it again from the raw picture: straightening, rendering and text. Nothing else changes."), run: () => tell(api(P("jobs"), "POST", { kind: "process", redo: { pages: String(p.pos), from: "geometry" } }), t("The page is made again")) }, "-",
     { label: t("Copy"), sub: () => [{ label: t("Text"), run: text }, { label: t("Link"), run: () => copyText(linkTo(book, "pages", p.pos)) }] },
@@ -307,7 +303,7 @@ onMenu("#disk, #diskPop", () => [{ label: t("Storage"), run: () => go("storage")
 onMenu(".sr, .srow2, .clrow, .rrow, .remdev, .binhead, .qrow, .notices > .card, .job, .scanrow, .rawbook, .stub, .plpick", (n) => { const it = menuControls(n); return it.length ? it : null; });
 onMenu("#modalBody", (n) => { const it = menuControls(n, 14); return [...it, "-", { label: t("Close"), key: "Esc", run: () => closeModal() }]; });
 /** The buttons at the top of the view, as commands. */
-const VIEWBAR = { pages: "#v-pages .stickytools", issues: "#v-issues > .row", export: "#v-export .xbtns", queue: "#v-queue > .row", bin: "#v-bin .binhead", read: "#v-read .readbar", edit: "#v-edit .ed-head", scan: "#v-scan .toolbar" };
+const VIEWBAR = { pages: "#v-pages .libbar", library: "#v-library .libbar", projects: "#v-projects .libbar", issues: "#v-issues .libbar", export: "#v-export .libbar", settings: "#v-settings .libbar", queue: "#v-queue > .row", bin: "#v-bin .binhead", read: "#v-read .readbar", edit: "#v-edit .ed-head", scan: "#v-scan .toolbar" };
 function viewItems() {
   const u = (S.undo || [])[(S.undo || []).length - 1], own = BOOKVIEWS.includes(S.view) || S.view === "scan";
   return [
@@ -322,5 +318,5 @@ function viewItems() {
 onMenu(".view.on, main, body", () => {
   if (!S.view || $("#modal") && !$("#modal").classList.contains("hidden")) return null;
   const bar = VIEWBAR[S.view] && $(VIEWBAR[S.view]), book = BOOKVIEWS.includes(S.view) && S.project;
-  return { title: t(VIEWNAME[S.view] || "Start"), items: [...(bar ? menuControls(bar, 12) : []), ...(S.view === "home" || S.view === "projects" ? [{ label: t("New project"), run: () => { S.newProject = true; go("projects"); } }] : []), "-", ...(book ? [{ label: bookTitle(book), sub: () => bookItems(book).items }] : []), ...viewItems()] };
+  return { title: t(VIEWNAME[S.view] || "Start"), items: [...(bar ? menuControls(bar, 12) : []), ...(S.view === "export" && bar ? EXPMORE.items() : []), ...(S.view === "home" || S.view === "projects" ? [{ label: t("New project"), run: () => { S.newProject = true; go("projects"); } }] : []), "-", ...(book ? [{ label: bookTitle(book), sub: () => bookItems(book).items }] : []), ...viewItems()] };
 });

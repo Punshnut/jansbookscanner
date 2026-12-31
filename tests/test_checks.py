@@ -44,6 +44,8 @@ pages_ = [_NS(lines=[{"words": t.split()}]) for t in ("Abb. 1: a", "Abb. 2: b", 
 gap = V.caption_gaps(pages_)
 check("missing caption numbers are named", gap == [(3, {"kind": "Figure", "missing": "3, 4", "a": 2, "b": 5})], gap)
 check("a mention in running text is no caption", V.caption_gaps(pages_[3:] * 3) == [])
+chap_ = [_NS(lines=[{"words": t.split()}]) for t in ("Tabelle 1.1 a", "Tabelle 3.1 b", "Tabelle 4.1 c", "Tabelle 7.1 d")]
+check("the chapter in front of a caption number is no caption number", V.caption_gaps(chap_) == [], V.caption_gaps(chap_))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 

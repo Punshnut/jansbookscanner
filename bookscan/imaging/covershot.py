@@ -13,7 +13,7 @@ import numpy as np
 
 from ..capture.look_closed import WIDE, closed_book
 from .gloss import GLARE_SHARE, cover_quad, crop_to_colour, glare_map, merge_glare
-from .spine import SPINE_AUTO_SCORE, spine_candidate
+from .spine import SPINE_AUTO_SCORE, _edges, _long_lines, flatten_spine, spine_candidate
 from .spinejoin import stitch
 from .turned import turn_of_page
 from .upright import TURNS
@@ -25,6 +25,7 @@ ASKEW = 0.06              # opposite sides differ this much more in length than 
 NO_PAPER = 0.9            # share of the outline that is no white paper: an open book shows some, also with a coloured flap or a map in it (up to 0.86)
 LONG = 2.2                # wider than high by this: no open book, a spine lying across the picture
 HALF = 0.5
+AGREE = 0.05              # two outlines of one cover lie this near to each other (share of its width)
 USUAL = 0.7               # width over height of a book, where no other shot of this one tells
 
 
@@ -48,6 +49,15 @@ def whole(quad: np.ndarray, ratio: float, size: tuple[int, int]) -> np.ndarray:
     out = lambda q: float(np.maximum(0, np.maximum(-q, q - np.float32(size))).max())      # noqa: E731
     best = down if out(down) <= out(up) else up
     return np.clip(best, 0, np.float32(size) - 1)
+
+
+def widest(quad: np.ndarray, other: np.ndarray | None) -> np.ndarray:
+    """Two outlines of one book, found in different ways: where they nearly agree, each side is taken from the one that shows more. A dark band at the edge of
+    a cover is easily taken for the dark mat, and a sliver of mat is better than a title cut in half. Outlines that do not agree: the first."""
+    if other is None or np.abs(quad - other).max() > AGREE * np.linalg.norm(quad[1] - quad[0]):
+        return quad
+    out = np.where(np.float32([[1, 1], [-1, 1], [-1, -1], [1, -1]]) > 0, np.minimum(quad, other), np.maximum(quad, other))
+    return np.float32(out)
 
 
 def askew(quad: np.ndarray) -> float:
@@ -76,6 +86,91 @@ def spine_across(c: dict) -> bool:
     return c["coloured"] >= NO_PAPER and c["aspect"] >= CLOSED and (c["aspect"] > LONG or min(top, bottom) < HALF * max(top, bottom))
 
 
+PARALLEL = 0.03           # the two edges of a spine held up to the camera run side by side: they lean this much (dx/dy) apart at most
+STEP = 12                 # the colour (Lab) changes this much at least across an edge of the spine; along a line of its title it does not
+BOTH = 36                 # and across both edges together this much, in every row between the ends of the spine; beyond them the mat goes on
+OTHER = 16                # outside the outer edge lies the mat: its colour is nearer than this to that of the mat elsewhere
+
+
+def across_spine(img: np.ndarray) -> np.ndarray | None:
+    """The spine of a book held or laid across the picture, as an upright strip: from the mat to where the cover begins, from one end of the book to the other.
+    The title makes long straight lines too, and the cover behind the spine often has its colour: so an edge is where the colour changes along all of the
+    line, and the ends are where the mat begins. None if the picture shows no such spine."""
+    found = spine_candidate(img)
+    if found is not None and found["score"] >= SPINE_AUTO_SCORE:
+        return None                                      # it stands already
+    c = look(img, sure=True)
+    if c is None or not spine_across(c):
+        return None
+    book, mat = _book_alone(img, c), _mat(img, c["box"])
+    ways = [(found, back) for back in (False, True) if (found := _held(cv2.flip(book, 1) if back else book, mat)) is not None]
+    if not ways:
+        return None
+    (_, strip), back = max(ways, key=lambda t: t[0][0])
+    return cv2.flip(strip, 1) if back else strip
+
+
+def _held(book: np.ndarray, mat: np.ndarray) -> tuple[float, np.ndarray] | None:
+    """(how clear its edges are, the upright strip) of a spine at the left side of the book, with the cover falling away to the right of it."""
+    k = 960 / book.shape[1]
+    small = cv2.resize(book, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    H, W = small.shape[:2]
+    lab = cv2.cvtColor(cv2.morphologyEx(small, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)), cv2.COLOR_BGR2LAB).astype(np.float32)
+    ys = np.arange(int(0.2 * H), int(0.8 * H))
+
+    def beside(a: float, x: float, at: np.ndarray) -> np.ndarray:      # the colour `at` (many places) beside the line, row by row
+        xs = np.clip((x + a * (ys - H / 2))[:, None] + at, 0, W - 1).astype(int)
+        return np.median(lab[ys[:, None], xs], axis=1)
+
+    near = np.arange(5, 24, 3)
+    lines = [(a, x, float(np.linalg.norm(np.median(beside(a, x, -near) - beside(a, x, near), axis=0))), beside(a, x, -near), n) for a, x, n in _long_lines(_edges(small))]
+    lines = [t for t in lines if t[2] > STEP]
+    outer = [t for t in lines if t[1] < 0.4 * W and np.linalg.norm(np.median(t[3], axis=0) - mat) < OTHER]
+    if not outer:
+        return None
+    clear = lambda t: t[2] * t[4]      # noqa: E731
+    first = max(outer, key=clear)
+    a1, x1 = first[:2]
+    inner = [t for t in lines if 0.03 * H < t[1] - x1 < 0.2 * H and abs(t[0] - a1) < PARALLEL]
+    if not inner:
+        return None
+    second = max(inner, key=clear)
+    a2, x2 = second[:2]
+    rows = np.arange(H)
+    left, right = x1 + a1 * (rows - H / 2), x2 + a2 * (rows - H / 2)
+    change = sum(np.linalg.norm(np.subtract(*(np.median(lab[rows[:, None], np.clip(edge[:, None] + at, 0, W - 1).astype(int)], axis=1) for at in (near, -near))), axis=1) for edge in (left, right))
+    there = (cv2.blur(change[:, None], (1, H // 60)) > BOTH).astype(np.uint8)      # against what lies beside it, not against the mat in general: a dark book on a dark mat, rulers, other light
+    there = np.pad(there, ((H, H), (0, 0)))              # (closing gaps must not run to the edge of the picture)
+    there = cv2.morphologyEx(cv2.morphologyEx(there, cv2.MORPH_CLOSE, np.ones((H // 30, 1), np.uint8)), cv2.MORPH_OPEN, np.ones((H // 20, 1), np.uint8))[H:-H]
+    n, run = cv2.connectedComponents(there)
+    if n < 2:
+        return None
+    on = np.nonzero(run[:, 0] == 1 + int(np.argmax([(run == i).sum() for i in range(1, n)])))[0]
+    top, bottom = int(on[0]) + H // 130, int(on[-1]) - H // 130      # (the smoothing reached that far into the mat)
+    if bottom - top < 0.6 * H:
+        return None
+    return clear(first) + clear(second), flatten_spine(book, np.float32([[left[top], top], [right[top], top], [right[bottom], bottom], [left[bottom], bottom]]) / k)
+
+
+def _mat(img: np.ndarray, box: np.ndarray) -> np.ndarray:
+    """The colour (Lab) of what lies around the book, without the thin lines of a cutting mat."""
+    k = 480 / img.shape[1]
+    lab = cv2.cvtColor(cv2.morphologyEx(cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), cv2.COLOR_BGR2LAB)
+    free = np.ones(lab.shape[:2], bool)
+    (x0, y0), (x1, y1) = (np.maximum(np.asarray(box).reshape(-1, 2) * k, 0)).astype(int)
+    free[y0:y1, x0:x1] = False
+    return np.median((lab[free] if free.mean() > 0.05 else lab.reshape(-1, 3)).astype(np.float32), axis=0)
+
+
+def _book_alone(img: np.ndarray, c: dict) -> np.ndarray:
+    """The part of the picture with the book, a quarter turn to the left."""
+    h, w = img.shape[:2]
+    seen = np.vstack([c["quad"], c["box"]])          # (four sides cannot follow a cover that falls away behind its spine)
+    x0, y0 = np.maximum(seen.min(axis=0) - 0.015 * w, 0).astype(int)
+    x1, y1 = np.minimum(seen.max(axis=0) + 0.015 * w, (w, h)).astype(int)
+    return cv2.rotate(img[y0:y1, x0:x1], cv2.ROTATE_90_COUNTERCLOCKWISE)
+
+
 def stand_up(img: np.ndarray) -> np.ndarray:
     """A picture of a spine that lies across it: the book alone, turned so that the spine stands and its title reads upwards. Any other picture as it is."""
     found = spine_candidate(img)
@@ -84,11 +179,7 @@ def stand_up(img: np.ndarray) -> np.ndarray:
     c = look(img, sure=True)
     if c is None or not spine_across(c):
         return img
-    h, w = img.shape[:2]
-    seen = np.vstack([c["quad"], c["box"]])          # (four sides cannot follow a cover that falls away behind its spine)
-    x0, y0 = np.maximum(seen.min(axis=0) - 0.015 * w, 0).astype(int)
-    x1, y1 = np.minimum(seen.max(axis=0) + 0.015 * w, (w, h)).astype(int)
-    return cv2.rotate(img[y0:y1, x0:x1], cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return _book_alone(img, c)
 
 
 def lying(img: np.ndarray, seen: dict | None = None) -> np.ndarray | None:
@@ -120,6 +211,8 @@ def _cut(img: np.ndarray, ratio: float | None = None, quick: bool = False) -> tu
         seen, cut = q, False
     else:
         seen, cut = c["quad"], c["cut"]
+        if not (quick or cut or ratio):
+            seen = widest(seen, cover_quad(img))
         q = whole(seen, ratio, (img.shape[1], img.shape[0])) if ratio else seen
     return _flat(img, np.float32(q)), not cut, askew(seen)
 
@@ -191,6 +284,9 @@ def straighten(raw_path: str, out_dir: str, keys: list[str], layout: str, settin
     if settings.get("auto_turn", True):
         img, others = upright(img, sideways=True), [upright(x, sideways=True) for x in others]
     if ov.get("mode") == "spine":
+        strip = None if others else across_spine(img)
+        if strip is not None:
+            return [cover_page(strip, Path(out_dir), keys[0], flat_already=True, reason="spine")]
         return [cover_page(crop_to_colour(stitch([stand_up(x) for x in (img, *others)])), Path(out_dir), keys[0], flat_already=True, reason="spine")]
     return [cover_page(together([img, *others], ov.get("cover_ratio")), Path(out_dir), keys[0], flat_already=True)]
 

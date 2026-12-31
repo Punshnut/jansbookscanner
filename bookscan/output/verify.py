@@ -286,7 +286,9 @@ def caption_gaps(hocrs: list) -> list[tuple[int, dict]]:
     seen: dict[str, dict[int, int]] = {}
     for pos, h in enumerate(hocrs, 1):
         for line in (h.lines if h is not None else []):
-            m = re.match(r"\s*([A-Za-z]+)\.?\s*(\d{1,3})\s*[:.\-–—]", " ".join(line["words"]))
+            m = re.match(r"\s*([A-Za-z]+)\.?\s*(\d{1,3})(?:\s*[.\-–—]\s?(\d{1,3})\b|\s*[:.\-–—])", " ".join(line["words"]))
+            if m and m.group(3):                            # "Table 7.3": 7 is the chapter and not a table, and one caption overread per chapter would already be a gap
+                continue
             if m and m.group(1).lower() in words:
                 seen.setdefault(words[m.group(1).lower()], {}).setdefault(int(m.group(2)), pos)
     foot_seq: list[int] = []                               # every footnote number in page order: a step back means the count starts again

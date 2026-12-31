@@ -75,7 +75,7 @@ async function viewSettings() {
     return ty === "text" ? `<input data-k="${k}"${aria} type="text" value="${esc(val)}">` : `<input data-k="${k}"${aria} type="number" step="${ty}" value="${val}">`;
   };
   const lv = localStorage.getItem("setLevel") || "basic";
-  const scroll = document.scrollingElement.scrollTop;
+  const scroll = $(".libbody", v)?.scrollTop || 0;
   const groups = [...(profs.length ? [{ g: t("Profile"), id: "sgProfile", prof: true }] : []), ...SETDEF().map(([g, items]) => ({ g, id: "sg" + g.replace(/\W+/g, "_"), items })), { g: t("Appearance"), id: "sgLook", local: true, items: LOCALSET() }];
   const rowHtml = (g, [k, label, ty]) => {
     const [title, desc] = rowWords(g, k, label), mod = k in own;
@@ -94,18 +94,17 @@ async function viewSettings() {
   const profHtml = (group) => profs.filter((x) => x.group === group).map((x) => `<div class="sr" data-row="profile_${esc(x.name)}" data-local="1" data-g="${esc(t("Profile"))}"><div class="srt"><div class="srn">${esc(x.title)}</div><div class="srd">${esc(x.description)}</div></div>
       <div class="src"><button type="button" class="b" data-prof="${esc(x.name)}" aria-label="${esc(`${t("Apply")}: ${x.title}`)}">${esc(t("Apply"))}</button></div></div>`).join("");
   const groupHtml = (x) => (x.prof ? ["material", "quality"].map((m) => `<h3>${esc(x.g)} · ${esc(t(m === "material" ? "Material" : "Quality"))}</h3><div class="sxl">${profHtml(m)}</div>`).join("")
-    : `<h3>${esc(x.g)}${x.local ? `<small>${esc(t("This browser"))}</small>` : ""}</h3><div class="sxl">${x.items.map((it) => (x.local ? localHtml(it) : rowHtml(x.g, it))).join("")}</div>${x.g === t("Storage") ? `<div id="setPlaces"></div>` : x.g === t("Backups") ? `<div id="setBackup"></div>` : ""}`);
+    : `<h3>${esc(x.g)}${x.items.some(([k]) => String(k).startsWith("fulltext")) ? betaBadge() : ""}${x.local ? `<small>${esc(t("This browser"))}</small>` : ""}</h3><div class="sxl">${x.items.map((it) => (x.local ? localHtml(it) : rowHtml(x.g, it))).join("")}</div>${x.g === t("Storage") ? `<div id="setPlaces"></div>` : x.g === t("Backups") ? `<div id="setBackup"></div>` : ""}`);
   const changes = Object.keys(own).length;
-  v.innerHTML = `<h2>${esc(t("Settings"))}</h2>
-    <div class="row stickytools sxbar">
+  v.innerHTML = `<div class="libtop"><div class="libbar sxbar">
       <input id="setFind" type="search" placeholder="${esc(t("Search settings"))}" value="${esc(SETQ)}" autocomplete="off" aria-label="${esc(t("Search settings"))}">
       <div class="seg" id="setScope"><button data-sc="book" class="${level === "book" ? "on" : ""}" ${info ? `title="${esc(info.metadata.title || niceName(S.project))}"` : "disabled"}>${esc(t("This book"))}</button><button data-sc="all" class="${level === "all" ? "on" : ""}">${esc(t("All books"))}</button></div>
       <div class="seg" id="setLevel">${[["basic", t("Basic")], ["more", t("Advanced")], ["all", t("Everything")]].map(([id, label]) => `<button data-lv="${id}" class="${id === lv ? "on" : ""}">${esc(label)}</button>`).join("")}</div></div>
     <div class="sxsub"><p class="hint">${esc(level === "book" ? t("Changes count for this book only and are saved at once. The arrow takes a change back.") : t("Changes count for every book that has no value of its own, and are saved at once."))}</p><button type="button" id="setAll" ${changes ? "" : "disabled"}>${esc(t("Reset all ({n})", { n: changes }))}</button></div>
-    <div class="sx"><nav class="sxnav" aria-label="${esc(t("Settings"))}">${groups.map((x) => `<button type="button" data-go="${x.id}"><span>${esc(x.g)}</span><em></em></button>`).join("")}</nav>
+    </div><div class="libbody"><div class="sx"><nav class="sxnav" aria-label="${esc(t("Settings"))}">${groups.map((x) => `<button type="button" data-go="${x.id}"><span>${esc(x.g)}</span><em></em></button>`).join("")}</nav>
     <div class="sxbody">${groups.map((x) => `<section class="sxg" id="${x.id}">${groupHtml(x)}</section>`).join("")}
-    <p class="hint hidden" id="setNone">${esc(t("No setting matches"))}</p></div></div>`;
-  document.scrollingElement.scrollTop = scroll;
+    <p class="hint hidden" id="setNone">${esc(t("No setting matches"))}</p></div></div></div>`;
+  const body = $(".libbody", v); fitPane(body); body.scrollTop = scroll;
   paintPlaces($("#setPlaces", v), false);
   const placed = async (k, path) => { if (await choosePlace(k, sets.own ? S.project : "", sets, path)) { DISK.at = 0; paintDisk(); viewSettings(); } };
   v.querySelectorAll("[data-place]").forEach((b) => (b.onclick = () => placed(b.dataset.place)));
@@ -154,7 +153,7 @@ async function viewSettings() {
     $("#setNone").classList.toggle("hidden", any);
   };
   $("#setFind").oninput = sift;
-  v.querySelector(".sxnav").onclick = (e) => { const b = e.target.closest("[data-go]"); if (!b) return; SETCUR = b.dataset.go; try { localStorage.setItem("setCur", SETCUR); } catch (_) {} $("#setFind").value = ""; sift(); window.scrollTo(0, 0); };
+  v.querySelector(".sxnav").onclick = (e) => { const b = e.target.closest("[data-go]"); if (!b) return; SETCUR = b.dataset.go; try { localStorage.setItem("setCur", SETCUR); } catch (_) {} $("#setFind").value = ""; sift(); body.scrollTop = 0; };
   window.removeEventListener("scroll", window.setSpy);
   $("#setLevel").onclick = (e) => { const b = e.target.closest("[data-lv]"); if (!b) return; localStorage.setItem("setLevel", b.dataset.lv); $("#setLevel").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); sift(); };
   sift();
